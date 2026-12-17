@@ -1,5 +1,6 @@
 import express from 'express';
 import { logger } from '../../shared/logging.js';
+import { PRIMARY_REPOSITORY_KEY, branchRefFor, gitBranchOf, isBranchRef, repositoryKeyOfBranch } from '../../shared/workspace-id.js';
 
 const log = logger('sync');
 import type { IAdminAccessService } from '../admin/index.js';
@@ -149,8 +150,21 @@ export function createKbSyncRoutes(deps: KbSyncRouteDeps): express.Router {
     const who = auth.credential.kind === 'admin-session' ? auth.credential.email : auth.credential.kind;
     const asked =
       selection.branches === 'all' ? 'all cloned branches' : selection.branches.join(', ') || '(none)';
+    // A host's payload and a pipeline name git branches of the repository the
+    // settings describe. Each is answered under the name it was asked by.
+    const asGiven = new Map<string, string>();
+    if (selection.branches !== 'all') {
+      for (const given of selection.branches) {
+        asGiven.set(isBranchRef(given) ? given : branchRefFor(PRIMARY_REPOSITORY_KEY, given), given);
+      }
+    }
     try {
-      const result = await deps.kbSync.sync({ branches: selection.branches, by: who });
+      const synced = await deps.kbSync.sync({ branches: selection.branches === 'all' ? 'all' : [...asGiven.keys()], by: who });
+      // A branch nobody named (a sync of all of them) is answered by git's own
+      // name in the repository from before spaces, as it always was; any other
+      // repository's keeps its repository in the name, which tells two `main`s apart.
+      const named = (ref: string) => asGiven.get(ref) ?? (repositoryKeyOfBranch(ref) === PRIMARY_REPOSITORY_KEY ? gitBranchOf(ref) : ref);
+      const result = { ...synced, results: synced.results.map((r) => ({ ...r, branch: named(r.branch) })) };
       const summary = result.results.map((r) => `${r.branch}=${r.outcome}`).join(' ');
       log.info(`by ${who} via ${selection.source} for ${asked}: ${result.status} ${summary}`);
       res.status(httpStatusFor(result)).json(result);

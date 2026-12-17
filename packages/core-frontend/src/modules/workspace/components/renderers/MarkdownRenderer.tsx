@@ -141,10 +141,8 @@ export function MarkdownRenderer({
     (href: string) => linkTarget(href, filePath),
     [linkTarget, filePath],
   );
-  // An id-link to THIS node is a section link whatever the address bar says:
-  // the tab may still be on the path URL (the id not canonicalized yet, or a
-  // library frame that never canonicalizes), so the hook is told which node
-  // is on screen rather than reading it off the URL.
+  // An id-link to THIS node is a section link. The address is the file's
+  // path and says no id, so the hook is told which node is on screen.
   const ownNodeId = useFileNodeId(filePath);
   const handleNodeIdLink = useCallback(
     (idOrLink: string) => openNodeId(idOrLink, ownNodeId),

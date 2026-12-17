@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import type { BranchSyncOutcome } from '@bevel-software/platform-shared';
 import type { IGitRunner } from '../../shared/git.contract.js';
 import { logger } from '../../shared/logging.js';
+import { PRIMARY_REPOSITORY_KEY, branchRefFor, repositoryKeyOfBranch } from '../../shared/workspace-id.js';
 import type { DraftMirror } from './draft-mirror.js';
 
 const log = logger('sync');
@@ -10,6 +11,8 @@ export interface StoreBranchSyncOptions {
   runner: IGitRunner;
   /** The shared repository (`KbRepository.dir`). */
   repoDir: string;
+  /** The key of that repository; the first repository's when not given. Branches are named, and answered, by their references. */
+  repositoryKey?: string;
   /** Fetch every branch of the remote into the shared repository now, whatever its last fetch; false when the remote was not reached. */
   fetch(): Promise<boolean>;
   /** The draft mirror, when it is on: the drafts ahead here are brought together with the remote. */
@@ -127,8 +130,35 @@ export class StoreBranchSync {
       const space = line.indexOf(' ');
       if (space <= 0) continue;
       const name = line.slice(space + 1).trim();
-      if (name.startsWith(prefix) && name !== `${prefix}HEAD`) tips.set(name.slice(prefix.length), line.slice(0, space));
+      // Git's own names here; a branch leaves this by its reference.
+      if (name.startsWith(prefix) && name !== `${prefix}HEAD`) {
+        tips.set(branchRefFor(this.opts.repositoryKey ?? PRIMARY_REPOSITORY_KEY, name.slice(prefix.length)), line.slice(0, space));
+      }
     }
     return tips;
+  }
+}
+
+/**
+ * {@link StoreBranchSync} for a deployment that holds several repositories:
+ * each has a sync of its own, a branch named is synced in the repository its
+ * reference says, and `'all'` syncs every repository. One repository that
+ * cannot be synced answers for its own branches and stops no other.
+ */
+export class EveryRepositoryBranchSync {
+  constructor(private readonly syncs: () => ReadonlyArray<{ repositoryKey: string; sync: Pick<StoreBranchSync, 'sync'> }>) {}
+
+  async sync(branches: readonly string[] | 'all'): Promise<BranchSyncOutcome[]> {
+    const outcomes: BranchSyncOutcome[] = [];
+    for (const { repositoryKey, sync } of this.syncs()) {
+      if (branches === 'all') {
+        outcomes.push(...(await sync.sync('all')));
+        continue;
+      }
+      const own = branches.filter((branch) => repositoryKeyOfBranch(branch) === repositoryKey);
+      // A repository none of the named branches is in is not asked: a sync fetches.
+      if (own.length > 0) outcomes.push(...(await sync.sync(own)));
+    }
+    return outcomes;
   }
 }

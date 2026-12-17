@@ -1,10 +1,6 @@
-import fs from 'node:fs/promises';
 import { logger } from '../../shared/logging.js';
 
 const log = logger('plugins');
-import path from 'node:path';
-import { isPrivateAccessMd } from '../access-model/index.js';
-import { isAbsence } from '../../shared/fs.contract.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import type { IAccessControl } from '../access/index.js';
@@ -14,8 +10,10 @@ import { TtlCache } from '../../shared/ttl-cache.js';
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import type { ISignal } from '../../contracts/state/index.js';
 import type { PluginCatalogEntry, IPluginIndexService } from './plugins.contract.js';
-import type { PluginLinkIndex } from './plugin-links.js';
+import type { LinkMembership, PluginLinkIndex } from './plugin-links.js';
 import type { PluginSource } from './discovery/plugin-source.js';
+import { discoverInSpaces } from './discovery/space-plugins.js';
+import type { ReleasedPlaces } from '../spaces/index.js';
 
 const CACHE_TTL_MS = 60_000;
 
@@ -27,6 +25,8 @@ interface ScannedPlugin {
   linksAreManaged: boolean;
   displayName: string;
   warnings: string[];
+  /** Where its access is judged: the workspace that holds it and its folder from that repository's root. */
+  home: { wsId: string; folder: string };
 }
 
 /**
@@ -35,13 +35,11 @@ interface ScannedPlugin {
  *
  * Two decisions worth keeping straight:
  *
- *  - **Existence is an `access.md`, counting is not.** A plugin EXISTS because
- *    its folder carries an `access.md` — the file the provisioning endpoint
- *    seeds and the one every per-caller verdict (member / manager /
- *    discoverable) resolves against. A bare directory under `Plugins/` is NOT
- *    a plugin: git cannot record an empty folder, so deleting a plugin's files
- *    leaves its directory behind on live checkouts, and enumerating by
- *    directory would resurrect every such ghost. Counts come from the
+ *  - **A plugin is a folder with a manifest.** A bare directory under
+ *    `Plugins/` is not a plugin: git cannot record an empty folder, so
+ *    deleting a plugin's files leaves its directory behind on live
+ *    checkouts, and listing by directory would bring each one back. Counts
+ *    come from the
  *    already-cached global catalogs — `skillService.listSkills(undefined)` and
  *    `toolManualService.listAllSummaries()` — bucketed by `pluginOfPath`. A
  *    second `walkFiles` pass would re-read the same tree and could disagree
@@ -87,10 +85,6 @@ export class PluginIndexService implements IPluginIndexService {
   /** Tells the other server-workers when this one drops the index. */
   private readonly dropped: InvalidationRelay<null>;
 
-  private get kbDirName(): string {
-    return this.kb.kbDirName;
-  }
-
   /** Drop the index, on this server-worker and on every other. For the code that made it stale. */
   invalidate(): void {
     this.invalidateLocal();
@@ -108,7 +102,7 @@ export class PluginIndexService implements IPluginIndexService {
     // See `TtlCache.begin`: taken before the read so an `invalidate()` that
     // lands mid-build discards this result instead of being overwritten by it.
     const token = this.cache.begin();
-    const entries = await this.build();
+    const built = await this.build();
     // A failed scan and a KB with genuinely no plugin folders both serve `[]`,
     // but only the second is a fact worth holding for the TTL. Caching the
     // failure would hide every plugin from every user for the full 60s AFTER
@@ -116,9 +110,21 @@ export class PluginIndexService implements IPluginIndexService {
     // checkout — and `invalidate()` only fires on a file-change event that may
     // never arrive in that window. So a degraded read is served, not stored,
     // and the next caller retries.
-    if (entries === null) return [];
-    this.cache.set(entries, token);
-    return entries;
+    if (built === null) return [];
+    // The same for a read that missed a space kept in another repository.
+    if (built.complete) this.cache.set(built.entries, token);
+    return built.entries;
+  }
+
+  /** Which spaces hold plugins. Until told: none. */
+  private places: Pick<ReleasedPlaces, 'skillsSpaces'> = { skillsSpaces: () => [] };
+
+  /**
+   * Say where the Skills & Tools spaces are. The spaces are built after this
+   * index, so the composition root hands them over here.
+   */
+  setSpaces(places: Pick<ReleasedPlaces, 'skillsSpaces'>): void {
+    this.places = places;
   }
 
   // --- internal --------------------------------------------------------------
@@ -134,36 +140,39 @@ export class PluginIndexService implements IPluginIndexService {
    * cacheable, while a failure returns `null`, which `catalog()` serves as `[]`
    * without storing it.
    */
-  private async build(): Promise<PluginCatalogEntry[] | null> {
+  private async build(): Promise<{ entries: PluginCatalogEntry[]; complete: boolean } | null> {
     try {
-      const wsId = (await this.workspaceService.getOrCreateForBranch(this.kb.defaultBranch)).id;
-      const kbRoot = path.join(await this.workspaceService.getWorkspacePath(wsId), this.kbDirName);
-
-      const scanned = await this.scanFolders(kbRoot);
-      if (scanned.size === 0) return [];
+      const scanned = new Map<string, ScannedPlugin>();
+      const complete = await this.scanSpaces(scanned);
+      if (scanned.size === 0) return { entries: [], complete };
       const folders = new Map([...scanned].map(([name, p]) => [name, p.folders]));
+      // A native manifest names its linked skills by id: show and count them
+      // by the folders those ids resolve to. Without a link index, no links.
+      const membership = this.links ? await this.links.membership() : null;
+      for (const [name, p] of scanned) p.linkedRoots = membership?.byPlugin.get(name)?.roots ?? [];
 
       const [{ skillCounts, brokenLinkCounts }, toolCounts] = await Promise.all([
-        this.countThroughLinks(folders),
+        this.countThroughLinks(folders, membership),
         this.countTools(scanned),
       ]);
 
       const entries: PluginCatalogEntry[] = [];
-      for (const [name, pluginFolders] of folders) {
-        // One folder, one access boundary — the folder IS the plugin.
-        const [primary] = pluginFolders;
+      for (const [name, plugin] of scanned) {
+        // One folder, one access boundary — the folder IS the plugin. Judged
+        // in the repository that holds it, with its path there.
+        const { home } = plugin;
         const [owners, writers, readers, isPrivate] = await Promise.all([
-          this.accessControl.eligibleOwners(wsId, primary),
-          this.accessControl.eligibleWriters(wsId, primary),
-          this.accessControl.eligibleReaders(wsId, primary),
-          this.readsAsPrivate(path.join(kbRoot, primary, 'access.md')),
+          this.accessControl.eligibleOwners(home.wsId, home.folder),
+          this.accessControl.eligibleWriters(home.wsId, home.folder),
+          this.accessControl.eligibleReaders(home.wsId, home.folder),
+          this.accessControl.ownFolderRules(home.wsId, home.folder).then((rules) => rules.isPrivate),
         ]);
         entries.push({
           name,
-          displayName: scanned.get(name)?.displayName ?? name,
-          folders: pluginFolders,
-          linkedRoots: scanned.get(name)?.linkedRoots ?? [],
-          linksAreManaged: scanned.get(name)?.linksAreManaged ?? false,
+          displayName: plugin.displayName,
+          folders: plugin.folders,
+          linkedRoots: plugin.linkedRoots,
+          linksAreManaged: plugin.linksAreManaged,
           skillCount: skillCounts.get(name) ?? 0,
           toolCount: toolCounts.get(name) ?? 0,
           brokenLinks: brokenLinkCounts.get(name) ?? 0,
@@ -171,10 +180,10 @@ export class PluginIndexService implements IPluginIndexService {
           writers,
           readers,
           isPrivate,
-          warnings: scanned.get(name)?.warnings ?? [],
+          warnings: plugin.warnings,
         });
       }
-      return entries.sort((a, b) => a.name.localeCompare(b.name));
+      return { entries: entries.sort((a, b) => a.name.localeCompare(b.name)), complete };
     } catch (err) {
       log.warn(`plugin index unavailable: ${err instanceof Error ? err.message : String(err)}`);
       return null;
@@ -182,34 +191,37 @@ export class PluginIndexService implements IPluginIndexService {
   }
 
   /**
-   * name → repo-relative plugin folder (always a single-element list), from
-   * the configured source. Personal folders live under Plugins/ but are not
-   * plugins: one exists per person, private by construction, and listing them
-   * would put a locked row per employee in everyone's index. `exists` is the
-   * source's existence rule (see `DiscoveredPlugin`) — for native plugins,
-   * the `access.md` the class doc describes.
+   * The plugins of every Skills & Tools space, by name: a plugin is any
+   * folder with a manifest. A name already taken (spaces by name) keeps its
+   * first holder. Personal folders are not plugins: one exists per person,
+   * private by construction, and listing them would put a locked row per
+   * employee in everyone's index. Answers whether every space could be read.
    */
-  private async scanFolders(kbRoot: string): Promise<Map<string, ScannedPlugin>> {
-    const byName = new Map<string, ScannedPlugin>();
-    const discovered = await this.source.discover(kbRoot);
-    for (const w of discovered.warnings) log.warn(w);
-    for (const plugin of discovered.plugins) {
-      if (plugin.personal || !plugin.exists) continue;
-      byName.set(plugin.name, {
-        folders: [plugin.folder],
-        linkedRoots: plugin.linkedRoots,
-        linksAreManaged: plugin.linksAreManaged,
-        displayName: plugin.displayName,
-        // Discovery prefixes what it says about one plugin with that
-        // plugin's folder; the page names the plugin already, so the
-        // prefix goes. Whatever names no folder (an unreadable registry)
-        // stays in the log alone.
-        warnings: discovered.warnings
-          .filter((w) => w.startsWith(`${plugin.folder}: `) || w.startsWith(`${plugin.folder}/`))
-          .map((w) => w.slice(plugin.folder.length).replace(/^[:/]\s*/, '')),
-      });
+  private async scanSpaces(byName: Map<string, ScannedPlugin>): Promise<boolean> {
+    const { found, complete } = await discoverInSpaces({
+      source: this.source,
+      workspace: this.workspaceService,
+      places: this.places,
+    });
+    for (const { space, tree, discovery } of found) {
+      for (const w of discovery.warnings) log.warn(`${space.space.name}: ${w}`);
+      for (const plugin of discovery.plugins) {
+        if (plugin.personal) continue;
+        if (byName.has(plugin.name)) {
+          log.warn(`${space.outward(plugin.folder)}: plugin name "${plugin.name}" is already used — plugin skipped`);
+          continue;
+        }
+        byName.set(plugin.name, {
+          folders: [space.outward(plugin.folder)],
+          linkedRoots: plugin.linkedRoots,
+          linksAreManaged: plugin.linksAreManaged,
+          displayName: plugin.displayName,
+          warnings: warningsAbout(plugin.folder, discovery.warnings),
+          home: { wsId: tree.wsId, folder: plugin.folder },
+        });
+      }
     }
-    return byName;
+    return complete;
   }
 
   /**
@@ -230,10 +242,12 @@ export class PluginIndexService implements IPluginIndexService {
    */
   private async countThroughLinks(
     folders: Map<string, string[]>,
+    /** The link index's one read for this build; null without a link index. */
+    membership: LinkMembership | null,
   ): Promise<{ skillCounts: Map<string, number>; brokenLinkCounts: Map<string, number> }> {
     const skillCounts = new Map<string, number>();
     const brokenLinkCounts = new Map<string, number>();
-    if (!this.links) {
+    if (!membership) {
       // `undefined` is the documented GLOBAL, unfiltered mode — counts are a
       // property of the plugin, not of who is asking.
       return {
@@ -241,7 +255,7 @@ export class PluginIndexService implements IPluginIndexService {
         brokenLinkCounts,
       };
     }
-    for (const memberships of (await this.links.membership()).bySkill.values()) {
+    for (const memberships of membership.bySkill.values()) {
       for (const m of memberships) {
         skillCounts.set(m.name, (skillCounts.get(m.name) ?? 0) + 1);
         if (m.linked && !m.granted) brokenLinkCounts.set(m.name, (brokenLinkCounts.get(m.name) ?? 0) + 1);
@@ -273,7 +287,7 @@ export class PluginIndexService implements IPluginIndexService {
     const plugins = [...scanned].map(([name, p]) => ({
       name,
       folders: p.folders,
-      roots: this.links ? p.linkedRoots : [],
+      roots: p.linkedRoots,
     }));
     const bump = (name: string) => counts.set(name, (counts.get(name) ?? 0) + 1);
     for (const tool of await this.toolManualService.listAllSummaries()) {
@@ -286,24 +300,17 @@ export class PluginIndexService implements IPluginIndexService {
     }
     return counts;
   }
+}
 
-  /**
-   * What the plugin's own access.md says of itself — see
-   * `PluginCatalogEntry.isPrivate`. Read from disk rather than through the
-   * resolver: the mark reflects the file's frontmatter as written. An
-   * ABSENT file makes no statement (false: a plugin discovered by its
-   * manifest may have no rules yet); any other failure to read it is a real
-   * one and propagates, so the catalog never claims a privacy verdict it
-   * could not inspect — `build` degrades the whole read, as for any fault.
-   */
-  private async readsAsPrivate(accessMdPath: string): Promise<boolean> {
-    try {
-      return isPrivateAccessMd(await fs.readFile(accessMdPath, 'utf8'));
-    } catch (err) {
-      if (isAbsence(err)) return false;
-      throw err;
-    }
-  }
+/**
+ * What discovery said about one plugin. Discovery prefixes it with that
+ * plugin's folder; the page names the plugin already, so the prefix goes.
+ * Whatever names no folder (an unreadable registry) stays in the log alone.
+ */
+function warningsAbout(folder: string, warnings: readonly string[]): string[] {
+  return warnings
+    .filter((w) => w.startsWith(`${folder}: `) || w.startsWith(`${folder}/`))
+    .map((w) => w.slice(folder.length).replace(/^[:/]\s*/, ''));
 }
 
 /**
@@ -320,17 +327,4 @@ function bucketByFolder(items: { path: string }[], folders: Map<string, string[]
     counts.set(owner.name, (counts.get(owner.name) ?? 0) + 1);
   }
   return counts;
-}
-
-/**
- * A plugin folder's path BELOW the plugins root: `GTM`, or `teams/deep`.
- *
- * The key a join request is cut by — its branch, and the row that records it
- * — so it lives here rather than in any one of the three places that need to
- * compute it. The whole path, not the basename, so two plugins whose folders
- * share a basename can never share a branch; and it survives a rename of the
- * plugin's identity, which moves no folder.
- */
-export function pluginFolderBelowRoot(folder: string): string {
-  return folder.slice(folder.indexOf('/') + 1);
 }

@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, vi } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { drizzle } from 'drizzle-orm/pg-proxy';
@@ -7,7 +8,6 @@ import type { IChangeRequestReviewService } from '../change-request-review/chang
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
 import type { IAccessControl } from '../../access/access-control.interface.js';
 import type { FileLockService } from '../file-lock.service.js';
-import type { PendingCommitsService } from '../pending-commits.service.js';
 import type { Database } from '../../database/connection.js';
 import { VersionControlService } from '../version-control.service.js';
 import { openChangeGate } from '../../../__tests__/open-change-gate.js';
@@ -102,7 +102,6 @@ function makeService(db: Database, git: Partial<GitService>) {
     } as unknown as WorkspaceService,
     {} as IAccessControl,
     {} as FileLockService,
-    {} as PendingCommitsService,
     testKbContext(),
     openChangeGate(),
   );
@@ -114,7 +113,7 @@ const USER = { email: 'juan@example.com', name: 'Juan', id: 'u1' };
 const MERGED_23: CrRow = {
   number: 23,
   source_branch: 'juan/rfi',
-  target_branch: 'target-company-state',
+  target_branch: primaryBranch('target-company-state'),
   state: 'merged',
 };
 const OPEN_24_INTO_RFI: CrRow = {
@@ -140,7 +139,7 @@ describe('post-merge branch retirement', () => {
       deleteBranch: vi.fn(async (_ws: string, name: string) => (deleted.push(name), { lastCommit: null })),
     });
 
-    await retire(svc, 23, 'target-company-state');
+    await retire(svc, 23, primaryBranch('target-company-state'));
 
     expect(deleted).toEqual([]);
     // The guard must ask about both ends — a statement naming only
@@ -156,7 +155,7 @@ describe('post-merge branch retirement', () => {
       deleteBranch: vi.fn(async (_ws: string, name: string) => (deleted.push(name), { lastCommit: null })),
     });
 
-    await retire(svc, 23, 'target-company-state');
+    await retire(svc, 23, primaryBranch('target-company-state'));
 
     expect(deleted).toEqual(['juan/rfi']);
   });
@@ -171,7 +170,7 @@ describe('post-merge branch retirement', () => {
       deleteBranch: vi.fn(async (_ws: string, name: string) => (deleted.push(name), { lastCommit: null })),
     });
 
-    await retire(svc, 23, 'target-company-state');
+    await retire(svc, 23, primaryBranch('target-company-state'));
 
     expect(deleted).toEqual([]);
   });
@@ -192,7 +191,7 @@ describe('deleteBranch', () => {
 
   it('refuses a branch an open request proposes FROM, offering the withdraw verb', async () => {
     const { db } = fakeDb([
-      { number: 26, source_branch: 'juan/rfi', target_branch: 'target-company-state', state: 'open' },
+      { number: 26, source_branch: 'juan/rfi', target_branch: primaryBranch('target-company-state'), state: 'open' },
     ]);
     const svc = makeService(db, { deleteBranch: vi.fn(async () => ({ lastCommit: null })) });
 
@@ -269,7 +268,7 @@ describe('runOnBranchPair', () => {
     });
     await new Promise((r) => setImmediate(r));
 
-    await svc.runOnBranchPair('juan/other', 'target-company-state', async () => {
+    await svc.runOnBranchPair('juan/other', primaryBranch('target-company-state'), async () => {
       order.push('pair');
     });
     expect(order).toEqual(['pair']);
@@ -290,7 +289,7 @@ describe('runOnBranchPair', () => {
     });
     await new Promise((r) => setImmediate(r));
 
-    const pair = svc.runOnBranchPair('juan/other', 'target-company-state', async () => {
+    const pair = svc.runOnBranchPair('juan/other', primaryBranch('target-company-state'), async () => {
       order.push('pair');
     });
     await new Promise((r) => setImmediate(r));
@@ -308,7 +307,7 @@ describe('closeChangeRequestsWithDeletedBranches', () => {
     const svc = makeService(db, {
       // #24's source lives on; its target `juan/rfi` is gone.
       listBranches: vi.fn(async () => [
-        { name: 'target-company-state' },
+        { name: primaryBranch('target-company-state') },
         { name: 'juan/rfi-mock' },
       ]),
     } as unknown as Partial<GitService>);
@@ -318,11 +317,11 @@ describe('closeChangeRequestsWithDeletedBranches', () => {
 
   it('leaves a request whose branches both exist', async () => {
     const { db } = fakeDb([
-      { ...OPEN_24_INTO_RFI, target_branch: 'target-company-state' },
+      { ...OPEN_24_INTO_RFI, target_branch: primaryBranch('target-company-state') },
     ]);
     const svc = makeService(db, {
       listBranches: vi.fn(async () => [
-        { name: 'target-company-state' },
+        { name: primaryBranch('target-company-state') },
         { name: 'juan/rfi-mock' },
       ]),
     } as unknown as Partial<GitService>);

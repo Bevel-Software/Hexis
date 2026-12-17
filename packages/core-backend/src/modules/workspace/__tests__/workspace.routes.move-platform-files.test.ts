@@ -8,7 +8,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import type { IVersionControlService } from '@bevel-software/platform-shared';
-import type { IAccessControl } from '../../access/access-control.interface.js';
+import type { IAccessControl } from '../../access/index.js';
 import type { VersionControlEventBus } from '../../version-control/event-bus.js';
 import type { AuthService } from '../../auth/auth.service.js';
 import type { IAdminAccessService } from '../../admin/admin.interface.js';
@@ -18,45 +18,48 @@ import type { WorkspaceService } from '../workspace.service.js';
 
 /**
  * `PATCH /workspace/:id/file` is the one door rename, move and the sidebar's
- * drag all come through, so the platform-file rule is stated once, here.
- *
- * The bug it closes: the tester moved `access.md` and `.bevelignore` out of
- * the repository root. A root with no `access.md` denies write to everyone,
- * so the move that would put it back was the move the gate refused, and
- * deleting the instance looked like the only way out.
+ * drag all come through. Three rules are stated here: an `access.md` is
+ * written by Hexis and is never moved or made by a move; a `.bevelignore`
+ * stays in its folder; and in a draft, what has access rules of its own
+ * stays where it is.
  */
 
 const KB = 'knowledge-base';
+type AccessDeclaration = Awaited<ReturnType<IAccessControl['rulesUnder']>>[number];
+
 const USER_ID = 'user-1';
 const USER = { id: USER_ID, email: 'alice@example.com', name: 'Alice' };
-const WORKSPACE_ID = 'main';
+const MAIN = '~primary~main';
+const DRAFT = '~primary~alice%2Fdraft';
+const ACCESS_FILE_SENTENCE =
+  'access.md is written by Hexis from the access settings and is not edited; change access in the Share dialog.';
 
 interface Harness {
   server: Server;
   baseUrl: string;
   moveEntry: ReturnType<typeof vi.fn>;
   acquireLock: ReturnType<typeof vi.fn>;
-  canRestorePlatformFile: ReturnType<typeof vi.fn>;
+  /** The rules that stand below a folder, by the folder asked about. */
+  rules: Map<string, AccessDeclaration[]>;
+  /** The paths the caller may not read. */
+  unreadable: Set<string>;
   workspaceDir: string;
 }
 
+const ruleOn = (governs: string, source: 'folder' | 'file'): AccessDeclaration => ({
+  governs,
+  source,
+  entries: [{ verb: 'read', deny: false, principal: { kind: 'role', role: 'Sales' } }],
+});
+
 async function makeHarness(): Promise<Harness> {
   const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), 'platform-files-'));
+  const rules = new Map<string, AccessDeclaration[]>();
+  const unreadable = new Set<string>();
 
-  const canRestorePlatformFile = vi.fn(async () => false);
   const accessControl = {
-    canWrite: vi.fn(),
-    canWriteBatch: vi.fn(),
-    canDownload: vi.fn(),
-    eligibleWriters: vi.fn(),
-    eligibleWriterEmails: vi.fn(),
-    invalidate: vi.fn(),
-    findEmailByHash: vi.fn(),
-    canWriteAtRef: vi.fn(),
-    canWriteBatchAtRef: vi.fn(),
-    eligibleWritersAtRef: vi.fn(),
-    eligibleWritersForPathsAtRef: vi.fn(),
-    canRestorePlatformFile,
+    rulesUnder: async (_workspaceId: string, folder: string) => rules.get(folder) ?? [],
+    canRead: async (_workspaceId: string, _email: string, p: string) => !unreadable.has(p),
   } as unknown as IAccessControl;
 
   const moveEntry = vi.fn(async () => undefined);
@@ -80,11 +83,7 @@ async function makeHarness(): Promise<Harness> {
 
   const authService = { getUserById: vi.fn(async () => USER) } as unknown as AuthService;
   const eventBus = { emit: vi.fn() } as unknown as VersionControlEventBus;
-  const creatorAccess: ICreatorAccess = {
-    planForCreate: async () => null,
-    grantInExtractedFile: async () => null,
-    noteAccessFileWritten: () => {},
-  };
+  const creatorAccess: ICreatorAccess = { grantForCreate: async () => {} };
 
   const app = express();
   app.use(express.json());
@@ -98,7 +97,7 @@ async function makeHarness(): Promise<Harness> {
     versionControlService,
     eventBus,
     accessControl,
-    testKbContext({ kbDirName: KB }),
+    testKbContext({ kbDirName: KB, branchModel: { defaultBranch: MAIN.replace(/^~primary~/, ''), protectedBranches: [MAIN.replace(/^~primary~/, '')] } }),
     creatorAccess,
     { isAdmin: async () => false } as unknown as IAdminAccessService,
     new NodeFs(),
@@ -108,26 +107,19 @@ async function makeHarness(): Promise<Harness> {
     const s = app.listen(0, () => resolve(s));
   });
   const port = (server.address() as AddressInfo).port;
-  return {
-    server,
-    baseUrl: `http://127.0.0.1:${port}`,
-    moveEntry,
-    acquireLock,
-    canRestorePlatformFile,
-    workspaceDir,
-  };
+  return { server, baseUrl: `http://127.0.0.1:${port}`, moveEntry, acquireLock, rules, unreadable, workspaceDir };
 }
 
-async function move(h: Harness, oldPath: string, newPath: string) {
-  const res = await fetch(`${h.baseUrl}/api/workspace/${WORKSPACE_ID}/file`, {
+async function move(h: Harness, oldPath: string, newPath: string, workspaceId = MAIN) {
+  const res = await fetch(`${h.baseUrl}/api/workspace/${workspaceId}/file`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ oldPath, newPath }),
   });
-  return { status: res.status, body: await res.json() as { error?: string; status?: string } };
+  return { status: res.status, body: await res.json() as { error?: string; status?: string; kind?: string; path?: string } };
 }
 
-describe('a platform file stays in its folder', () => {
+describe('PATCH /workspace/:id/file: what a move never takes or makes', () => {
   let h: Harness;
 
   beforeEach(async () => {
@@ -138,126 +130,39 @@ describe('a platform file stays in its folder', () => {
     await fs.rm(h.workspaceDir, { recursive: true, force: true });
   });
 
-  // Each of the three, at a place the platform reads it from. `access.md` and
-  // `.bevelignore` are read wherever they sit; `roles.yaml` is read from the
-  // repository root only. (`AGENTS.md` is not among them: the agent guide is
-  // served from code, so a root `AGENTS.md` is the organisation's own page.)
-  const PLATFORM_FILES = [
-    { name: 'access.md', at: `${KB}/Sales/access.md` },
-    { name: '.bevelignore', at: `${KB}/Sales/.bevelignore` },
-    { name: 'roles.yaml', at: `${KB}/roles.yaml` },
-  ];
-
-  it.each(PLATFORM_FILES)('refuses a rename of $name with the sentence', async ({ name, at }) => {
-    const renamed = `${at.slice(0, at.lastIndexOf('/'))}/renamed-${name}`;
-    const res = await move(h, at, renamed);
-    expect(res.status).toBe(409);
-    expect(res.body.error).toBe(`${name} is a platform file and stays in its folder.`);
+  it.each([
+    { what: 'a rename of an access.md', from: `${KB}/Sales/access.md`, to: `${KB}/Sales/renamed-access.md`, named: `${KB}/Sales/access.md` },
+    { what: 'a move of an access.md into another folder', from: `${KB}/Sales/access.md`, to: `${KB}/Elsewhere/access.md`, named: `${KB}/Sales/access.md` },
+    { what: 'a drop of an access.md onto the repository root', from: `${KB}/Sales/access.md`, to: `${KB}/access.md`, named: `${KB}/Sales/access.md` },
+    { what: 'a move of the root access.md into a folder', from: `${KB}/access.md`, to: `${KB}/Archive/access.md`, named: `${KB}/access.md` },
+    { what: 'a note renamed to access.md', from: `${KB}/Sales/deal.md`, to: `${KB}/Sales/access.md`, named: `${KB}/Sales/access.md` },
+    { what: 'a note moved onto the root access.md', from: `${KB}/Sales/deal.md`, to: `${KB}/access.md`, named: `${KB}/access.md` },
+  ])('refuses $what with the one sentence, on the main branch and in a draft, before any lock', async ({ from, to, named }) => {
+    for (const workspaceId of [MAIN, DRAFT]) {
+      const res = await move(h, from, to, workspaceId);
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ error: ACCESS_FILE_SENTENCE, kind: 'access-file-not-edited', path: named });
+    }
     expect(h.moveEntry).not.toHaveBeenCalled();
     expect(h.acquireLock).not.toHaveBeenCalled();
   });
 
-  it.each(PLATFORM_FILES)('refuses a move of $name into another folder with the sentence', async ({ name, at }) => {
-    const res = await move(h, at, `${KB}/Elsewhere/${name}`);
-    expect(res.status).toBe(409);
-    expect(res.body.error).toBe(`${name} is a platform file and stays in its folder.`);
-    expect(h.moveEntry).not.toHaveBeenCalled();
-  });
-
-  // A drag is a move: the sidebar's drop sends this same call with the
-  // dropped-on folder as the destination, so it meets the same rule rather
-  // than one of its own. What the drop adds is the destination the drag
-  // makes easy to reach — the repository root — where a caller who is not an
-  // admin gets the refusal like anywhere else. (The sidebar's own refusal,
-  // before the call, is covered in `FileExplorer.test.tsx`.)
-  it.each(PLATFORM_FILES.filter((f) => f.at !== `${KB}/${f.name}`))(
-    'refuses a drop of $name onto the repository root with the sentence',
-    async ({ name, at }) => {
-      const res = await move(h, at, `${KB}/${name}`);
+  it('refuses a rename, a move and a drop onto the root of a .bevelignore: it stays in its folder', async () => {
+    const at = `${KB}/Sales/.bevelignore`;
+    for (const to of [`${KB}/Sales/renamed-.bevelignore`, `${KB}/Elsewhere/.bevelignore`, `${KB}/.bevelignore`]) {
+      const res = await move(h, at, to);
       expect(res.status).toBe(409);
-      expect(res.body.error).toBe(`${name} is a platform file and stays in its folder.`);
-      expect(h.moveEntry).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each(PLATFORM_FILES.filter((f) => f.at === `${KB}/${f.name}`))(
-    'refuses a drop of the root $name onto a folder with the sentence',
-    async ({ name, at }) => {
-      const res = await move(h, at, `${KB}/Archive/${name}`);
-      expect(res.status).toBe(409);
-      expect(res.body.error).toBe(`${name} is a platform file and stays in its folder.`);
-      expect(h.moveEntry).not.toHaveBeenCalled();
-    },
-  );
-
-  // The recovery move, for each of the three, from the place a misplaced copy
-  // is actually found to the place the platform reads it.
-  const RESTORES = [
-    { name: 'access.md', from: `${KB}/Misplaced/access.md`, to: `${KB}/access.md`, dest: 'access.md' },
-    { name: '.bevelignore', from: `${KB}/Misplaced/.bevelignore`, to: `${KB}/.bevelignore`, dest: '.bevelignore' },
-    { name: 'roles.yaml', from: `${KB}/Misplaced/roles.yaml`, to: `${KB}/roles.yaml`, dest: 'roles.yaml' },
-  ];
-
-  it.each(RESTORES)(
-    'an admin restores a misplaced $name, and only the destination carries the claim',
-    async ({ from, to, dest }) => {
-      h.canRestorePlatformFile.mockResolvedValue(true);
-      const res = await move(h, from, to);
-      expect(res.status).toBe(200);
-      expect(res.body).toEqual({ status: 'moved' });
-      expect(h.moveEntry).toHaveBeenCalledWith(WORKSPACE_ID, from, to, expect.objectContaining({ email: USER.email }));
-      // Asked about where the move LANDS, repo-relative — never about what it
-      // takes away. (What it takes away is the source, which the claim names
-      // so the write gate can check it without trusting this route.)
-      expect(h.canRestorePlatformFile).toHaveBeenCalledWith(WORKSPACE_ID, USER.email, dest);
-      // The source side is an ordinary write the caller must already hold; only
-      // the destination lock may present the restore claim to the write gate.
-      const claims = new Map(
-        h.acquireLock.mock.calls.map(
-          (c) => [c[2] as string, (c[4] as { platformRestore?: { source: string } })?.platformRestore],
-        ),
-      );
-      expect(claims.get(to)).toEqual({ source: from });
-      expect(claims.get(from)).toBeUndefined();
-    },
-  );
-
-  it.each(RESTORES)('a non-admin never gets the restore for $name', async ({ name, from, to }) => {
-    h.canRestorePlatformFile.mockResolvedValue(false);
-    const res = await move(h, from, to);
-    expect(h.canRestorePlatformFile).toHaveBeenCalledWith(WORKSPACE_ID, USER.email, name);
-    expect(res.status).toBe(409);
-    // Two sentences, because two different things are wrong. `access.md` and
-    // `.bevelignore` are read wherever they sit, so the misplaced copy is
-    // itself a platform file and the refusal is about MOVING one. A nested
-    // `roles.yaml` / `AGENTS.md` is ordinary content, so nothing is being
-    // moved out of place — what is refused is the file the destination would
-    // BECOME, which is the root's own `roles.yaml`, written by someone the
-    // access module just said may not restore it.
-    expect(res.body.error).toBe(
-      name === 'access.md' || name === '.bevelignore'
-        ? `${name} is a platform file and stays in its folder.`
-        : `${name} is a platform file name; a move cannot create a platform file.`,
-    );
+      expect(res.body.error).toBe('.bevelignore is a platform file and stays in its folder.');
+    }
     expect(h.moveEntry).not.toHaveBeenCalled();
     expect(h.acquireLock).not.toHaveBeenCalled();
   });
 
-  it('an ordinary file cannot BECOME a platform file, at a free destination or an occupied one', async () => {
-    // `moveEntry` is a rename, so this is the only thing standing between a
-    // note and the rules of the folder it is renamed into. Nothing on the
-    // SOURCE side has anything to say about it: `Sales/deal.md` is content.
-    const created = await move(h, `${KB}/Sales/deal.md`, `${KB}/access.md`);
+  it('an ordinary file cannot BECOME a .bevelignore, at a free destination or an occupied one', async () => {
+    const created = await move(h, `${KB}/Sales/deal.md`, `${KB}/Sales/.bevelignore`);
     expect(created.status).toBe(409);
-    expect(created.body.error).toBe('access.md is a platform file name; a move cannot create a platform file.');
+    expect(created.body.error).toBe('.bevelignore is a platform file name; a move cannot create a platform file.');
 
-    const renamedInPlace = await move(h, `${KB}/Sales/deal.md`, `${KB}/Sales/access.md`);
-    expect(renamedInPlace.status).toBe(409);
-    expect(renamedInPlace.body.error).toBe('access.md is a platform file name; a move cannot create a platform file.');
-
-    // The same answer with the file already there — the destination is a
-    // platform path either way, and the restore is the only move that lands
-    // on one.
     await fs.mkdir(path.join(h.workspaceDir, KB), { recursive: true });
     await fs.writeFile(path.join(h.workspaceDir, KB, '.bevelignore'), '*.tmp\n');
     const onto = await move(h, `${KB}/Sales/deal.md`, `${KB}/.bevelignore`);
@@ -266,76 +171,84 @@ describe('a platform file stays in its folder', () => {
 
     expect(h.moveEntry).not.toHaveBeenCalled();
     expect(h.acquireLock).not.toHaveBeenCalled();
-
-    // A root `AGENTS.md` is NOT a platform file any more — the guide is served
-    // from code — so a note renamed to it is an ordinary move that lands.
-    const guide = await move(h, `${KB}/Sales/deal.md`, `${KB}/AGENTS.md`);
-    expect(guide.status).toBe(200);
-    expect(guide.body).toEqual({ status: 'moved' });
-    expect(h.moveEntry).toHaveBeenCalledTimes(1);
-    expect(h.moveEntry).toHaveBeenCalledWith(WORKSPACE_ID, `${KB}/Sales/deal.md`, `${KB}/AGENTS.md`, expect.objectContaining({ email: USER.email }));
   });
 
-  it('a destination that fills up after the access check is caught under the lock', async () => {
-    // The access module answers on the disk it saw: `canRestorePlatformFile`
-    // said yes because the root had no `access.md` when it looked. Here it
-    // says yes and the file IS there — the state a racing writer leaves — and
-    // the move refuses rather than renaming over the rules it came to bring
-    // back. Both locks are held by then, so this is the last place the answer
-    // can change.
-    h.canRestorePlatformFile.mockResolvedValue(true);
-    await fs.mkdir(path.join(h.workspaceDir, KB), { recursive: true });
-    await fs.writeFile(path.join(h.workspaceDir, KB, 'access.md'), '---\nread: everyone\n---\n');
-
-    const res = await move(h, `${KB}/Misplaced/access.md`, `${KB}/access.md`);
-
-    expect(res.status).toBe(409);
-    expect(res.body.error).toBe('access.md is a platform file and stays in its folder.');
-    expect(h.moveEntry).not.toHaveBeenCalled();
-    // It got as far as the locks — that is the point of the second look.
-    expect(h.acquireLock).toHaveBeenCalled();
-  });
-
-  it('a restore must keep the name: a misplaced access.md may not arrive as something else', async () => {
-    h.canRestorePlatformFile.mockResolvedValue(true);
-    const res = await move(h, `${KB}/Misplaced/access.md`, `${KB}/rules.md`);
-    expect(res.status).toBe(409);
-    expect(res.body.error).toBe('access.md is a platform file and stays in its folder.');
-    expect(h.moveEntry).not.toHaveBeenCalled();
-  });
-
-  it("the root's own access.md is never a restore, however willing the access module is", async () => {
-    // Otherwise the rescue would describe the bug it repairs: "move the root's
-    // access.md into a folder that has none" is exactly how the root loses it.
-    h.canRestorePlatformFile.mockResolvedValue(true);
-    const res = await move(h, `${KB}/access.md`, `${KB}/Sales/access.md`);
-    expect(res.status).toBe(409);
-    expect(res.body.error).toBe('access.md is a platform file and stays in its folder.');
-    expect(h.moveEntry).not.toHaveBeenCalled();
-    expect(h.canRestorePlatformFile).not.toHaveBeenCalled();
-  });
-
-  it('an ordinary file is unaffected — renamed and moved, with no restore claim anywhere', async () => {
+  it('an ordinary file is renamed and moved, under the locks of both ends', async () => {
     const renamed = await move(h, `${KB}/Sales/deal.md`, `${KB}/Sales/contract.md`);
     expect(renamed.status).toBe(200);
+    expect(renamed.body).toEqual({ status: 'moved' });
     const moved = await move(h, `${KB}/Sales/contract.md`, `${KB}/Legal/contract.md`);
     expect(moved.status).toBe(200);
     expect(h.moveEntry).toHaveBeenCalledTimes(2);
-    expect(h.canRestorePlatformFile).not.toHaveBeenCalled();
-    for (const call of h.acquireLock.mock.calls) {
-      expect((call[4] as { platformRestore?: unknown })?.platformRestore).toBeUndefined();
-    }
+    expect(h.moveEntry).toHaveBeenCalledWith(MAIN, `${KB}/Sales/deal.md`, `${KB}/Sales/contract.md`, expect.objectContaining({ email: USER.email }));
+    // A move takes the two ends' locks as a file's own, never as part of a folder.
+    for (const call of h.acquireLock.mock.calls) expect(call).toHaveLength(4);
   });
 
-  it('a nested roles.yaml, and an AGENTS.md anywhere, are ordinary content and move freely', async () => {
-    // `roles.yaml` is read from the root and nowhere else, so a nested file
-    // of that name carries no platform meaning to protect. An `AGENTS.md` is
-    // never read as configuration: the platform's guide is served from code,
-    // so the organisation's own file moves and renames like any page, at the
-    // root included.
+  it('a roles.yaml and an AGENTS.md, anywhere, are ordinary content and move freely', async () => {
+    // Roles are not a file, and the platform's guide is served from code.
     expect((await move(h, `${KB}/Sales/roles.yaml`, `${KB}/Sales/old-roles.yaml`)).status).toBe(200);
+    expect((await move(h, `${KB}/roles.yaml`, `${KB}/Sales/roles.yaml`)).status).toBe(200);
+    expect((await move(h, `${KB}/Misplaced/roles.yaml`, `${KB}/roles.yaml`)).status).toBe(200);
     expect((await move(h, `${KB}/Sales/AGENTS.md`, `${KB}/Legal/AGENTS.md`)).status).toBe(200);
     expect((await move(h, `${KB}/AGENTS.md`, `${KB}/Handbook/AGENTS.md`)).status).toBe(200);
-    expect(h.moveEntry).toHaveBeenCalledTimes(3);
+    expect((await move(h, `${KB}/Sales/deal.md`, `${KB}/AGENTS.md`)).status).toBe(200);
+    expect(h.moveEntry).toHaveBeenCalledTimes(6);
+  });
+});
+
+describe('PATCH /workspace/:id/file: in a draft, what has access rules stays where it is', () => {
+  let h: Harness;
+
+  beforeEach(async () => {
+    h = await makeHarness();
+    // Rules stand on the folder Sales/Deals, on the file Sales/Deals/secret.md
+    // and on the file Notes/own.md. Nothing else has rules of its own.
+    h.rules.set('', [ruleOn('Notes/own.md', 'file'), ruleOn('Sales/Deals', 'folder'), ruleOn('Sales/Deals/secret.md', 'file')]);
+    h.rules.set('Sales', [ruleOn('Sales/Deals', 'folder'), ruleOn('Sales/Deals/secret.md', 'file')]);
+    h.rules.set('Sales/Deals', [ruleOn('Sales/Deals/secret.md', 'file')]);
+    h.rules.set('Notes', [ruleOn('Notes/own.md', 'file')]);
+  });
+  afterEach(async () => {
+    await new Promise<void>((resolve) => h.server.close(() => resolve()));
+    await fs.rm(h.workspaceDir, { recursive: true, force: true });
+  });
+
+  const sentence = (p: string) =>
+    `"${p}" has access rules of its own, or holds something that has, so it cannot be moved or renamed in a draft; move it on the main branch.`;
+
+  it.each([
+    { what: 'a folder with rules of its own', from: 'Sales/Deals', to: 'Sales/Closed' },
+    { what: 'a folder that holds a folder with rules', from: 'Sales', to: 'Revenue' },
+    { what: 'a file with rules of its own', from: 'Notes/own.md', to: 'Notes/renamed.md' },
+    { what: 'a folder that holds a file with rules', from: 'Notes', to: 'Archive/Notes' },
+  ])('refuses a move or rename of $what, before any lock', async ({ from, to }) => {
+    const res = await move(h, `${KB}/${from}`, `${KB}/${to}`, DRAFT);
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: sentence(from), kind: 'ruled-move-in-draft', path: from });
+    expect(h.moveEntry).not.toHaveBeenCalled();
+    expect(h.acquireLock).not.toHaveBeenCalled();
+  });
+
+  it('moves the same things on the main branch, where the rules stay with what moves', async () => {
+    for (const [from, to] of [['Sales/Deals', 'Sales/Closed'], ['Sales', 'Revenue'], ['Notes/own.md', 'Notes/renamed.md'], ['Notes', 'Archive/Notes']]) {
+      expect((await move(h, `${KB}/${from}`, `${KB}/${to}`, MAIN)).status).toBe(200);
+    }
+    expect(h.moveEntry).toHaveBeenCalledTimes(4);
+  });
+
+  it('moves, in a draft, what has no rules and holds nothing that has: a sibling file, a sibling folder, a name that only starts the same', async () => {
+    for (const [from, to] of [['Notes/plain.md', 'Notes/plainer.md'], ['Sales/Leads', 'Sales/Prospects'], ['Sales/Deals-old', 'Sales/Old'], ['Notes/own.md.bak', 'Notes/bak.md']]) {
+      expect((await move(h, `${KB}/${from}`, `${KB}/${to}`, DRAFT)).status).toBe(200);
+    }
+    expect(h.moveEntry).toHaveBeenCalledTimes(4);
+  });
+
+  it('says nothing about rules to a caller who may not read the source: the lock answers them', async () => {
+    h.unreadable.add('Sales/Deals');
+    const res = await move(h, `${KB}/Sales/Deals`, `${KB}/Sales/Closed`, DRAFT);
+    // This harness's lock lets everyone through. The real one refuses what its caller cannot read.
+    expect(res.body.kind).toBeUndefined();
+    expect(h.acquireLock).toHaveBeenCalled();
   });
 });

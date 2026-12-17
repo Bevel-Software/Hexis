@@ -16,9 +16,16 @@ import { utcpNamespacePrefix } from '../../../shared/utcp-namespace.js';
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
 import type { IAccessControl } from '../../access/access-control.interface.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';
 
 const KB_DIR = 'knowledge-base';
 const wsId = workspaceIdForBranch(DEFAULT_BRANCH);
+
+/** The catalogue over a workspace, told where its spaces are, as the composition root does. */
+function catalogueOver(workspaceService: WorkspaceService, access: IAccessControl): ToolManualService {
+  const kb = testKbContext({ kbDirName: KB_DIR });
+  return withSpaces(new ToolManualService(withWorkingCopyReads(workspaceService, KB_DIR), access, kb, disk, new KbPluginSource(disk, kb)), kb);
+}
 
 /** A shell `.tool` in the shape the KB's `git.tool` uses: fenced YAML, cli templates. */
 const gitTool = (extra = ''): string => `---
@@ -137,6 +144,7 @@ describe('a shell `.tool` in a workspace', () => {
     canRead: async () => true,
     canReadBatch: async (_w: string, _e: string, paths: string[]) => new Map(paths.map((p) => [p, true])),
   } as unknown as IAccessControl;
+  const catalogue = () => catalogueOver(workspaceService, allowAll);
 
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'clitools-'));
@@ -147,7 +155,7 @@ describe('a shell `.tool` in a workspace', () => {
   afterEach(() => rm(root, { recursive: true, force: true }));
 
   test('is listed to local consumers and withheld from remote ones', async () => {
-    const svc = new ToolManualService(workspaceService, allowAll, testKbContext({ kbDirName: KB_DIR }), disk, new KbPluginSource(disk, testKbContext({ kbDirName: KB_DIR })));
+    const svc = catalogue();
     // `list_local_tools` names it, so the local server knows to materialize it.
     expect(await svc.listLocalOnly('user@x.eu')).toEqual([{ slug: 'git', name: 'git', path: 'Plugins/git.tool' }]);
     // The hosted proxy's manual set excludes it entirely.
@@ -158,7 +166,7 @@ describe('a shell `.tool` in a workspace', () => {
   test('its embedded cli tools survive manual serialization', async () => {
     // The whole point of registering the serializer: without it the manual body
     // fails validation and the local server gets nothing to run.
-    const svc = new ToolManualService(workspaceService, allowAll, testKbContext({ kbDirName: KB_DIR }), disk, new KbPluginSource(disk, testKbContext({ kbDirName: KB_DIR })));
+    const svc = catalogue();
     const manual = await svc.resolveInlineManual('user@x.eu', 'git');
     expect(manual).not.toBeNull();
     const tools = (manual as { tools: { name: string; tool_call_template: { call_template_type: string } }[] }).tools;
@@ -179,6 +187,7 @@ describe('manual namespaces are unique, not merely manual names', () => {
     canRead: async () => true,
     canReadBatch: async (_w: string, _e: string, paths: string[]) => new Map(paths.map((p) => [p, true])),
   } as unknown as IAccessControl;
+  const catalogue = () => catalogueOver(workspaceService, allowAll);
 
   const pluginsDir = () => join(root, wsId, KB_DIR, 'Plugins');
 
@@ -207,7 +216,7 @@ describe('manual namespaces are unique, not merely manual names', () => {
   }
 
   const names = async (): Promise<string[]> =>
-    (await new ToolManualService(workspaceService, allowAll, testKbContext({ kbDirName: KB_DIR }), disk, new KbPluginSource(disk, testKbContext({ kbDirName: KB_DIR }))).listAllSummaries()).map((m) => m.name).sort();
+    (await catalogue().listAllSummaries()).map((m) => m.name).sort();
 
   it('keeps two manuals whose namespaces genuinely differ', async () => {
     // Underscore-doubling is injective, so `a_b` (a__b_) and `a__b` (a____b_)
@@ -244,7 +253,7 @@ describe('manual namespaces are unique, not merely manual names', () => {
     await writeMcpServer('Vendor', 'a-b');
     await writeTool('a.tool', 'a_b');
     await writeTool('c.tool', 'other');
-    const kept = await new ToolManualService(workspaceService, allowAll, testKbContext({ kbDirName: KB_DIR }), disk, new KbPluginSource(disk, testKbContext({ kbDirName: KB_DIR }))).listAllSummaries();
+    const kept = await catalogue().listAllSummaries();
     const namespaces = kept.map((m) => utcpNamespacePrefix(m.name));
     expect(new Set(namespaces).size).toBe(namespaces.length);
   });

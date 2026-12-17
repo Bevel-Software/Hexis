@@ -37,7 +37,7 @@ vi.mock('../services/plugins.api', () => ({
   listPlugins: pluginsMock.listPlugins,
   listJoinRequests: pluginsMock.listJoinRequests,
   deletePlugin: pluginsMock.deletePlugin,
-  reconcileJoinRequest: vi.fn(),
+  answerJoinRequest: vi.fn(),
   requestPluginAccess: vi.fn(),
   AlreadyReadableError: class AlreadyReadableError extends Error {},
 }));
@@ -59,7 +59,6 @@ vi.mock('../../access/api', async (importOriginal) => {
       downloaders: { roles: [], users: [] },
       sources: {},
     }),
-    fetchAccessOverrides: vi.fn().mockResolvedValue({ overrides: [], truncated: false }),
   };
 });
 
@@ -102,7 +101,7 @@ const summary = (over: Partial<PluginSummary>): PluginSummary => ({
   writers: { roles: [], users: [] },
   readers: { restricted: true, roles: [], users: [] },
   hasRequested: false,
-  requestNumber: null,
+  requestId: null,
   ...over,
 });
 
@@ -120,9 +119,6 @@ function wrap(children: ReactNode, isAdmin = false) {
     lastSeen: null,
     markSeen: vi.fn(),
     refresh: vi.fn(),
-    rolesConfigCorrupted: false,
-    rolesConfigErrors: [],
-    runRolesRecovery: vi.fn(),
   };
   const workspaceValue = {
     workspaceId: 'target-company-state',

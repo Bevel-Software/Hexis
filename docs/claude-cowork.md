@@ -18,9 +18,8 @@ they may read.
 
 ## Register the platform once (an Owner of your Claude organization)
 
-1. In the platform, open **Deployment** and find the **Marketplace** section
-   (it is also on the first-run setup screen, as an optional step you can
-   skip). Open **Register this deployment with Claude**: it shows generated
+1. In the platform, open **Deployment** and find the **Marketplace** row.
+   Open **Register this deployment with Claude**: it shows generated
    credentials: hostname, App ID, Client ID, client secret, webhook secret and
    private key.
 2. In Claude, open **Admin settings → Claude Code**, scroll to **Self-hosted

@@ -64,7 +64,7 @@ import type { IAccessControl } from '../access/index.js';
 import { canReadWorkspacePath, pushAccessRefusalSentence } from '../access-model/index.js';
 import { normalizeWorkspacePath } from '../kb-fs/index.js';
 import { fileIsReadable, isAuthor, maySeeChangeRequest, pathsOf } from './agent-tools/change-request-read-shape.js';
-import { readablePathsAt } from './read-on-branch.js';
+import { readablePaths } from './read-on-branch.js';
 
 const log = logger('events');
 
@@ -113,7 +113,7 @@ export interface IEventDelivery {
 
 /** The deployment's `EventAccess`: the access service the file routes use, read in the server's own checkouts. */
 export function createEventAccess(deps: {
-  accessControl: Pick<IAccessControl, 'canRead' | 'canReadBatch' | 'canReadBatchAtRef'>;
+  accessControl: Pick<IAccessControl, 'canRead' | 'canReadBatch'>;
   kbDirName: string;
   /** `IVersionControlService.getChangeRequest`: the summary the request list judges, files included. */
   getChangeRequest(number: number): Promise<ChangeRequestFacts | null>;
@@ -124,9 +124,9 @@ export function createEventAccess(deps: {
      * A workspace to read a published ref in: always for a request's base,
      * and for an approval's target the server holds no checkout of. Every
      * verdict at `origin/<branch>` is the same from any clone of the
-     * repository, so any existing one serves.
+     * repository, so any existing one of the repository `ofBranch` is in serves.
      */
-    anyWorkspaceId(): Promise<string>;
+    anyWorkspaceId(ofBranch: string): Promise<string>;
   };
 }): EventAccess {
   /** A request's read, shared while it is in flight: one per event's fan-out, never a stale one after. */
@@ -145,28 +145,12 @@ export function createEventAccess(deps: {
     mayReadRepoPath: (workspaceId, email, repoPath) => deps.accessControl.canRead(workspaceId, email, repoPath),
     readableAtTarget: async (targetBranch, email, repoPaths) => {
       if (repoPaths.length === 0) return new Set();
-      const unique = [...new Set(repoPaths)];
-      // The branch's own checkout, when the server has one (the default
-      // branch always): the checkout a file event on that branch is judged from.
-      const own = workspaceIdForBranch(targetBranch);
-      const verdicts = (await deps.workspaces.hasWorkspace(own))
-        ? await deps.accessControl.canReadBatch(own, email, unique)
-        : await deps.accessControl.canReadBatchAtRef(
-            await deps.workspaces.anyWorkspaceId(),
-            `origin/${targetBranch}`,
-            email,
-            unique,
-          );
-      // A ref that cannot be resolved answers null: nothing is granted on it.
-      return new Set(unique.filter((p) => verdicts?.get(p) === true));
+      // The branch only names the repository: the rules are the same on every branch.
+      return readablePaths(deps.accessControl, workspaceIdForBranch(targetBranch), email, repoPaths);
     },
-    // The request tools' own rule and reading (`readablePathsAt`), so an event
-    // never announces a request `get_change_request` answers as not found.
-    // Both ask at `origin/<base>`, which the access service answers from the
-    // base branch's rules as they stand now: a grant or a revoke there
-    // applies to both at once.
-    readableAtBase: async (base, email, repoPaths) =>
-      readablePathsAt(deps.accessControl, await deps.workspaces.anyWorkspaceId(), email, base, repoPaths),
+    // The request tools' own rule (`readablePaths`), so an event never
+    // announces a request `get_change_request` answers as not found.
+    readableAtBase: async (base, email, repoPaths) => readablePaths(deps.accessControl, workspaceIdForBranch(base), email, repoPaths),
     changeRequest: (number) => {
       const pending = requestsInFlight.get(number);
       if (pending) return pending;

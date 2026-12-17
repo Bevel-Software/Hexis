@@ -1,6 +1,5 @@
 import path from 'node:path';
 import { NotDirectoryError, PermissionError } from '@mastra/core/workspace';
-import { accessSourceOf, hasAccessFrontmatterExtension, parseOwnAccessEntries } from '../access-model/index.js';
 import type { DraftStore } from './draft-store.js';
 import { gitBlobSha, objectFormatOf } from '../../shared/git-blob-sha.js';
 import type { StoreReadFiles } from './workspace.service.js';
@@ -15,8 +14,7 @@ export interface DraftSaveRecord {
   readonly authorName: string;
   /** The person behind the author, when the author is a bot. */
   readonly madeBy?: { name: string; email: string };
-  readonly touchesAccess: boolean;
-  /** What the file held when it was saved, as a content id; null when no file was there (`draft_saves.base_blob_id`). */
+  /** What the file held when it was saved, as a content id; null when no file was there (`change_queue_items.base_blob_id`). */
   readonly baseBlobId: string | null;
 }
 
@@ -56,8 +54,6 @@ export interface DraftWriteDeps {
   readonly saves: DraftSaveSink;
   /** Absent, no change is noted for review (a harness about the saves alone). */
   readonly review?: DraftReviewSink;
-  /** The plugins root, for which files are an access source (`accessSourceOf`). */
-  readonly pluginsDir: string;
 }
 
 /** The one draft a writer writes to. */
@@ -106,7 +102,7 @@ export const EXECUTABLE_MODE = '100755';
 
 /**
  * Writes to a draft with no checkout: a change puts its content in the store
- * and records the file's save in the database (`draft_saves`) as its author;
+ * and records the file's save in the database (the change queue) as its author;
  * nothing is written to a disk and no folder is made. Every file of one
  * `record` is recorded together, so a change of several files (a move) never
  * half-lands. The bundler later commits the draft's saves, one commit per
@@ -230,7 +226,6 @@ export class DraftWriter {
         authorEmail: author.email,
         authorName: author.name,
         ...(author.madeBy ? { madeBy: author.madeBy } : {}),
-        touchesAccess: this.touchesAccess(key, change.before, change.bytes),
         baseBlobId,
       });
     }
@@ -257,24 +252,5 @@ export class DraftWriter {
     const { workspaceId, branch } = this.place;
     if (prior === null) await this.deps.saves.forget(workspaceId, key);
     else await this.deps.saves.recordMany([{ ...prior, workspaceId, branch }]);
-  }
-
-  /**
-   * Whether a save of `key` changed the access rules: a rules file, or a
-   * file whose own frontmatter carries rules before or after the save (or
-   * cannot be read for them, which is taken as yes).
-   */
-  private touchesAccess(key: string, before: Buffer | null, after: Buffer | null): boolean {
-    if (accessSourceOf(key, this.deps.pluginsDir) !== null) return true;
-    if (!hasAccessFrontmatterExtension(key)) return false;
-    return [before, after].some((bytes) => bytes !== null && carriesRules(bytes.toString('utf-8')));
-  }
-}
-
-function carriesRules(text: string): boolean {
-  try {
-    return parseOwnAccessEntries(text) !== null;
-  } catch {
-    return true;
   }
 }

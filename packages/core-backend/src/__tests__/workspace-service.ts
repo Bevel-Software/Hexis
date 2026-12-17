@@ -3,14 +3,14 @@ import { NodeGitRunner } from '../modules/version-control/git/node-git-runner.js
 import type { IGitRunner } from '../shared/git.contract.js';
 import type { ITreeWalker } from '../shared/fs.contract.js';
 import type { KbContext } from '../shared/kb-context.js';
+import { repositoryKeyOfBranch } from '../shared/workspace-id.js';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { KbRepository, repositoryDirFor } from '../modules/workspace/kb-repository.js';
 import type { IKbRepository } from '../modules/workspace/kb-repository.contract.js';
+import { onlyRepository, type IKbRepositories } from '../modules/workspace/kb-repositories.js';
 import { WorkspaceService } from '../modules/workspace/workspace.service.js';
 import { KbStartupRunner, type KbStartupRunnerOptions } from '../modules/workspace/startup/kb-startup-runner.js';
 import { recordTestRepositoryRoot } from './test-repositories.js';
-import { TemplateFilesStep } from '../modules/workspace/startup/steps/template-files.step.js';
-import { realDisk } from './real-disk.js';
 
 /**
  * The repository a suite's services share when it builds them by hand: one
@@ -26,7 +26,8 @@ export function testKbRepository(
   gitRunner?: IGitRunner,
 ): IKbRepository {
   const dir = repositoryDirFor(workspacesRoot, kbDirName);
-  recordTestRepositoryRoot(path.dirname(dir));
+  // `<root>.repository`, which holds `.kb-repositories/<key>/` (`repositoryDirFor`).
+  recordTestRepositoryRoot(`${path.resolve(workspacesRoot)}.repository`);
   return new KbRepository({
     dir,
     kbRepoUrl: typeof kbRepoUrl === 'function' ? kbRepoUrl : () => kbRepoUrl,
@@ -42,26 +43,29 @@ export function testKbRepository(
 export function newWorkspaceService(
   workspacesRoot: string,
   kbRepoUrl: string | (() => string),
-  kb: Pick<KbContext, 'kbDirName' | 'defaultBranch'>,
+  kb: Pick<KbContext, 'kbDirName'> & Partial<Pick<KbContext, 'defaultBranchOf' | 'landingBranch' | 'layout'>>,
   disk: ITreeWalker,
   gitRunner: IGitRunner = new NodeGitRunner(),
   setAsideRoot?: string,
   aroundSetAside?: (workspaceId: string, move: () => Promise<void>) => Promise<void>,
-  repository?: IKbRepository,
+  repository?: IKbRepository | IKbRepositories,
+  stagedFilesRoot: string = testStagedFilesRoot(workspacesRoot),
 ): WorkspaceService {
+  const given = repository ?? testKbRepository(workspacesRoot, kb.kbDirName, kbRepoUrl, gitRunner);
   return new WorkspaceService(
     workspacesRoot,
     kbRepoUrl,
     // A suite that names no layout gets the default one, as a fresh deployment
     // does. Read THROUGH `kb`, never copied: a context's names are getters.
-    'layout' in kb
-      ? (kb as Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'layout'>)
+    'layout' in kb && kb.layout
+      ? (kb as Pick<KbContext, 'kbDirName' | 'layout'> & Partial<Pick<KbContext, 'defaultBranchOf' | 'landingBranch'>>)
       : {
           get kbDirName() {
             return kb.kbDirName;
           },
-          get defaultBranch() {
-            return kb.defaultBranch;
+          defaultBranchOf: (ref: string) => kb.defaultBranchOf?.(ref) ?? '',
+          get landingBranch() {
+            return kb.landingBranch ?? '';
           },
           layout: DEFAULT_KB_LAYOUT,
         },
@@ -69,8 +73,24 @@ export function newWorkspaceService(
     gitRunner,
     setAsideRoot,
     aroundSetAside,
-    repository ?? testKbRepository(workspacesRoot, kb.kbDirName, kbRepoUrl, gitRunner),
+    // One repository, as every suite has but the ones about several.
+    'ofBranch' in given ? given : onlyRepository(given),
+    undefined,
+    stagedFilesRoot,
   );
+}
+
+/**
+ * Where a suite's service keeps the files people stage: beside the
+ * workspaces root, one folder per root, removed with the suite's
+ * repositories (see `test-repositories.ts`). Never the constructor's default
+ * (`<root>/../staged-files`), which for a root made in the system's temp
+ * folder is one folder every suite on the machine would share.
+ */
+export function testStagedFilesRoot(workspacesRoot: string): string {
+  const dir = `${path.resolve(workspacesRoot)}.staged-files`;
+  recordTestRepositoryRoot(dir);
+  return dir;
 }
 
 /** A KbStartupRunner as a suite builds it — the repository made here when the suite passes none. */
@@ -84,11 +104,14 @@ export function newKbStartupRunner(
 }
 
 /**
- * The startup step that writes the template's files into the knowledge base,
- * over the real disk, as the composition root builds it
- * (`core/create-core-services.ts`). A suite outside the workspace module that
- * runs the real initialization phase takes it from here.
+ * The context of a suite with ONE repository whose default branch is
+ * `defaultBranch` (a branch reference): that branch is the default of its own
+ * repository and the landing branch; no other repository has one.
  */
-export function templateFilesStep(kb: KbContext): TemplateFilesStep {
-  return new TemplateFilesStep(realDisk(), kb);
+export function oneDefaultBranch(defaultBranch: string): Pick<KbContext, 'defaultBranchOf' | 'landingBranch'> {
+  return {
+    defaultBranchOf: (ref: string) =>
+      repositoryKeyOfBranch(ref) === repositoryKeyOfBranch(defaultBranch) ? defaultBranch : '',
+    landingBranch: defaultBranch,
+  };
 }

@@ -18,7 +18,7 @@ import {
 const APPS: AppDef[] = [
   // Out of order on purpose: the commands follow the switcher's `order`.
   { id: 'skills-tools', label: 'Skills & Tools', path: '/skills-and-tools', order: 20, element: <></> },
-  { id: 'knowledge', label: 'Knowledge', path: '/workspace', order: 10, element: <></> },
+  { id: 'knowledge', label: 'Knowledge', path: '/knowledge', order: 10, element: <></> },
 ];
 
 const USER = { id: 'u1', email: 'ada@example.com', name: 'Ada' };

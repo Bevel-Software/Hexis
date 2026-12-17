@@ -1,13 +1,13 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { DEFAULT_BRANCH, type FileTreeEntry } from '@bevel-software/platform-shared';
+import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import '../library.css';
 import { useLibrary, type LibraryItem } from '../state/library-data';
 import { urlForLibraryItem } from '../routes/library-paths';
+import { catalogueFileOf, spacesOfApp, useSpaces } from '../../spaces';
 import { useWorkspace } from '../../workspace';
 import { EVERYONE_TEAM, emptyMessageFor, filterLibraryItems, type LibraryFilter } from '../utils/status';
 import { pluginEntriesFor } from '../utils/plugin-entries';
-import { personalPluginName } from '../utils/personal-plugin';
 import { Banner, TextField } from '../../../shared/components';
 import { cn } from '../../../lib/utils';
 import { HEADER_BAND, PAGE_HEADER_TESTID, TITLE_INK_ROOM } from '../../../shared/theme/header';
@@ -53,8 +53,6 @@ function headingFor(filter: LibraryFilter): string {
       return 'Everything';
     case 'owned':
       return 'Owned by me';
-    case 'ungrouped':
-      return personalPluginName();
     case 'team':
       return filter.group;
     case 'group':
@@ -78,40 +76,65 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
    * can be open anyway.
    */
   const [manageTarget, setManageTarget] = useState<FileTreeEntry | null>(null);
+  /** The workspace of the space that keeps the folder the dialog is open on. */
+  const [manageWorkspace, setManageWorkspace] = useState('');
 
   /**
-   * A repo-relative folder as the access dialog addresses it — the same entry
-   * the explorer's right-click hands over, and the same one the skill page
-   * builds for its Share. Null until the KB directory has resolved: a
-   * half-built path would manage the wrong folder, or the KB root, so a page
-   * that does not have it yet offers no Share at all.
+   * A folder, named by its catalogue path, as the access dialog addresses it
+   * — the same entry the explorer's right-click hands over, and the same one
+   * the skill page builds for its Share. Null until the KB directory has
+   * resolved, and for a folder in no space: a half-built path would manage
+   * the wrong folder, so a page that does not have it yet offers no Share.
    */
   const folderTarget = useCallback(
-    (folder: string): FileTreeEntry | null => {
-      if (!kbDirName) return null;
-      const entry: FileTreeEntry = {
-        name: folder.split('/').pop() ?? folder,
-        relativePath: `${kbDirName}/${folder}`,
-        type: 'directory',
-      };
-      return offersManageAccess(entry) ? entry : null;
+    (folder: string): { entry: FileTreeEntry; workspaceId: string } | null => {
+      const file = kbDirName ? catalogueFileOf(folder, kbDirName) : null;
+      if (!file) return null;
+      const entry: FileTreeEntry = { name: folder.split('/').pop() ?? folder, relativePath: file.workspacePath, type: 'directory' };
+      return offersManageAccess(entry) ? { entry, workspaceId: file.workspaceId } : null;
     },
     [kbDirName],
   );
   const shareFolder = useCallback(
-    (folder: string) => setManageTarget(folderTarget(folder)),
+    (folder: string) => {
+      const target = folderTarget(folder);
+      if (target) setManageWorkspace(target.workspaceId);
+      setManageTarget(target?.entry ?? null);
+    },
     [folderTarget],
   );
 
-  const visible = useMemo(
-    () => filterLibraryItems(data.items, filter, query, data.teams),
-    [data.items, filter, query, data.teams],
+  // With spaces, the sidebar lists spaces where it listed groups, and the
+  // groups are a filter beside the search on Everything and Owned by me.
+  // The page's own content is the same either way. With no spaces (none yet,
+  // or the list could not be read) the groups are in the sidebar and there
+  // is no filter here.
+  const { spaces: allSpaces } = useSpaces();
+  const offersGroupFilter =
+    (filter.kind === 'all' || filter.kind === 'owned') && spacesOfApp(allSpaces, 'skills').length > 0;
+  const [pickedGroup, setPickedGroup] = useState('');
+  // A group that is no longer listed filters nothing.
+  const group = offersGroupFilter && data.teams.some((t) => t.name === pickedGroup) ? pickedGroup : '';
+  /** What Everything is sliced by: the page's own filter, or the chosen group. */
+  const lens = useMemo<LibraryFilter>(
+    () => (group && filter.kind === 'all' ? { kind: 'team', group } : filter),
+    [group, filter],
   );
-  const personalLabel = personalPluginName();
-  const plugins = useMemo(
-    () => pluginEntriesFor(data.items, data.pluginSummaries, filter, data.teams, query, personalLabel),
-    [data.items, data.pluginSummaries, filter, data.teams, query, personalLabel],
-  );
+  const { visible, plugins } = useMemo(() => {
+    const items = filterLibraryItems(data.items, lens, query, data.teams);
+    const rows = pluginEntriesFor(data.items, data.pluginSummaries, lens, data.teams, query);
+    if (!group || filter.kind !== 'owned') return { visible: items, plugins: rows };
+    // Owned by me with a group chosen: what the person owns that the group can use.
+    const ofGroup: LibraryFilter = { kind: 'team', group };
+    const groupItems = new Set(filterLibraryItems(data.items, ofGroup, query, data.teams));
+    const groupPlugins = new Set(
+      pluginEntriesFor(data.items, data.pluginSummaries, ofGroup, data.teams, query).map((p) => p.name),
+    );
+    return {
+      visible: items.filter((item) => groupItems.has(item)),
+      plugins: rows.filter((row) => groupPlugins.has(row.name)),
+    };
+  }, [data.items, data.pluginSummaries, lens, data.teams, query, group, filter.kind]);
   const count = plugins.length + visible.length;
   // A team the server LISTED NOTHING LIKE is not a team — a stale link, a
   // renamed group — and the page says so instead of showing an empty slice
@@ -166,8 +189,23 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
         <h1 className={`min-w-0 truncate text-display font-semibold ${TITLE_INK_ROOM}`} title={headingFor(filter)}>
           {headingFor(filter)}
         </h1>
+        {offersGroupFilter && (
+          <select
+            aria-label="Group"
+            className="ml-auto h-8 flex-none rounded-md border border-line-strong bg-surface px-2 text-ui text-ink"
+            value={group}
+            onChange={(e) => setPickedGroup(e.target.value)}
+          >
+            <option value="">All groups</option>
+            {data.teams.map((team) => (
+              <option key={team.name} value={team.name}>
+                {team.name}
+              </option>
+            ))}
+          </select>
+        )}
         <TextField
-          className="ml-auto w-64 flex-none"
+          className={cn('w-64 flex-none', !offersGroupFilter && 'ml-auto')}
           placeholder="Search"
           aria-label="Search"
           value={query}
@@ -229,7 +267,7 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
           />
           {visible.length === 0 && plugins.length === 0 ? (
             <div className="py-16 text-center text-ui text-ink-faint">
-              {emptyMessageFor(filter, query)}
+              {emptyMessageFor(lens, query)}
             </div>
           ) : (
             // Skills and tools, split — the same two bands a plugin page has.
@@ -257,11 +295,9 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
           // Keyed on the path, so retargeting at an ancestor remounts it
           // against that folder — the explorer's arrangement exactly.
           key={manageTarget.relativePath}
-          // The Library speaks the DEFAULT branch: the gallery lists what is
-          // on it, so the rules it shares are edited where it read them,
-          // whatever branch the ambient workspace happens to be on. Same
-          // choice the skill page's Share makes.
-          workspaceId={encodeURIComponent(DEFAULT_BRANCH)}
+          // The default branch of the space that keeps the folder, whatever
+          // branch the ambient workspace happens to be on.
+          workspaceId={manageWorkspace}
           entry={manageTarget}
           onManageAncestor={setManageTarget}
           onClose={() => {

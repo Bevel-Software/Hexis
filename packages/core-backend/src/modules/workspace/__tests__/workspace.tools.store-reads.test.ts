@@ -1,3 +1,5 @@
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import type { Server as HttpServer } from 'node:http';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -7,7 +9,7 @@ import path from 'node:path';
 import express from 'express';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
-import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
+import { oneDefaultBranch, newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import { AccessControlService, createToolContextResolver, createToolHandlerFactory, VersionControlHooks } from '../../../__tests__/tool-wiring.js';
 import { ToolRegistry } from '../../tool-registry/index.js';
 import { realDisk } from '../../../__tests__/real-disk.js';
@@ -20,7 +22,12 @@ import { ToolDescriptionNotes } from '../agent-access.gate.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
 import type { WorkspaceService } from '../workspace.service.js';
-import { personalAccessMd } from '../../plugins/index.js';
+
+/** The rules of one person's private folder, as the fixture's files state them. */
+const personalRules = (creator: { name: string; email: string }): string => {
+  const who = `${creator.name} <${creator.email}>`;
+  return `---\nread:\n  - deny everyone\n  - ${who}\n---\nread:\n  - deny everyone\n  - ${who}\nwrite:\n  - ${who}\nowner:\n  - ${who}\n`;
+};
 
 /**
  * The agent tools that only read (read_file, list_files, file_stat), on a
@@ -34,7 +41,7 @@ import { personalAccessMd } from '../../plugins/index.js';
 
 const execFileAsync = promisify(execFile);
 const KB_DIR = 'knowledge-base';
-const DRAFT = 'ann/draft';
+const DRAFT = primaryBranch('ann/draft');
 const WS = encodeURIComponent(DRAFT);
 const ME = { id: 'u1', email: 'mem@x.io', name: 'Mem' };
 /** Who the tools are called as: `ME` unless a test says otherwise. */
@@ -42,21 +49,22 @@ let caller = ME;
 
 async function git(cwd: string, args: string[]): Promise<string> {
   const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' };
-  return (await execFileAsync('git', args, { cwd, env })).stdout.toString();
+  return (await execFileAsync('git', gitArgsWithBranchNames('primary', args), { cwd, env })).stdout.toString();
 }
 
 const MAIN: Record<string, string> = {
   'roles.yaml': 'roles:\n  Admin:\n    - admin@x.io\n  Member:\n    - mem@x.io\n',
   'access.md': '---\nread:\n  - everyone\nwrite:\n  - Admin\n---\n',
   'KnowledgeBase/Guide.md': '# Guide\n',
+  // The rules are those of the main branch: a draft has none of its own.
+  'KnowledgeBase/Closed/access.md': '---\nread:\n  - deny everyone\n  - Admin\n---\n',
+  'KnowledgeBase/Closed/Secret.md': '# secret\n',
+  'KnowledgeBase/Own.md': '---\nread:\n  - deny everyone\n---\n# own\n',
 };
 const DRAFT_FILES: Record<string, string> = {
   'KnowledgeBase/Team/Notes.md': '---\ntitle: Notes\n---\n# Notes\n\nsome words\n',
   'KnowledgeBase/Team/data.csv': 'a,b\n1,2\n',
   'KnowledgeBase/Team/.gitkeep': '',
-  'KnowledgeBase/Closed/access.md': '---\nread:\n  - deny everyone\n  - Admin\n---\n',
-  'KnowledgeBase/Closed/Secret.md': '# secret\n',
-  'KnowledgeBase/Own.md': '---\nread:\n  - deny everyone\n---\n# own\n',
 };
 const BINARY = Buffer.from([0, 1, 2, 255, 254, 10, 13, 0]);
 
@@ -89,20 +97,20 @@ async function writeAll(dir: string, files: Record<string, string>): Promise<voi
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'tools-store-reads-'));
   upstream = path.join(root, 'upstream.git');
-  await git(root, ['init', '-q', '--bare', '-b', 'main', upstream]);
+  await git(root, ['init', '-q', '--bare', '-b', primaryBranch('main'), upstream]);
   const seed = path.join(root, 'seed');
   await fs.mkdir(seed);
-  await git(seed, ['init', '-q', '-b', 'main']);
+  await git(seed, ['init', '-q', '-b', primaryBranch('main')]);
   await writeAll(seed, MAIN);
   await git(seed, ['add', '-A']);
-  await git(seed, ['commit', '-qm', 'main']);
+  await git(seed, ['commit', '-qm', primaryBranch('main')]);
   await git(seed, ['checkout', '-q', '-b', DRAFT]);
   await writeAll(seed, DRAFT_FILES);
   await fs.writeFile(path.join(seed, 'KnowledgeBase/Team/blob.bin'), BINARY);
   await git(seed, ['add', '-A']);
   await git(seed, ['commit', '-qm', 'draft']);
   await git(seed, ['remote', 'add', 'origin', upstream]);
-  await git(seed, ['push', '-q', 'origin', 'main', DRAFT]);
+  await git(seed, ['push', '-q', 'origin', primaryBranch('main'), DRAFT]);
 });
 
 afterEach(async () => {
@@ -121,7 +129,6 @@ async function start(
   write?: { saves: DraftSaveSink & DraftSaveRows; versionControl: unknown },
 ): Promise<string> {
   const accessControl = new AccessControlService(service, KB_DIR, realDisk(), [], new NodeGitRunner());
-  accessControl.readCheckoutlessFromStore();
   extractor = new WorkerDocumentExtractor();
   const resolve = createToolContextResolver({
     authService: { getUserById: async () => caller } as never,
@@ -129,7 +136,7 @@ async function start(
     versionControlService: (write?.versionControl ?? {}) as never,
     events: {} as never,
     kbDirName: KB_DIR,
-    creatorAccess: {} as never,
+    creatorAccess: { grantForCreate: async () => {} },
     ...(write && {
       draftWrites: {
         writerFor: async (workspaceId: string, lock: never) => {
@@ -137,10 +144,10 @@ async function start(
           return place
             ? new StoreLockingFilesystem(place.workspaceDir, lock, {
                 repoDir: place.repoDir,
-                store: new GitDraftStore(new NodeGitRunner(), path.join(root, 'workspaces.repository', 'knowledge-base.git')),
+                store: new GitDraftStore(new NodeGitRunner(), path.join(root, 'workspaces.repository', '.kb-repositories', 'primary', 'knowledge-base.git')),
                 saves: write.saves,
                 read: place.read,
-                pluginsDir: 'Plugins',
+                
               })
             : null;
         },
@@ -174,21 +181,21 @@ async function start(
 }
 
 function workspaces(saves?: DraftSaveRows): WorkspaceService {
-  const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, realDisk(), new NodeGitRunner());
-  svc.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), path.join(root, 'workspaces.repository', 'knowledge-base.git')), saves);
+  const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, ...oneDefaultBranch(primaryBranch('main')) }, realDisk(), new NodeGitRunner());
+  svc.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), path.join(root, 'workspaces.repository', '.kb-repositories', 'primary', 'knowledge-base.git')), saves);
   return svc;
 }
 
 const workspaceDir = () => path.join(root, 'workspaces', WS);
 const exists = (p: string) => fs.access(p).then(() => true, () => false);
 
-async function call(base: string, tool: string, body: Record<string, unknown>): Promise<unknown> {
+async function call(base: string, tool: string, body: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> {
   const res = await fetch(`${base}/api/agent/tools/${tool}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: 'Bearer x' },
     body: JSON.stringify({ branch: DRAFT, ...body }),
   });
-  return { status: res.status, body: await res.json() };
+  return { status: res.status, body: await res.json() as Record<string, unknown> };
 }
 
 /** The dates aside, which are the disk's in a checkout: what every read tool answers about the draft. */
@@ -247,7 +254,7 @@ async function everyRead(base: string): Promise<unknown[]> {
 }
 
 describe('the read tools on a draft with no checkout', () => {
-  it('answer as they answer on its checkout, and make no checkout', async () => {
+  it('answer from the repository, and make no checkout, even once the draft is opened', async () => {
     const service = workspaces();
     const base = await start(service);
     const fromStore = await everyRead(base);
@@ -264,16 +271,17 @@ describe('the read tools on a draft with no checkout', () => {
     expect(answer(10).body).toMatchObject({ content: DRAFT_FILES['KnowledgeBase/Team/Notes.md'] });
     expect(answer(13).status).toBe(403); // Closed/ is the admins'
 
+    // A draft never has a working copy now: opening it makes none, and the answers stay the same.
     await service.getOrCreateForBranch(DRAFT);
-    expect(await exists(workspaceDir())).toBe(true);
-    const fromCheckout = await everyRead(base);
-    expect(withoutDates(fromStore)).toEqual(withoutDates(fromCheckout));
+    expect(await exists(workspaceDir())).toBe(false);
+    const again = await everyRead(base);
+    expect(withoutDates(again)).toEqual(withoutDates(fromStore));
   }, 180_000);
 
   it('reports the commit date for a file of the repository', async () => {
     const service = workspaces();
     const base = await start(service);
-    const stat = (await call(base, 'file_stat', { path: 'KnowledgeBase/Guide.md' })) as { body: { modifiedAt: string } };
+    const stat = (await call(base, 'file_stat', { path: 'KnowledgeBase/Guide.md' })) as unknown as { body: { modifiedAt: string } };
     const committed = (await git(path.join(root, 'seed'), ['show', '-s', '--format=%cI', DRAFT])).trim();
     expect(new Date(stat.body.modifiedAt).getTime()).toBe(new Date(committed).getTime());
     expect(await exists(workspaceDir())).toBe(false);
@@ -392,7 +400,7 @@ describe('list_files in a folder closed to the caller', () => {
     'KnowledgeBase/Board/Projects/Other/x.md': 'closed\n',
     'KnowledgeBase/Board/Projects/Shared/access.md': '---\nread:\n  - Member\n---\n',
     'KnowledgeBase/Board/Projects/Shared/agenda.md': 'shared\n',
-    [`${PERSONAL}/access.md`]: personalAccessMd({ name: 'Ali Vega', email: 'ali@x.io' }),
+    [`${PERSONAL}/access.md`]: personalRules({ name: 'Ali Vega', email: 'ali@x.io' }),
     [`${PERSONAL}/diary.md`]: 'private\n',
     [`${PERSONAL}/Project Notes/Deep/plan.md`]: 'a private plan\n',
     [`${PERSONAL}/Empty/.gitkeep`]: '',
@@ -403,7 +411,8 @@ describe('list_files in a folder closed to the caller', () => {
     await writeAll(seed, CLOSED);
     await git(seed, ['add', '-A']);
     await git(seed, ['commit', '-qm', 'closed folders']);
-    await git(seed, ['push', '-q', 'origin', DRAFT]);
+    // On the main branch too: the rules are the main branch's, on every branch.
+    await git(seed, ['push', '-q', 'origin', DRAFT, `${DRAFT}:main`]);
     return start(workspaces());
   }
   const list = async (base: string, at: string) => {

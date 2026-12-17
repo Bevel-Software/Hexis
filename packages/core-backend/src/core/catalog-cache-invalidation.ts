@@ -35,8 +35,27 @@ export function registerCatalogCacheInvalidation(deps: {
    * released branch, and the roots the catalogs read — read per event, never
    * captured: a deployment may rename the roots from the setup screen.
    */
-  kb: Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'layout'>;
+  kb: Pick<KbContext, 'isDefaultBranch'>;
   catalogs: InvalidatableCatalog[];
+  /**
+   * Whether a workspace path of a default branch lies in a Skills & Tools
+   * space. Absent (no space directory): any change to a default branch counts.
+   */
+  inSkillsSpace?: (branch: string, workspacePath: string) => boolean;
+  /**
+   * The space directory, when the deployment has one. Each server-worker
+   * loads its own copy, and a space added, renamed, moved or archived changes
+   * which folders the catalogs read and what their paths are called.
+   */
+  spaces?: { onLoaded(listener: () => void): () => void };
+  /**
+   * The repositories, when the deployment keeps them in its database. A
+   * catalog leaves out a space whose repository has no default branch known
+   * yet, so learning one is a change to what the catalogs read.
+   */
+  repositories?: { onLoaded(listener: () => void): () => void };
+  /** Whether the repository of this default branch holds a Skills & Tools space. Absent: any of them counts. */
+  holdsSkillsSpace?: (branch: string) => boolean;
 }): () => void {
   const { eventBus, fileChangeNotifier, kb, catalogs } = deps;
   // Both listeners below have the `every-worker` audience: each server-worker
@@ -58,23 +77,15 @@ export function registerCatalogCacheInvalidation(deps: {
   // service it belongs to — the caches are independent, so the split preserves
   // behavior.)
   const offFiles = fileChangeNotifier.onFilesChanged(({ branch, paths }) => {
-    if (branch !== kb.defaultBranch) return;
-    // Skills, tools, the plugin index and the link index all read `Plugins/`
-    // or `Skills/`, so one touch check drives every cache. An access grant
-    // lands as a default-branch change to `Plugins/<plugin>/access.md` or a
-    // skill folder's `access.md`, so this is also what makes a newly-granted
-    // plugin or link unlock within one round-trip instead of one TTL. Both
-    // names are read per event rather than captured: a deployment may rename
-    // the roots.
-    const { kbDirName, layout } = kb;
-    if (
-      paths.some(
-        (p) =>
-          p.startsWith(`${kbDirName}/${layout.pluginsDir}/`) || p.startsWith(`${kbDirName}/${layout.skillsDir}/`),
-      )
-    ) {
-      invalidateAll();
-    }
+    // The catalogues read the default branch of each repository, and only
+    // what lies in a Skills & Tools space: skills, tools, the plugin index
+    // and the link index. One touch check drives every cache. An access
+    // grant lands as a change to an `access.md` there, so this is also what
+    // makes a newly granted plugin or link unlock within one round-trip
+    // instead of one TTL. A change to a Knowledge space drops nothing.
+    if (!kb.isDefaultBranch(branch)) return;
+    const inSkillsSpace = deps.inSkillsSpace;
+    if (!inSkillsSpace || paths.some((p) => inSkillsSpace(branch, p))) invalidateAll();
     // Every server-worker keeps its own catalogs, so each drops its own.
   }, 'every-worker');
 
@@ -100,11 +111,20 @@ export function registerCatalogCacheInvalidation(deps: {
     if (event.kind !== 'fs-tree-changed' && event.kind !== 'git-sync-recovered') return;
     // Both events declare `branch`, so no `in` guard: the kind check above has
     // already narrowed the union to the two that carry one.
-    if (event.branch !== kb.defaultBranch) return;
+    // Any repository's default branch: the catalogues read each one that
+    // holds a Skills & Tools space.
+    if (!kb.isDefaultBranch(event.branch)) return;
+    if (deps.holdsSkillsSpace && !deps.holdsSkillsSpace(event.branch)) return;
     invalidateAll();
   }, 'every-worker');
 
+  // Subscriber C: the spaces themselves changed, or where they are kept.
+  const offSpaces = deps.spaces?.onLoaded(invalidateAll);
+  const offRepositories = deps.repositories?.onLoaded(invalidateAll);
+
   return () => {
+    offSpaces?.();
+    offRepositories?.();
     offFiles();
     offEmit();
   };

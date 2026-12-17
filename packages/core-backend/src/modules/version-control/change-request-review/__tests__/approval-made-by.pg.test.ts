@@ -14,7 +14,7 @@ import type { GitService } from '../../git/git.service.js';
  * first is not undone by an approval in flight. On a real Postgres.
  */
 
-const FILE = { path: 'Team/page.md', status: 'modified', additions: 1, deletions: 0, sha: '', rawUrl: '' } as never;
+const FILE = { path: 'Team/page.md', status: 'modified', additions: 1, deletions: 0, sha: '', rawUrl: '', isBinary: false } satisfies import('@bevel-software/platform-shared').PullRequestFile;
 
 describe.skipIf(!PG_ADMIN_URL)("a bot's approval and the person behind it", () => {
   let db: Database;
@@ -34,11 +34,11 @@ describe.skipIf(!PG_ADMIN_URL)("a bot's approval and the person behind it", () =
     svc = new ChangeRequestReviewService(
       db,
       {
-        canWriteAtRef: async () => true,
+        canWrite: async () => true,
         // The states the approval answers with are not what this suite
-        // checks: no access tree to resolve them against, so none is read.
-        eligibleWritersForPathsAtRef: async () => null,
-        canWriteBatchAtRef: async () => null,
+        // checks, so nobody is named eligible.
+        eligibleWritersForPaths: async () => new Map(),
+        canWriteBatch: async (_ws: string, _email: string, paths: string[]) => new Map(paths.map((p) => [p, true])),
         isBot: () => false,
       } as unknown as IAccessControl,
       { ensureRemotesFetched: async () => undefined } as unknown as WorkspaceService,

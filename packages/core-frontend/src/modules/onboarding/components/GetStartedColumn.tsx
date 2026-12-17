@@ -3,7 +3,6 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { Check, Copy, X } from 'lucide-react';
 import {
   KNOWLEDGE_BASE_DIR,
-  currentBranchModel,
   currentKbLayout,
   isPersonalPluginDir,
   type FileTreeEntry,
@@ -57,25 +56,20 @@ interface SetupItem {
  * other than the starter guide, the repository's dot-files and the folder
  * access rules. A dropped PDF counts — "write your first page" is about the
  * knowledge base having the team's content in it, not about Markdown. A
- * starter pack's page still as the pack wrote it (`placeholders`) is a task
- * to fill in, not content, so it does not count either.
+ * starter pack's pages are in the pack's own space, which the server judges
+ * (`ChosenStarterPack.written`).
  */
-function hasOwnContent(
-  entry: FileTreeEntry | null | undefined,
-  guidePath: string,
-  placeholders: ReadonlySet<string> = new Set(),
-): boolean {
+function hasOwnContent(entry: FileTreeEntry | null | undefined, guidePath: string): boolean {
   if (!entry) return false;
   for (const child of entry.children ?? []) {
     if (child.name.startsWith('.')) continue;
     if (child.type === 'directory') {
-      if (hasOwnContent(child, guidePath, placeholders)) return true;
+      if (hasOwnContent(child, guidePath)) return true;
       continue;
     }
     // Exactly `access.md`: the platform reserves that name and no other
     // spelling, so an `Access.md` someone wrote is a page like any other.
     if (child.relativePath === guidePath || child.name === 'access.md') continue;
-    if (placeholders.has(child.relativePath)) continue;
     return true;
   }
   return false;
@@ -168,7 +162,7 @@ function useHasTeammate(enabled: boolean, revision: number): { found: boolean; s
  * leaves a readable page, and for good once closed. Finishing every step does
  * not make it vanish mid-sentence: it says "You're set up" first, and goes
  * once that is closed.
- * The admin-only steps (storage, plugin, invite) are hidden from members,
+ * The admin-only steps (plugin, invite) are hidden from members,
  * whose checklist is about using the workspace, not setting it up.
  */
 export function GetStartedColumn() {
@@ -178,10 +172,10 @@ export function GetStartedColumn() {
   const onboarding = useOnboarding();
   const checklist = useSetupChecklist();
   const { isAdmin, isAdminLoading = false } = useAdmin();
-  const { kbDirName, openFilePath, workspaceBranch } = useWorkspace();
+  const { kbDirName, openFilePath } = useWorkspace();
   const { tree } = useMergedWorkspaceTree();
   const { openWorkspacePath } = useFileNav();
-  const { createPage, pageFolder, pageFolderSettled } = useCreatePage();
+  const { createPage, pageFolder, pageFolderSettled, knowledgeRoot } = useCreatePage();
   const invite = useInviteDialog();
 
   /**
@@ -220,8 +214,10 @@ export function GetStartedColumn() {
   const plugin = useTeamPluginExists(askServer, `${libraryEntries.count}:${pluginsCreated}`);
   const teammate = useHasTeammate(askServer, invite?.invitedRevision ?? 0);
 
-  const knowledgeRoot = kbDirName ? `${kbDirName}/${KNOWLEDGE_BASE_DIR}` : null;
-  const guidePath = knowledgeRoot ? `${knowledgeRoot}/${GUIDE_FILE}` : null;
+  // The starter guide is a page of deployments older than spaces: it sits in
+  // the first repository's knowledge folder. Everything else here reads the
+  // Knowledge space on screen (`knowledgeRoot`, from `useCreatePage`).
+  const guidePath = kbDirName ? `${kbDirName}/${KNOWLEDGE_BASE_DIR}/${GUIDE_FILE}` : null;
   const guideExists = guidePath !== null && pathExistsInTree(tree, guidePath);
   // Where New page writes, below the top of Knowledge (`Sales`), or null at
   // the top itself — what the agent's request has to name.
@@ -232,25 +228,22 @@ export function GetStartedColumn() {
 
   /**
    * The starter pack the team chose, if any: its first-page request replaces
-   * the generic one, and its pages stay placeholders — not a first page —
-   * until someone fills one in. Which are still untouched is the server's
-   * answer (it compares them with the pack), asked again whenever the tree
-   * changes while any are left. That answer describes the DEFAULT branch,
-   * where the pack landed; the tree here is the branch on screen, so on any
-   * other branch the step reads that tree alone rather than apply the
-   * default branch's placeholders to pages that may well be filled in there.
+   * the generic one, and its pages, in the space the pack made for them,
+   * stay placeholders — not a first page — until someone fills one in or
+   * writes a page beside them. Whether anyone has is the server's answer
+   * (it compares the space with the pack), asked again whenever the tree on
+   * screen changes while nobody has.
    */
   const starter = useStarterPacks({ enabled: !gone });
   const chosenPack = starter.answer?.chosenPack ?? null;
-  const onDefaultBranch = workspaceBranch !== null && workspaceBranch === currentBranchModel().defaultBranch;
-  const placeholders = new Set(onDefaultBranch ? (chosenPack?.starterPages ?? []) : []);
+  const packWritten = chosenPack?.written === true;
   const { reload: reloadStarter } = starter;
-  const waitingOnPlaceholders = placeholders.size > 0;
+  const waitingOnPack = chosenPack !== null && chosenPack.space !== null && !packWritten;
   const firstTree = useRef(tree);
   useEffect(() => {
-    if (!waitingOnPlaceholders || tree === firstTree.current) return;
+    if (!waitingOnPack || tree === firstTree.current) return;
     void reloadStarter();
-  }, [tree, waitingOnPlaceholders, reloadStarter]);
+  }, [tree, waitingOnPack, reloadStarter]);
 
   /**
    * "New page": create a Markdown page in a Knowledge folder the person may
@@ -284,11 +277,6 @@ export function GetStartedColumn() {
   const items: SetupItem[] = [
     { id: 'workspace', title: 'Create your workspace', done: true },
   ];
-  if (isAdmin) {
-    // Reaching this column at all means the setup gate let you through, and
-    // the gate's last question is where the knowledge lives.
-    items.push({ id: 'storage', title: 'Choose where your knowledge lives', done: true });
-  }
   items.push({
     id: 'agent',
     title: 'Connect your agent',
@@ -326,11 +314,9 @@ export function GetStartedColumn() {
    * that cannot reach this knowledge base, so the step says what connecting
    * would add instead.
    *
-   * Not ticked before the starter-pack answer is in: until then a pack's
-   * untouched pages would read as content, and a fast tree could complete
-   * the whole list — and let it be closed — on the strength of placeholders.
-   * A failed request settles too, and the pages count as the app counted
-   * them before there were packs.
+   * Not ticked before the starter-pack answer is in: it says whether anyone
+   * wrote a page in the pack's space. A failed request settles too, and the
+   * step then reads the tree on screen alone.
    *
    * Only for someone who may write a Knowledge folder: nobody else is shown
    * the step, and the list counts and completes without it.
@@ -342,7 +328,9 @@ export function GetStartedColumn() {
       knowledgeRoot !== null &&
       guidePath !== null &&
       starter.settled &&
-      hasOwnContent(findEntryByPath(tree, knowledgeRoot), guidePath, placeholders),
+      // A pack's pages are files of its space too: there the server says
+      // whether one was written, and the tree would count the placeholders.
+      (chosenPack?.space ? packWritten : hasOwnContent(findEntryByPath(tree, knowledgeRoot), guidePath)),
     ...(agent.connected
       ? {
           hint: 'Have your agent write it, or start one here.',

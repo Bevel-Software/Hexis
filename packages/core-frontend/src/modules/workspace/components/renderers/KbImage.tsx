@@ -13,7 +13,7 @@ export type KbImageSource =
   | { src: null; path: string; note: string };
 
 /**
- * Turns the `src` an author wrote (`./assets/x.png`, `/workspace/<b>/<p>`)
+ * Turns the `src` an author wrote (`./assets/x.png`, `/knowledge/<Space>/<p>`)
  * into a source the browser can load, or says why it will not be loaded.
  * `null` means the resolver could not place the path at all (no workspace
  * yet); the placeholder then names the raw src.

@@ -3,9 +3,8 @@ import { createHmac } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { TokenCrypto } from '../../../shared/token-crypto.js';
 import { realFileReaders } from '../../../__tests__/real-readers.js';
-import { makeRolesYamlWriteValidator } from '../../access-model/index.js';
 import { ACCOUNT_DEACTIVATED_MESSAGE } from '../../auth/index.js';
-import { testKbContext, TEST_BRANCH_MODEL } from '../../../__tests__/kb-context.js';
+import { testKbContext } from '../../../__tests__/kb-context.js';
 import { EmbedService, createEmbedSealCrypto, type EmbedConfig } from '../embed.service.js';
 import type { EmbedSealCipher } from '../embed.interface.js';
 import {
@@ -16,9 +15,12 @@ import {
 } from '../embed.errors.js';
 import { EmbedRefParseError } from '../embed-link.js';
 import { resolveBeside } from '../embed.service.js';
+import { embedPlaces } from './embed-places.js';
+import { secondRepositorySpace } from '../../../__tests__/released-places.js';
+import type { SpaceView } from '../../spaces/index.js';
 
 const KB = 'knowledge-base';
-const BRANCH = TEST_BRANCH_MODEL.defaultBranch;
+const BRANCH = testKbContext().landingBranch;
 const REPO = 'Data/Thing.md';
 const WS = `${KB}/${REPO}`;
 const PAGE = '# Thing\n\nWhat it is.\n';
@@ -55,6 +57,8 @@ interface Opts {
   resolveNodeId?: ((id: string) => Promise<string | null>) | null;
   /** The seal cipher the composition root would hand in; the real one by default. */
   sealCipher?: EmbedSealCipher;
+  /** Further spaces, told to the context as the repository registry tells it. */
+  spaces?: (kb: ReturnType<typeof testKbContext>) => SpaceView[];
 }
 
 function build(opts: Opts = {}) {
@@ -120,9 +124,11 @@ function build(opts: Opts = {}) {
     unlink: vi.fn(async () => true),
   };
   const embedConfig = config(opts.config);
+  const kb = testKbContext({ kbDirName: KB });
+  const more = opts.spaces?.(kb) ?? [];
   const service = new EmbedService(
     embedConfig,
-    testKbContext({ kbDirName: KB }),
+    embedPlaces(kb, more),
     workspaceService as never,
     accessControl as never,
     authService as never,
@@ -130,9 +136,6 @@ function build(opts: Opts = {}) {
     gitService as never,
     accountLinks as never,
     realFileReaders(),
-    // The real gate: the property under test is that an embed write cannot
-    // put on disk what the app's editor would refuse.
-    makeRolesYamlWriteValidator(KB),
     opts.sealCipher ?? createEmbedSealCrypto(embedConfig.jwtSecret),
     opts.resolveNodeId ?? null,
   );
@@ -303,15 +306,15 @@ describe('EmbedService: loading', () => {
       canRead: true,
       canWrite: true,
     });
-    expect(view.appUrl).toBe(
-      `https://hexis.example/workspace/${encodeURIComponent(BRANCH)}/${KB}/Data/Thing.md`,
-    );
+    // The app of its space, then the space path (D102).
+    expect(view.appUrl).toBe('https://hexis.example/knowledge/Data/Thing.md');
   });
 
   it('carries the heading the agent named, so the view opens there', async () => {
     const { service } = build();
     const { token } = await service.mintForUser({ userId: USER.id, reference: `${REPO}#what-it-is` });
     const view = await service.loadFile(token);
+    if (!view.canRead) throw new Error('Expected a readable page');
     expect(view.heading).toBe('what-it-is');
     // The WHOLE page, still: the heading says where to start reading, and a
     // save writes the file the way the app's file page writes it.
@@ -336,6 +339,7 @@ describe('EmbedService: loading', () => {
     const { service } = build({ files: { [`${KB}/${repo}`]: 'bytes' } });
     const { token } = await service.mintForUser({ userId: USER.id, reference: repo });
     const view = await service.loadFile(token);
+    if (!view.canRead) throw new Error('Expected a readable page');
     expect(view.contentIsText).toBe(isText);
     // A byte renderer is handed NO content — it reads `/api/embed/raw` under
     // this same token, which keeps a document out of a JSON payload.
@@ -439,7 +443,8 @@ function gatedView(linked: boolean) {
     linkUrl: 'https://hexis.example/embed/link',
     appUrl: 'https://hexis.example/',
     kbDirName: KB,
-    branch: BRANCH,
+    // No branch either: which repository keeps a page is about the page.
+    branch: '',
     content: '',
   };
 }
@@ -651,7 +656,7 @@ describe('EmbedService: a viewer who may not read hears nothing about the page',
   it('refuses a mint by a path that leads to no file as before, naming the path the caller wrote', async () => {
     const { service } = build({ files });
     await expect(service.mintToken({ accountId: 'acc-1', reference: 'Secret-Plans/Gone.md' })).rejects.toThrow(
-      new EmbedNodeNotFoundError(`Secret-Plans/Gone.md doesn't exist on ${BRANCH}`),
+      new EmbedNodeNotFoundError(`Secret-Plans/Gone.md doesn't exist`),
     );
   });
 });
@@ -812,6 +817,7 @@ describe('EmbedService: saving as a writer', () => {
     const { service, workspaceService } = build({ files: { [WS]: png } });
     const { token } = await service.mintForUser({ userId: USER.id, reference: REPO });
     const view = await service.loadFile(token);
+    if (!view.canRead) throw new Error('Expected a readable page');
     expect(view.contentIsText).toBe(false);
     expect(view.canWrite).toBe(false);
     await expect(service.save(token, '# replaced')).rejects.toThrow(EmbedAccessError);
@@ -825,13 +831,80 @@ describe('EmbedService: saving as a writer', () => {
   });
 });
 
+describe('EmbedService: a page of a space kept in a second repository', () => {
+  const SECOND = '~second~main';
+  const SECOND_WS = encodeURIComponent(SECOND);
+  const PAGE_PATH = 'Handbook/Policies/Leave.md';
+  // In the second repository the space is its whole tree: the path from its root has no space name.
+  const AT = `${KB}/Policies/Leave.md`;
+  const handbook = (kb: ReturnType<typeof testKbContext>) => {
+    const spaces = [
+      secondRepositorySpace(kb, { name: 'Handbook', app: 'knowledge' }),
+      secondRepositorySpace(kb, { name: 'Kit', key: 'kit', folder: 'tools' }),
+    ];
+    // The registry tells the context every repository at once.
+    kb.applyRepositories(new Map([['second', 'main'], ['kit', 'main']]));
+    return spaces;
+  };
+
+  it('reads the page and judges it where its space keeps it, and links its space address', async () => {
+    const { service, accessControl, workspaceService } = build({ files: { [AT]: '# Leave\n' }, spaces: handbook });
+    const { token } = await service.mintForUser({ userId: USER.id, reference: PAGE_PATH });
+    const view = await service.loadFile(token);
+    expect(view).toMatchObject({ content: '# Leave\n', branch: SECOND, workspacePath: AT, canRead: true });
+    expect(view.appUrl).toBe('https://hexis.example/knowledge/Handbook/Policies/Leave.md');
+    expect(accessControl.canRead).toHaveBeenCalledWith(SECOND_WS, USER.email, 'Policies/Leave.md');
+    expect(workspaceService.getOrCreateForBranch).toHaveBeenCalledWith(SECOND);
+    expect(workspaceService.getOrCreateForBranch).not.toHaveBeenCalledWith(BRANCH);
+  });
+
+  it('locks and saves the page on the default branch of its repository', async () => {
+    const { service, workspaceService, versionControlService } = build({ files: { [AT]: '# Leave\n' }, spaces: handbook });
+    const { token } = await service.mintForUser({ userId: USER.id, reference: PAGE_PATH });
+    await service.acquireLock(token);
+    expect(versionControlService.acquireLock).toHaveBeenCalledWith(SECOND_WS, SECOND, AT, expect.objectContaining({ id: USER.id }));
+    await service.save(token, '# Leave, longer\n');
+    expect(workspaceService.writeFile).toHaveBeenCalledWith(SECOND_WS, AT, '# Leave, longer\n');
+    expect(versionControlService.releaseLock).toHaveBeenCalledWith(SECOND_WS, SECOND, AT, expect.objectContaining({ id: USER.id }));
+  });
+
+  it('proposes on a suggestions branch of that repository, into its default branch', async () => {
+    const { service, versionControlService, gitService } = build({ canWrite: false, files: { [AT]: '# Leave\n' }, spaces: handbook });
+    const { token } = await service.mintForUser({ userId: USER.id, reference: PAGE_PATH });
+    const result = await service.propose(token, 'proposed');
+    const branch = '~second~suggestions/alice-u-1/knowledge';
+    expect(gitService.remoteBranchExists).toHaveBeenCalledWith(SECOND_WS, branch);
+    expect(versionControlService.createBranch).toHaveBeenCalledWith(SECOND_WS, branch, SECOND);
+    expect(versionControlService.openChangeRequest).toHaveBeenCalledWith(
+      encodeURIComponent(branch),
+      expect.objectContaining({ id: USER.id }),
+      expect.objectContaining({ sourceBranch: branch, targetBranch: SECOND }),
+    );
+    expect(result.branch).toBe(branch);
+  });
+
+  it('links a page of a Skills & Tools space by that app, a space on a folder by its path inside, and a path in no space to the home', async () => {
+    const { service } = build({ spaces: handbook });
+    expect(service.appUrlFor('Kit/crm/crm.tool')).toBe('https://hexis.example/skills-and-tools/Kit/crm/crm.tool');
+    expect(service.appUrlFor('Kit/a b.md', 'tone')).toMatch(/^https:\/\/hexis\.example\/skills-and-tools\/Kit\/a%20b\.md#/);
+    expect(service.appUrlFor('Nowhere/x.md')).toBe('https://hexis.example/');
+  });
+
+  it('says a page that is not there in a sentence that names no branch', async () => {
+    const { service } = build({ files: {}, spaces: handbook });
+    await expect(service.mintForUser({ userId: USER.id, reference: PAGE_PATH })).rejects.toThrow(
+      new EmbedNodeNotFoundError(`${PAGE_PATH} doesn't exist`),
+    );
+  });
+});
+
 describe('EmbedService: proposing as a non-writer', () => {
   it('commits to the viewer OWN suggestions branch and opens a change request', async () => {
     const { service, workspaceService, versionControlService } = build({ canWrite: false });
     const { token } = await service.mintForUser({ userId: USER.id, reference: REPO });
     const result = await service.propose(token, 'proposed text');
 
-    const branch = 'suggestions/alice-u-1/knowledge';
+    const branch = '~primary~suggestions/alice-u-1/knowledge';
     expect(versionControlService.createBranch).toHaveBeenCalledWith(encodeURIComponent(BRANCH), branch, BRANCH);
     // As the person: on a draft with no checkout the write is their save.
     expect(workspaceService.writeFile).toHaveBeenCalledWith(encodeURIComponent(branch), WS, 'proposed text', { author: expect.objectContaining({ email: USER.email, name: USER.name }) });
@@ -953,13 +1026,6 @@ describe('EmbedService: proposing as a non-writer', () => {
   });
 });
 
-/**
- * The embed writes through `workspaceService.writeFile`, which puts bytes on
- * disk with no gate of its own — the app's editor and the agent tools write
- * through a filesystem that refuses a `roles.yaml` that would not parse. The
- * embed asks that same gate first, so a chat cannot commit what the app
- * would refuse.
- */
 describe('EmbedService: a switched-off account', () => {
   it('reads, saves and proposes nothing on a token minted for it, and is told why', async () => {
     const { service, workspaceService, versionControlService } = build({ active: false });
@@ -1018,39 +1084,14 @@ describe('EmbedService: who is looking through a token', () => {
   });
 });
 
-describe('EmbedService: the roles.yaml write gate', () => {
-  const ROLES = `${KB}/roles.yaml`;
-  const VALID = 'roles:\n  Admin:\n    - a@x.eu\n';
-
-  it('refuses to save a roles.yaml that would not parse, writing nothing and taking no lock', async () => {
-    const { service, workspaceService, versionControlService } = build({ files: { [ROLES]: VALID } });
-    const { token } = await service.mintForUser({ userId: USER.id, reference: 'roles.yaml' });
-    await expect(service.save(token, 'roles: [oops')).rejects.toMatchObject({ status: 422, payload: { kind: 'roles-yaml-invalid' } });
-    expect(workspaceService.writeFile).not.toHaveBeenCalled();
-    expect(versionControlService.acquireLock).not.toHaveBeenCalled();
-    expect(versionControlService.releaseLock).not.toHaveBeenCalled();
-  });
-
-  it('refuses to propose a roles.yaml that would not parse, before any branch is made', async () => {
-    const { service, workspaceService, versionControlService } = build({
-      canWrite: false,
-      files: { [ROLES]: VALID },
-    });
-    const { token } = await service.mintForUser({ userId: USER.id, reference: 'roles.yaml' });
-    await expect(service.propose(token, 'roles: [oops')).rejects.toMatchObject({ status: 422, payload: { kind: 'roles-yaml-invalid' } });
-    expect(versionControlService.createBranch).not.toHaveBeenCalled();
-    expect(workspaceService.writeFile).not.toHaveBeenCalled();
-    expect(versionControlService.commitChanges).not.toHaveBeenCalled();
-  });
-
-  it('saves a roles.yaml that parses, and any other file untouched by the gate', async () => {
-    const { service, workspaceService } = build({ files: { [ROLES]: VALID, [WS]: PAGE } });
-    const roles = await service.mintForUser({ userId: USER.id, reference: 'roles.yaml' });
-    await service.save(roles.token, `${VALID}  Editor:\n    - e@x.eu\n`);
-    expect(workspaceService.writeFile).toHaveBeenCalledWith(encodeURIComponent(BRANCH), ROLES, expect.any(String));
-    const page = await service.mintForUser({ userId: USER.id, reference: REPO });
-    await service.save(page.token, 'roles: [oops');
-    expect(workspaceService.writeFile).toHaveBeenCalledWith(encodeURIComponent(BRANCH), WS, 'roles: [oops');
+describe('EmbedService: a file of the old roles name', () => {
+  it('is saved like any other file: its content is not checked', async () => {
+    // In a space: a page in none has no repository to be saved in.
+    const ROLES = `${KB}/Data/roles.yaml`;
+    const { service, workspaceService } = build({ files: { [ROLES]: 'roles:\n  Admin:\n    - a@x.eu\n' } });
+    const { token } = await service.mintForUser({ userId: USER.id, reference: 'Data/roles.yaml' });
+    await service.save(token, 'roles: [oops');
+    expect(workspaceService.writeFile).toHaveBeenCalledWith(encodeURIComponent(BRANCH), ROLES, 'roles: [oops');
   });
 });
 

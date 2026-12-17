@@ -24,6 +24,7 @@ import { AccessUnreadableError } from '../../access-model/index.js';
 import { AppliedChangeMismatchError, VersionControlValidationError } from '../../../shared/domain-errors.js';
 import { canonicalEmail, hashEmail } from '../../../shared/email-identity.js';
 import { mapPooled } from '../../../shared/map-pooled.js';
+import { repositoryKeyOfBranch, repositoryKeyOfWorkspaceId } from '../../../shared/workspace-id.js';
 import { changeRequestLink, changeRequestLinkBase } from './change-request-link.js';
 
 /**
@@ -284,6 +285,43 @@ export class PullRequestService implements IPullRequestService {
     return this.workspaceService.findAnyWorkspaceId();
   }
 
+  /**
+   * For one call: the workspace a request's git reads run in, by one of its
+   * branches. A request is read in its own repository, so `first` (the
+   * caller's workspace, or the one the call resolved) serves the requests of
+   * the repository it is in, and any working copy of theirs serves the rest.
+   * Looked up once per repository.
+   */
+  private workspacesFor(first: string | null): (branch: string) => Promise<string | null> {
+    const found = new Map<string, Promise<string | null>>();
+    if (first !== null) found.set(repositoryKeyOfWorkspaceId(first), Promise.resolve(first));
+    return (branch) => {
+      const key = repositoryKeyOfBranch(branch);
+      let workspaceId = found.get(key);
+      if (!workspaceId) {
+        workspaceId = this.workspaceService.findAnyWorkspaceId(branch);
+        found.set(key, workspaceId);
+      }
+      return workspaceId;
+    };
+  }
+
+  /** {@link workspacesFor}, and every workspace it answers for `rows` fetched once. */
+  private async fetchedWorkspacesFor(
+    first: string | null,
+    rows: ReadonlyArray<{ targetBranch: string }>,
+    force: boolean,
+  ): Promise<(branch: string) => Promise<string | null>> {
+    const workspaceOf = this.workspacesFor(first);
+    const used = new Set<string>();
+    for (const row of rows) {
+      const workspaceId = await workspaceOf(row.targetBranch);
+      if (workspaceId) used.add(workspaceId);
+    }
+    await Promise.all([...used].map((id) => this.workspaceService.ensureRemotesFetched(id, { force }).catch(() => undefined)));
+    return workspaceOf;
+  }
+
   private rowToSummary(
     row: ChangeRequestRow,
     touchedNodePaths: string[],
@@ -430,7 +468,7 @@ export class PullRequestService implements IPullRequestService {
     const summary = this.rowToSummary(
       row,
       touched.paths.filter((p) => !isFolderPlaceholder(p)),
-      // Already placeholder-free and roles.yaml-free (see `changedPathPairs`),
+      // Already placeholder-free (see `changedPathPairs`),
       // so the pairs need no filtering of their own here.
       touched.pairs,
     );
@@ -477,13 +515,10 @@ export class PullRequestService implements IPullRequestService {
     //
     // Best-effort, exactly as the per-request fetch was: a request whose diff
     // cannot be computed degrades to no touched paths as before.
-    if (workspaceId && rows.length > 0) {
-      await this.workspaceService
-        .ensureRemotesFetched(workspaceId, { force: opts.fresh === true })
-        .catch(() => undefined);
-    }
+    // One fetch per repository that has a request open: each is read in its own.
+    const workspaceOf = await this.fetchedWorkspacesFor(workspaceId, rows, opts.fresh === true);
     const summaries = await Promise.all(
-      rows.map((row) => this.summaryOf(row, workspaceId, { fetch: false })),
+      rows.map(async (row) => this.summaryOf(row, await workspaceOf(row.targetBranch), { fetch: false })),
     );
     if (generation === this.cacheGeneration) {
       this.cachedList.set(cacheKey, { at: now, value: summaries });
@@ -524,15 +559,16 @@ export class PullRequestService implements IPullRequestService {
     // without this fetch such a clone would read every applied request as
     // author-only for good. A declined one reads from nothing, so a listing
     // of declined requests alone reaches the network not once.
-    if (workspaceId && rows.some((row) => row.state === 'open' || row.state === 'merged')) {
-      await this.workspaceService
-        .ensureRemotesFetched(workspaceId, { force: opts.fresh === true })
-        .catch(() => undefined);
-    }
+    // Once per repository: each request is read in its own.
+    const workspaceOf = await this.fetchedWorkspacesFor(
+      workspaceId,
+      rows.filter((row) => row.state === 'open' || row.state === 'merged'),
+      opts.fresh === true,
+    );
     // Bounded fan-out: an applied row's read takes the workspace mutex for
     // its git calls, so a hundred rows launched at once would only queue on
     // it while holding a hundred pending promises.
-    return mapPooled(rows, SUMMARY_CONCURRENCY, (row) => this.summaryOf(row, workspaceId, { fetch: false }));
+    return mapPooled(rows, SUMMARY_CONCURRENCY, async (row) => this.summaryOf(row, await workspaceOf(row.targetBranch), { fetch: false }));
   }
 
   async listPrsAuthoredBy(
@@ -567,6 +603,8 @@ export class PullRequestService implements IPullRequestService {
     if (prs.length > 0) {
       await this.workspaceService.ensureRemotesFetched(workspaceId);
     }
+    // Access at a branch is asked in that branch's repository.
+    const workspaceOf = this.workspacesFor(workspaceId);
 
     // Batch-resolve access per ref. Many PRs overlap on base and paths, so
     // collecting unique (ref, path) pairs and resolving them in one round keeps
@@ -587,13 +625,9 @@ export class PullRequestService implements IPullRequestService {
     const writeByRef = new Map<string, Map<string, boolean>>();
     await Promise.all(
       Array.from(pathsByRef.entries()).map(async ([ref, paths]) => {
-        const map = await this.accessControl.canWriteBatchAtRef(
-          workspaceId,
-          ref,
-          normalized,
-          Array.from(paths),
-        );
-        if (map) writeByRef.set(ref, map);
+        const at = await workspaceOf(ref);
+        if (at === null) return;
+        writeByRef.set(ref, await this.accessControl.canWriteBatch(at, normalized, Array.from(paths)));
       }),
     );
 
@@ -623,7 +657,7 @@ export class PullRequestService implements IPullRequestService {
     }
     const row = await this.findRow(prNumber);
     if (!row) return null;
-    const workspaceId = await this.resolveWorkspaceId();
+    const workspaceId = await this.workspaceService.findAnyWorkspaceId(row.targetBranch);
     return this.summaryOf(row, workspaceId);
   }
 
@@ -694,7 +728,8 @@ export class PullRequestService implements IPullRequestService {
 
     const now = Date.now();
     const viewerKey = opts.viewerEmail ? canonicalEmail(opts.viewerEmail) : 'anon';
-    const workspaceId = await this.resolveWorkspaceId(opts.workspaceId);
+    // Read in the request's own repository: the caller's workspace when it is one of it.
+    const workspaceId = await this.workspacesFor(opts.workspaceId ?? null)(row.targetBranch);
     const cacheKey = `${workspaceId ?? 'global'}:${viewerKey}:${prNumber}`;
 
     // Head/base SHAs + file diffs are computed live from git so a force-push or
@@ -876,20 +911,14 @@ export class PullRequestService implements IPullRequestService {
         })
       : { mergeable: false, reasons: ['review workflow unavailable'], warnings: [] };
 
-    // Mirror the backend's merge-bypass admin check (same `canWriteAtRef` call
-    // `mergePr` runs) so the frontend can hide/disable the bypass affordance for
-    // non-admins. Best-effort — null/error → false (safe default). The merge
+    // Mirror the backend's merge-bypass admin check (the same `isAdmin`
+    // `mergePr` asks) so the frontend can hide/disable the bypass affordance for
+    // non-admins. Best-effort — an error → false (safe default). The merge
     // route re-checks server-side; this is a UX hint, not a security boundary.
     let viewerCanBypassMerge = false;
     if (workspaceId && opts.viewerEmail) {
       try {
-        const isAdmin = await this.accessControl.canWriteAtRef(
-          workspaceId,
-          `origin/${summary.base}`,
-          opts.viewerEmail,
-          'roles.yaml',
-        );
-        viewerCanBypassMerge = isAdmin === true;
+        viewerCanBypassMerge = await this.accessControl.isAdmin(opts.viewerEmail);
       } catch (err) {
         log.warn(`viewerCanBypassMerge lookup failed for #${prNumber}:`, { err });
       }
@@ -907,7 +936,6 @@ export class PullRequestService implements IPullRequestService {
         viewerWritesAllFiles = await writesEveryChangedPath(
           this.accessControl,
           workspaceId,
-          `origin/${summary.base}`,
           opts.viewerEmail,
           files,
         );
@@ -951,16 +979,6 @@ export class PullRequestService implements IPullRequestService {
     const detail: PullRequestDetail = {
       ...summary,
       body: row.body,
-      // Only a request the access-request flow opened has a level; the note
-      // rides with it and never stands alone.
-      ...(row.accessRequestLevel
-        ? {
-            accessRequest: {
-              level: row.accessRequestLevel as 'write' | 'owner',
-              ...(row.accessRequestNote ? { note: row.accessRequestNote } : {}),
-            },
-          }
-        : {}),
       headSha,
       baseSha,
       files,
@@ -1045,17 +1063,16 @@ export class PullRequestService implements IPullRequestService {
 }
 
 /**
- * Does `email` hold write, at `ref`, on every path a request changes: each
+ * Does `email` hold write, by the live rules, on every path a request changes: each
  * file's path and, for a moved file, the previous path it takes the file out
  * of? The grant to close or edit a request that its author and an admin do
  * not need. `changeRequestDecisionGrant` enforces it and the `viewerCanCancel`
  * / `viewerCanEdit` hints report it, both through this one function. No
- * files, or an access tree that cannot be read, grants nothing.
+ * files grants nothing.
  */
 export async function writesEveryChangedPath(
-  access: Pick<IAccessControl, 'canWriteBatchAtRef'>,
+  access: Pick<IAccessControl, 'canWriteBatch'>,
   workspaceId: string,
-  ref: string,
   email: string,
   files: readonly Pick<PullRequestFile, 'path' | 'previousPath'>[],
 ): Promise<boolean> {
@@ -1065,15 +1082,15 @@ export async function writesEveryChangedPath(
     ),
   ];
   if (paths.length === 0) return false;
-  const writeMap = await access.canWriteBatchAtRef(workspaceId, ref, email, paths);
-  return !!writeMap && paths.every((p) => writeMap.get(p) === true);
+  const writeMap = await access.canWriteBatch(workspaceId, email, paths);
+  return paths.every((p) => writeMap.get(p) === true);
 }
 
 /**
  * Pure predicate for the `viewerCanCancel` hint. The viewer can cancel iff
  * the PR is open AND they're the author (hash-match against the stored
- * author), an admin (`viewerCanBypassMerge` is the proxy — same
- * `canWriteAtRef('roles.yaml')` predicate), or they hold write on EVERY
+ * author), an admin (`viewerCanBypassMerge` is the proxy — the same
+ * `isAdmin` answer), or they hold write on EVERY
  * changed path (`viewerWritesAllFiles`, see `writesEveryChangedPath`) — the reject route's full
  * authorization set, mirrored exactly so the hint never claims less (or
  * more) than the server enforces. Fail-closed: no viewer email → false,
@@ -1127,7 +1144,7 @@ export function computeViewerCanUpdate(input: {
  * Pure predicate for the `viewerCanDelete` hint — who may delete a request
  * outright, closing it AND retiring its branch. The author (their own
  * proposal and their own branch) or an admin (`viewerCanBypassMerge` is the
- * proxy — the same `canWriteAtRef('roles.yaml')` predicate the DELETE route
+ * proxy — the same `isAdmin` answer the DELETE route
  * enforces). Mirrors `deleteChangeRequest` exactly, which is why it differs
  * from its two siblings in both directions:
  *

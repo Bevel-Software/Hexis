@@ -1,22 +1,25 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { KbPluginSource } from '../discovery/kb-plugin-source.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH as DEFAULT_GIT_BRANCH } from '@bevel-software/platform-shared';
+const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
 
 import type { WorkspaceService } from '../../workspace/index.js';
 import { registerSkillsTools, type SkillService } from '../../skills/index.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { PluginLinkIndex } from '../plugin-links.js';
 import { MarketplaceCompilerService } from '../compile/marketplace-compiler.service.js';
-import { compileMarketplace } from '../compile/compile-marketplace.js';
-import { NodeGitRunner } from '../../version-control/index.js';
+import { compileMarketplace, type CatalogueFiles } from '../compile/compile-marketplace.js';
+import { withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';
 import express from 'express';
 import { ToolRegistry } from '../../tool-registry/index.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import { realAccessControl } from '../../../__tests__/real-access.js';
+import { rolesGroupsOf } from '../../../__tests__/roles-groups.js';
 import { realSkillService } from '../../../__tests__/real-skills.js';
 
 /**
@@ -27,6 +30,14 @@ import { realSkillService } from '../../../__tests__/real-skills.js';
 
 const KB_DIR = 'knowledge-base';
 const wsId = workspaceIdForBranch(DEFAULT_BRANCH);
+
+/** The files of one repository's tree on disk, by catalogue path: the first repository's spaces are its top folders. */
+function filesOf(repo: string): CatalogueFiles {
+  return {
+    walk: (folder, skip) => realDisk().walkFiles(path.join(repo, ...folder.split('/')), (name) => !skip(name)),
+    read: (file) => fs.readFile(path.join(repo, ...file.split('/'))),
+  };
+}
 
 describe('compileMarketplace', () => {
   let root: string;
@@ -46,14 +57,16 @@ describe('compileMarketplace', () => {
   beforeEach(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-compile-'));
     repo = path.join(root, wsId, KB_DIR);
-    const workspaceService = {
-      getOrCreateForBranch: async () => ({ id: wsId }),
-      getWorkspacePath: async (id: string) => path.join(root, id),
-      readFile: async (id: string, rel: string) => fs.readFile(path.join(root, id, rel), 'utf-8'),
-      ensureRemotesFetched: async () => undefined,
-    } as unknown as WorkspaceService;
+    const workspaceService = withWorkingCopyReads(
+      {
+        getOrCreateForBranch: async () => ({ id: wsId }),
+        getWorkspacePath: async (id: string) => path.join(root, id),
+        readFile: async (id: string, rel: string) => fs.readFile(path.join(root, id, rel), 'utf-8'),
+        ensureRemotesFetched: async () => undefined,
+      },
+      KB_DIR,
+    ) as unknown as WorkspaceService;
 
-    await write('roles.yaml', 'roles:\n  Admin:\n    - admin@x.io\n');
     await write('access.md', '---\nwrite:\n  - Admin\n---\n');
     // GTM: Sam is a member. One inline skill, one MCP server with a vault header.
     await write(
@@ -70,7 +83,7 @@ describe('compileMarketplace', () => {
         displayName: 'Go To Market',
         version: '2.1.0',
         description: 'Go to market',
-        extensions: { 'software.bevel.hexis': { skills: ['Skills/Eng/deploy'] } },
+        extensions: { 'software.bevel.hexis': { skills: ['deploy'] } },
       }),
     );
     await write('Plugins/GTM/skills/outreach/SKILL.md', '---\ndescription: Reach out.\n---\nBody\n');
@@ -97,11 +110,11 @@ describe('compileMarketplace', () => {
     const disk = realDisk();
     const kb = testKbContext({ kbDirName: KB_DIR });
     source = new KbPluginSource(disk, kb);
-    access = realAccessControl(workspaceService, KB_DIR, disk);
+    access = realAccessControl(workspaceService, KB_DIR, disk, undefined, await rolesGroupsOf({ roles: { Admin: ['admin@x.io'] } }));
     const skills = realSkillService(workspaceService, access, kb, disk);
     catalog = skills;
-    links = new PluginLinkIndex(workspaceService, skills, access, kb, source);
-    compiler = new MarketplaceCompilerService(
+    links = withSpaces(new PluginLinkIndex(workspaceService, skills, access, kb, source), kb);
+    compiler = withSpaces(new MarketplaceCompilerService(
       workspaceService,
       access,
       skills,
@@ -114,8 +127,9 @@ describe('compileMarketplace', () => {
       },
       source,
       disk,
-      new NodeGitRunner(),
-    );
+      // The tree is no git checkout: no head is known, and the stamp says so.
+      async () => null,
+    ), kb);
   });
   afterEach(() => fs.rm(root, { recursive: true, force: true }));
 
@@ -210,7 +224,7 @@ describe('compileMarketplace', () => {
     const registry = new ToolRegistry();
     // The routes are registered but never called here: only the DEFINITION,
     // which names the catalog, is under test.
-    registerSkillsTools(registry, express.Router(), () => undefined, () => () => undefined, catalog);
+    registerSkillsTools(registry, express.Router(), () => undefined, () => async () => undefined, catalog);
     const listSkills = (await registry.listExternal({ userEmail: 'sam@x.io' })).find((t) => t.name === 'list_skills');
     expect(listSkills?.description).toContain('`legacy-pitch`');
   });
@@ -250,7 +264,7 @@ describe('compileMarketplace', () => {
   it('the manifest name is the identity: a folder called something else publishes, and is granted, under the name', async () => {
     await write(
       'Plugins/GTM/plugin.json',
-      JSON.stringify({ name: 'go-to-market', version: '2.1.0', extensions: { 'software.bevel.hexis': { skills: ['Skills/Eng/deploy'] } } }),
+      JSON.stringify({ name: 'go-to-market', version: '2.1.0', extensions: { 'software.bevel.hexis': { skills: ['deploy'] } } }),
     );
     // The linked skill's grant spelled by the name reaches Sam…
     await write('Skills/Eng/deploy/access.md', '---\n---\nread:\n  - plugin/go-to-market/read\n');
@@ -263,7 +277,7 @@ describe('compileMarketplace', () => {
   });
 
   it('a grant spelled by the folder names no plugin once the manifest says otherwise', async () => {
-    await write('Plugins/GTM/plugin.json', JSON.stringify({ name: 'go-to-market', extensions: { 'software.bevel.hexis': { skills: ['Skills/Eng/deploy'] } } }));
+    await write('Plugins/GTM/plugin.json', JSON.stringify({ name: 'go-to-market', extensions: { 'software.bevel.hexis': { skills: ['deploy'] } } }));
     // The fixture's grant on Skills/Eng/deploy still says plugin/GTM/read.
     const tree = await compiler.compileFor({ userEmail: 'sam@x.io' });
     expect([...tree.files.keys()].some((p) => p.includes('deploy'))).toBe(false);
@@ -289,7 +303,7 @@ describe('compileMarketplace', () => {
     await write('Plugins/Ado/access.md', '---\n---\nread:\n  - Admin\n');
     await write(
       'Plugins/Ado/plugin.json',
-      JSON.stringify({ name: 'ado', description: 'Azure DevOps', extensions: { 'software.bevel.hexis': { skills: ['Skills/Sales/pitch'] } } }),
+      JSON.stringify({ name: 'ado', description: 'Azure DevOps', extensions: { 'software.bevel.hexis': { skills: ['pitch'] } } }),
     );
     await write('Plugins/Ado/CONVENTIONS.md', '# Admin-only conventions\n');
     await write('Plugins/Ado/mcp.json', JSON.stringify({ mcpServers: { ado: { type: 'streamable-http', url: 'https://ado.example/mcp' } } }));
@@ -367,10 +381,9 @@ describe('compileMarketplace', () => {
     const skills = await catalog.listSkills(undefined);
     const compileWith = async (refused: string) =>
       compileMarketplace({
-        disk: realDisk(),
-        kbRoot: repo,
+        files: filesOf(repo),
         skills,
-        plugins: (await source.discover(repo)).plugins,
+        plugins: (await source.discover(repo, { folder: 'Plugins' })).plugins,
         membership: await links.membership(),
         readable: async (p) => p !== refused && !p.startsWith('Skills/Eng/secret/'),
         options: { name: 'acme-hexis', owner: 'Acme', sourceCommit: 'abc' },
@@ -408,10 +421,9 @@ describe('compileMarketplace', () => {
     const skills = await catalog.listSkills(undefined);
     const compileWith = async (refused: string | null) =>
       compileMarketplace({
-        disk: realDisk(),
-        kbRoot: repo,
+        files: filesOf(repo),
         skills,
-        plugins: (await source.discover(repo)).plugins,
+        plugins: (await source.discover(repo, { folder: 'Plugins' })).plugins,
         membership: await links.membership(),
         readable: async (p) => p !== refused,
         options: { name: 'acme-hexis', owner: 'Acme', sourceCommit: 'abc' },
@@ -442,7 +454,7 @@ describe('compileMarketplace', () => {
     // Make the one public skill part of GTM, so nothing is left over.
     await write(
       'Plugins/GTM/plugin.json',
-      JSON.stringify({ name: 'gtm', extensions: { 'software.bevel.hexis': { skills: ['Skills/Eng/deploy', 'Skills/Sales'] } } }),
+      JSON.stringify({ name: 'gtm', extensions: { 'software.bevel.hexis': { skills: ['deploy', 'pitch'] } } }),
     );
     const tree = await compiler.compileFor({ userEmail: 'sam@x.io' });
     const paths = [...tree.files.keys()];
@@ -490,7 +502,7 @@ describe('compileMarketplace', () => {
         name: 'gtm',
         version: '2.1.0',
         description: 'Go to market',
-        extensions: { 'software.bevel.hexis': { skills: ['Skills/Eng/deploy', 'Skills/Sales/late'] } },
+        extensions: { 'software.bevel.hexis': { skills: ['deploy', 'late'] } },
       }),
     );
     await write('Skills/Eng/secret/access.md', '---\n---\nread:\n  - everyone\n');
@@ -505,12 +517,12 @@ describe('compileMarketplace', () => {
   });
 
   it('a name clash inside one plugin keeps the first by path and says so', async () => {
-    // A second `deploy` skill, linked from the same plugin via a folder root.
+    // A second `deploy` skill; the manifest links the id `deploy`, which both carry.
     await write('Skills/Ops/deploy/SKILL.md', '---\ndescription: Ops deploy.\n---\n');
     await write('Skills/Ops/access.md', '---\n---\nread:\n  - plugin/GTM/read\n');
     await write(
       'Plugins/GTM/plugin.json',
-      JSON.stringify({ name: 'gtm', extensions: { 'software.bevel.hexis': { skills: ['Skills/Eng/deploy', 'Skills/Ops'] } } }),
+      JSON.stringify({ name: 'gtm', extensions: { 'software.bevel.hexis': { skills: ['deploy'] } } }),
     );
     // Catalog-level dedup already keeps ONE `deploy` (Skills/Eng wins by path),
     // so the compiled plugin has one and the tree stays coherent.

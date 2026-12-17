@@ -1,4 +1,3 @@
-import path from 'node:path';
 import { logger } from '../../shared/logging.js';
 
 const log = logger('plugins');
@@ -12,7 +11,9 @@ import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import type { ISignal } from '../../contracts/state/index.js';
 import { canonicalRoleName, pluginPrincipalKey } from '../access-model/index.js';
 import type { PluginMembership } from './plugins.contract.js';
-import type { PluginSource } from './discovery/plugin-source.js';
+import type { DiscoveredPlugin, PluginSource } from './discovery/plugin-source.js';
+import { discoverInSpaces } from './discovery/space-plugins.js';
+import type { ReleasedPlaces } from '../spaces/index.js';
 
 const CACHE_TTL_MS = 60_000;
 
@@ -22,11 +23,11 @@ export interface PluginLinks {
   name: string;
   /** Repo-relative plugin folder. */
   folder: string;
-  /** The roots the manifest declares, normalised. */
+  /** The folders the links name: each linked skill's folder (by its id), or a folder a bundle names. */
   roots: string[];
   /** Skill folders the roots resolve to (released catalog only). */
   linkedSkills: string[];
-  /** Roots that resolve to no released skill — a typo, or a skill not yet merged. */
+  /** Links that name no released skill — a typo, or a skill not yet merged. A skill id, or a bundle's folder. */
   unresolvedRoots: string[];
   /**
    * The declared roots whose OWN access file does not carry this plugin's two
@@ -133,10 +134,6 @@ export class PluginLinkIndex implements IPluginLinkIndex {
   /** Tells the other server-workers when this one drops the index. */
   private readonly dropped: InvalidationRelay<null>;
 
-  private get kbDirName(): string {
-    return this.kb.kbDirName;
-  }
-
   /** Drop the index, on this server-worker and on every other. For the code that made it stale. */
   invalidate(): void {
     this.invalidateLocal();
@@ -160,8 +157,25 @@ export class PluginLinkIndex implements IPluginLinkIndex {
     // reasoning as the plugin index: caching a failure hides every link for
     // a full TTL after its cause is gone.
     if (built === null) return { bySkill: new Map(), byPlugin: new Map() };
-    this.cache.set(built, token);
-    return built;
+    // Nor is a read that missed a space kept in another repository.
+    if (built.complete) this.cache.set(built.membership, token);
+    return built.membership;
+  }
+
+  /** Which spaces hold plugins, and where a catalogue path is kept. Until told: none. */
+  private places: Pick<ReleasedPlaces, 'of' | 'skillsSpaces'> = {
+    of: () => {
+      throw new Error('the spaces are not known yet');
+    },
+    skillsSpaces: () => [],
+  };
+
+  /**
+   * Say where the Skills & Tools spaces are. The spaces are built after this
+   * index, so the composition root hands them over here.
+   */
+  setSpaces(places: Pick<ReleasedPlaces, 'of' | 'skillsSpaces'>): void {
+    this.places = places;
   }
 
   /** Convenience: the memberships of one skill (empty when it is in no plugin). */
@@ -171,15 +185,7 @@ export class PluginLinkIndex implements IPluginLinkIndex {
 
   // --- internal --------------------------------------------------------------
 
-  private async build(): Promise<LinkMembership | null> {
-    let wsId: string;
-    let kbRoot: string;
-    try {
-      wsId = (await this.workspaceService.getOrCreateForBranch(this.kb.defaultBranch)).id;
-      kbRoot = path.join(await this.workspaceService.getWorkspacePath(wsId), this.kbDirName);
-    } catch {
-      return null;
-    }
+  private async build(): Promise<{ membership: LinkMembership; complete: boolean } | null> {
     const skills = await this.skillService.listSkills(undefined);
     const bySkill = new Map<string, PluginMembership[]>();
     const byPlugin = new Map<string, PluginLinks>();
@@ -189,28 +195,35 @@ export class PluginLinkIndex implements IPluginLinkIndex {
       bySkill.set(skillPath, list);
     };
 
-    const discovered = await this.source.discover(kbRoot);
-    for (const w of discovered.warnings) log.warn(w);
+    // Every plugin of every Skills & Tools space, by its catalogue folder.
+    // Personal folders are places, not plugins: their skills belong to
+    // nobody's plugin. A name an earlier space already uses is left out.
+    const { found, complete } = await discoverInSpaces({ source: this.source, workspace: this.workspaceService, places: this.places });
+    const discovered: DiscoveredPlugin[] = [];
+    for (const { space, discovery } of found) {
+      for (const w of discovery.warnings) log.warn(`${space.space.name}: ${w}`);
+      for (const plugin of discovery.plugins) {
+        if (plugin.personal || discovered.some((p) => p.name === plugin.name)) continue;
+        discovered.push({ ...plugin, folder: space.outward(plugin.folder) });
+      }
+    }
 
     // Inline skills: the ones sitting INSIDE a plugin's folder, matched by
-    // folder prefix (a plugin may sit at any depth, so the second path
-    // segment says nothing). Personal folders are places, not plugins —
-    // their skills belong to nobody's plugin.
-    const ownerOf = (skillPath: string) =>
-      discovered.plugins.find((p) => !p.personal && p.exists && skillPath.startsWith(`${p.folder}/`));
+    // folder prefix (a plugin may sit at any depth).
+    const ownerOf = (skillPath: string) => discovered.find((p) => skillPath.startsWith(`${p.folder}/`));
     for (const s of skills) {
       const owner = ownerOf(s.path);
       if (owner) add(s.path, { name: owner.name, linked: false, granted: true });
     }
 
-    for (const plugin of discovered.plugins) {
-      // Personal folders are places, not plugins; a manifest without the
-      // access.md that makes a plugin EXIST is a ghost the index and the
-      // compiler omit, so it must not be linkable or hold grants either.
-      if (plugin.personal || !plugin.exists) continue;
-      const roots = plugin.linkedRoots;
+    // A link of this platform's manifest names a skill by its id; the skill's
+    // folder is where its grant goes. A bundle names folders.
+    const pathOfId = new Map(skills.map((s) => [s.name, s.path]));
+    for (const plugin of discovered) {
+      const declared = plugin.linkedRoots;
+      const roots = plugin.linksAreManaged ? declared.flatMap((id) => pathOfId.get(id) ?? []) : declared;
       const linkedSkills: string[] = [];
-      const unresolvedRoots: string[] = [];
+      const unresolvedRoots: string[] = plugin.linksAreManaged ? declared.filter((id) => !pathOfId.has(id)) : [];
       /** Which declared roots each linked skill arrives through. */
       const rootsOfSkill = new Map<string, string[]>();
       for (const root of roots) {
@@ -233,7 +246,7 @@ export class PluginLinkIndex implements IPluginLinkIndex {
       if (plugin.linksAreManaged) {
         for (const root of roots) {
           if (inline(root)) continue;
-          carriesGrants.set(root, await this.rootCarriesGrants(wsId, root, slug));
+          carriesGrants.set(root, await this.rootCarriesGrants(root, slug));
         }
       }
       const grantedSkills = new Map<string, boolean>();
@@ -246,7 +259,7 @@ export class PluginLinkIndex implements IPluginLinkIndex {
         let granted = false;
         for (const root of rootsOfSkill.get(skillPath) ?? []) {
           if (!carriesGrants.get(root)) continue;
-          if (await this.deniedBetween(wsId, root, skillPath, slug)) continue;
+          if (await this.deniedBetween(root, skillPath, slug)) continue;
           granted = true;
           break;
         }
@@ -278,7 +291,8 @@ export class PluginLinkIndex implements IPluginLinkIndex {
         add(skillPath, { name: plugin.name, linked: true, granted: grantedSkills.get(skillPath) === true });
       }
     }
-    return { bySkill, byPlugin };
+
+    return { membership: { bySkill, byPlugin }, complete };
   }
 
   /**
@@ -299,16 +313,17 @@ export class PluginLinkIndex implements IPluginLinkIndex {
    * it — the per-verb denial walk cannot, since a grant in the same scope wins
    * there and ends the walk.
    */
-  private async rootCarriesGrants(wsId: string, root: string, slug: string): Promise<boolean> {
+  private async rootCarriesGrants(root: string, slug: string): Promise<boolean> {
+    const at = this.places.of(root);
     try {
       for (const verb of LINK_GRANT_VERBS) {
         const principal = { kind: 'role' as const, role: pluginPrincipalKey(slug, verb) };
-        const sources = await this.accessControl.grantSources(wsId, 'folder', root, principal, {
+        const sources = await this.accessControl.grantSources(at.wsId, 'folder', at.path, principal, {
           tokenMatch: 'exact',
         });
         if (sources[verb]?.[0]?.kind !== 'direct') return false;
       }
-      const denied = await this.accessControl.locallyDeniedPrincipals?.(wsId, 'folder', root);
+      const denied = await this.accessControl.locallyDeniedPrincipals?.(at.wsId, 'folder', at.path);
       const tokens: string[] = LINK_GRANT_VERBS.map((verb) => pluginPrincipalKey(slug, verb));
       // The resolver reports display names; compare through the one canonicaliser.
       return !(denied?.principals ?? []).some((p) => tokens.includes(canonicalRoleName(p.name)));
@@ -326,12 +341,13 @@ export class PluginLinkIndex implements IPluginLinkIndex {
    * root: a `deny` above the root is dead under closeness-first and is not
    * this link's problem.
    */
-  private async deniedBetween(wsId: string, root: string, skillPath: string, slug: string): Promise<boolean> {
+  private async deniedBetween(root: string, skillPath: string, slug: string): Promise<boolean> {
     if (skillPath === root) return false; // the root's own file is `rootCarriesGrants`' business
+    const at = this.places.of(skillPath);
     try {
       for (const verb of LINK_GRANT_VERBS) {
         const principal = { kind: 'role' as const, role: pluginPrincipalKey(slug, verb) };
-        const denials = await this.accessControl.denialSources?.(wsId, 'folder', skillPath, principal, {
+        const denials = await this.accessControl.denialSources?.(at.wsId, 'folder', at.path, principal, {
           tokenMatch: 'exact',
         });
         if ((denials?.[verb] ?? []).length > 0) return true;

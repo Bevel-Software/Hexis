@@ -232,16 +232,19 @@ describe('checkoutRoot', () => {
   });
 });
 
+/** The fixture's one Knowledge space: the folder `KnowledgeBase`. What a caller answers from the spaces it knows. */
+const IN_KNOWLEDGE = (path: string): boolean => path.startsWith(`${KB}/KnowledgeBase/`);
+
 describe('suggestedPages', () => {
   it('offers documents, never a folder\'s access rules — at any depth, in any case', () => {
-    const offered = suggestedPages(TREE, KB, 10).map((e) => e.relativePath);
+    const offered = suggestedPages(TREE, KB, 10, IN_KNOWLEDGE).map((e) => e.relativePath);
     expect(offered).toEqual([
       'knowledge-base/KnowledgeBase/Onboarding.md',
       'knowledge-base/KnowledgeBase/GTM/Pricing.md',
     ]);
   });
 
-  it('skips a folder named after ANY reserved root, at any depth — the same set the root selection uses', () => {
+  it('offers the pages of a folder named like an old root: the space decides, never a folder\'s name', () => {
     const page = (rel: string) => ({ name: rel.split('/').pop()!, relativePath: rel, type: 'file' as const });
     const tree = dir('', [
       dir('knowledge-base', [
@@ -253,13 +256,15 @@ describe('suggestedPages', () => {
         ]),
       ]),
     ]);
-    expect(suggestedPages(tree, KB, 10).map((e) => e.name)).toEqual(['People.md']);
+    expect(suggestedPages(tree, KB, 10, IN_KNOWLEDGE).map((e) => e.name)).toEqual(['rows.md', 'run.md', 'x.md', 'People.md']);
+    // What is no page of the Knowledge app is left out, wherever it lies.
+    expect(suggestedPages(tree, KB, 10, (path) => path.includes('/Team/')).map((e) => e.name)).toEqual(['People.md']);
   });
 
   it('honours the limit breadth-first and reports an empty knowledge base as such', () => {
-    expect(suggestedPages(TREE, KB, 1).map((e) => e.name)).toEqual(['Onboarding.md']);
-    expect(suggestedPages(dir('', [dir(KB, [dir(`${KB}/KnowledgeBase`, [])])]), KB, 3)).toEqual([]);
-    expect(suggestedPages(null, KB, 3)).toEqual([]);
+    expect(suggestedPages(TREE, KB, 1, IN_KNOWLEDGE).map((e) => e.name)).toEqual(['Onboarding.md']);
+    expect(suggestedPages(dir('', [dir(KB, [dir(`${KB}/KnowledgeBase`, [])])]), KB, 3, IN_KNOWLEDGE)).toEqual([]);
+    expect(suggestedPages(null, KB, 3, IN_KNOWLEDGE)).toEqual([]);
   });
 
   it('offers nothing from outside the checkout, and nothing at all without one', () => {
@@ -267,17 +272,17 @@ describe('suggestedPages', () => {
       dir('KnowledgeBase', [file('KnowledgeBase/Planted.md')]),
       ...(TREE.children ?? []),
     ]);
-    expect(suggestedPages(strewn, KB, 10).map((e) => e.relativePath)).toEqual([
+    expect(suggestedPages(strewn, KB, 10, IN_KNOWLEDGE).map((e) => e.relativePath)).toEqual([
       `${KB}/KnowledgeBase/Onboarding.md`,
       `${KB}/KnowledgeBase/GTM/Pricing.md`,
     ]);
-    expect(suggestedPages(dir('', [dir('KnowledgeBase', [file('KnowledgeBase/Planted.md')])]), KB, 10)).toEqual([]);
+    expect(suggestedPages(dir('', [dir('KnowledgeBase', [file('KnowledgeBase/Planted.md')])]), KB, 10, () => true)).toEqual([]);
   });
 });
 
 describe('knowledgeFiles', () => {
-  it('lists every file the Knowledge explorer browses, not only documents — but never access rules or Plugins/', () => {
-    expect(knowledgeFiles(TREE, KB).map((e) => e.relativePath)).toEqual([
+  it('lists every file of the Knowledge space, not only documents — but never access rules or a file of another space', () => {
+    expect(knowledgeFiles(TREE, KB, IN_KNOWLEDGE).map((e) => e.relativePath)).toEqual([
       'knowledge-base/KnowledgeBase/Onboarding.md',
       'knowledge-base/KnowledgeBase/GTM/Pricing.md',
       'knowledge-base/KnowledgeBase/GTM/deals.csv',
@@ -294,9 +299,9 @@ describe('knowledgeFiles', () => {
         ]),
       ]),
     ]);
-    expect(knowledgeFiles(tree, KB).map((e) => e.name)).toEqual(['Team.md']);
-    expect(knowledgeFiles(null, KB)).toEqual([]);
-    expect(knowledgeFiles(TREE, null)).toEqual([]);
+    expect(knowledgeFiles(tree, KB, IN_KNOWLEDGE).map((e) => e.name)).toEqual(['Team.md']);
+    expect(knowledgeFiles(null, KB, IN_KNOWLEDGE)).toEqual([]);
+    expect(knowledgeFiles(TREE, null, IN_KNOWLEDGE)).toEqual([]);
   });
 });
 

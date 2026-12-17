@@ -39,8 +39,10 @@ describe('the erasure slices the composition root wires', () => {
     expect(args.indexOf('ports.erasureParticipants')).toBeLessThan(args.indexOf('managedSignInErasure'));
     // Then the files in transit, whose records name the account in the
     // state every server-worker shares: both stores, after the vault's slice.
-    expect(args).toMatch(/agentTransferErasure\(\[agentUploadStore, agentDownloadStore\]\),?\s*\]\);$/);
+    expect(args).toMatch(/agentTransferErasure\(\[agentUploadStore, agentDownloadStore\]\),/);
     expect(args.indexOf('managedSignInErasure')).toBeLessThan(args.indexOf('agentTransferErasure'));
+    // Last, the person's own spaces: the account's row cannot go while one names it.
+    expect(args).toMatch(/personalSpaceErasure\(\{ spaces: spaceStore, principals: principalStore, gone: spacesGone \}\),?\s*\]\);$/);
 
     // Never written into, never copied: the array a root fills after
     // construction is the array erasure reads, with nothing of core's in it.

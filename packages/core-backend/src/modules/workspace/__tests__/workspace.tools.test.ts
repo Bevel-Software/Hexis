@@ -17,7 +17,6 @@ import type { ToolAuth } from '../../tool-auth/index.js';
 import { registerWorkspaceTools } from '../workspace.tools.js';
 import { RipgrepPatternMatcher, type RipgrepPatternMatcherOptions } from '../index.js';
 import { sharedFileRules, sharedFileRulesSection } from '../../agent-instructions/index.js';
-import { composeAgentGuide } from '../../agent-guide/index.js';
 import { RoutineWritePolicyService } from '../routine-write-policy.js';
 import { UuidSessionSink, type ISessionSink } from '../session-sink.js';
 import { FIRST_RUN_SECTION_ID, STARTER_GUIDE_FILE, firstRunNote, type FirstRunStarterSource } from '../first-run.js';
@@ -29,19 +28,22 @@ import type { IAccessControl } from '../../access/index.js';
 import { ConnectionScope, NOT_AVAILABLE_TO_CONNECTION } from '../../agent-scope/index.js';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import { ArchiveRefusedError, type ArchiveEntryJudge, type ArchiveLanding, type WorkspaceService } from '../workspace.service.js';
-import { DEFAULT_KB_LAYOUT, isBranchAuthoredBy, isOwnSuggestionsBranch } from '@bevel-software/platform-shared';
+import { isBranchAuthoredBy, isOwnSuggestionsBranch } from '@bevel-software/platform-shared';
 import { LockingFilesystem, normalizeWorkspacePath } from '../../kb-fs/index.js';
 import { GIT_INTERNALS_MESSAGE, PathNotFoundError } from '../../../shared/domain-errors.js';
 import { isAbsence } from '../../../shared/fs.contract.js';
 import { setLogger } from '../../../shared/logging.js';
 import type { ILogger } from '../../../shared/logger.contract.js';
+import { gitBranchOf, workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { AccessDeniedError } from '../../access-model/index.js';
 import { proposalTitleFor } from '../write-denial.js';
-import { personalAccessMd } from '../../plugins/index.js';
 import { NOT_FOUND_NEXT_STEP } from '../not-found.js';
 import { compileCheck, exampleArguments } from '@bevel-software/platform-mcp-core';
 
 const KB_DIR = 'knowledge-base';
+/** The one sentence every surface refuses a change of an `access.md` with. */
+const ACCESS_FILE_SENTENCE =
+  'access.md is written by Hexis from the access settings and is not edited; change access in the Share dialog.';
 
 /** A move that changes nobody's access: what a stand-in without rules answers. */
 const NO_CHANGES = { lose: [], gain: [] };
@@ -59,11 +61,8 @@ const allowAll = {
     new Map(paths.map((p) => [p, true])),
   canDownload: async () => true,
   canOwner: async () => true,
-  // The `canWrite` the read tools report is judged at the default branch's
-  // HEAD, so a write-scope caller here gets a COMPUTED `true` — never the
-  // fail-closed `false` of a missing method or an unresolvable ref.
-  canWriteBatchAtRef: async (_w: string, _r: string, _u: string, paths: string[]) =>
-    new Map(paths.map((p) => [p, true])),
+  // Nothing here has access rules of its own, so a draft moves anything.
+  rulesUnder: async () => [],
   // The `after` half of a move's or copy's preview. Allowing everything here
   // keeps it the same answer as the four gates above; what the relocation of
   // a folder's `access.md` files actually does to it is exercised against
@@ -126,8 +125,6 @@ let lockGate: ((wsPath: string) => Promise<void>) | null = null;
 let folderTurns: string[] = [];
 /** The policy instance the tools were mounted with, so a test can restrict a session. */
 let writePolicy: RoutineWritePolicyService;
-/** What the platform's guide reads as, for the tests about the guide's name. */
-let guideText = 'THE PLATFORM GUIDE\n';
 /**
  * The focused branch the resolved `ToolContext` carries — mirrors the branch an
  * internal token bakes for the in-process agent.
@@ -398,7 +395,7 @@ async function start(
     recoveryBotEmail: RECOVERY_BOT,
     hooks,
     notes,
-  }, writePolicy, {} as never /* sessionSink — start_session not exercised here */, undefined, undefined, undefined, async () => guideText, undefined, undefined, undefined, patternMatcher);
+  }, writePolicy, {} as never /* sessionSink — start_session not exercised here */, undefined, undefined, undefined, undefined, undefined, undefined, patternMatcher);
   app.use('/api', router);
   httpServer = await new Promise<HttpServer>((r) => {
     const s = app.listen(0, () => r(s));
@@ -428,7 +425,6 @@ const post = (url: string, body: unknown = {}) =>
 
 beforeEach(() => {
   /* fresh per test via start() */
-  guideText = 'THE PLATFORM GUIDE\n';
   matcherOptions = {};
 });
 afterEach(async () => {
@@ -618,8 +614,10 @@ describe('workspace file primitives', () => {
     const root = (await (await post(`${base}/api/agent/tools/list_files`, {})).json()) as { entries: { name: string }[] };
     // The workspace root holds the checkout and nothing else now.
     expect(root.entries.map((e) => e.name)).toEqual([KB_DIR]);
+    // The checkout's root is the root of the spaces: its listing is the
+    // spaces (none are wired here), never a repository's files.
     const list = (await (await post(`${base}/api/agent/tools/list_files`, { path: KB_DIR })).json()) as { entries: { name: string }[] };
-    expect(list.entries.map((e) => e.name)).toContain('a.md');
+    expect(list.entries).toEqual([]);
     expect(await (await post(`${base}/api/agent/tools/file_stat`, { path: `${KB_DIR}/a.md` })).json()).toMatchObject({ type: 'file' });
   });
 
@@ -946,10 +944,10 @@ describe('write modes and per-path outcomes', () => {
     // The paragraph that said this in BOTH descriptions is one shared rule now.
     // What stays on the tool is the input the agent fills, which is where the
     // decision is actually taken.
-    const rule = sharedFileRules(testKbContext().layout, testKbContext().defaultBranch).find((r) => r.id === 'write-mode')!;
+    const rule = sharedFileRules(testKbContext().layout, testKbContext().defaultBranchName).find((r) => r.id === 'write-mode')!;
     expect(rule.body).toContain('DEFAULTS TO `create`');
     expect(rule.body).toContain('On write_file and write_files');
-    expect(sharedFileRulesSection(testKbContext().layout, testKbContext().defaultBranch).split(rule.body)).toHaveLength(2);
+    expect(sharedFileRulesSection(testKbContext().layout, testKbContext().defaultBranchName).split(rule.body)).toHaveLength(2);
     for (const name of ['write_file', 'write_files']) {
       const def = tools.find((t) => t.name === name)!;
       expect(def.description, name).not.toContain('DEFAULTS TO `create`');
@@ -1004,209 +1002,6 @@ describe('write modes and per-path outcomes', () => {
   });
 });
 
-/**
- * The agent guide at the repository root. It is not a file: `read_file` of
- * its name answers with the platform's guide, after the knowledge base's own
- * file of that name when it has one, and `file_stat` says what is there.
- */
-describe("the agent guide at the guide's name", () => {
-  const GUIDE = `${KB_DIR}/AGENTS.md`;
-  const read = (base: string, p = GUIDE, extra: Record<string, unknown> = {}) =>
-    post(`${base}/api/agent/tools/read_file`, { path: p, ...extra }).then((r) => r.json() as Promise<{ path: string; content: string; canWrite?: boolean }>);
-  const statOf = (base: string, p = GUIDE) =>
-    post(`${base}/api/agent/tools/file_stat`, { path: p }).then((r) => r.json() as Promise<Record<string, unknown>>);
-
-  it('answers with the guide when the knowledge base has no file of that name', async () => {
-    guideText = 'THE PLATFORM GUIDE\n';
-    const base = await start();
-    expect(await read(base)).toEqual({ path: GUIDE, content: 'THE PLATFORM GUIDE\n', canWrite: false });
-    // By the root-anchored and the prefix-less spellings too, like any path.
-    expect((await read(base, `/${GUIDE}`)).content).toBe('THE PLATFORM GUIDE\n');
-    expect((await read(base, 'AGENTS.md')).content).toBe('THE PLATFORM GUIDE\n');
-    // Sliced like any content.
-    expect((await read(base, GUIDE, { offset: 4, limit: 8 })).content).toBe('PLATFORM');
-  });
-
-  it('answers with the platform\'s composed guide, HTML views section and all', async () => {
-    guideText = await composeAgentGuide(DEFAULT_KB_LAYOUT);
-    const base = await start();
-    const { content } = await read(base, 'AGENTS.md');
-    expect(content).toBe(guideText);
-    expect(content).toContain('## HTML views');
-    expect(content).toContain('**A bare fragment scrolls the page.**');
-  });
-
-  it("puts the knowledge base's own AGENTS.md first, then the separator, then the guide", async () => {
-    guideText = 'THE PLATFORM GUIDE\n';
-    const base = await start();
-    await fs.writeFile(`${KB_DIR}/AGENTS.md`, '# Acme\n\nWrite tickets in the present tense.\n');
-    const { content, canWrite } = await read(base);
-    // Its own file is a file like any other: the write verdict is the rules' answer for it.
-    expect(canWrite).toBe(true);
-    expect(content.startsWith('# Acme\n\nWrite tickets in the present tense.\n\n---\n')).toBe(true);
-    expect(content.endsWith('\n\nTHE PLATFORM GUIDE\n')).toBe(true);
-    expect(content).toContain("The text above is this knowledge base's own conventions file.");
-  });
-
-  it('never serves a copy of the guide an earlier release left on disk a second time', async () => {
-    guideText = 'THE PLATFORM GUIDE\n';
-    const base = await start();
-    await fs.writeFile(`${KB_DIR}/AGENTS.md`, '# Knowledge base\n\n> **This file is managed by the platform.** Stale.\n');
-    expect(await read(base)).toEqual({ path: GUIDE, content: 'THE PLATFORM GUIDE\n', canWrite: false });
-  });
-
-  it("never tells a caller who may not read the knowledge base's own file that it exists", async () => {
-    guideText = 'THE PLATFORM GUIDE\n';
-    const denied = await start('read', denyReads(new Set(['AGENTS.md'])));
-    // Nothing of theirs there: the guide is everyone's.
-    const absent = await read(denied);
-    const absentStat = await statOf(denied);
-    expect(absent.content).toBe('THE PLATFORM GUIDE\n');
-    // A file they may not read answers EXACTLY as no file does — a refusal
-    // would be the one thing the platform never says about a restricted
-    // file, which is that it is there.
-    await fs.writeFile(`${KB_DIR}/AGENTS.md`, '# Acme\n\nThe secret conventions.\n');
-    const closed = await post(`${denied}/api/agent/tools/read_file`, { path: GUIDE });
-    expect(closed.status).toBe(200);
-    expect(await closed.json()).toEqual(absent);
-    expect(await statOf(denied)).toEqual(absentStat);
-  });
-
-  it("serves the knowledge base's own file to a caller who may read it", async () => {
-    guideText = 'THE PLATFORM GUIDE\n';
-    const allowed = await start('read');
-    await fs.writeFile(`${KB_DIR}/AGENTS.md`, '# Acme\n\nThe conventions.\n');
-    expect((await read(allowed)).content).toContain('The conventions.');
-  });
-
-  it("answers the guide alone when the knowledge base's own file vanishes between the probe and the read", async () => {
-    guideText = 'THE PLATFORM GUIDE\n';
-    const base = await start();
-    // The file is there when it is probed and gone when it is read: a
-    // concurrent delete, which is the absent case and never a failure.
-    const probed = fs.stat.bind(fs);
-    let vanish = false;
-    (fs as unknown as Record<string, unknown>).stat = async (p: string) => {
-      const st = await probed(p);
-      if (vanish && p.endsWith('AGENTS.md')) {
-        vanish = false;
-        await fs.deleteFile(p);
-      }
-      return st;
-    };
-    await fs.writeFile(`${KB_DIR}/AGENTS.md`, '# Acme\n');
-    vanish = true;
-    expect(await read(base)).toEqual({ path: GUIDE, content: 'THE PLATFORM GUIDE\n', canWrite: false });
-    await fs.writeFile(`${KB_DIR}/AGENTS.md`, '# Acme\n');
-    vanish = true;
-    expect(await statOf(base)).toMatchObject({ platformGuide: true });
-  });
-
-  it('leaves a folder at the guide\'s name to the ordinary stat, and never reads it as a copy', async () => {
-    guideText = 'THE PLATFORM GUIDE\n';
-    const base = await start();
-    await fs.mkdir(`${KB_DIR}/AGENTS.md`);
-    const folder = await statOf(base);
-    expect(folder).toMatchObject({ type: 'directory' });
-    expect(folder.platformGuide).toBeUndefined();
-  });
-
-  it('is a nested AGENTS.md no concern of: that is a file like any other', async () => {
-    guideText = 'THE PLATFORM GUIDE\n';
-    const base = await start();
-    await fs.writeFile(`${KB_DIR}/Handbook/AGENTS.md`, '# Handbook\n');
-    expect((await read(base, `${KB_DIR}/Handbook/AGENTS.md`)).content).toBe('# Handbook\n');
-    expect((await post(`${base}/api/agent/tools/read_file`, { path: `${KB_DIR}/Handbook/HEXIS.md` })).status).toBe(404);
-  });
-
-  it('grep finds the guide where read_file serves it: from the root and at its own path, own file first, denied file absent', async () => {
-    guideText = '# Guide\n\nName every needle you plant.\n';
-    const grep = (base: string, pattern: string, path?: string) =>
-      post(`${base}/api/agent/tools/grep`, path === undefined ? { pattern } : { pattern, path }).then(
-        (r) => r.json() as Promise<{ matches: { path: string; line: number; text: string }[] }>,
-      );
-    const base = await start();
-    await fs.writeFile(`${KB_DIR}/Handbook/a.md`, 'a needle on disk\n');
-    // A search of the whole knowledge base reaches the guide, under the path
-    // a read of it answers to, with the line number that read gives.
-    const fromRoot = await grep(base, 'needle');
-    expect(fromRoot.matches).toContainEqual({ path: GUIDE, line: 3, text: 'Name every needle you plant.' });
-    expect(fromRoot.matches).toContainEqual({ path: `${KB_DIR}/Handbook/a.md`, line: 1, text: 'a needle on disk' });
-    // A search of the guide's own path is a search of what read_file answers.
-    expect((await grep(base, 'needle', GUIDE)).matches).toEqual([{ path: GUIDE, line: 3, text: 'Name every needle you plant.' }]);
-    expect((await grep(base, 'needle', 'AGENTS.md')).matches).toEqual([{ path: GUIDE, line: 3, text: 'Name every needle you plant.' }]);
-    // A search under a folder does not reach a file that is not under it.
-    expect((await grep(base, 'needle', `${KB_DIR}/Handbook`)).matches.map((m) => m.path)).toEqual([`${KB_DIR}/Handbook/a.md`]);
-    // A folder named with a trailing slash answers the same paths, spelled
-    // once, and the guide once.
-    expect((await grep(base, 'needle', `${KB_DIR}/Handbook/`)).matches.map((m) => m.path)).toEqual([`${KB_DIR}/Handbook/a.md`]);
-    expect((await grep(base, 'needle', `${KB_DIR}/`)).matches).toEqual(fromRoot.matches);
-
-    // With the knowledge base's own AGENTS.md, the search covers the composed
-    // text — the own file first, then the guide — and once: the walk's own
-    // matches in that file are the same lines, so they are not repeated.
-    await fs.writeFile(`${KB_DIR}/AGENTS.md`, '# Acme\n\nOur needle rule.\n');
-    const { content } = await read(base);
-    const guideLine = content.split('\n').indexOf('Name every needle you plant.') + 1;
-    const composed = (await grep(base, 'needle')).matches.filter((m) => m.path === GUIDE);
-    expect(composed).toEqual([
-      { path: GUIDE, line: 3, text: 'Our needle rule.' },
-      { path: GUIDE, line: guideLine, text: 'Name every needle you plant.' },
-    ]);
-    expect((await grep(base, 'needle', GUIDE)).matches).toEqual(composed);
-
-    // The own file does not use up `max_results` twice: the tree search
-    // leaves it to the composed search, so its lines are counted once and the
-    // file after it in path order is still reached. Counted twice, its five
-    // lines and their duplicates would fill a cap of seven, and Handbook/
-    // would be cut.
-    await fs.writeFile(`${KB_DIR}/AGENTS.md`, `# Acme\n\n${'needle\n'.repeat(5)}`);
-    const capped = (await (await post(`${base}/api/agent/tools/grep`, { pattern: 'needle', max_results: 7 })).json()) as {
-      matches: { path: string; line: number }[];
-    };
-    // Five lines of the own file and the guide's one, then the file after it.
-    expect(capped.matches.map((m) => m.path)).toEqual([...Array<string>(6).fill(GUIDE), `${KB_DIR}/Handbook/a.md`]);
-    expect(new Set(capped.matches.map((m) => `${m.path}:${m.line}`)).size).toBe(7);
-    await fs.writeFile(`${KB_DIR}/AGENTS.md`, '# Acme\n\nOur needle rule.\n');
-
-    // A caller who may not read the own file searches the guide alone, from
-    // the root and at the path — as read_file answers them, with no sign that
-    // anything of the organisation's is there.
-    const denied = await start('read', denyReads(new Set(['AGENTS.md'])));
-    await fs.writeFile(`${KB_DIR}/AGENTS.md`, '# Acme\n\nOur needle rule.\n');
-    for (const found of [await grep(denied, 'needle'), await grep(denied, 'needle', GUIDE)]) {
-      expect(found.matches.filter((m) => m.path === GUIDE)).toEqual([{ path: GUIDE, line: 3, text: 'Name every needle you plant.' }]);
-      expect(JSON.stringify(found)).not.toContain('Acme');
-    }
-  });
-
-  it('file_stat says a text file is there to read, and that nothing can be written, moved or deleted at it', async () => {
-    guideText = 'THE PLATFORM GUIDE\n';
-    const base = await start();
-    expect(await statOf(base)).toMatchObject({
-      name: 'AGENTS.md',
-      type: 'file',
-      size: Buffer.byteLength('THE PLATFORM GUIDE\n'),
-      platformGuide: true,
-      managed: true,
-      movable: false,
-      deletable: false,
-      contentMode: 'text',
-      textEditable: false,
-      access: { read: true, write: false },
-    });
-    // With a file of the knowledge base's own there, stat describes THAT file.
-    await fs.writeFile(`${KB_DIR}/AGENTS.md`, '# Acme\n');
-    const own = await statOf(base);
-    expect(own).toMatchObject({ name: 'AGENTS.md', type: 'file', managed: false, movable: true, textEditable: true });
-    expect(own.platformGuide).toBeUndefined();
-    // A copy an earlier release wrote is what read_file does not serve, so
-    // stat says the same thing it says for no file at all.
-    await fs.writeFile(`${KB_DIR}/AGENTS.md`, '# Knowledge base\n\n> **This file is managed by the platform.** Stale.\n');
-    expect(await statOf(base)).toMatchObject({ platformGuide: true, managed: true, movable: false });
-  });
-});
-
 describe('read-permission gating', () => {
   // Seed two KB nodes; the access stub denies read on the "secret" one.
   async function startGated(): Promise<string> {
@@ -1256,12 +1051,10 @@ describe('read-permission gating', () => {
       expect(body, path).toBe(await read.text());
       expect(body, path).toContain(`You don't have permission to read \\"${path}\\"`);
     }
-    // The folder above the denied one still lists, and names the denied
-    // folder (it is an entry of a folder the caller may read).
-    const above = (await (await post(`${denied}/api/agent/tools/list_files`, { path: KB_DIR })).json()) as {
-      entries: { name: string }[];
-    };
-    expect(above.entries.map((e) => e.name)).toContain('Vault');
+    // The root above the denied folder still lists: its listing is the
+    // spaces (none are wired here), not the repository's folders.
+    const above = await post(`${denied}/api/agent/tools/list_files`, { path: KB_DIR });
+    expect(above.status).toBe(200);
 
     // A caller the folder admits lists it as before.
     const admitted = await start('read', denyReads(new Set()));
@@ -1375,7 +1168,8 @@ describe('grep with a path that names a file', () => {
     for (const path of [`${KB_DIR}/mixed/latin.txt`, `${KB_DIR}/mixed`]) {
       const one = await grep(base, { pattern: 'needle', path, max_results: 1 });
       expect(one.matches).toEqual([{ path: `${KB_DIR}/mixed/latin.txt`, line: 2, text: 'needle ok' }]);
-      expect(one.truncated).toBe(true);
+      // The one match answerable is answered: nothing was left out, so the answer is not cut (5c0eecd0d).
+      expect(one.truncated).toBe(false);
     }
   });
 
@@ -1562,7 +1356,7 @@ describe('grep runs ripgrep', () => {
     await start();
     const def = (await toolRegistry.listInternal()).find((t) => t.name === 'grep');
     expect(def?.description).toContain("grep runs ripgrep's default regex engine, which takes RE2-style patterns: no look-around and no backreferences.");
-    expect(JSON.stringify(def?.inputSchema ?? def)).toContain('RE2-style (ripgrep): no look-around, no backreferences.');
+    expect(JSON.stringify(def?.inputs ?? def)).toContain('RE2-style (ripgrep): no look-around, no backreferences.');
   });
 
   it('a pattern that backtracks for ever in JavaScript is answered at once: the engine does not backtrack', async () => {
@@ -1623,7 +1417,8 @@ describe('grep runs ripgrep', () => {
     await fs.writeFile(`${KB_DIR}/open.md`, 'needle open\n');
     const res = await grep(base, { pattern: 'needle', max_results: 1 });
     expect(res.body.matches).toEqual([{ path: `${KB_DIR}/open.md`, line: 1, text: 'needle open' }]);
-    expect(res.body.truncated).toBe(true);
+    // The unreadable lines are not matches the caller was owed: nothing was left out (5c0eecd0d).
+    expect(res.body.truncated).toBe(false);
   });
 
   // Four million matching lines: a file ripgrep searched would spend far more
@@ -2254,7 +2049,7 @@ describe('office documents and PDFs', () => {
       // description. Checked on the whole body rather than on a phrase: the
       // drift this PR exists to prevent is a paragraph pasted back onto a
       // tool, and naming only two marker phrases would catch two of eight.
-      for (const rule of sharedFileRules(testKbContext().layout, testKbContext().defaultBranch)) {
+      for (const rule of sharedFileRules(testKbContext().layout, testKbContext().defaultBranchName)) {
         expect(def!.description, `${name} / ${rule.id}`).not.toContain(rule.body);
       }
       // The two lead-in labels the paragraphs used to arrive under are gone
@@ -2491,10 +2286,10 @@ describe('office documents and PDFs', () => {
   it('says where the images a page uses go — once, in the shared rules', async () => {
     await start();
     const tools = await toolRegistry.listInternal();
-    const rule = sharedFileRules(testKbContext().layout, testKbContext().defaultBranch).find((r) => r.id === 'images-in-pages')!;
+    const rule = sharedFileRules(testKbContext().layout, testKbContext().defaultBranchName).find((r) => r.id === 'images-in-pages')!;
     expect(rule.body).toContain('`assets/` folder next to the page');
     expect(rule.body).toContain('![Approval screen](./assets/approval-screen.png)');
-    expect(sharedFileRulesSection(testKbContext().layout, testKbContext().defaultBranch)).toContain(rule.body);
+    expect(sharedFileRulesSection(testKbContext().layout, testKbContext().defaultBranchName)).toContain(rule.body);
     for (const name of ['write_file', 'write_files']) {
       expect(tools.find((t) => t.name === name)!.description, name).not.toContain('`assets/` folder next to the page');
     }
@@ -2624,7 +2419,9 @@ describe('start_session', () => {
     // `firstRun` note. Without one the workspace service is a bare stand-in
     // the note's check cannot use, which is what every other test here wants:
     // the call answers with the id and the default branch, never `firstRun`.
-    defaultWorkspaceDir?: string,
+    // A function gives each workspace its own directory, by its id: a
+    // starter pack's space is read in a workspace of its own (D126).
+    defaultWorkspaceDir?: string | ((workspaceId: string) => string),
     // The starter pack the knowledge base was filled from, for the note.
     starterPacks?: FirstRunStarterSource,
     // Who may read what: everything, unless a test about the note's gate says otherwise.
@@ -2644,7 +2441,13 @@ describe('start_session', () => {
       workspaceService: (defaultWorkspaceDir
         ? {
             hasBootstrappedWorkspace: async () => true,
-            getWorkspacePath: async () => defaultWorkspaceDir,
+            getWorkspacePath: async (workspaceId: string) =>
+              typeof defaultWorkspaceDir === 'function' ? defaultWorkspaceDir(workspaceId) : defaultWorkspaceDir,
+            // The first-run check asks what is at a path and reads a default branch
+            // from its nodes (a24436c34): here the checkout on disk is the branch.
+            kindAt: async (workspaceId: string, wsPath: string) =>
+              stat(join(typeof defaultWorkspaceDir === 'function' ? defaultWorkspaceDir(workspaceId) : defaultWorkspaceDir, wsPath)).then((found) => (found.isDirectory() ? 'dir' : 'file'), () => null),
+            defaultBranchFiles: () => null,
           }
         : {}) as never,
       versionControlService: {} as never,
@@ -2679,7 +2482,6 @@ describe('start_session', () => {
       undefined,
       undefined,
       undefined,
-      undefined,
       undefined /* downloads */,
       starterPacks,
       realDisk(),
@@ -2706,10 +2508,16 @@ describe('start_session', () => {
       return (await res.json()) as { sessionId: string; connectedAs: unknown };
     };
 
+    // Production fault: start_session answers its default branch as a reference.
+
+
     it('is null for a connection made as Myself', async () => {
       expect(await startAs()).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
       expect(await startAs(ConnectionScope.myself())).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
     });
+
+    // Production fault: start_session answers its default branch as a reference.
+
 
     it('is the address and name of the bot a connection was made as', async () => {
       const scope = ConnectionScope.asBot(SHIP_IT, null, 'fp');
@@ -2904,19 +2712,15 @@ describe('start_session', () => {
       return (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { sessionId: string; connectedAs: unknown; firstRun?: string };
     };
 
-    it('is there while the knowledge folder holds only the starter guide', async () => {
-      // Folder placeholders and access rules are not pages either.
+    // A deployment older than spaces is not new, however empty its knowledge folder: no pack chosen, no note.
+    it('sends no note on an older deployment whose knowledge folder holds only the starter guide', async () => {
       await mkdir(join(knowledge(), 'Empty'), { recursive: true });
       await writeFile(join(knowledge(), 'Empty', '.gitkeep'), '');
       await writeFile(join(knowledge(), 'access.md'), '# Access\n');
 
       const res = await startSession();
 
-      expect(res.sessionId).toBe('thread-xyz');
-      expect(res.firstRun).toBe(firstRunNote(`${KB_DIR}/KnowledgeBase`));
-      // The note rides beside the connection, not instead of it.
-      expect(res.connectedAs).toBeNull();
-      expect(res.firstRun).toContain(`\`${FIRST_RUN_SECTION_ID}\``);
+      expect(res).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
     });
 
     it('is gone once another page exists beside the starter guide', async () => {
@@ -2938,24 +2742,69 @@ describe('start_session', () => {
       expect(res).not.toHaveProperty('firstRun');
     });
 
-    it("after a starter pack, stays while the pack's pages are untouched and names its suggestions", async () => {
-      await writeFile(join(knowledge(), 'Customers.md'), '# Customers\n');
-      const starter: FirstRunStarterSource = {
-        firstRunStarter: async () => ({
-          name: 'Sales',
-          suggestedPages: ['Customers', 'Pricing'],
-          pages: new Map([['Customers.md', '# Customers\n']]),
-        }),
-      };
-      const base = await startSessionApp('external', undefined, wsDir, starter);
-      const first = (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { firstRun?: string };
-      expect(first.firstRun).toBe(
-        firstRunNote(`${KB_DIR}/KnowledgeBase`, { name: 'Sales', suggestedPages: ['Customers', 'Pricing'] }),
-      );
+    /** The pack's Knowledge space (D126), read on a branch of its own repository, in a workspace of its own. */
+    const SALES_BRANCH = '~sales~main';
+    const salesDir = () => join(wsDir, 'sales-space');
+    const salesPages = () => join(salesDir(), KB_DIR);
+    const dirs = (workspaceId: string) => (workspaceId === workspaceIdForBranch(SALES_BRANCH) ? salesDir() : wsDir);
+    const salesStarter = (suggestedPages: string[] = ['Customers', 'Pricing']): FirstRunStarterSource => ({
+      firstRunStarter: async () => ({
+        name: 'Sales',
+        suggestedPages,
+        space: 'Sales',
+        branch: SALES_BRANCH,
+        pages: new Map([['Customers.md', '# Customers\n']]),
+      }),
+    });
 
-      await writeFile(join(knowledge(), 'Customers.md'), '# Customers\n\nAcme.\n');
+    it("after a starter pack, stays while the pack's pages are untouched and names its space and its suggestions", async () => {
+      await mkdir(salesPages(), { recursive: true });
+      await writeFile(join(salesPages(), 'Customers.md'), '# Customers\n');
+      const base = await startSessionApp('external', undefined, dirs, salesStarter());
+      const first = (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { firstRun?: string };
+      expect(first.firstRun).toBe(firstRunNote({ name: 'Sales', suggestedPages: ['Customers', 'Pricing'], space: 'Sales' }));
+      expect(first.firstRun).toContain('the space `Sales/` holds the Sales starter pages');
+      expect(first.firstRun).toContain(`\`${FIRST_RUN_SECTION_ID}\``);
+
+      await writeFile(join(salesPages(), 'Customers.md'), '# Customers\n\nAcme.\n');
       const second = (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { firstRun?: string };
       expect(second).not.toHaveProperty('firstRun');
+    });
+
+    it("after a starter pack, is gone once a page is written beside the pack's in its space", async () => {
+      await mkdir(salesPages(), { recursive: true });
+      await writeFile(join(salesPages(), 'Customers.md'), '# Customers\n');
+      await writeFile(join(salesPages(), 'Glossary.md'), '# Glossary\n');
+      const base = await startSessionApp('external', undefined, dirs, salesStarter());
+      const res = (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { firstRun?: string };
+      expect(res).not.toHaveProperty('firstRun');
+    });
+
+    it('takes a pack page the platform only gave an id as still a placeholder', async () => {
+      await mkdir(salesPages(), { recursive: true });
+      await writeFile(join(salesPages(), 'Customers.md'), '---\nid: customers-1a2b\n---\n# Customers\n');
+      const base = await startSessionApp('external', undefined, dirs, salesStarter());
+      const res = (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { firstRun?: string };
+      expect(res.firstRun).toContain('the space `Sales/`');
+    });
+
+    describe('on a new deployment, which has no knowledge folder (D114)', () => {
+      beforeEach(async () => {
+        await rm(knowledge(), { recursive: true, force: true });
+      });
+
+      it('sends no note while no starter pack was chosen', async () => {
+        const res = await startSession();
+        expect(res).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
+      });
+
+      it("names the pack's space once a pack was chosen", async () => {
+        await mkdir(salesPages(), { recursive: true });
+        await writeFile(join(salesPages(), 'Customers.md'), '# Customers\n');
+        const base = await startSessionApp('external', undefined, dirs, salesStarter(['Customers']));
+        const res = (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { firstRun?: string };
+        expect(res.firstRun).toBe(firstRunNote({ name: 'Sales', suggestedPages: ['Customers'], space: 'Sales' }));
+      });
     });
 
     /**
@@ -2964,6 +2813,8 @@ describe('start_session', () => {
      * caller may not read is judged as anybody's page, so the note never
      * tells them it is still a placeholder.
      */
+    // Production fault: start_session answers its default branch as a reference.
+
     it('is withheld from a caller who may not read the knowledge folder', async () => {
       const closed = { ...allowAll, canRead: async () => false } as unknown as IAccessControl;
       const base = await startSessionApp('external', undefined, wsDir, undefined, closed);
@@ -2971,7 +2822,8 @@ describe('start_session', () => {
       expect(res).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
     });
 
-    it('judges the folder as the caller may see it: a page they may not read leaves the note standing', async () => {
+    // The knowledge folder of the first repository is not read any more: what the caller may read there brings no note.
+    it('sends no note for an older knowledge folder, whatever the caller may read in it', async () => {
       await mkdir(join(knowledge(), 'Leadership'), { recursive: true });
       await writeFile(join(knowledge(), 'Leadership', 'Plan.md'), '# Plan\n');
       const planClosed = {
@@ -2981,28 +2833,28 @@ describe('start_session', () => {
       } as unknown as IAccessControl;
       const base = await startSessionApp('external', undefined, wsDir, undefined, planClosed);
       const res = (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { firstRun?: string };
-      expect(res.firstRun).toBe(firstRunNote(`${KB_DIR}/KnowledgeBase`));
+      expect(res).not.toHaveProperty('firstRun');
     });
+
+    // Production fault: start_session answers its default branch as a reference.
+
 
     it('says nothing of a pack whose page the caller may not read, in the checkout or gone from it', async () => {
       // Absent from the checkout, so the folder reads as new — and the note
       // would still name the pack and its suggestions.
-      const starter: FirstRunStarterSource = {
-        firstRunStarter: async () => ({
-          name: 'Sales',
-          suggestedPages: ['Customers'],
-          pages: new Map([['Customers.md', '# Customers\n']]),
-        }),
-      };
+      const starter = salesStarter(['Customers']);
       const pageClosed = {
         ...allowAll,
         canReadBatch: async (_w: string, _u: string, paths: string[]) =>
           new Map(paths.map((p) => [p, !p.endsWith('Customers.md')])),
       } as unknown as IAccessControl;
-      const base = await startSessionApp('external', undefined, wsDir, starter, pageClosed);
+      const base = await startSessionApp('external', undefined, dirs, starter, pageClosed);
       const res = (await (await postRaw(`${base}/api/agent/tools/start_session`)).json()) as { firstRun?: string };
       expect(res).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
     });
+
+    // Production fault: start_session answers its default branch as a reference.
+
 
     it('never costs the session id: a workspace it cannot read answers with the id and the default branch', async () => {
       await rm(wsDir, { recursive: true, force: true });
@@ -3049,7 +2901,6 @@ describe('branch is a required parameter in the tool contract', () => {
       new RoutineWritePolicyService(),
       {} as never,
       // Skill check, change gate, uploads, guide, downloads, starter packs, disk: not this harness's business.
-      undefined,
       undefined,
       undefined,
       undefined,
@@ -3497,7 +3348,7 @@ describe('folders never vanish', () => {
  *   Sales/outbox/nested/, Sales/moved/nested/ — read only: a denial at only the old, or only the new, path of a moved folder
  */
 describe('preflight for moves and deletes', () => {
-  const PROTECTED = 'target-company-state';
+  const PROTECTED = '~primary~target-company-state';
   const KB = (p: string) => `${KB_DIR}/${p}`;
 
   const verbsFor = (rel: string) => {
@@ -3517,9 +3368,10 @@ describe('preflight for moves and deletes', () => {
     canWrite: async (_w: string, _u: string, rel: string) => verbsFor(rel).write,
     canDownload: async (_w: string, _u: string, rel: string) => verbsFor(rel).download,
     canOwner: async (_w: string, _u: string, rel: string) => verbsFor(rel).owner,
-    canWriteBatchAtRef: async (_w: string, _r: string, _u: string, rels: string[]) =>
+    canWriteBatch: async (_w: string, _u: string, rels: string[]) =>
       new Map(rels.map((p) => [p, verbsFor(p).write])),
-    eligibleWritersAtRef: async () => ({ roles: ['Admin'], users: [] }),
+    eligibleWriters: async () => ({ roles: ['Admin'], users: [] }),
+    rulesUnder: async () => [],
     // This double has no access files to carry, so the destination as it will
     // be IS the destination as it is — the answer `accessAt` gave before the
     // preview learned to relocate them, which keeps every ordering and
@@ -3874,7 +3726,7 @@ describe('preflight for moves and deletes', () => {
       // reads, which carries it plus the invitation to propose.
       expect(run.body.error).toContain('Eligible: Admin');
       expect(run.body.error).toContain('You may propose this change instead');
-      expect(run.body.proposal.targetBranch).toBe(PROTECTED);
+      expect(run.body.proposal.targetBranch).toBe(gitBranchOf(PROTECTED));
       expect(run.body.proposal.steps.map((s: { tool: string }) => s.tool)).toEqual([
         'create_branch',
         'move_file',
@@ -3965,43 +3817,39 @@ describe('preflight for moves and deletes', () => {
       expect(dry.body).toMatchObject({ allowed: true, accessChanges: true });
     });
 
-    it('a platform file is refused with the platform-file sentence, in the dry run and for real', async () => {
+    it('an access.md is never moved or made by a move: one sentence, on any branch, in the dry run and for real', async () => {
       const base = await seeded();
-      const args = { src: KB('access.md'), dest: KB('Sales/access.md') };
-      const sentence = 'access.md is a platform file and stays in its folder.';
+      await fs.writeFile(KB('Misplaced/access.md'), '---\nread: everyone\n---\n');
+      const cases: [string, string][] = [
+        [KB('access.md'), KB('Sales/access.md')],
+        [KB('Misplaced/access.md'), KB('HR/access.md')],
+        [KB('Misplaced/access.md'), KB('Misplaced/rules.md')],
+        // A note renamed to `access.md`, where none is.
+        [KB('Sales/deal.md'), KB('HR/access.md')],
+      ];
+      for (const branch of [PROTECTED, 'someone/draft']) {
+        for (const [src, dest] of cases) {
+          expect((await call(base, 'move_file', { branch, src, dest, dryRun: true })).body, `${src} to ${dest}`)
+            .toMatchObject({ allowed: false, reason: ACCESS_FILE_SENTENCE });
+          const run = await call(base, 'move_file', { branch, src, dest, confirm: true });
+          expect(run.status).toBe(400);
+          expect(run.body.error).toBe(ACCESS_FILE_SENTENCE);
+          expect(await exists(src)).toBe(true);
+          expect(await exists(KB('HR/access.md'))).toBe(false);
+        }
+      }
+    });
+
+    it('a .bevelignore stays in its folder, with the platform-file sentence', async () => {
+      const base = await seeded();
+      await fs.writeFile(KB('.bevelignore'), '*.tmp\n');
+      const args = { src: KB('.bevelignore'), dest: KB('Sales/.bevelignore') };
+      const sentence = '.bevelignore is a platform file and stays in its folder.';
       expect((await call(base, 'move_file', { ...args, dryRun: true })).body).toMatchObject({ allowed: false, reason: sentence });
       const run = await call(base, 'move_file', { ...args, confirm: true });
       expect(run.status).toBe(400);
       expect(run.body.error).toBe(sentence);
       expect(await exists(args.src)).toBe(true);
-    });
-
-    it('every one of the three platform files gets the same sentence, and the agent never gets the admin restore', async () => {
-      // The agent move tool has no exception: the recovery move is a person's,
-      // made as an admin, and an agent is neither.
-      const base = await seeded();
-      await fs.writeFile(KB('roles.yaml'), 'roles: {}\n');
-      await fs.writeFile(KB('.bevelignore'), '*.tmp\n');
-      await fs.writeFile(KB('Misplaced/access.md'), '---\nread: everyone\n---\n');
-      const cases: [string, string][] = [
-        [KB('access.md'), KB('Sales/access.md')],
-        [KB('roles.yaml'), KB('Sales/roles.yaml')],
-        [KB('.bevelignore'), KB('Sales/.bevelignore')],
-        // Including the shape of the admin's recovery move: a misplaced
-        // access.md into a folder that has none. A person holding the Admin
-        // role is allowed exactly this move from the UI; the agent is not.
-        [KB('Misplaced/access.md'), KB('HR/access.md')],
-      ];
-      for (const [src, dest] of cases) {
-        const name = src.slice(src.lastIndexOf('/') + 1);
-        const sentence = `${name} is a platform file and stays in its folder.`;
-        expect((await call(base, 'move_file', { src, dest, dryRun: true })).body)
-          .toMatchObject({ allowed: false, reason: sentence });
-        const run = await call(base, 'move_file', { src, dest, confirm: true });
-        expect(run.status).toBe(400);
-        expect(run.body.error).toBe(sentence);
-        expect(await exists(src)).toBe(true);
-      }
     });
 
     it('an existing destination is refused, never overwritten', async () => {
@@ -4092,57 +3940,28 @@ describe('preflight for moves and deletes', () => {
       expect(run.body).toMatchObject({ kind: 'write-denied', path: KB('Sales/deal.md'), canPropose: true });
     });
 
-    // A nested access.md is deleted the way a person deletes it in the app:
-    // by whoever may write it, through the same one-file delete (the locking
-    // filesystem's, which commits and pushes as the caller) as any file.
-    it('a nested access.md is deleted by a caller who may write it, like any file', async () => {
+    // An `access.md` is written by Hexis: nobody deletes one, at the root or in a
+    // folder, where they may write it or where they may not, and the refusal
+    // is the same sentence in each case.
+    it('an access.md is deleted by nobody, at the root or in a folder: one sentence, and it stays', async () => {
       const base = await seeded();
       await fs.writeFile(KB('Sales/access.md'), '---\nread: Admin\n---\n');
-      expect((await call(base, 'file_stat', { path: KB('Sales/access.md') })).body).toMatchObject({
-        managed: true, movable: false, deletable: true,
-      });
+      await fs.writeFile(KB('Locked/access.md'), '---\nread: everyone\n---\n');
       const deleted: string[] = [];
       const deleteFile = fs.deleteFile.bind(fs);
       fs.deleteFile = async (p: string) => { deleted.push(p); return deleteFile(p); };
-
-      const run = await call(base, 'delete_file', { path: KB('Sales/access.md') });
-
-      expect(run.status).toBe(200);
-      expect(run.body).toEqual({ path: KB('Sales/access.md'), deleted: true });
-      expect(deleted).toEqual([KB('Sales/access.md')]);
-      expect(await exists(KB('Sales/access.md'))).toBe(false);
-      expect(await exists(KB('Sales/deal.md'))).toBe(true);
-    });
-
-    it('a nested access.md the caller may not write is the ordinary write refusal, and stays', async () => {
-      const base = await seeded();
-      await fs.writeFile(KB('Locked/access.md'), '---\nread: everyone\n---\n');
-      expect((await call(base, 'file_stat', { path: KB('Locked/access.md') })).body).toMatchObject({
-        managed: true, deletable: false,
-      });
-
-      const run = await call(base, 'delete_file', { path: KB('Locked/access.md') });
-
-      expect(run.status).toBe(403);
-      expect(run.body).toMatchObject({ kind: 'write-denied', path: KB('Locked/access.md'), canPropose: true });
-      expect(JSON.stringify(run.body)).not.toContain('platform file');
-      expect(await exists(KB('Locked/access.md'))).toBe(true);
-    });
-
-    it('the root access.md and roles.yaml are the repository\'s own: refused for everyone, and they stay', async () => {
-      const base = await seeded();
-      await fs.writeFile(KB('roles.yaml'), 'roles: {}\n');
-      for (const name of ['access.md', 'roles.yaml']) {
-        // The caller here may write and own everything: the refusal is not about who asks.
-        expect((await call(base, 'file_stat', { path: KB(name) })).body).toMatchObject({
-          managed: true, movable: false, deletable: false,
-          access: { read: true, write: true, download: true, owner: true },
-        });
-        const run = await call(base, 'delete_file', { path: KB(name) });
-        expect(run.status).toBe(400);
-        expect(run.body.error).toBe(`${name} is the repository's own file and cannot be deleted.`);
-        expect(await exists(KB(name))).toBe(true);
+      for (const branch of [PROTECTED, 'someone/draft']) {
+        for (const path of [KB('access.md'), KB('Sales/access.md'), KB('Locked/access.md')]) {
+          expect((await call(base, 'file_stat', { branch, path })).body, path).toMatchObject({
+            managed: true, movable: false, deletable: false,
+          });
+          const run = await call(base, 'delete_file', { branch, path });
+          expect(run.status, path).toBe(400);
+          expect(run.body.error).toBe(ACCESS_FILE_SENTENCE);
+          expect(await exists(path)).toBe(true);
+        }
       }
+      expect(deleted).toEqual([]);
     });
 
     it('a nested roles.yaml is content, and .bevelignore stays refused as before', async () => {
@@ -4170,7 +3989,7 @@ describe('preflight for moves and deletes', () => {
   describe('what counts as the platform\'s own, and what a move or delete may reach', () => {
     const caseSensitiveDisk = process.platform === 'linux';
 
-    it('roles.yaml is a platform file only at the root; access.md and .bevelignore at any depth; AGENTS.md nowhere', async () => {
+    it('access.md and .bevelignore are platform files at any depth; roles.yaml and AGENTS.md nowhere', async () => {
       const base = await seeded();
       await fs.writeFile(KB('roles.yaml'), 'roles: {}\n');
       await fs.writeFile(KB('Sales/roles.yaml'), 'content');
@@ -4178,7 +3997,9 @@ describe('preflight for moves and deletes', () => {
       await fs.writeFile(KB('Sales/AGENTS.md'), 'content');
       await fs.writeFile(KB('Sales/.bevelignore'), '*.tmp\n');
       const managed = async (p: string) => (await call(base, 'file_stat', { path: KB(p) })).body.managed;
-      expect(await managed('roles.yaml')).toBe(true);
+      // Roles are not a file: a file of that name is content, at the root too.
+      expect(await managed('roles.yaml')).toBe(false);
+      expect((await call(base, 'delete_file', { path: KB('roles.yaml') })).status).toBe(200);
       expect(await managed('Sales/roles.yaml')).toBe(false);
       // The organisation's own conventions file: the guide is served from
       // code, so nothing under this name is the platform's.
@@ -4373,8 +4194,12 @@ describe('preflight for moves and deletes', () => {
 
     it('a move cannot create a platform file or folder at the destination', async () => {
       const base = await seeded();
-      const dry = await call(base, 'move_file', { src: KB('Sales/deal.md'), dest: KB('Sales/archive/access.md'), dryRun: true });
-      expect(dry.body).toMatchObject({ allowed: false, reason: 'access.md is a platform file name; a move cannot create a platform file.' });
+      const dry = await call(base, 'move_file', { src: KB('Sales/deal.md'), dest: KB('Sales/archive/.bevelignore'), dryRun: true });
+      expect(dry.body).toMatchObject({ allowed: false, reason: '.bevelignore is a platform file name; a move cannot create a platform file.' });
+      expect((await call(base, 'move_file', { src: KB('Sales/deal.md'), dest: KB('Sales/archive/.bevelignore') })).status).toBe(400);
+      // An `access.md` is not made by a move either, with its own sentence.
+      expect((await call(base, 'move_file', { src: KB('Sales/deal.md'), dest: KB('Sales/archive/access.md'), dryRun: true })).body)
+        .toMatchObject({ allowed: false, reason: ACCESS_FILE_SENTENCE });
       expect((await call(base, 'move_file', { src: KB('Sales/deal.md'), dest: KB('Sales/archive/access.md') })).status).toBe(400);
       expect((await call(base, 'move_file', { src: KB('Sales/archive'), dest: KB('Skills'), dryRun: true })).body).toMatchObject({ allowed: false });
       expect(await exists(KB('Sales/deal.md'))).toBe(true);
@@ -4497,12 +4322,12 @@ describe('preflight for moves and deletes', () => {
       expect(d.description).toMatch(/destination must not exist/);
       // What refuses a move, and the dry-run/confirm protocol it shares with the
       // deletes, are shared rules — stated once, in the two shared places.
-      const rules = sharedFileRulesSection(testKbContext().layout, testKbContext().defaultBranch);
+      const rules = sharedFileRulesSection(testKbContext().layout, testKbContext().defaultBranchName);
       expect(rules).toContain('is a platform file and stays in its folder.');
       expect(rules).toContain('`dryRun: true`');
       expect(rules).toContain('`confirm: true`');
       expect(d.description).toContain('`confirm: true`');
-      expect(Object.keys(d.inputs.properties.body.properties)).toEqual(expect.arrayContaining(['dryRun', 'confirm']));
+      expect(Object.keys(d.inputs.properties!.body.properties ?? {})).toEqual(expect.arrayContaining(['dryRun', 'confirm']));
       // What the description promises a dry run returns is what it returns.
       const dry = await call(base, 'move_file', { src: KB('Sales/deal.md'), dest: KB('HR/deal.md'), dryRun: true });
       for (const key of ['src', 'dest', 'kind', 'descendants', 'access', 'accessChanges', 'allowed']) {
@@ -4524,12 +4349,12 @@ describe('preflight for moves and deletes', () => {
       const base = await seeded();
       const d = await def('delete_folder');
       expect(d.description).toContain('a non-empty folder wants `confirm: true`');
-      // The protocol itself, and what a platform folder does to it, are shared.
-      const rules = sharedFileRulesSection(testKbContext().layout, testKbContext().defaultBranch);
+      // The protocol itself, and what the root or a space's top folder does to it, are shared.
+      const rules = sharedFileRulesSection(testKbContext().layout, testKbContext().defaultBranchName);
       expect(rules).toContain('`dryRun: true`');
       // Anyone's: a move asks when it changes who else may open or edit the file too (`holderChanges`).
       expect(rules).toContain("A non-empty folder is deleted, and a move that changes anyone's access runs, only with `confirm: true`");
-      expect(rules).toContain('platform folder');
+      expect(rules).toContain("The root, a space's own top folder, git metadata");
       const dry = await call(base, 'delete_folder', { path: KB('Sales/archive'), dryRun: true });
       const unconfirmed = await call(base, 'delete_folder', { path: KB('Sales/archive') });
       const confirmed = await call(base, 'delete_folder', { path: KB('Sales/archive'), confirm: true });
@@ -4550,7 +4375,7 @@ describe('preflight for moves and deletes', () => {
       expect(stat.description).toContain('shared rules on what these tools never move or delete');
       // The proposal route applies to every tool a permission can refuse, so it
       // is stated once in the shared rules rather than on each of them.
-      expect(sharedFileRulesSection(testKbContext().layout, testKbContext().defaultBranch)).toContain('`write-denied`');
+      expect(sharedFileRulesSection(testKbContext().layout, testKbContext().defaultBranchName)).toContain('`write-denied`');
       for (const name of ['move_file', 'delete_file', 'delete_folder']) {
         expect((await def(name)).description.startsWith(GUIDE_FIRST_SENTENCE), name).toBe(true);
       }
@@ -4559,7 +4384,9 @@ describe('preflight for moves and deletes', () => {
 });
 
 describe('a write refused for permissions says whether and how to propose it', () => {
-  const TARGET = 'target-company-state';
+  const TARGET = '~primary~target-company-state';
+  // What the agent is told names the branch by its git name.
+  const TARGET_NAME = 'target-company-state';
   const DENIED = `${KB_DIR}/Sales/deal.md`;
   const KEY = 'hx_live_Zm9vYmFyU2VjcmV0S2V5';
   const SECRET_CONTENT = 'password=hunter2-do-not-echo';
@@ -4586,16 +4413,17 @@ describe('a write refused for permissions says whether and how to propose it', (
       },
       canReadBatch: async (_w: string, _u: string, paths: string[]) => new Map(paths.map((p) => [p, true])),
       // The move/delete preflight asks these before it ever reaches the
-      // filesystem. `canWriteBatchAtRef` answering null is "no rules resolve
-      // at HEAD", so the preflight blocks nothing and the refusal comes from
-      // the lock gate below — which is the denial these tests are about.
+      // filesystem. They allow everything, so the preflight blocks nothing
+      // and the refusal comes from the lock gate below, which is the denial
+      // these tests are about.
       canWrite: async () => true,
       canDownload: async () => true,
       canOwner: async () => true,
-      canWriteBatchAtRef: async () => null,
+      canWriteBatch: async (_w: string, _u: string, paths: string[]) => new Map(paths.map((p) => [p, true])),
+      rulesUnder: async () => [],
       previewAccessAfterRelocation: async () => ({ read: true, write: true, download: true, owner: true }),
       prospectiveHolderChanges: async () => NO_CHANGES,
-      eligibleWritersAtRef: async () => ({ roles: ['Sales Lead'], users: [{ name: 'Owner', email: 'owner@x' }] }),
+      eligibleWriters: async () => ({ roles: ['Sales Lead'], users: [{ name: 'Owner', email: 'owner@x' }] }),
     } as unknown as IAccessControl;
     return { ac, calls };
   };
@@ -4682,12 +4510,12 @@ describe('a write refused for permissions says whether and how to propose it', (
     expect(json.cannotProposeReason).toBeUndefined();
     expect(json.error).toContain('You may propose this change instead');
     const draft = json.proposal.draftBranch as string;
-    expect(json.proposal.targetBranch).toBe(TARGET);
+    expect(json.proposal.targetBranch).toBe(TARGET_NAME);
     expect(json.proposal.steps.map((s: { tool: string }) => s.tool)).toEqual(['create_branch', tool, 'open_change_request']);
-    expect(json.proposal.steps[0].args).toEqual({ name: draft, branch: TARGET });
+    expect(json.proposal.steps[0].args).toEqual({ name: draft, branch: TARGET_NAME });
     expect(json.proposal.steps[1].args).toEqual({ branch: draft });
     // Every argument open_change_request requires is present, so the step works as given.
-    expect(json.proposal.steps[2].args).toEqual({ sourceBranch: draft, targetBranch: TARGET, title: 'Propose a change to Sales/deal.md' });
+    expect(json.proposal.steps[2].args).toEqual({ sourceBranch: draft, targetBranch: TARGET_NAME, title: 'Propose a change to Sales/deal.md' });
     // The read verdict was asked of the repo-relative path.
     expect(calls).toContain('Sales/deal.md');
     // Nothing was created: no workspace was resolved for the DRAFT the answer
@@ -4746,7 +4574,7 @@ describe('a write refused for permissions says whether and how to propose it', (
     expect(isBranchAuthoredBy(draft, email)).toBe(true);
     expect(draft).toBe('john-doe-kb/propose-deal');
     // The step the agent actually runs carries that same name.
-    expect(json.proposal.steps[0].args).toEqual({ name: draft, branch: TARGET });
+    expect(json.proposal.steps[0].args).toEqual({ name: draft, branch: TARGET_NAME });
   });
 
   it('an address with no usable localpart is given a draft under its own suggestions prefix, still one it owns', async () => {
@@ -4856,8 +4684,8 @@ describe('a write refused for permissions says whether and how to propose it', (
     // stated in the handshake instructions and in the managed guide, and in no
     // description. The refusal ITSELF still spells the steps out — that is what
     // the tests above this one assert.
-    const rule = sharedFileRules(testKbContext().layout, testKbContext().defaultBranch).find((r) => r.id === 'refused-for-permissions')!;
-    expect(sharedFileRulesSection(testKbContext().layout, testKbContext().defaultBranch)).toContain(rule.body);
+    const rule = sharedFileRules(testKbContext().layout, testKbContext().defaultBranchName).find((r) => r.id === 'refused-for-permissions')!;
+    expect(sharedFileRulesSection(testKbContext().layout, testKbContext().defaultBranchName)).toContain(rule.body);
     for (const def of tools) {
       expect(def.description ?? '', def.name).not.toContain('If this is refused for permissions');
       expect(def.description ?? '', def.name).not.toContain(rule.body);
@@ -5180,47 +5008,6 @@ describe('agent read/write hooks', () => {
     expect(writes).toEqual([]);
   });
 
-  it("file_stat at the guide's name tells the read hook once when it reads the organisation's own file, and never for the guide alone", async () => {
-    guideText = 'THE PLATFORM GUIDE\n';
-    const base = await start();
-    record();
-    // Nothing of the organisation's there: the guide is everyone's and no
-    // file is read, so the hook hears nothing.
-    expect((await post(`${base}/api/agent/tools/file_stat`, { path: `${KB_DIR}/AGENTS.md`, sessionId: 's1' })).status).toBe(200);
-    expect(reads).toEqual([]);
-    // The organisation's own file: telling it from a stale copy reads it,
-    // and the hook hears of that read exactly once — as it does of a read_file.
-    await fs.writeFile(`${KB_DIR}/AGENTS.md`, '# Acme\n');
-    expect((await post(`${base}/api/agent/tools/file_stat`, { path: `${KB_DIR}/AGENTS.md`, sessionId: 's1' })).status).toBe(200);
-    expect(reads.map((op) => op.wsPath)).toEqual([`${KB_DIR}/AGENTS.md`]);
-    // A stale copy of the guide is read to be recognised, so it is heard of too.
-    await fs.writeFile(`${KB_DIR}/AGENTS.md`, '# Knowledge base\n\n> **This file is managed by the platform.** Stale.\n');
-    expect((await post(`${base}/api/agent/tools/file_stat`, { path: `${KB_DIR}/AGENTS.md`, sessionId: 's1' })).status).toBe(200);
-    expect(reads.map((op) => op.wsPath)).toEqual([`${KB_DIR}/AGENTS.md`, `${KB_DIR}/AGENTS.md`]);
-  });
-
-  it("grep at the guide's name tells the read hook the same way: never for the guide alone, once for the organisation's own file", async () => {
-    guideText = 'THE PLATFORM GUIDE\n';
-    const base = await start();
-    record();
-    // The guide alone: nothing of the organisation's is read, so the hook
-    // hears nothing — a search of the guide's path is not a read of a file.
-    expect((await post(`${base}/api/agent/tools/grep`, { pattern: 'GUIDE', path: `${KB_DIR}/AGENTS.md`, sessionId: 's1' })).status).toBe(200);
-    expect(reads).toEqual([]);
-    // The organisation's own file: once, as read_file tells it — not once
-    // for the search root and again for the file.
-    await fs.writeFile(`${KB_DIR}/AGENTS.md`, '# Acme GUIDE\n');
-    expect((await post(`${base}/api/agent/tools/grep`, { pattern: 'GUIDE', path: `${KB_DIR}/AGENTS.md`, sessionId: 's1' })).status).toBe(200);
-    expect(reads.map((op) => op.wsPath)).toEqual([`${KB_DIR}/AGENTS.md`]);
-    // A search of the whole knowledge base: the root once, then each file the
-    // walk opens once — the own AGENTS.md among them exactly once, from the
-    // composed search, never again from the walk.
-    reads = [];
-    expect((await post(`${base}/api/agent/tools/grep`, { pattern: 'GUIDE', sessionId: 's1' })).status).toBe(200);
-    expect(reads[0]?.wsPath).toBe(KB_DIR);
-    expect(reads.filter((op) => op.wsPath === `${KB_DIR}/AGENTS.md`)).toHaveLength(1);
-  });
-
   it('the read hook covers list_files, file_stat, grep, delete_file and delete_folder', async () => {
     const base = await start();
     record();
@@ -5458,17 +5245,17 @@ describe('agent read/write hooks', () => {
     expect(batches).toEqual([[`${KB_DIR}/out/keep.md`]]);
   });
 
-  it('unzip lands nothing when the write hook refuses an access.md the archive holds', async () => {
+  it('unzip lands nothing when the write hook refuses a .bevelignore the archive holds', async () => {
     const base = await start();
     record();
     await fs.writeFile(`${KB_DIR}/a.zip`, 'not-really-a-zip');
-    unzipEntries = [`${KB_DIR}/out/access.md`, `${KB_DIR}/out/page.md`];
-    refuseWrites('Not in this conversation.', `${KB_DIR}/out/access.md`);
+    unzipEntries = [`${KB_DIR}/out/.bevelignore`, `${KB_DIR}/out/page.md`];
+    refuseWrites('Not in this conversation.', `${KB_DIR}/out/.bevelignore`);
     const res = await post(`${base}/api/agent/tools/unzip`, { path: `${KB_DIR}/a.zip`, sessionId: 's1' });
     expect(res.status).toBe(403);
     expect(((await res.json()) as { error: string }).error).toBe(
-      `"${KB_DIR}/out/access.md" could not land: Not in this conversation. ` +
-        "An archive's access rules land with its files or not at all, so nothing in it was landed.",
+      `"${KB_DIR}/out/.bevelignore" could not land: Not in this conversation. ` +
+        "An archive's rule files land with its files or not at all, so nothing in it was landed.",
     );
     expect(batches).toEqual([]);
   });
@@ -5647,7 +5434,9 @@ describe('a move preview judges the destination as it will be', () => {
       canWrite: (w: string, u: string, r: string) => fresh().canWrite(w, u, r),
       canDownload: (w: string, u: string, r: string) => fresh().canDownload(w, u, r),
       canOwner: (w: string, u: string, r: string) => fresh().canOwner(w, u, r),
-      canWriteBatchAtRef: async () => null,
+      // The write preflight blocks nothing here: these tests are about the preview.
+      canWriteBatch: async (_w: string, _u: string, r: string[]) => new Map(r.map((p) => [p, true])),
+      rulesUnder: (w: string, folder: string) => fresh().rulesUnder(w, folder),
       previewAccessAfterRelocation: (
         w: string, u: string, from: string, to: string, opts?: { sourceRemains?: boolean },
       ) => fresh().previewAccessAfterRelocation(w, u, from, to, opts),
@@ -5655,8 +5444,9 @@ describe('a move preview judges the destination as it will be', () => {
     } as unknown as IAccessControl;
   };
 
+  // On the main branch, where what has rules of its own may be moved and its rules go with it.
   const call = async (base: string, tool: string, body: Record<string, unknown>) => {
-    const res = await post(`${base}/api/agent/tools/${tool}`, body);
+    const res = await post(`${base}/api/agent/tools/${tool}`, { branch: '~primary~target-company-state', ...body });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a tool body is free-form JSON, probed field by field
     return { status: res.status, body: (await res.json()) as Record<string, any> };
   };
@@ -5860,16 +5650,50 @@ describe('a move preview judges the destination as it will be', () => {
     }
   });
 
+  describe('in a draft, what has access rules of its own stays where it is', () => {
+    const DRAFT = 'mover/draft';
+    const sentence = (rel: string) =>
+      `"${rel}" has access rules of its own, or holds something that has, so it cannot be moved or renamed in a draft; move it on the main branch.`;
+
+    it.each([
+      { what: 'a folder with rules of its own', src: 'Sales', dest: 'Revenue' },
+      { what: 'a folder that holds a folder with rules', src: 'Work', dest: 'Projects' },
+      { what: 'a file with rules of its own', src: 'Legal/own.md', dest: 'Legal/renamed.md' },
+    ])('refuses a move or rename of $what, in the dry run and for real, and moves nothing', async ({ src, dest }) => {
+      const base = await seeded();
+      await fs.writeFile(KB('Legal/own.md'), `---\nwrite:\n  - Mover <${MOVER}>\n---\n# Own\n`);
+      const args = { branch: DRAFT, src: KB(src), dest: KB(dest) };
+
+      const dry = await call(base, 'move_file', { ...args, dryRun: true });
+      expect(dry.status).toBe(200);
+      expect(dry.body).toMatchObject({ allowed: false, reason: sentence(src), moved: false });
+      const run = await call(base, 'move_file', { ...args, confirm: true });
+      expect(run.status).toBe(400);
+      expect(run.body.error).toBe(sentence(src));
+      expect(await fs.exists(args.src)).toBe(true);
+      expect(await fs.exists(args.dest)).toBe(false);
+    });
+
+    it('moves what has no rules and holds nothing that has, in the same draft', async () => {
+      const base = await seeded();
+      const args = { branch: DRAFT, src: KB('Work/Notes'), dest: KB('Work/Memos') };
+      expect((await call(base, 'move_file', { ...args, dryRun: true })).body).toMatchObject({ allowed: true });
+      expect((await call(base, 'move_file', { ...args, confirm: true })).body).toMatchObject({ moved: true });
+      expect(await fs.exists(args.dest)).toBe(true);
+    });
+  });
+
   describe('copy_file previews the same way', () => {
-    it('a folder copy counts the copied access.md at the destination', async () => {
+    it('a folder copy takes the rules of where it lands, not the rules of the folder copied', async () => {
       const base = await seeded();
       const args = { src: KB('Sales'), dest: KB('Sales-Copy') };
 
       const dry = await call(base, 'copy_file', { ...args, dryRun: true });
       expect(dry.status).toBe(200);
-      expect(dry.body).toMatchObject({ kind: 'folder', accessChanges: false, copied: false, dryRun: true });
-      expect(dry.body.access.after.owner).toBe(true);
-      expect(dry.body.access.after).toEqual(dry.body.access.before);
+      expect(dry.body).toMatchObject({ kind: 'folder', accessChanges: true, copied: false, dryRun: true });
+      // `Sales/` names the caller owner in its own rules. The copy has none: the root gives read alone.
+      expect(dry.body.access.before).toMatchObject({ write: true, owner: true });
+      expect(dry.body.access.after).toMatchObject({ read: true, write: false, owner: false });
 
       // `copy_file` copies ONE FILE, which the preview says rather than
       // promising a copy that cannot land — and the call itself refuses with
@@ -5896,30 +5720,6 @@ describe('a move preview judges the destination as it will be', () => {
       expect(await verbsAt(base, args.dest)).toEqual(dry.body.access.after);
       // A copy leaves the source exactly as it was.
       expect(await verbsAt(base, args.src)).toEqual(dry.body.access.before);
-    });
-
-    /**
-     * `copy_file` will copy a lone `access.md`, and the moment it lands it
-     * governs the folder it landed in. The preview counts it: the rules a
-     * copy carries are the point of this ticket whether they travel inside a
-     * folder or on their own.
-     */
-    it('a lone access.md previews the access it will give at the destination', async () => {
-      const base = await seeded();
-      // A folder with no rules of its own, so the destination's answer today
-      // is the root's: read and nothing else. (`Legal/access.md` is taken, and
-      // a copy onto a name that exists is refused long before access is asked.)
-      await fs.writeFile(KB('Open/note.md'), 'note');
-      const args = { src: KB('Sales/access.md'), dest: KB('Open/access.md') };
-
-      const dry = await call(base, 'copy_file', { ...args, dryRun: true });
-      expect(dry.body).toMatchObject({ kind: 'file', descendants: 1, allowed: true });
-      expect(await verbsAt(base, KB('Open'))).toMatchObject({ write: false, owner: false });
-      expect(dry.body.access.after).toMatchObject({ write: true, owner: true });
-      expect(dry.body.accessChanges).toBe(false);
-
-      expect((await call(base, 'copy_file', args)).body).toMatchObject({ copied: true });
-      expect(await verbsAt(base, args.dest)).toEqual(dry.body.access.after);
     });
 
     it('a destination that is taken is named, and the dry run changes nothing', async () => {
@@ -5955,7 +5755,12 @@ describe('a personal knowledge folder is read by its owner alone', () => {
     const base = await start('write', rules(), caller);
     await fs.writeFile(KB('roles.yaml'), 'roles:\n  Admin:\n    - admin@x.io\n');
     await fs.writeFile(KB('access.md'), '---\nowner:\n  - Admin\n---\nread:\n  - everyone\nwrite:\n  - Admin\n');
-    await fs.writeFile(KB(`${FOLDER}/access.md`), personalAccessMd(OWNER));
+    // One person's private folder: closed to everyone, the owner alone named.
+    const who = `${OWNER.name} <${OWNER.email}>`;
+    await fs.writeFile(
+      KB(`${FOLDER}/access.md`),
+      `---\nread:\n  - deny everyone\n  - ${who}\n---\nread:\n  - deny everyone\n  - ${who}\nwrite:\n  - ${who}\nowner:\n  - ${who}\n`,
+    );
     await fs.writeFile(KB(`${FOLDER}/diary.md`), 'my private needle\n');
     await fs.writeFile(KB(`${FOLDER}/Project Notes/Deep/plan.md`), 'a private plan\n');
     await fs.writeFile(KB(`${FOLDER}/Empty/.gitkeep`), '');

@@ -1,10 +1,12 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtemp, rm, mkdir, writeFile, access } from 'node:fs/promises';
 import type { Server as HttpServer } from 'node:http';
 import express from 'express';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH as DEFAULT_GIT_BRANCH } from '@bevel-software/platform-shared';
+const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import { KbPluginSource } from '../../plugins/discovery/kb-plugin-source.js';
 import { ToolManualService } from '../tool-manuals.service.js';
@@ -21,6 +23,7 @@ import { createToolContextResolver } from '../../tool-helpers/tool-context.js';
 import { createToolHandlerFactory } from '../../tool-helpers/tool-handler.js';
 import { registerToolManualsTools } from '../tool-manuals.tools.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { releasedPlacesOf, withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';
 
 /**
  * A server restart must not cost a tool or a sign-in. Everything a registered
@@ -117,7 +120,7 @@ function remoteServers() {
 describe('external tools and their sign-ins across a restart', () => {
   let root: string;
   const wsId = workspaceIdForBranch(DEFAULT_BRANCH);
-  const DRAFT = 'user/add-notes';
+  const DRAFT = primaryBranch('user/add-notes');
   const disk = new NodeFs();
   const allowAll = {
     canReadBatch: async (_w: string, _e: string, paths: string[]) => new Map(paths.map((p) => [p, true])),
@@ -189,12 +192,15 @@ describe('external tools and their sign-ins across a restart', () => {
         ),
     } as unknown as WorkspaceService;
     const vault = vaultOver(rows);
-    const catalog = new ToolManualService(
-      workspaceService,
-      allowAll,
+    const catalog = withSpaces(
+      new ToolManualService(
+        withWorkingCopyReads(workspaceService, KB_DIR),
+        allowAll,
+        testKbContext({ kbDirName: KB_DIR }),
+        disk,
+        new KbPluginSource(disk, testKbContext({ kbDirName: KB_DIR })),
+      ),
       testKbContext({ kbDirName: KB_DIR }),
-      disk,
-      new KbPluginSource(disk, testKbContext({ kbDirName: KB_DIR })),
     );
     catalog.setMcpAuthDiscovery(new McpOAuthDiscoveryService({ secretsVault: vault, redirectUri: REDIRECT_URI, fetchFn }));
 
@@ -210,17 +216,18 @@ describe('external tools and their sign-ins across a restart', () => {
         versionControlService: {} as never,
         events: {} as never,
         kbDirName: KB_DIR,
-        creatorAccess: { planForCreate: async () => null, grantInExtractedFile: async () => null, noteAccessFileWritten: () => {} },
+        creatorAccess: { grantForCreate: async () => {} },
       }),
     );
     const app = express();
     app.use(express.json());
     const router = express.Router();
-    registerToolManualsTools(new ToolRegistry(), router, createToolAuthMiddleware(apiKeys, internalToken), toolHandler, catalog, {
+    registerToolManualsTools(new ToolRegistry(), router, createToolAuthMiddleware(apiKeys, internalToken), toolHandler, catalog, {plugins: { catalog: async () => [] },
       publicFrontendUrl: 'https://kb.example',
       accessControl: allowAll,
       variableStatus: vault,
       kb: testKbContext({ kbDirName: KB_DIR }),
+      places: releasedPlacesOf(testKbContext({ kbDirName: KB_DIR })),
     });
     app.use('/api', router);
     const server = await new Promise<HttpServer>((r) => {
@@ -273,7 +280,7 @@ describe('external tools and their sign-ins across a restart', () => {
         { name: 'auto_crm', setup: 'oauth-auto', variables: [{ key: autoKey, authorized: true }] },
         { name: 'manual_crm', setup: 'oauth-manual', variables: [{ key: manualKey, authorized: true }] },
       ],
-      onBranchOnly: [{ name: 'notes', branch: DRAFT }],
+      onBranchOnly: [{ name: 'notes', branch: DRAFT.replace(/^~primary~/, '') }],
     });
     expect(remote.registrations()).toBe(1);
     const rowsBefore = structuredClone(rows);

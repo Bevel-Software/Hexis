@@ -11,10 +11,18 @@ import { authFetch } from '../../../lib/api';
  */
 export class WorkspaceApiError extends Error {
   readonly status: number;
-  constructor(status: number, message?: string) {
+  /**
+   * The refusal's `kind`, when the server named one: `access-file-not-edited`
+   * (an `access.md` is written by Hexis and never by a person),
+   * `ruled-move-in-draft` (content with access rules of its own is not moved
+   * or renamed in a draft). The message is the server's own sentence.
+   */
+  readonly kind?: string;
+  constructor(status: number, message?: string, kind?: string) {
     super(message ?? `HTTP ${status}`);
     this.name = 'WorkspaceApiError';
     this.status = status;
+    this.kind = kind;
   }
 }
 
@@ -163,13 +171,15 @@ export async function writeFile(
  */
 async function toApiError(res: Response): Promise<WorkspaceApiError> {
   let msg = `HTTP ${res.status}`;
+  let kind: string | undefined;
   try {
     const body = await res.json();
     if (body?.error) msg = body.error;
+    if (typeof body?.kind === 'string') kind = body.kind;
   } catch {
     // body wasn't JSON — fall through with the HTTP status message
   }
-  return new WorkspaceApiError(res.status, msg);
+  return new WorkspaceApiError(res.status, msg, kind);
 }
 
 export async function createDirectory(
@@ -265,18 +275,3 @@ export async function deleteWorkspace(workspaceId: string): Promise<void> {
   if (!res.ok) throw await toApiError(res);
 }
 
-/**
- * Ensure the caller's personal knowledge folder
- * (`<knowledge root>/personal/<email part>-<id>/`) exists — what the tree calls
- * before the first item added under "Personal". Idempotent; the server answers
- * once the folder's private `access.md` is COMMITTED, so the item may follow at
- * once. `path` is repo-relative.
- */
-export async function ensurePersonalKnowledgeFolder(): Promise<{ path: string; created: boolean }> {
-  const res = await authFetch('/api/knowledge/personal', { method: 'POST' });
-  if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error ?? "Couldn't prepare your personal folder.");
-  }
-  return (await res.json()) as { path: string; created: boolean };
-}

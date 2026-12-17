@@ -15,7 +15,7 @@ const ALICE_KEY: AdminExternalApiKeySummary = {
   kind: 'key',
   createdAt: Date.UTC(2026, 0, 1),
   lastUsedAt: Date.UTC(2026, 0, 2),
-  revokedAt: null,
+  revokedAt: null, deletedAt: null, revokedBy: null, agentPath: null, botUserId: null,
   user: { id: 'u-alice', email: 'alice@example.com', name: 'Alice' },
 };
 
@@ -50,7 +50,7 @@ afterEach(() => {
 
 async function listen(app: express.Express): Promise<string> {
   await new Promise<void>((resolve) => {
-    server = app.listen(0, resolve);
+    server = app.listen(0, () => resolve());
   });
   const address = server.address();
   if (typeof address === 'string' || !address) throw new Error('no port');

@@ -1,10 +1,12 @@
 import type { Router, RequestHandler } from 'express';
 import type { IToolRegistry, UtcpTool } from '../tool-registry/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
+import type { CataloguePlaces } from '../spaces/index.js';
 import type { ToolContext, ToolHandlerFactory } from '../tool-helpers/index.js';
 import { toolDef, declareRouteTool } from '../tool-helpers/index.js';
 import type { IAccessControl } from '../access/index.js';
 import { utcpNamespacedKey } from '../../shared/utcp-namespace.js';
+import { gitBranchOf } from '../../shared/workspace-id.js';
 import type { ConnectorScope, IToolManualService } from './tool-manuals.contract.js';
 import type { HiddenToolSource } from '../../shared/hidden-tools.js';
 import { scopesCovered, userSecretGap } from '../secrets-vault/index.js';
@@ -59,7 +61,11 @@ export function registerToolManualsTools(
     accessControl: IAccessControl;
     variableStatus: VariableStatusPort;
     /** Which branch tools are served from, and its clone. */
-    kb: Pick<KbContext, 'defaultBranch' | 'defaultWorkspaceId'>;
+    kb: Pick<KbContext, 'defaultBranchName' | 'defaultBranchOf' | 'defaultWorkspaceId'>;
+    /** Where each tool's file is kept and judged. */
+    places: Pick<CataloguePlaces, 'ask'>;
+    /** The plugins, so a local tool names the plugin the local server fetches (by id) to run it. */
+    plugins: { catalog(): Promise<Array<{ name: string; folders: string[] }>> };
     /**
      * Where a hidden tool's schema finding comes from (the MCP proxy).
      * Optional: a deployment with no MCP surface has nothing to report, and
@@ -100,19 +106,25 @@ export function registerToolManualsTools(
     toolAuth,
     toolHandler(async (_args, ctx: ToolContext) => {
       const within = ctx.connectionScope?.connectorFilter();
-      return {
-        tools: await (within
-          ? toolManualService.listLocalOnly(ctx.user.email, within)
-          : toolManualService.listLocalOnly(ctx.user.email)),
+      const tools = await (within
+        ? toolManualService.listLocalOnly(ctx.user.email, within)
+        : toolManualService.listLocalOnly(ctx.user.email));
+      // The plugin a tool is in: the one whose folder holds its file most closely.
+      const catalog = await deps.plugins.catalog();
+      const pluginOf = (path: string): string | null => {
+        let best: { name: string; folder: string } | null = null;
+        for (const plugin of catalog) {
+          for (const folder of plugin.folders) {
+            if (path.startsWith(`${folder}/`) && (!best || folder.length > best.folder.length)) best = { name: plugin.name, folder };
+          }
+        }
+        return best?.name ?? null;
       };
+      return { tools: tools.map((tool) => ({ ...tool, plugin: pluginOf(tool.path) })) };
     }, { discovery: true }),
   );
 
-  // A FUNCTION, not a constant — this factory runs at boot, and on a
-  // setup-screen deployment the branch model is applied AFTER boot. Only a
-  // read inside a handler body sees the configured default branch; a
-  // construction-time capture would hold the empty pre-setup id until restart.
-  const defaultWs = () => deps.kb.defaultWorkspaceId();
+  const { places } = deps;
   const varKey = (manualName: string, varName: string) => utcpNamespacedKey(manualName, varName);
 
   const listSetupDef = toolDef({
@@ -327,7 +339,12 @@ export function registerToolManualsTools(
       const statusByKey = new Map(status.map((s) => [s.key, s]));
       const tools = await Promise.all(
         manuals.map(async (m) => {
-          const canWrite = await deps.accessControl.canWrite(defaultWs(), ctx.user.email, m.path);
+          // Asked in the repository that holds the tool's file.
+          const canWrite = await places.ask(
+            m.path,
+            (wsId, repositoryPath) => deps.accessControl.canWrite(wsId, ctx.user.email, repositoryPath),
+            false,
+          );
           return {
             slug: m.slug,
             name: m.name,
@@ -371,11 +388,13 @@ export function registerToolManualsTools(
       const onBranchOnly = pending.map((p) => ({ ...p, branch: branch! }));
       const notes: string[] = [];
       if (onBranchOnly.length > 0) {
+        // The names an agent passes back: git's own, of the draft's repository.
+        const released = gitBranchOf(deps.kb.defaultBranchOf(branch!)) || deps.kb.defaultBranchName;
         notes.push(
           `${onBranchOnly.map((p) => `\`${p.name}\``).join(', ')} ${onBranchOnly.length === 1 ? 'is' : 'are'} declared on ` +
-            `\`${branch}\` only. Tools are served from \`${deps.kb.defaultBranch}\`, so ${onBranchOnly.length === 1 ? 'it stays' : 'they stay'} ` +
+            `\`${gitBranchOf(branch!)}\` only. Tools are served from \`${released}\`, so ${onBranchOnly.length === 1 ? 'it stays' : 'they stay'} ` +
             'unlisted, uncallable and without a sign-in until that branch is merged: open a change request with ' +
-            `\`open_change_request\` (target \`${deps.kb.defaultBranch}\`), then ask the user to review and merge it in the app.`,
+            `\`open_change_request\` (target \`${released}\`), then ask the user to review and merge it in the app.`,
         );
       }
       // The person's own part, said where the agent is when a tool "does not work": the

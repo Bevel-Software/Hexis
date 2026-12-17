@@ -123,7 +123,7 @@ export function useCrFileDiffs(
   }, [wanted, repoRelativePath, revision, staleEpoch]);
 
   /**
-   * No `cancelled` flag — see `useDefaultBranchFile` for why one would deadlock
+   * No `cancelled` flag — see `useFileOnBranchRead` for why one would deadlock
    * against the `asked` guard under StrictMode. Stale answers are discarded by
    * the KEY (cr + path + revision + epoch), not by cleanup.
    */

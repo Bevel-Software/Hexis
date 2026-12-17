@@ -6,7 +6,7 @@ import type { Router, RequestHandler } from 'express';
 import { createAuthRoutes } from '../modules/auth/auth.routes.js';
 import { authCookieSecure } from '../modules/auth/auth.middleware.js';
 import { createWorkspaceRoutes } from '../modules/workspace/workspace.routes.js';
-import { LockingFilesystem } from '../modules/kb-fs/index.js';
+import type { LockingFilesystem } from '../modules/kb-fs/index.js';
 import {
   createAgentUploadRoutes,
   isAgentUploadRawBodyPath,
@@ -14,6 +14,7 @@ import {
 import { createAgentDownloadRoutes } from '../modules/workspace/agent-download.routes.js';
 import { createGitInternalsRouteGuard } from '../modules/workspace/git-internals.middleware.js';
 import { startCore } from './lifecycle.js';
+import { workspaceIdForBranch } from '../shared/workspace-id.js';
 import { createDiffRoutes } from '../modules/diff/diff.routes.js';
 import {
   createEventAccess,
@@ -22,9 +23,10 @@ import {
   EventDelivery,
 } from '../modules/version-control/index.js';
 import { createAccessRoutes } from '../modules/access/access.routes.js';
-import type { AppRole } from '../modules/access/index.js';
+import { createNodeIdRoutes, createSpacesRoutes } from '../modules/spaces/index.js';
+import { createSpaceFilesRoutes } from '../modules/space-files/index.js';
+import { createAccessTools, type AppRole } from '../modules/access/index.js';
 import { createAccessRequestRoutes } from '../modules/access/access-requests.routes.js';
-import { AccessRequestsService } from '../modules/access/access-requests.service.js';
 import { createMcpRoutes } from '../modules/mcp/mcp.routes.js';
 import { createOAuthConsentRoutes } from '../modules/mcp/oauth/oauth-consent.routes.js';
 import { createMcpAuthRouter, mcpAuthSetupValues } from '../modules/mcp/oauth/mcp-auth-router.js';
@@ -43,6 +45,7 @@ import {
 import { registerVersionControlTools } from '../modules/version-control/agent-tools/version-control.tools.js';
 import { changeRequestScope, registerChangeRequestReadTools } from '../modules/version-control/agent-tools/change-request-read.tools.js';
 import { createOnboardingRoutes } from '../modules/onboarding/onboarding.routes.js';
+import { ToolError } from '../modules/tool-helpers/index.js';
 import { registerWorkspaceTools } from '../modules/workspace/workspace.tools.js';
 import { registerAgentGuideTool } from '../modules/agent-guide/index.js';
 import { RECOVERY_BOT_EMAIL } from '../modules/version-control/recovery-bot.js';
@@ -75,11 +78,9 @@ import { createAuditRoutes } from '../modules/audit/audit.routes.js';
 import { createAgentConnectionRoutes } from '../modules/audit/agent-connection.routes.js';
 import { createAgentRestAuditMiddleware } from '../modules/audit/agent-rest-audit.middleware.js';
 import { EXTERNAL_KB_MANUAL_NAME } from '../modules/tool-manuals/tool-manuals.contract.js';
-import { createSetupRoutes, isComplete } from '../modules/settings/setup.routes.js';
+import { createSetupRoutes } from '../modules/settings/setup.routes.js';
 import { createGitHubAppRoutes } from '../modules/github-app/index.js';
 import { oidcRedirectUri } from '../modules/auth/oidc-auth-provider.js';
-import { repositoryConnectionCheck } from '../modules/settings/connection-check.js';
-import { rootFolderListerFor } from '../modules/settings/git-root-folders.js';
 import {
   createKbSyncRoutes,
   isSyncRawBodyPath,
@@ -90,11 +91,11 @@ import {
   createGitHubFacadeAdminRoutes,
   createGitHubFacadeRoutes,
 } from '../modules/marketplace/github-facade/index.js';
-import type { AuthUser } from '@bevel-software/platform-shared';
+import { isFolderPlaceholder, type AuthUser } from '@bevel-software/platform-shared';
 import { GIT_SHA } from '../version.js';
 import { publicConfig } from './public-config.js';
 import { createReadiness } from './readiness.js';
-import { createAgentInstructionsRoutes } from '../modules/agent-instructions/index.js';
+import { createAgentDescriptionRoutes, createAgentInstructionsRoutes } from '../modules/agent-instructions/index.js';
 import type { CoreServices } from './create-core-services.js';
 import { createWriteAccessRoutes, createWriteGateMiddleware } from '../modules/write-access/write-access.js';
 import { createEmbedRoutes, createEmbedLinkRoutes } from '../modules/embed/embed.routes.js';
@@ -290,7 +291,8 @@ export async function createCoreServer(
   // in-flight request. See `core/readiness.ts`.
   const readiness = createReadiness({
     db: core.db,
-    oldestQueuedAt: () => core.pendingCommitsService.oldestQueuedAt(),
+    // Default branches only: a draft's saves wait for their bundle by design.
+    oldestQueuedAt: () => core.changeQueue.oldestWaitingAt(core.kb.defaultBranches().map(workspaceIdForBranch)),
     drains: () => core.commitWorker.held,
     // Whichever of the two layers reached the remote most recently: the
     // workspace layer's fetches once the deployment is open, the startup
@@ -473,6 +475,7 @@ export async function createCoreServer(
     publicBackendUrl: core.config.publicBackendUrl,
     publicFrontendUrl: core.config.publicFrontendUrl,
     kb: core.kb,
+    places: core.spaces.released,
     // Read at request time: the overlay binds the port after core is built.
     managedSignIns: () => core.managedSignIns,
   };
@@ -524,12 +527,22 @@ export async function createCoreServer(
   const allowedToolsChecker = new AllowedToolsChecker(core.toolRegistry, core.toolManualService, core.kb);
   // `delete_branch` sees change requests as `get_change_request` does.
   // The history tools take the per-file read the file itself takes (`accessControl`).
-  registerVersionControlTools(core.toolRegistry, toolsRouter, ta, th, core.kb, changeRequestScope(core.accessControl, core.kb).maySee, core.accessControl, agentAccessGate);
+  registerVersionControlTools(core.toolRegistry, toolsRouter, ta, th, core.kb, changeRequestScope(core.accessControl, core.kb).maySee, core.accessControl, agentAccessGate, core.spaces.directory);
   // The five read tools over change requests. Separate from the version-control tools
   // because they are the only ones that gate their whole payload on the
   // caller's read access, so they take the access service and nothing else.
-  registerChangeRequestReadTools(core.toolRegistry, toolsRouter, ta, th, core.accessControl, core.kb);
-  const workspaceTools = registerWorkspaceTools(core.toolRegistry, toolsRouter, ta, th, core.docExtractService, core.accessControl, core.kb, agentAccessGate, core.routineWritePolicy, core.sessionSink, allowedToolsChecker, core.changeGate, core.agentUploadStore, core.agentGuideStart, core.agentDownloadStore, core.starterPackService, core.disk, core.patternMatcher);
+  registerChangeRequestReadTools(core.toolRegistry, toolsRouter, ta, th, core.accessControl, core.kb, core.spaces.directory);
+  const workspaceTools = registerWorkspaceTools(core.toolRegistry, toolsRouter, ta, th, core.docExtractService, core.accessControl, core.kb, agentAccessGate, core.routineWritePolicy, core.sessionSink, allowedToolsChecker, core.changeGate, core.agentUploadStore, core.agentDownloadStore, core.starterPackService, core.disk, core.patternMatcher, core.spaces.directory, core.nodeKinds, createAccessTools({
+    accessControl: core.accessControl,
+    mutation: core.accessMutation,
+    rules: core.accessRules,
+    kbDirName: core.kb.kbDirName,
+    kinds: (kind) => core.nodeKinds.get(kind) !== null,
+    chainOf: (name) => {
+      const kind = core.nodeKinds.get(name);
+      return kind?.chainOf ? (id) => kind.chainOf!(id) : null;
+    },
+  }), core.spaces.files);
   // `open_page` — the knowledge-base page shown inside a chat. Registered
   // here, on the same router as the file tools, because it answers with
   // `read_file`'s own read: the read hook, the access gate and the
@@ -538,6 +551,17 @@ export async function createCoreServer(
     embedService: core.embedService,
     kb: core.kb,
     readForTool: workspaceTools.readForTool,
+    placeOf: (repoRelative) => {
+      // Refuses a path in no space, in the words `read_file` refuses it.
+      const { space, repositoryKey } = core.spaces.directory.resolve(core.kb.defaultBranchName, repoRelative);
+      // A page shown in a chat is a page of a branch, with an address anyone
+      // the chat is shared with could open: a personal space has neither.
+      if (space !== null && repositoryKey === null) {
+        throw new ToolError('A page of a personal space is not shown in a chat. Read it with read_file.', 400);
+      }
+      const { branch, path } = core.spaces.released.of(repoRelative);
+      return { branch, path };
+    },
     // A host's https sandbox cannot load from a plain-http deployment, so
     // the tool answers the text and the app address and says so.
     canBeReached: () => isSandboxReachableOrigin(core.config.publicFrontendUrl),
@@ -566,10 +590,7 @@ export async function createCoreServer(
   const skillReads = registerSkillsTools(core.toolRegistry, toolsRouter, ta, th, core.skillService, allowedToolsChecker, {
     accessControl: core.accessControl,
     defaultWorkspaceId: () => core.kb.defaultWorkspaceId(),
-    // A skill's files as committed on the default branch, for the whole-skill
-    // verdict: the same clone and the same git the skill's history is read from.
-    committedFiles: core.gitService,
-  });
+  }, core.spaces.released);
   // The hosted MCP endpoint serves skills as prompts. It reads them by calling
   // the two reads above as functions, and not by sending this server a
   // request. The bearer that request carried is resolved here, by the verifier
@@ -584,13 +605,15 @@ export async function createCoreServer(
   });
   // Definitions only: the endpoints they describe are the app's own plugin
   // creation routes, mounted below behind the key-or-session gate.
-  registerPluginsTools(core.toolRegistry, core.kb);
+  registerPluginsTools(core.toolRegistry);
   registerToolManualsTools(core.toolRegistry, toolsRouter, ta, th, core.toolManualService, {
     accessControl: core.accessControl,
     // The vault satisfies the module's local VariableStatusPort — `list_tool_setup`
     // reports configuration booleans only; secret values never ride through tools.
     variableStatus: core.secretsVaultService,
     kb: core.kb,
+    places: core.spaces.released,
+    plugins: core.pluginIndexService,
     // What the proxy's schema check found when each server's tools were last
     // loaded — reported to a caller who may write the tool, nobody else.
     hiddenTools: core.mcpService.hiddenTools,
@@ -631,6 +654,7 @@ export async function createCoreServer(
       kb: core.kb,
       disk: core.disk,
       pluginIndex: core.pluginIndexService,
+      places: core.spaces.released,
     },
     // The readers the MCP endpoint calls in process: one each, two callers.
     core.readManualList,
@@ -644,7 +668,7 @@ export async function createCoreServer(
       core.manualAuthMiddleware,
       core.readAgentPreamble,
       () => core.kb.layout,
-      () => core.kb.defaultBranch,
+      () => core.kb.defaultBranchName,
     ),
   );
   // The fingerprint of the caller's released catalog. The local `hexis-mcp`
@@ -693,7 +717,7 @@ export async function createCoreServer(
 
   ext.postTools?.(app, core);
 
-  // The plugin creation doors — `POST /api/plugins`, `POST /api/plugins/personal`
+  // The plugin creation doors — `POST /api/plugins`, `POST /api/plugins/personal-space`
   // — take an agent's connection key as well as a session, because the
   // `create_plugin` and `my_plugin` tools describe these very endpoints.
   // Mounted HERE, before the first `app.use('/api', authMiddleware, …)`
@@ -718,6 +742,10 @@ export async function createCoreServer(
         return 'user' in acting ? acting.user : acting;
       }
       return req.userId ? ((await core.authService.getUserById(req.userId)) ?? null) : null;
+    }, async (user, app) => {
+      const had = await core.spaces.service.personalOf(user.id, app);
+      const space = had ?? (await core.spaces.service.ensurePersonal({ userId: user.id, email: user.email, fullName: user.name ?? '' }, app));
+      return { name: space.name, created: had === null };
     }),
   );
 
@@ -751,11 +779,11 @@ export async function createCoreServer(
         kbDirName: core.kb.kbDirName,
         creatorAccess: core.creatorAccess,
       };
-      return (
-        // The person's own writes: nothing of them is left for that person to review.
-        ((await core.draftWrites.writerFor(workspaceId, lock, 'person')) as LockingFilesystem | null) ??
-        new LockingFilesystem({ basePath: await core.workspaceService.getWorkspacePath(workspaceId), contained: true }, lock)
-      );
+      // The person's own writes: nothing of them is left for that person to review.
+      const writer = (await core.draftWrites.writerFor(workspaceId, lock, 'person')) as LockingFilesystem | null;
+      // No writer: the default branch of a repository with no space, where nothing can be written.
+      if (!writer) throw Object.assign(new Error('Nothing can be written here: this repository has no space.'), { status: 404 });
+      return writer;
     },
   ));
   // Version control is the only branches / changes / change-request surface. The
@@ -769,6 +797,7 @@ export async function createCoreServer(
     core.eventBus,
     core.accessControl,
     core.kbDirName,
+    (number) => core.changeRequestMirror.linkOf(number),
   ));
   // SSE event-bus surface. The route owns its own auth gating via the
   // injected middleware (which accepts both Bearer and the `bevel_token`
@@ -784,7 +813,10 @@ export async function createCoreServer(
     getChangeRequest: (number) => core.versionControlService.getChangeRequest(number),
     workspaces: {
       hasWorkspace: (workspaceId) => core.workspaceService.hasBootstrappedWorkspace(workspaceId),
-      anyWorkspaceId: async () => (await core.workspaceService.findAnyWorkspaceId()) ?? core.kb.defaultWorkspaceId(),
+      // Of the repository the branch is in; with none on disk, its default branch's.
+      anyWorkspaceId: async (ofBranch) =>
+        (await core.workspaceService.findAnyWorkspaceId(ofBranch)) ??
+        workspaceIdForBranch(core.kb.defaultBranchOf(ofBranch) || core.kb.landingBranch),
     },
   }));
   app.use('/api', createEventsRoutes(core.eventBus, core.authMiddleware, eventDelivery, core.state));
@@ -797,72 +829,124 @@ export async function createCoreServer(
     // A revert on a draft with no checkout is the person's saves, with no checkout made.
     async (workspaceId, lock) => (await core.draftWrites.writerFor(workspaceId, lock, 'person')) as LockingFilesystem | null,
   ));
+  // The spaces: what the Knowledge and Skills & Tools apps list, and where a space is made, changed and synced.
+  app.use('/api/spaces', core.authMiddleware, createSpacesRoutes({
+    spaces: core.spaces.service,
+    mayManage: core.spaces.mayManage,
+    maySee: core.spaces.maySee,
+    nameOf: async (userId) => (await core.authService.getUserById(userId))?.name ?? '',
+    sync: (spaceId) => core.spaces.sync.syncSpace(spaceId),
+    // An owner of the space's folder, by the rules of the repository that holds it.
+    // A personal space is its owner's, and is listed for nobody else.
+    owns: async (email, space) =>
+      space.kind === 'personal' ||
+      (space.defaultBranch !== null && core.accessControl.canOwner(workspaceIdForBranch(space.defaultBranch), email, space.folder)),
+    // By name, over the nodes of every space's default branch. A file is
+    // answered only when the person may read it: a shared space's by the
+    // rules of the repository that holds it, a personal space's by being its owner.
+    findFiles: async ({ email, userId }, text, app) => {
+      // Only the spaces this person may be answered from, before the limit: another
+      // person's personal space or the other app must not take its places.
+      const searched = core.spaces.directory
+        .spaces(app)
+        .filter((space) => space.repositoryKey !== null || (space.kind === 'personal' && space.ownerUserId === userId))
+        .map((space) => space.id);
+      // Read on, a page at a time, past the files this person may not read:
+      // those must not take the places of ones they may, or what is missing
+      // from an answer would tell how many there are. Twenty-five pages is the
+      // most one search reads.
+      const PAGE = 400;
+      const WANTED = 30;
+      const answer: { spaceId: string; space: string; app: 'knowledge' | 'skills'; path: string; name: string }[] = [];
+      for (let page = 0; page < 25 && answer.length < WANTED; page += 1) {
+        const nodes = await core.spaces.nodes.findFilesByName(text, PAGE, undefined, searched, page * PAGE);
+        const found = nodes.flatMap((node) => {
+          const space = node.spaceId === null ? null : core.spaces.directory.byId(node.spaceId);
+          if (!space || node.path === null || isFolderPlaceholder(node.name) || node.name === 'access.md') return [];
+          if (app !== undefined && space.app !== app) return [];
+          if (space.repositoryKey === null && (space.kind !== 'personal' || space.ownerUserId !== userId)) return [];
+          return [{ space, path: node.path, name: node.name, listed: `${space.name}/${node.path}` }];
+        });
+        const shared = found.filter((file) => file.space.repositoryKey !== null).map((file) => file.listed);
+        const readable = await core.spaces.released.judge(shared, (wsId, paths) => core.accessControl.canReadBatch(wsId, email, paths));
+        for (const file of found) {
+          if (file.space.repositoryKey !== null && readable.get(file.listed) !== true) continue;
+          answer.push({ spaceId: file.space.id, space: file.space.name, app: file.space.app, path: file.path, name: file.name });
+        }
+        if (nodes.length < PAGE) break;
+      }
+      return answer.slice(0, WANTED);
+    },
+  }));
+  // The files of a personal space, for its owner: the same storage the file tools reach.
+  app.use('/api/spaces', core.authMiddleware, createSpaceFilesRoutes({
+    files: core.spaces.files,
+    versions: core.spaces.versions,
+    spaces: () => core.spaces.directory.spaces(),
+  }));
+  // The file an id names and the id a file declares: what makes a link by id, and an address by id, work.
+  app.use('/api', core.authMiddleware, createNodeIdRoutes({
+    nodes: core.spaces.nodes,
+    spaces: core.spaces.directory,
+    kbDirName: () => core.kb.kbDirName,
+    canRead: (workspaceId, email, repositoryPath) => core.accessControl.canRead(workspaceId, email, repositoryPath),
+  }));
   app.use('/api', core.authMiddleware, createAccessRoutes(
     core.accessControl,
-    core.workspaceService,
+    core.accessMutation,
+    core.accessRules,
     core.authService,
     core.authService,
-    core.versionControlService,
     core.eventBus,
     core.db,
     core.kb,
-    core.disk,
+    core.rolesGroups,
     [core.config.adminEmail],
     ext.appRoles ?? [],
   ));
   // Asking for Can edit or Owner on an item from its Manage access dialog, and
-  // the editors' Accept / Decline. Mounted beside the access routes it shares
-  // its gate with: the request is refused by the same canWrite it would
-  // otherwise have to wait for.
+  // the answer of whoever may change its rules.
   app.use('/api', core.authMiddleware, createAccessRequestRoutes({
     accessControl: core.accessControl,
-    workspaceService: core.workspaceService,
+    requests: core.accessRequests,
     authService: core.authService,
-    versionControl: core.versionControlService,
-    lifecycle: core.joinRequestsService,
-    kb: core.kb,
+    kbDirName: core.kb.kbDirName,
   }));
   app.use(
     '/api',
     core.authMiddleware,
-    createSkillsRoutes(core.skillService, core.kb, core.pendingSkillsService, core.pluginLinkIndex, core.accessControl, allowedToolsChecker),
+    createSkillsRoutes(
+      core.skillService,
+      core.spaces.released,
+      core.pendingSkillsService,
+      core.pluginLinkIndex,
+      core.accessControl,
+      allowedToolsChecker,
+    ),
   );
-  // Asking for write on a shared skill — the join-request machinery pointed
-  // at a skill folder. Same JWT gate, same fail-closed shape.
+  // Asking for write on a shared skill. Same JWT gate, same fail-closed shape.
   app.use(
     '/api',
     core.authMiddleware,
     createSkillAccessRequestRoutes({
       skillService: core.skillService,
-      accessControl: core.accessControl,
-      versionControl: core.versionControlService,
-      requests: new AccessRequestsService({
-        versionControl: core.versionControlService,
-        workspaceService: core.workspaceService,
-        lifecycle: core.joinRequestsService,
-        kb: core.kb,
-      }),
-      joinRequests: core.joinRequestsService,
-      kb: core.kb,
+      requests: core.accessRequests,
       resolveUser: async (req) =>
         req.userId ? ((await core.authService.getUserById(req.userId)) ?? null) : null,
+      places: core.spaces.released,
     }),
   );
   // Plugin enumeration + join requests. Browser-only (JWT), and fail-closed
-  // like every other read surface: plugins the caller cannot access (member,
-  // manager, or discoverable via the access.md file's own read grant) are
-  // absent from the list. A join request is a plain change request. (The
-  // creation doors are mounted above, before the first JWT-only `/api`
-  // mount — see there.)
+  // like every other read surface: a plugin kept private is absent from the
+  // list of anyone it does not name. (The creation doors are mounted above,
+  // before the first JWT-only `/api` mount — see there.)
   app.use('/api', core.authMiddleware, createPluginsRoutes(
     core.pluginIndexService,
     core.accessControl,
-    core.versionControlService,
-    core.joinRequestsService,
-    core.pluginJoinRequestJobs,
+    core.accessRequests,
     core.pluginProvisionService,
     async (req) => (req.userId ? ((await core.authService.getUserById(req.userId)) ?? null) : null),
-    core.kb,
+    core.spaces.released,
     core.pluginLinksService,
     core.pluginRenameService,
   ));
@@ -872,7 +956,14 @@ export async function createCoreServer(
   app.use(
     '/api',
     core.authMiddleware,
-    createTeamsRoutes(core.accessControl, core.pluginIndexService, core.skillService, core.toolManualService, core.kb),
+    createTeamsRoutes(
+      core.accessControl,
+      core.pluginIndexService,
+      core.skillService,
+      core.toolManualService,
+      core.kb,
+      core.spaces.released,
+    ),
   );
   // Admin-status resolver (CORE — see the note in admin-access.routes.ts;
   // the full admin router is an enterprise `ext.authed` extension).
@@ -951,40 +1042,28 @@ export async function createCoreServer(
       core.settings,
       core.adminAccess,
       core.kbStartupRunner,
-      core.kb,
       {
         // Same address family as the MCP endpoint above, userinfo stripped for
         // the same reason: this string is handed to admins to paste elsewhere.
         url: syncUrl.toString(),
         lastSync: () => core.kbSyncService.lastSync(),
       },
-      // The connection probe's git — and the root-folder listing's — runs
-      // through the deployment's one runner.
-      repositoryConnectionCheck(core.gitRunner),
-      rootFolderListerFor(core.gitRunner),
       oidcRedirectUri(core.config.publicBackendUrl),
       // The two sign-in checks keep their defaults.
       undefined,
       undefined,
-      {
-        source: core.repositorySource,
-        ensureManaged: (branch) => core.managedRepository.ensure(core.gitRunner, branch),
-        githubApp: core.githubApp,
-      },
-      // What a move to another repository has to decide about, and what it
-      // runs under. Bound here rather than handed the whole version-control service:
-      // the setup routes ask two questions, hold the commit worker for the
-      // move, and know nothing else about a request or a commit.
-      {
-        countOpen: () => core.versionControlService.countOpenChangeRequests(),
-        closeAsRepositoryReplaced: () => core.versionControlService.closeOpenChangeRequestsAsRepositoryReplaced(),
-        whileCommitsHeld: (work) => core.whileCommitsHeld(work),
-        oneSaveAtATime: (work) => core.state.locks.run(LOCKS.setupSave, ['deployment'], work),
-      },
+      (work) => core.state.locks.run(LOCKS.setupSave, ['deployment'], work),
     ),
   );
-  // Connecting a repository on GitHub through a GitHub App: the round trips
-  // to GitHub the setup screen starts, behind the same sign-in.
+  // The admin's editor of what every connected agent is told about this
+  // deployment, behind the application's sign-in.
+  app.use(
+    '/api',
+    core.authMiddleware,
+    createAgentDescriptionRoutes({ isAdmin: (email) => core.adminAccess.isAdmin(email), description: core.agentDescription }),
+  );
+  // Connecting GitHub through a GitHub App: the round trips to GitHub the
+  // Deployment page starts, behind the same sign-in.
   app.use(
     '/api',
     core.authMiddleware,
@@ -994,7 +1073,6 @@ export async function createCoreServer(
       adminAccess: core.adminAccess,
       publicBackendUrl: core.config.publicBackendUrl,
       publicFrontendUrl: core.config.publicFrontendUrl,
-      isComplete: () => isComplete(core.settings, core.kb, core.repositorySource),
     }),
   );
   const toolPageUser = async (userId: string): Promise<AuthUser | undefined> => {
@@ -1006,6 +1084,7 @@ export async function createCoreServer(
     { service: core.mcpServerEditService, getUser: toolPageUser },
     { service: core.toolDeleteService, getUser: toolPageUser },
     core.pendingToolsService,
+    core.spaces.released,
   ));
   app.use('/api', core.authMiddleware, createSecretsVaultRoutes(secretsVaultRoutesDeps));
   // The authed tail of the MCP OAuth flow: /connect calls these to describe

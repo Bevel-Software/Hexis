@@ -96,11 +96,9 @@ describe('get_agent_guide', () => {
     for (const list of [registry.listExternal(), registry.listInternal()]) {
       const def = (await list).find((t) => t.name === GET_AGENT_GUIDE_TOOL);
       expect(def).toBeDefined();
-      expect(def!.description).toContain('ALWAYS call this first, before anything else in the platform.');
-      expect(def!.description).toContain('With no `section` it returns the start section');
+      expect(def!.description).toContain("The platform's guide to this knowledge base. ALWAYS call this first. ");
+      expect(def!.description).toContain('With no `section` it returns the start section: the default branch every file tool takes');
       expect(def!.description).toContain('only `"all"` returns the whole guide.');
-      // The read of the guide's name is the start too (`guideStartText`), never the whole guide.
-      expect(def!.description).toContain('`read_file` on `AGENTS.md` at the KB root answers with the same start section');
       // The sections, a distribution's own included, by id and title.
       expect(def!.description).toContain(
         'Sections: `introduction` (Knowledge base), `access-control` (Access control), `knowledge-graph` (Knowledge graph).',

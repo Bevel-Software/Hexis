@@ -360,14 +360,14 @@ describe('what the repository tree refuses', () => {
   it('refuses a folder listing that ends without its last NUL: a cut-short listing is never the whole folder', async () => {
     const cut = {
       ...runner,
-      run: (async () => ({ stdout: '100644 blob 0123456789abcdef0123456789abcdef01234567\tname.md', stderr: '' })) as typeof runner.run,
+      run: (async () => ({ stdout: '100644 blob 0123456789abcdef0123456789abcdef01234567\tname.md', stderr: '' })) as unknown as typeof runner.run,
     };
     await expect(new GitStoreObjects(cut, repo).tree('0123456789abcdef0123456789abcdef01234567')).rejects.toThrow(/incomplete/);
     // The size listing the same: cut short, or a record with no size, is refused.
     await expect(new GitStoreObjects(cut, repo).sizes('0123456789abcdef0123456789abcdef01234567')).rejects.toThrow(/incomplete/);
     const noSize = {
       ...runner,
-      run: (async () => ({ stdout: '100644 blob 0123456789abcdef0123456789abcdef01234567\tname.md\0', stderr: '' })) as typeof runner.run,
+      run: (async () => ({ stdout: '100644 blob 0123456789abcdef0123456789abcdef01234567\tname.md\0', stderr: '' })) as unknown as typeof runner.run,
     };
     await expect(new GitStoreObjects(noSize, repo).sizes('0123456789abcdef0123456789abcdef01234567')).rejects.toThrow(/unexpected/);
   });

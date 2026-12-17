@@ -40,6 +40,12 @@ export interface DownloadBuildDeps {
   readFile(wsPath: string): Promise<Buffer>;
   /** The `Content-Type` a file's link answers with. */
   contentTypeOf(wsPath: string, bytes: Buffer): string;
+  /**
+   * The name a file (repository-relative) gets inside a folder's zip: the
+   * path the caller would pass for it, without the repository's folder.
+   * Absent: its repository path.
+   */
+  entryNameOf?(repoRelative: string): string;
 }
 
 export interface IncludedFile {
@@ -274,8 +280,8 @@ export async function buildDownload(requested: string[], deps: DownloadBuildDeps
   }
 
   // One zip per requested folder that kept at least one file, its entries at
-  // their full repository paths, so an upload of it at the repository root
-  // lands every file where it came from.
+  // the paths the caller would pass (`entryNameOf`: the space first), so an
+  // upload of it at the root lands every file where it came from.
   // Again on what was read, before a zip is built.
   const kept = folders.map((folder) => folder.files.filter((rel) => captured.has(rel)));
   const zipsTotal = kept.flat().reduce((sum, rel) => sum + captured.get(rel)!.byteLength, 0);
@@ -288,7 +294,7 @@ export async function buildDownload(requested: string[], deps: DownloadBuildDeps
     let bytes = 0;
     for (const rel of files) {
       const data = captured.get(rel)!;
-      zip.addFile(rel, data);
+      zip.addFile(deps.entryNameOf?.(rel) ?? rel, data);
       bytes += data.byteLength;
     }
     zipped.push({ path: folder.path, bytes, files: files.map(toWs) });

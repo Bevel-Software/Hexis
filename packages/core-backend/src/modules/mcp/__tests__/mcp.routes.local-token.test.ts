@@ -108,7 +108,7 @@ describe('POST /mcp/local-token', () => {
       ok: true,
       auth: { source: 'external', userId: 'user-5', connectionId: 'conn-9', scope: 'write' },
     });
-    expect((oauth as any).verifyAccessToken).toHaveBeenCalledWith('bevel-mcp_valid123');
+    expect(vi.mocked(oauth.verifyAccessToken)).toHaveBeenCalledWith('bevel-mcp_valid123');
   });
 
   it('mints without a connection claim for a grant that carries none (a token from before connections existed)', async () => {

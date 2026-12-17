@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -78,15 +79,9 @@ function makeRunner(
     kbRepoUrl: url,
     workspacesRoot,
     kbDirName: 'knowledge-base',
-    templateDir: path.join(root, 'template'),
-    defaultBranch: () => DEFAULT_BRANCH,
-    protectedBranches: () => PROTECTED,
-    seedAdminEmails: ['admin@example.com'],
+    defaultBranch: () => primaryBranch(DEFAULT_BRANCH),
+    protectedBranches: () => PROTECTED.map(primaryBranch),
     steps,
-    buildSeedTree: async (dir: string) => {
-      await fs.writeFile(path.join(dir, 'seeded.md'), 'from template', 'utf8');
-      return [];
-    },
   });
 }
 

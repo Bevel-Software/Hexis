@@ -10,13 +10,12 @@ import type { GitService } from '../git/git.service.js';
 import type { PullRequestService } from '../git/pull-request.service.js';
 import type { IChangeRequestReviewService } from '../change-request-review/change-request-review.interface.js';
 import type { FileLockService } from '../file-lock.service.js';
-import type { PendingCommitsService } from '../pending-commits.service.js';
 import type { VersionControlEventBus } from '../event-bus.js';
 import { VersionControlService } from '../version-control.service.js';
 
 /**
  * Who may change an open request's title and description: its author, or
- * anyone who may merge it — an admin (write on `roles.yaml` at the base), or
+ * anyone who may merge it — an admin, or
  * the holder of write on every file it changes. Everyone else is refused in
  * words (403), and so is a request that is no longer open (409). These pin
  * that rule and what an allowed edit writes.
@@ -31,7 +30,9 @@ function harness(
   opts: {
     state?: string;
     authorEmail?: string;
-    isAdmin?: boolean | null;
+    isAdmin?: boolean;
+    /** The base branch names no commit: it was deleted, or origin is out of reach. */
+    baseGone?: boolean;
     writes?: Record<string, boolean> | null;
     /** A path, or a moved file as `{ path, previousPath }`. */
     files?: (string | { path: string; previousPath: string })[];
@@ -88,9 +89,9 @@ function harness(
 
   const writes = opts.writes === undefined ? {} : opts.writes;
   const access = {
-    canWriteAtRef: vi.fn(async () => (opts.isAdmin === undefined ? false : opts.isAdmin)),
-    canWriteBatchAtRef: vi.fn(async (_ws: string, _ref: string, _email: string, paths: string[]) =>
-      writes === null ? null : new Map(paths.map((p) => [p, writes[p] === true])),
+    isAdmin: vi.fn(async () => opts.isAdmin === true),
+    canWriteBatch: vi.fn(async (_ws: string, _email: string, paths: string[]) =>
+      new Map(paths.map((p) => [p, writes !== null && writes[p] === true])),
     ),
   } as unknown as IAccessControl;
   const workspaces = {
@@ -102,13 +103,12 @@ function harness(
 
   const svc = new VersionControlService(
     db as unknown as Database,
-    {} as GitService,
+    { commitAtRef: async () => (opts.baseGone ? null : 'base-sha') } as unknown as GitService,
     prs,
     {} as IChangeRequestReviewService,
     workspaces,
     access,
     {} as FileLockService,
-    {} as PendingCommitsService,
     testKbContext(),
     openChangeGate(),
     events,
@@ -121,7 +121,7 @@ describe('VersionControlService.updateChangeRequest — who may edit', () => {
     const h = harness({ authorEmail: AUTHOR });
     await h.svc.updateChangeRequest(9, user(AUTHOR), { description: 'P2 - Planned\n\nNew reason.' });
     expect(h.written).toHaveLength(1);
-    expect(h.access.canWriteAtRef).not.toHaveBeenCalled();
+    expect(h.access.isAdmin).not.toHaveBeenCalled();
     expect(h.workspaces.getOrCreateForBranch).not.toHaveBeenCalled();
   });
 
@@ -135,7 +135,7 @@ describe('VersionControlService.updateChangeRequest — who may edit', () => {
     const h = harness({ isAdmin: true });
     await h.svc.updateChangeRequest(9, user('admin@example.com'), { title: 'New' });
     expect(h.written).toHaveLength(1);
-    expect(h.access.canWriteAtRef).toHaveBeenCalledWith('main', 'origin/main', 'admin@example.com', 'roles.yaml');
+    expect(h.access.isAdmin).toHaveBeenCalledWith('admin@example.com');
   });
 
   it('lets someone who may approve EVERY changed file edit it', async () => {
@@ -144,7 +144,7 @@ describe('VersionControlService.updateChangeRequest — who may edit', () => {
     expect(h.written).toHaveLength(1);
     // Read at the base, behind a strict fetch — never a stale local ref.
     expect(h.workspaces.ensureRemotesFetched).toHaveBeenCalledWith('main', { strict: true, force: true });
-    expect(h.access.canWriteBatchAtRef).toHaveBeenCalledWith('main', 'origin/main', 'owner@example.com', [
+    expect(h.access.canWriteBatch).toHaveBeenCalledWith('main', 'owner@example.com', [
       'Docs/a.md',
       'Docs/b.md',
     ]);
@@ -168,7 +168,7 @@ describe('VersionControlService.updateChangeRequest — who may edit', () => {
     await expect(half.svc.updateChangeRequest(9, user('half@example.com'), { title: 'New' })).rejects.toMatchObject({
       status: 403,
     });
-    expect(half.access.canWriteBatchAtRef).toHaveBeenCalledWith('main', 'origin/main', 'half@example.com', [
+    expect(half.access.canWriteBatch).toHaveBeenCalledWith('main', 'half@example.com', [
       'Open/s2-moved.md',
       'Locked/s2.md',
     ]);
@@ -195,7 +195,7 @@ describe('VersionControlService.updateChangeRequest — who may edit', () => {
   });
 
   it('answers 409 rather than 403 when the base branch cannot be resolved', async () => {
-    const h = harness({ isAdmin: null });
+    const h = harness({ baseGone: true });
     await expect(h.svc.updateChangeRequest(9, user('admin@example.com'), { title: 'New' })).rejects.toMatchObject({
       status: 409,
       message: expect.stringContaining('could not be resolved'),
@@ -309,7 +309,7 @@ describe('VersionControlService.updateChangeRequest — what an edit writes', ()
     expect(set).not.toHaveProperty('body');
   });
 
-  it("never touches an access request's level or note — they are columns, not prose", async () => {
+  it('writes the description as the body and nothing of an access request', async () => {
     const h = harness({ authorEmail: AUTHOR, body: 'Alice asked for **Owner** on Docs.' });
     await h.svc.updateChangeRequest(9, user(AUTHOR), { description: 'Please, for the Q3 review.' });
     const [set] = h.written;

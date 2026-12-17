@@ -1,18 +1,21 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { withRecordedChanges, type RecordedChanges } from '../../../__tests__/recorded-changes.js';
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import fs from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { DEFAULT_BRANCH, pluginDisplayNameOf, type AuthUser } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH as DEFAULT_GIT_BRANCH, pluginDisplayNameOf, type AuthUser } from '@bevel-software/platform-shared';
+const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
 
 import type { WorkspaceService } from '../../workspace/index.js';
 import { realAccessControl } from '../../../__tests__/real-access.js';
-import { PushNeedsAgentResolutionError } from '../../../shared/domain-errors.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { KbPluginSource } from '../discovery/kb-plugin-source.js';
-import { PluginRenameError, PluginRenameService, renamePluginPrincipalInText } from '../plugin-rename.service.js';
+import { PluginRenameError, PluginRenameService } from '../plugin-rename.service.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { releasedPlacesOf, withWorkingCopyReads } from '../../../__tests__/released-places.js';
+import type { SpaceToDiscover } from '../discovery/plugin-source.js';
 
 // The one walk of the checkout, with a switch that makes it report a hole —
 // the way a folder it cannot list would — to every listener on it. The
@@ -24,10 +27,11 @@ function holedDisk(): ReturnType<typeof realDisk> {
   const walkKb = disk.walkKb.bind(disk);
   disk.walkKb = async (root, listeners, options) => {
     const result = await walkKb(root, listeners, options);
-    if (walkMock.holeInTheWalk) {
+    // The hole is in the Plugins space, named from the walked folder.
+    if (walkMock.holeInTheWalk && path.basename(root) === 'Plugins') {
       const err = Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
-      for (const l of listeners) await l.onHole?.('KnowledgeBase/Notes', err);
-      result.holes.push('KnowledgeBase/Notes');
+      for (const l of listeners) await l.onHole?.('Hidden', err);
+      result.holes.push('Hidden');
     }
     return result;
   };
@@ -36,8 +40,8 @@ function holedDisk(): ReturnType<typeof realDisk> {
 
 /**
  * Renaming over a real tree: the real resolver decides who may rename and
- * who still reads afterwards, real discovery finds the plugin, and the commit
- * driver is the only thing stubbed (it records what would land).
+ * who still reads afterwards, real discovery finds the plugin, and the
+ * workspace records the changes made to the nodes (what the queue would commit).
  */
 
 const KB_DIR = 'knowledge-base';
@@ -56,11 +60,10 @@ const DEPLOY_RULES = '---\n---\nread:\n  - plugin/GTM/read\nwrite:\n  - plugin/g
 describe('PluginRenameService', () => {
   let root: string;
   let repo: string;
-  let commits: { summary: string; paths: string[] }[];
-  let failNextCommit: Error | null;
-  /** What each workspace-relative path last read as when it was committed — the driver's picture of the tree. */
-  let committed: Map<string, string>;
-  let failWriteMatching: string | null;
+  /** The changes made to the nodes: each the one commit the queue makes of it. */
+  let recorded: RecordedChanges;
+  /** Each change as the commit the queue makes of it: its message and the paths it holds. */
+  const commits = () => recorded.changes.map((change) => ({ summary: change.message, paths: change.items.map((item) => item.path) }));
   let invalidated: number;
   let access: ReturnType<typeof realAccessControl>;
   let svc: PluginRenameService;
@@ -70,7 +73,6 @@ describe('PluginRenameService', () => {
     const abs = path.join(repo, rel);
     await fs.mkdir(path.dirname(abs), { recursive: true });
     await fs.writeFile(abs, text);
-    committed.set(`${KB_DIR}/${rel}`, text);
   };
   const read = (rel: string) => fs.readFile(path.join(repo, rel), 'utf-8');
   const manifest = async () => JSON.parse(await read('Plugins/GTM/plugin.json'));
@@ -78,54 +80,18 @@ describe('PluginRenameService', () => {
   beforeEach(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-rename-'));
     repo = path.join(root, wsId, KB_DIR);
-    commits = [];
-    failNextCommit = null;
-    failWriteMatching = null;
-    committed = new Map();
     walkMock.holeInTheWalk = false;
     invalidated = 0;
-    const workspaceService = {
-      getOrCreateForBranch: async () => ({ id: wsId }),
-      getWorkspacePath: async (id: string) => path.join(root, id),
-      readFile: async (id: string, rel: string) => fs.readFile(path.join(root, id, rel), 'utf-8'),
-      writeFile: async (id: string, rel: string, text: string) => {
-        if (failWriteMatching && rel.endsWith(failWriteMatching)) {
-          failWriteMatching = null;
-          throw new Error('disk full');
-        }
-        const abs = path.join(root, id, rel);
-        await fs.mkdir(path.dirname(abs), { recursive: true });
-        await fs.writeFile(abs, text);
+    const made = withRecordedChanges(
+      {
+        getOrCreateForBranch: async () => ({ id: wsId }),
+        getWorkspacePath: async (id: string) => path.join(root, id),
+        ensureRemotesFetched: async () => undefined,
       },
-      ensureRemotesFetched: async () => undefined,
-    } as unknown as WorkspaceService;
-    const driver = {
-      commitChanges: async (_ws: string, _user: AuthUser, summary: string, paths: string[]) => {
-        // The git layer reports every commit it lands to the access model
-        // (`GitService.landed`), a commit whose push then fails included.
-        const landed = () => access.filesChanged(wsId, paths.map((p) => p.slice(KB_DIR.length + 1)));
-        if (failNextCommit) {
-          const err = failNextCommit;
-          failNextCommit = null;
-          if (err instanceof PushNeedsAgentResolutionError) landed();
-          throw err;
-        }
-        // Git's rule: a tree whose files all read as they were last committed
-        // has nothing to commit, and the service is answered null.
-        let changed = false;
-        for (const p of paths) {
-          const now = await fs.readFile(path.join(root, wsId, p), 'utf-8');
-          if (now !== committed.get(p)) {
-            changed = true;
-            committed.set(p, now);
-          }
-        }
-        if (!changed) return null;
-        landed();
-        commits.push({ summary, paths });
-        return { sha: 'c0ffee' } as never;
-      },
-    };
+      root,
+    );
+    recorded = made.recorded;
+    const workspaceService = withWorkingCopyReads(made.workspace, KB_DIR) as unknown as WorkspaceService;
 
     await write('roles.yaml', 'roles:\n  Admin:\n    - admin@x.io\n');
     await write('access.md', '---\nwrite:\n  - Admin\n---\n');
@@ -138,87 +104,76 @@ describe('PluginRenameService', () => {
 
     access = realAccessControl(workspaceService, KB_DIR, realDisk());
     const disk = holedDisk();
-    svc = new PluginRenameService(workspaceService, driver, access, new KbPluginSource(disk, testKbContext({ kbDirName: KB_DIR })), disk, testKbContext({ kbDirName: KB_DIR }), undefined, () => {
-      invalidated += 1;
-    });
+    svc = new PluginRenameService(
+      workspaceService,
+      access,
+      access.fixture.live,
+      () => access.fixture.theSpaces(),
+      releasedPlacesOf(testKbContext({ kbDirName: KB_DIR })),
+      new KbPluginSource(disk, testKbContext({ kbDirName: KB_DIR })),
+      testKbContext({ kbDirName: KB_DIR }),
+      undefined,
+      () => {
+        invalidated += 1;
+      },
+    );
   });
+
+  /** The ids of the plugins the rules know, sorted. */
+  const pluginIds = async (): Promise<string[]> => (await access.fixture.live.snapshot()).plugins.map((p) => p.plugin).sort();
+  /** Sam reads the linked skill through the plugin's read group, and Mia writes it. */
+  const expectSameHolders = async (): Promise<void> => {
+    expect(await access.canRead(wsId, member.email, 'Skills/Eng/deploy/SKILL.md')).toBe(true);
+    expect(await access.canWrite(wsId, member.email, 'Skills/Eng/deploy/SKILL.md')).toBe(false);
+    expect(await access.canWrite(wsId, manager.email, 'Skills/Eng/deploy/SKILL.md')).toBe(true);
+  };
+  /** A service over a discovery that reports a folder it could not read. */
+  const overHole = (): PluginRenameService => {
+    const real = new KbPluginSource(realDisk(), testKbContext({ kbDirName: KB_DIR }));
+    return new PluginRenameService(
+      withWorkingCopyReads({ getWorkspacePath: async (id: string) => path.join(root, id) }, KB_DIR) as unknown as WorkspaceService,
+      access,
+      access.fixture.live,
+      () => access.fixture.theSpaces(),
+      releasedPlacesOf(testKbContext({ kbDirName: KB_DIR })),
+      {
+        dialect: 'kb',
+        discover: async (dir: string, space: SpaceToDiscover) => ({ ...(await real.discover(dir, space)), unreadable: ['Plugins/Hidden'] }),
+      } as never,
+      testKbContext({ kbDirName: KB_DIR }),
+    );
+  };
   afterEach(() => fs.rm(root, { recursive: true, force: true }));
 
   it('refuses to claim a name against a listing with a hole in it — an unreadable folder may hold that very plugin', async () => {
     // Discovery as the walker reports it when a folder exists but could not
     // be read: the plugins it did see, plus the hole.
-    const real = new KbPluginSource(realDisk(), testKbContext({ kbDirName: KB_DIR }));
-    const holed = {
-      dialect: 'kb',
-      discover: async (root: string) => ({ ...(await real.discover(root)), unreadable: ['Plugins/Hidden'] }),
-    };
-    const svcOverHole = new PluginRenameService(
-      { getWorkspacePath: async (id: string) => path.join(root, id) } as unknown as WorkspaceService,
-      { commitChanges: async () => { throw new Error('must not commit'); } },
-      access,
-      holed,
-      realDisk(),
-      testKbContext({ kbDirName: KB_DIR }),
-    );
-    await expect(svcOverHole.rename(manager, 'gtm', { name: 'go-to-market' })).rejects.toMatchObject({
+    await expect(overHole().rename(manager, 'gtm', { name: 'go-to-market' })).rejects.toMatchObject({
       status: 503,
       payload: { kind: 'incomplete-discovery', unreadable: ['Plugins/Hidden'] },
     });
     expect(await read('Plugins/GTM/plugin.json')).toBe(GTM_MANIFEST);
-    expect(await read('Skills/Eng/deploy/access.md')).toBe(DEPLOY_RULES);
+    expect(await pluginIds()).toEqual(['gtm']);
+    await expectSameHolders();
   });
 
   it('a display-name change claims nothing, so a hole elsewhere does not stop it', async () => {
     walkMock.holeInTheWalk = true;
     await svc.rename(manager, 'gtm', { displayName: 'Go To Market' });
     expect((await manifest()).displayName).toBe('Go To Market');
-    expect(commits).toHaveLength(1);
+    expect(commits()).toHaveLength(1);
     // The same hole still refuses an identifier change.
     await expect(svc.rename(manager, 'gtm', { name: 'go-to-market' })).rejects.toMatchObject({ status: 503 });
   });
 
   it('tells a NON-manager nothing about the tree — a holed discovery is still just "unknown plugin" to them', async () => {
-    const real = new KbPluginSource(realDisk(), testKbContext({ kbDirName: KB_DIR }));
-    const holed = {
-      dialect: 'kb',
-      discover: async (root: string) => ({ ...(await real.discover(root)), unreadable: ['Plugins/Hidden'] }),
-    };
-    const svcOverHole = new PluginRenameService(
-      { getWorkspacePath: async (id: string) => path.join(root, id) } as unknown as WorkspaceService,
-      { commitChanges: async () => { throw new Error('must not commit'); } },
-      access,
-      holed,
-      realDisk(),
-      testKbContext({ kbDirName: KB_DIR }),
-    );
-    const refusal = await svcOverHole.rename(member, 'gtm', { name: 'go-to-market' }).catch((e: unknown) => e);
+    const refusal = await overHole().rename(member, 'gtm', { name: 'go-to-market' }).catch((e: unknown) => e);
     expect(refusal).toMatchObject({ status: 404, payload: { kind: 'unknown-plugin' } });
     expect(JSON.stringify(refusal)).not.toContain('Hidden');
   });
 
-  it('a grant file it cannot open is the same hole as a folder it cannot list: refused before any write', async () => {
-    const tool = 'Plugins/GTM/software.bevel.hexis/tools/web.tool';
-    await write(tool, '---\nname: web\nread:\n  - plugin/gtm/read\n---\nbody\n');
-    const realReadFile = fs.readFile;
-    const spy = vi.spyOn(fs, 'readFile').mockImplementation(((file: string, opts: unknown) =>
-      String(file).endsWith('web.tool')
-        ? Promise.reject(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }))
-        : (realReadFile as (f: string, o: unknown) => Promise<unknown>).call(fs, file, opts)) as never);
-    try {
-      await expect(svc.rename(manager, 'gtm', { name: 'go-to-market' })).rejects.toMatchObject({
-        status: 503,
-        payload: { kind: 'incomplete-discovery', unreadable: [tool] },
-      });
-    } finally {
-      spy.mockRestore();
-    }
-    expect(await read('Plugins/GTM/plugin.json')).toBe(GTM_MANIFEST);
-    expect(await read('Skills/Eng/deploy/access.md')).toBe(DEPLOY_RULES);
-    expect(commits).toEqual([]);
-  });
-
-  it('renames the identifier: the manifest and every grant that spells the old one, in ONE commit', async () => {
-    expect(await access.canRead(wsId, member.email, 'Skills/Eng/deploy/SKILL.md')).toBe(true);
+  it('renames the identifier: the manifest in one commit, and every rule that names the plugin keeps naming it', async () => {
+    await expectSameHolders();
 
     const result = await svc.rename(manager, 'gtm', { name: 'go-to-market' });
     // The fixture's manifest carries no `displayName`: it predates the boot
@@ -227,40 +182,34 @@ describe('PluginRenameService', () => {
     // the folder's spelling. With the field absent, the plugin is called by
     // its identifier, and the new identifier is what it is now called.
     // Nothing here reads `Plugins/GTM`.
-    expect(result).toEqual({
-      name: 'go-to-market',
-      displayName: 'go-to-market',
-      rewritten: ['Skills/Eng/deploy/access.md'],
-    });
+    expect(result).toEqual({ name: 'go-to-market', displayName: 'go-to-market' });
 
     // The manifest keeps everything else it had, and gains the field every
     // write path persists.
     expect(await manifest()).toEqual({ name: 'go-to-market', version: '1.0.0', displayName: 'go-to-market' });
-    // Both spellings became the one new one; the file's shape is otherwise untouched.
-    expect(await read('Skills/Eng/deploy/access.md')).toBe(
-      '---\n---\nread:\n  - plugin/go-to-market/read\nwrite:\n  - plugin/go-to-market/write\n',
-    );
-    expect(commits).toEqual([
-      {
-        summary: 'Rename plugin gtm to go-to-market',
-        paths: [`${KB_DIR}/Plugins/GTM/plugin.json`, `${KB_DIR}/Skills/Eng/deploy/access.md`],
-      },
-    ]);
-    // The point of it all: the same people hold the same verbs through the new spelling.
-    expect(await access.canRead(wsId, member.email, 'Skills/Eng/deploy/SKILL.md')).toBe(true);
-    expect(await access.canWrite(wsId, manager.email, 'Skills/Eng/deploy/SKILL.md')).toBe(true);
+    // No rules file is rewritten: the commit holds the manifest alone.
+    expect(await read('Skills/Eng/deploy/access.md')).toBe(DEPLOY_RULES);
+    expect(commits()).toEqual([{ summary: 'Rename plugin gtm to go-to-market', paths: [`${KB_DIR}/Plugins/GTM/plugin.json`] }]);
+    // As the person who renamed it.
+    expect(recorded.changes.map((change) => change.author)).toEqual([manager.email]);
+    // The point of it all: the same people hold the same verbs under the new name.
+    await expectSameHolders();
+    expect(await pluginIds()).toEqual(['go-to-market']);
+    expect((await access.kbPrincipals(wsId)).plugins).toEqual([{ name: 'go-to-market', folder: 'Plugins/GTM' }]);
     expect(invalidated).toBe(1);
-    // The old spelling now names nobody: a stale grant somewhere else grants nothing.
-    await write('Skills/Eng/deploy/access.md', DEPLOY_RULES);
-    access.invalidate(wsId);
-    expect(await access.canRead(wsId, member.email, 'Skills/Eng/deploy/SKILL.md')).toBe(false);
+    // The old name now names nothing: it cannot be granted to, and the new one can.
+    const grant = (plugin: string) =>
+      access.mutation().grant(wsId, 'folder', 'Skills/Eng', 'read', { kind: 'role', role: `plugin/${plugin}/read` }, { userId: manager.id });
+    await expect(grant('gtm')).rejects.toMatchObject({ status: 404, payload: { kind: 'unknown-principal' } });
+    await expect(grant('go-to-market')).resolves.toMatchObject({ changed: true });
   });
 
   it('changes the display name without touching a single grant, and stores it whatever it equals', async () => {
     await svc.rename(manager, 'gtm', { displayName: '  Go To Market ' });
     expect(await manifest()).toEqual({ name: 'gtm', version: '1.0.0', displayName: 'Go To Market' });
-    expect(await read('Skills/Eng/deploy/access.md')).toBe(DEPLOY_RULES);
-    expect(commits).toEqual([{ summary: 'Rename plugin gtm: display name', paths: [`${KB_DIR}/Plugins/GTM/plugin.json`] }]);
+    expect(await pluginIds()).toEqual(['gtm']);
+    await expectSameHolders();
+    expect(commits()).toEqual([{ summary: 'Rename plugin gtm: display name', paths: [`${KB_DIR}/Plugins/GTM/plugin.json`] }]);
 
     // Equal to the FOLDER's spelling: stored all the same. The field used to
     // be deleted here, which handed the folder's spelling back the job of
@@ -286,13 +235,12 @@ describe('PluginRenameService', () => {
       const result = await svc.rename(manager, 'gtm', { displayName: typed });
       expect(result.displayName).toBe(typed.trim());
       expect((await manifest()).displayName).toBe(typed.trim());
-      // The identifier never moves with a display-name edit, and no grant does.
+      // The identifier never moves with a display-name edit.
       expect(result.name).toBe('gtm');
-      expect(result.rewritten).toEqual([]);
-      expect(await read('Skills/Eng/deploy/access.md')).toBe(DEPLOY_RULES);
+      expect(await pluginIds()).toEqual(['gtm']);
       // The three answers that must never diverge: the rename's, the
       // discovery source's, and the shared reader's over the file itself.
-      const { plugins } = await new KbPluginSource(realDisk(), testKbContext({ kbDirName: KB_DIR })).discover(repo);
+      const { plugins } = await new KbPluginSource(realDisk(), testKbContext({ kbDirName: KB_DIR })).discover(repo, { folder: 'Plugins' });
       const found = plugins.find((p) => p.folder === 'Plugins/GTM')!;
       expect([found.name, found.displayName]).toEqual([result.name, result.displayName]);
       expect(pluginDisplayNameOf(JSON.parse(await read('Plugins/GTM/plugin.json')))).toBe(result.displayName);
@@ -332,7 +280,7 @@ describe('PluginRenameService', () => {
     ] as const) {
       await expect(svc.rename(user, name, { name: 'x' })).rejects.toMatchObject({ status: 404, payload: { kind: 'unknown-plugin' } });
     }
-    expect(commits).toEqual([]);
+    expect(commits()).toEqual([]);
   });
 
   it('refuses an identifier that is not one, a personal one, or one already taken — writing nothing', async () => {
@@ -351,51 +299,33 @@ describe('PluginRenameService', () => {
       await expect(svc.rename(manager, 'gtm', { name })).rejects.toMatchObject({ payload: { kind } });
     }
     expect(await read('Plugins/GTM/plugin.json')).toBe(GTM_MANIFEST);
-    expect(commits).toEqual([]);
+    expect(commits()).toEqual([]);
   });
 
-  it('refuses — before writing anything — when a grant sits in a file the caller cannot edit, and names it', async () => {
-    // A knowledge page whose own frontmatter names the plugin; only admins write there.
-    await write('KnowledgeBase/Notes/access.md', '---\nread:\n  - plugin/gtm/read\n---\n');
-    access.invalidate(wsId);
+  it('a grant in a folder the caller cannot write does not stop the rename, and keeps naming the plugin', async () => {
+    // Only admins write there. The rule points at the plugin, so nothing in that folder changes.
+    await write('KnowledgeBase/Notes/access.md', '---\n---\nread:\n  - plugin/gtm/read\n');
+    await write('KnowledgeBase/Notes/Page.md', '# Page\n');
+    expect(await access.canWrite(wsId, manager.email, 'KnowledgeBase/Notes')).toBe(false);
+    expect(await access.canRead(wsId, member.email, 'KnowledgeBase/Notes/Page.md')).toBe(true);
 
-    await expect(svc.rename(manager, 'gtm', { name: 'go-to-market' })).rejects.toMatchObject({
-      status: 409,
-      payload: { kind: 'needs-write', files: ['KnowledgeBase/Notes/access.md'] },
-    });
-    expect(await read('Plugins/GTM/plugin.json')).toBe(GTM_MANIFEST);
-    expect(await read('Skills/Eng/deploy/access.md')).toBe(DEPLOY_RULES);
-    expect(commits).toEqual([]);
+    await svc.rename(manager, 'gtm', { name: 'go-to-market' });
+    expect(await access.canRead(wsId, member.email, 'KnowledgeBase/Notes/Page.md')).toBe(true);
+    expect(await access.canWrite(wsId, manager.email, 'KnowledgeBase/Notes')).toBe(false);
   });
 
-  it('puts every file back when the commit is refused, so a retry starts from what origin has', async () => {
-    failNextCommit = new Error('push refused');
-    await expect(svc.rename(manager, 'gtm', { name: 'go-to-market' })).rejects.toThrow('push refused');
+  it('puts the name back when the change is refused, so a retry starts from what the space has', async () => {
+    recorded.failUnder = 'Plugins/GTM/plugin.json';
+    await expect(svc.rename(manager, 'gtm', { name: 'go-to-market' })).rejects.toThrow('the change was refused');
+    recorded.failUnder = null;
     expect(await read('Plugins/GTM/plugin.json')).toBe(GTM_MANIFEST);
-    expect(await read('Skills/Eng/deploy/access.md')).toBe(DEPLOY_RULES);
+    expect(await pluginIds()).toEqual(['gtm']);
+    await expectSameHolders();
     expect(invalidated).toBe(0);
 
     await svc.rename(manager, 'gtm', { name: 'go-to-market' });
     expect((await manifest()).name).toBe('go-to-market');
-  });
-
-  it('reports the files it put back to the access model, after their old bytes are on disk again', async () => {
-    // What each report found on disk when it was made: a model built while
-    // the renamed grants were there reads the restored ones from it.
-    const reported: { path: string; text: string }[] = [];
-    const filesChanged = access.filesChanged.bind(access);
-    vi.spyOn(access, 'filesChanged').mockImplementation((ws, paths) => {
-      for (const p of paths) reported.push({ path: p, text: readFileSync(path.join(repo, p), 'utf-8') });
-      filesChanged(ws, paths);
-    });
-    failNextCommit = new Error('push refused');
-
-    await expect(svc.rename(manager, 'gtm', { name: 'go-to-market' })).rejects.toThrow('push refused');
-
-    expect(reported).toEqual([
-      { path: 'Plugins/GTM/plugin.json', text: GTM_MANIFEST },
-      { path: 'Skills/Eng/deploy/access.md', text: DEPLOY_RULES },
-    ]);
+    expect(await pluginIds()).toEqual(['go-to-market']);
   });
 
   it('a name is taken by SLUG: a bundle spelled "Sales Team" already holds sales-team', async () => {
@@ -404,24 +334,7 @@ describe('PluginRenameService', () => {
       status: 409,
       payload: { kind: 'name-taken' },
     });
-    expect(commits).toEqual([]);
-  });
-
-  it('rewrites the grant in every file kind the resolver reads from — a .tool frontmatter included', async () => {
-    const tool = 'Plugins/GTM/software.bevel.hexis/tools/web.tool';
-    await write(tool, '---\nname: web\nread:\n  - plugin/gtm/read\n---\nbody\n');
-    const result = await svc.rename(manager, 'gtm', { name: 'go-to-market' });
-    expect(result.rewritten).toEqual([tool, 'Skills/Eng/deploy/access.md']);
-    expect(await read(tool)).toBe('---\nname: web\nread:\n  - plugin/go-to-market/read\n---\nbody\n');
-  });
-
-  it('walks exactly what the resolver reads: a grant under node_modules is never rewritten, because the walk never enters it', async () => {
-    await write('node_modules/some-dep/access.md', '---\n---\nread:\n  - plugin/gtm/read\n');
-    const result = await svc.rename(manager, 'gtm', { name: 'go-to-market' });
-    // The resolver never reads that file, so the rename neither rewrites it
-    // nor counts it — the same walk, the same skip rule.
-    expect(result.rewritten).toEqual(['Skills/Eng/deploy/access.md']);
-    expect(await read('node_modules/some-dep/access.md')).toContain('plugin/gtm/read');
+    expect(commits()).toEqual([]);
   });
 
   it('a folder it cannot list stops the rename before a byte is written', async () => {
@@ -429,40 +342,29 @@ describe('PluginRenameService', () => {
     // The same refusal as a discovery hole — a 503 naming the folder, never a raw errno.
     await expect(svc.rename(manager, 'gtm', { name: 'go-to-market' })).rejects.toMatchObject({
       status: 503,
-      payload: { kind: 'incomplete-discovery', unreadable: ['KnowledgeBase/Notes'] },
+      payload: { kind: 'incomplete-discovery', unreadable: ['Plugins/Hidden'] },
     });
     expect(await read('Plugins/GTM/plugin.json')).toBe(GTM_MANIFEST);
-    expect(await read('Skills/Eng/deploy/access.md')).toBe(DEPLOY_RULES);
-    expect(commits).toEqual([]);
+    expect(await pluginIds()).toEqual(['gtm']);
+    expect(commits()).toEqual([]);
   });
 
-  it('puts every file back when a write in the batch fails — the ones already written included', async () => {
-    failWriteMatching = 'Skills/Eng/deploy/access.md';
-    await expect(svc.rename(manager, 'gtm', { name: 'go-to-market' })).rejects.toThrow('disk full');
+  it('writes nothing when a display-name change is refused', async () => {
+    recorded.failUnder = 'Plugins/GTM/plugin.json';
+    await expect(svc.rename(manager, 'gtm', { displayName: 'Go To Market' })).rejects.toThrow('the change was refused');
     expect(await read('Plugins/GTM/plugin.json')).toBe(GTM_MANIFEST);
-    expect(await read('Skills/Eng/deploy/access.md')).toBe(DEPLOY_RULES);
-    expect(commits).toEqual([]);
+    expect(await pluginIds()).toEqual(['gtm']);
+    await expectSameHolders();
+    expect(commits()).toEqual([]);
   });
 
-  it('leaves a rename that COMMITTED but could not push alone — the recovery flow owns that state', async () => {
-    failNextCommit = new PushNeedsAgentResolutionError(DEFAULT_BRANCH, 'Plugins/GTM/plugin.json', 'rejected', 'n/a');
-    await expect(svc.rename(manager, 'gtm', { name: 'go-to-market' })).rejects.toBeInstanceOf(PushNeedsAgentResolutionError);
-    // Restoring the old bytes here would stack an uncommitted inverse on a
-    // real commit; the working tree stays as the commit left it — and since
-    // it changed, the caches keyed on the old identity are dropped as on success.
-    expect((await manifest()).name).toBe('go-to-market');
-    expect(await read('Skills/Eng/deploy/access.md')).toContain('plugin/go-to-market/read');
-    expect(invalidated).toBe(1);
-    expect(await access.canRead(wsId, member.email, 'Skills/Eng/deploy/SKILL.md')).toBe(true);
-  });
-
-  it('changes no bytes when the manifest already reads as the rename writes it — a clean tree, nothing to commit', async () => {
+  it('changes no bytes when the manifest already reads as the rename writes it — no change, nothing to commit', async () => {
     // The manifest already reads exactly as the rename will write it.
     const asWritten = `${JSON.stringify({ name: 'gtm', version: '1.0.0', displayName: 'GTM' }, null, 2)}\n`;
     await write('Plugins/GTM/plugin.json', asWritten);
     await svc.rename(manager, 'gtm', { displayName: 'GTM' });
     expect(await read('Plugins/GTM/plugin.json')).toBe(asWritten);
-    expect(commits).toEqual([]);
+    expect(commits()).toEqual([]);
   });
 
   it('will not rename a plugin read from an external format — that repository owns its name', async () => {
@@ -473,37 +375,3 @@ describe('PluginRenameService', () => {
   });
 });
 
-describe('renamePluginPrincipalInText', () => {
-  it('rewrites every access entry naming the plugin, in any accepted spelling, and nothing else', () => {
-    const text = [
-      '---',
-      'read:',
-      '  - plugin/GTM/read',
-      '  - deny plugin/gtm/write',
-      '---',
-      'read:',
-      '  - plugin/gtm-x/read',
-      '  - Sam <sam@x.io>',
-      'Mention plugin/gtm/read in prose, and leave it.',
-      '',
-    ].join('\n');
-    expect(renamePluginPrincipalInText(text, 'gtm', 'go-to-market')).toBe(
-      [
-        '---',
-        'read:',
-        '  - plugin/go-to-market/read',
-        '  - deny plugin/go-to-market/write',
-        '---',
-        'read:',
-        '  - plugin/gtm-x/read',
-        '  - Sam <sam@x.io>',
-        'Mention plugin/gtm/read in prose, and leave it.',
-        '',
-      ].join('\n'),
-    );
-  });
-
-  it('keeps the line endings it was given', () => {
-    expect(renamePluginPrincipalInText('read:\r\n  - plugin/gtm/read\r\n', 'gtm', 'g2')).toBe('read:\r\n  - plugin/g2/read\r\n');
-  });
-});

@@ -62,7 +62,7 @@ function signInAfterDelete(account: AccountSummary): string {
 }
 
 /**
- * Why an owner's address is never removed from access files, said where the
+ * Why an owner's address is never removed from access rules, said where the
  * delete dialog would offer it, until the server's own reason
  * (`user-access-removal.service.ts`) has arrived, or when it could not be
  * fetched. The server's words win once they are here.
@@ -166,15 +166,15 @@ export function UserAccountsPage() {
   const [pendingDelete, setPendingDelete] = useState<AccountSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
   // Where the pending account's address is named, and whether to remove it
-  // from those files in the same delete (on by default).
+  // from those places in the same delete (on by default).
   const [references, setReferences] = useState<AccountReferences | null>(null);
   const [referencesError, setReferencesError] = useState<string | null>(null);
   const [removeFromAccess, setRemoveFromAccess] = useState(true);
   // Which references request the dialog is waiting for — a slower answer
   // for an account opened earlier must not land in a later dialog.
   const referencesRequest = useRef(0);
-  // After a delete whose access-file cleanup did not fully land: what went
-  // wrong and which files still name the deleted user.
+  // After a delete whose access cleanup did not fully land: what went wrong
+  // and which places still name the deleted user.
   const [accessNotice, setAccessNotice] = useState<{ message: string; files: string[] } | null>(null);
   // The account whose password is being set; non-null drives the password
   // Dialog. Success feedback surfaces inline above the list.
@@ -244,11 +244,11 @@ export function UserAccountsPage() {
       });
   }
 
-  // An owner is never removed from access files; the server refuses it, so
+  // An owner is never removed from access rules; the server refuses it, so
   // the option is off from the start rather than after the count arrives.
   const removalBlocked = pendingDelete?.isOwner === true || (references !== null && !references.removable);
-  // Files naming them that this admin may not write: the cleanup skips those,
-  // so say it before the delete rather than only in the outcome. `unwritable`
+  // Groups from the directory that name them: the cleanup leaves those, so
+  // say it before the delete rather than only in the outcome. `unwritable`
   // is null when that could not be judged — which is not "none".
   const unwritableCount = references?.unwritable?.length ?? 0;
   const unwritableUnknown = references !== null && references.unwritable === null;
@@ -262,7 +262,7 @@ export function UserAccountsPage() {
       const outcome = await deleteAccount(pendingDelete.id, {
         removeFromAccess: removeFromAccess && !removalBlocked,
       });
-      const unchecked = ' Which files still name them could not be checked — look through roles, groups, access rules and file grants.';
+      const unchecked = ' Which places still name them could not be checked — look through roles, groups, access rules and file grants.';
       if (outcome && !outcome.ok) {
         setAccessNotice({
           message: `The account was deleted, but removing them from roles, groups and access rules failed${
@@ -271,18 +271,13 @@ export function UserAccountsPage() {
           files: outcome.stillNamedIn ?? [],
         });
       } else if (outcome) {
-        const pending = outcome.publishPending
-          ? ' The removal is saved; publishing it is being retried.'
-          : '';
         if (outcome.stillNamedIn === null) {
-          setAccessNotice({ message: `The account was deleted.${pending}${unchecked}`, files: [] });
+          setAccessNotice({ message: `The account was deleted.${unchecked}`, files: [] });
         } else if (outcome.stillNamedIn.length > 0) {
           setAccessNotice({
-            message: `The account was deleted.${pending} Some files still name them and need a manual edit:`,
+            message: 'The account was deleted. Some places still name them:',
             files: outcome.stillNamedIn,
           });
-        } else if (pending) {
-          setAccessNotice({ message: `The account was deleted.${pending}`, files: [] });
         }
       }
       setPendingDelete(null);
@@ -629,19 +624,19 @@ export function UserAccountsPage() {
           )}
           {!removalBlocked && removeFromAccess && unwritableCount > 0 && (
             <p className="text-ink-muted">
-              {plural(unwritableCount, 'file', 'files')} you cannot write will keep the address:{' '}
+              {plural(unwritableCount, 'group', 'groups')} from the directory will keep the address:{' '}
               {references?.unwritable?.join(', ')}.
             </p>
           )}
           {!removalBlocked && removeFromAccess && unwritableUnknown && (
             <p className="text-ink-muted">
-              Which of these files you can write could not be checked. Any you cannot write will
-              keep the address, and are listed afterwards.
+              Which groups from the directory name them could not be checked. Those keep the
+              address, and are listed afterwards.
             </p>
           )}
           {(!removeFromAccess || removalBlocked) && !pendingDelete?.isOwner && (
             <p className="text-ink-muted">
-              Their address will remain in those files.
+              Their address will remain in those places.
             </p>
           )}
         </div>

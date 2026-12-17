@@ -18,7 +18,7 @@ import { promisify } from 'node:util';
 
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import type { WorkspaceService } from '../../workspace/index.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 
 const execFileAsync = promisify(execFile);
 const KB_DIR = 'knowledge-base';
@@ -89,11 +89,9 @@ describe('a group named Admin (QA reproduction)', () => {
     expect(await svc.canRead(WS, BUSINESS, 'Knowledge/Board/Minutes.md')).toBe(false);
     expect(await svc.canWrite(WS, BUSINESS, 'Knowledge/Board/Minutes.md')).toBe(false);
     expect(await svc.canWrite(WS, BUSINESS, 'Knowledge/Doc.md')).toBe(false);
-    // …and the gate paths, which read the committed state, agree.
-    expect(await svc.canWriteAtRef(WS, 'main', BUSINESS, 'Knowledge/Board/Minutes.md')).toBe(false);
     // The Admin capability is the role's alone.
     expect(await svc.canWrite(WS, BUSINESS, 'roles.yaml')).toBe(false);
-    expect(await svc.adminEmails(WS)).toEqual([ADMIN]);
+    expect(await svc.adminEmails()).toEqual([ADMIN]);
 
     // The real Admin keeps everything, and Sales keeps what Sales had.
     expect(await svc.canRead(WS, ADMIN, 'Knowledge/Board/Minutes.md')).toBe(true);

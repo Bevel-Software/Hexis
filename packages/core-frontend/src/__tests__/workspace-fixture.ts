@@ -17,7 +17,7 @@ export function makeWorkspaceFixture(
     kbDirName: 'knowledge-base',
     fileTree: null,
     bootstrapError: null,
-    workspaceBranch: 'main',
+    workspaceBranch: '~primary~main',
     retryBootstrap: () => {},
     openTabs: [],
     activeTab: null,

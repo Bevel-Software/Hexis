@@ -21,12 +21,15 @@
 
 import type { ValidationReport } from '@bevel-software/platform-shared';
 import { sanitizedPath } from './printable.js';
+import { gitBranchOf, withPlainBranchNames } from './workspace-id.js';
 
 export class VersionControlDomainError extends Error {
   readonly status: number;
   readonly payload?: Record<string, unknown>;
   constructor(message: string, status: number, payload?: Record<string, unknown>) {
-    super(message);
+    // The sentence is read by a person or an agent: a branch is named in it
+    // as they name it. The payload keeps references, for code.
+    super(withPlainBranchNames(message));
     this.name = 'VersionControlDomainError';
     this.status = status;
     this.payload = payload;
@@ -53,7 +56,7 @@ export class ProtectedBranchError extends VersionControlDomainError {
  * `slugifyDraftName` — see `isBranchAuthoredBy` in `@bevel-software/platform-shared`.
  *
  * Distinct from `AccessDeniedError` because that error is path-based
- * (file-level write permission via `roles.yaml`/`access.md`). Branch
+ * (file-level write permission via roles and `access.md`). Branch
  * authorship is identity-based and has no eligible-roles list to surface —
  * the only way for someone else to delete a non-author's branch is to push
  * the delete via git CLI directly.
@@ -164,7 +167,7 @@ function savedLocallySentence(
   accessClause: string | undefined,
 ): string {
   return (
-    `Saved locally on "${branch}" but couldn't share with the team automatically — ` +
+    `Saved locally on "${gitBranchOf(branch)}" but couldn't share with the team automatically — ` +
     (cause === 'access'
       ? `the platform's access check refused the push` + (accessClause ? `: ${accessClause}.` : '.')
       : cause === 'refused'
@@ -225,7 +228,7 @@ export class PullRebaseConflictError extends VersionControlDomainError {
     const list = conflictedPaths.join(', ');
     super(
       `Updating "${branch}" from origin hit conflicts in ${conflictedPaths.length} file(s): ${list}. ` +
-        `Automatic background recovery has been queued.`,
+        `Open the files on "${branch}" in Hexis, keep what you want, and save.`,
       409,
       {
         kind: 'pull-rebase-conflict',
@@ -317,10 +320,14 @@ export function branchProvided(branch: unknown): branch is string {
 export class BranchNotFoundError extends VersionControlDomainError {
   readonly kind = 'branch-not-found' as const;
   constructor(readonly branch: string) {
-    super(`There is no branch named ${branch}.`, 404, {
-      kind: 'branch-not-found',
-      branch,
-    });
+    // A plain name is in no repository yet. With several repositories it
+    // cannot be placed without its space, and the caller is told how.
+    const plain = !branch.startsWith('~');
+    super(
+      `There is no branch named ${branch}.${plain ? ' A branch belongs to the repository of a space: when several spaces could hold it, name the space (`space`) or a file in it.' : ''}`,
+      404,
+      { kind: 'branch-not-found', branch },
+    );
     this.name = 'BranchNotFoundError';
   }
 }
@@ -725,30 +732,3 @@ export class DuplicateChangeRequestError extends VersionControlDomainError {
   }
 }
 
-/**
- * Raised when a merge must neutralise a CR's `roles.yaml` change (restore the
- * base branch's version on the source branch) but that preservation write fails.
- * `roles.yaml` decides admin membership and is mutable ONLY via the admin Roles
- * & Members surface — a CR must never carry a roles.yaml change across a merge,
- * so if we cannot guarantee the base version is preserved we abort the merge
- * rather than risk landing the CR's version on a protected branch. 502: the
- * failure is an internal git/push hiccup, not the caller's fault.
- */
-export class RolesYamlPreservationError extends VersionControlDomainError {
-  readonly kind = 'roles-yaml-preservation-failed' as const;
-  /**
-   * The underlying git/push failure. Kept OFF the client-facing message (which
-   * stays generic for the 502) so raw git internals / paths don't leak to the
-   * caller — log this server-side for diagnostics instead.
-   */
-  readonly detail: string;
-  constructor(reason: string) {
-    super(
-      'Could not preserve the official roles.yaml while merging — merge aborted so no roles.yaml change can ride in.',
-      502,
-      { kind: 'roles-yaml-preservation-failed' },
-    );
-    this.name = 'RolesYamlPreservationError';
-    this.detail = reason;
-  }
-}

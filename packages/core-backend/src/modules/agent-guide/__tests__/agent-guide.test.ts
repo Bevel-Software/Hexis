@@ -1,19 +1,16 @@
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { describe, expect, it } from 'vitest';
-import { mergeGroupsIntoRoles, parseRolesYaml } from '../../access-model/index.js';
+import { mergeGroupsIntoRoles, rolesIndexOf } from '../../access-model/index.js';
+import { parseRoleContent } from '../../roles-groups/index.js';
 import { sharedFileRulesSection } from '../../agent-instructions/index.js';
 import {
   CORE_SECTION_IDS,
-  PLATFORM_GUIDE_SEPARATOR,
   WORKING_WITH_FILES_SECTION_ID,
   agentGuideSections,
   composeAgentGuide,
   coreAgentGuideSections,
-  guideStartText,
-  isAgentGuidePath,
   isManagedGuide,
   joinGuideSections,
-  withPlatformGuideAppended,
   type AgentGuideSection,
 } from '../agent-guide.js';
 
@@ -67,28 +64,6 @@ describe('the guide is composed from the platform\'s sections', () => {
     // placeholder comes out as the folder it is.
     const odd = await composeAgentGuide({ ...DEFAULT_KB_LAYOUT, knowledgeBaseDir: '{{skillsDir}}', skillsDir: 'Playbooks' });
     expect(odd).toContain(sharedFileRulesSection({ ...DEFAULT_KB_LAYOUT, knowledgeBaseDir: '{{skillsDir}}', skillsDir: 'Playbooks' }, ''));
-  });
-
-  it('says it is served, not written, and names the one file it is read as', async () => {
-    const guide0 = await composeAgentGuide(DEFAULT_KB_LAYOUT);
-    const start = section(guide0, '## Start here').replace(/\s+/g, ' ');
-    expect(start).toContain('`get_agent_guide({ body: { section: "all" } })` returns the whole guide');
-    // By id, not by heading: the section shows an AGENTS.md snippet whose own `##` heading sits in a code fence.
-    const finding = (await agentGuideSections(DEFAULT_KB_LAYOUT)).find((s) => s.id === 'how-agents-find-things')!.body.replace(/\s+/g, ' ');
-    expect(finding).toContain('`read_file` on `AGENTS.md` returns that file first, then the start of this guide');
-    expect(finding).toContain('never copy this guide into either: the platform serves it');
-    // The old header, which proved a file on disk was the platform's, is gone
-    // from the served text — or every read would look like a stale copy.
-    expect(isManagedGuide(await composeAgentGuide(DEFAULT_KB_LAYOUT))).toBe(false);
-    // One name on every deployment: a name saved for the written guide changes nothing.
-    const stale = await composeAgentGuide({ ...DEFAULT_KB_LAYOUT, agentsFile: 'HEXIS.md' });
-    expect(stale).not.toContain('HEXIS.md');
-    expect(stale).toBe(await composeAgentGuide(DEFAULT_KB_LAYOUT));
-    // And points at the preamble first, before the platform mechanics.
-    const guide = await composeAgentGuide(DEFAULT_KB_LAYOUT);
-    expect(guide.indexOf('mcp-description.md')).toBeLessThan(guide.indexOf('## Directory Structure'));
-    // One line ending throughout, whatever the checkout wrote the files with.
-    expect(guide).not.toContain('\r');
   });
 
   it('serves the guide as sections with titles, the whole being the sections joined', async () => {
@@ -180,18 +155,6 @@ describe('the guide is composed from the platform\'s sections', () => {
     expect(guide).not.toContain('## HTML views');
   });
 
-  it('answers a read of AGENTS.md with the start section and every section by id, not the whole guide', async () => {
-    const sections = await agentGuideSections(DEFAULT_KB_LAYOUT, undefined, { defaultBranch: 'main' });
-    const text = guideStartText(sections);
-    const start = sections.find((s) => s.id === 'start-here')!;
-    expect(text.startsWith(start.body)).toBe(true);
-    for (const s of sections) expect(text).toContain(`- \`${s.id}\`: ${s.title}`);
-    expect(text).not.toContain(sections.find((s) => s.id === 'access-control')!.body);
-    // A guide a distribution left without a start section is answered whole.
-    const without = sections.filter((s) => s.id !== 'start-here');
-    expect(guideStartText(without)).toBe(joinGuideSections(without));
-  });
-
   it("refuses a hook that drops or empties the onboarding section, which the platform's onboard prompt points at", async () => {
     await expect(
       composeAgentGuide(DEFAULT_KB_LAYOUT, (sections) => sections.filter((s) => s.id !== 'onboarding')),
@@ -236,35 +199,12 @@ describe('the guide is composed from the platform\'s sections', () => {
 
   it('names the checkout folder this deployment uses, so the paths it shows are the paths the tools take', async () => {
     const guide = await composeAgentGuide(DEFAULT_KB_LAYOUT, undefined, { kbDirName: 'repo' });
-    expect(guide).toContain('repository as the `repo/` folder');
+    expect(guide).toContain('holds the spaces\nunder the `repo/` folder');
     expect(guide).toContain('`repo/KnowledgeBase/Foo.md`');
     expect(guide).not.toContain('knowledge-base/');
     expect(guide).not.toContain('{{kbDirName}}');
     // Core's own default when none is given.
     expect(await composeAgentGuide(DEFAULT_KB_LAYOUT)).toContain('`knowledge-base/KnowledgeBase/Foo.md`');
-  });
-
-  it('puts the knowledge base\'s own file first, then a separator, then the guide — and nothing before the guide when the file is empty', () => {
-    const joined = withPlatformGuideAppended('# Acme\r\n\r\nWrite tickets in the present tense.\r\n\r\n', 'THE GUIDE\n');
-    expect(joined).toBe(`# Acme\n\nWrite tickets in the present tense.\n\n${PLATFORM_GUIDE_SEPARATOR}\n\nTHE GUIDE\n`);
-    expect(PLATFORM_GUIDE_SEPARATOR.startsWith('---\n')).toBe(true);
-    // A file with nothing in it has nothing to put first.
-    expect(withPlatformGuideAppended('', 'THE GUIDE\n')).toBe('THE GUIDE\n');
-    expect(withPlatformGuideAppended('\n\n', 'THE GUIDE\n')).toBe('THE GUIDE\n');
-    // Their whitespace is markdown and stays: indentation is code, two
-    // trailing spaces are a hard break.
-    expect(withPlatformGuideAppended('    code\nline  \nnext\n', 'THE GUIDE\n')).toBe(
-      `    code\nline  \nnext\n\n${PLATFORM_GUIDE_SEPARATOR}\n\nTHE GUIDE\n`,
-    );
-  });
-
-  it('answers at AGENTS.md in the repository root, and nowhere else', () => {
-    expect(isAgentGuidePath('AGENTS.md')).toBe(true);
-    expect(isAgentGuidePath('/AGENTS.md')).toBe(true);
-    expect(isAgentGuidePath('Handbook/AGENTS.md')).toBe(false);
-    expect(isAgentGuidePath('agents.md')).toBe(false);
-    expect(isAgentGuidePath('HEXIS.md')).toBe(false);
-    expect(isAgentGuidePath('')).toBe(false);
   });
 
   it('recognises a copy an earlier release wrote to disk by its header line, and nothing else', () => {
@@ -326,18 +266,24 @@ describe('what the guide tells an agent', () => {
    * Nothing under the plugins root is in the knowledge graph, and a personal
    * plugin is readable only by its owner — so a note filed there is never found
    * as knowledge again, by anyone. Agents asked to "save this for me" were
-   * taking "a personal space" as the place to put it. What the person calls
-   * private now has a home of its own, the personal knowledge folder, and the
-   * agent puts it there without a question.
+   * taking the personal plugin as the place to put it. What the person calls
+   * private has a home of its own, their personal space, and the agent puts
+   * it there without a question.
    */
-  it('says what is private goes in the personal knowledge folder without a question, and a personal plugin holds only skills and tools', async () => {
+  it('says what is private goes in the personal space without a question, and the personal Skills and Tools space holds only skills and tools', async () => {
     const guide = await composeAgentGuide({ knowledgeBaseDir: 'Docs', skillsDir: 'Abilities', pluginsDir: 'Extensions' });
     const placement = section(guide, '## Where a new file goes').replace(/\s+/g, ' ');
-    expect(placement).toContain('What the person calls private goes in their personal knowledge folder, without a question.');
-    expect(placement).toContain('`my_knowledge_folder`');
-    expect(placement).toContain('Docs/personal/<email part>-<id>/');
-    expect(placement).toContain("A personal plugin holds only its owner's skills and tools");
-    expect(placement).toContain('Extensions/personal/<email part>-<id>/');
+    expect(placement).toContain('What the person calls private goes in their personal space, without a question.');
+    expect(placement).toContain("`my_knowledge_folder` returns its name (`<Name>'s Knowledge`) and makes it on first use");
+    expect(placement).toContain('It has no drafts: a change applies at once, and the earlier text is kept as a version.');
+    expect(placement).toContain('It holds text files only.');
+    // The folder in the repository is no longer where private knowledge goes.
+    expect(placement).not.toContain('Docs/personal/<email part>-<id>/');
+    expect(placement).not.toContain('personal knowledge folder');
+    expect(placement).toContain("**A personal space for skills and tools holds only its owner's skills and tools** (`<Name>'s Skills and Tools`, from `my_plugin`)");
+    expect(placement).toContain("A person's private skill goes in their personal space for skills and tools (`my_plugin`).");
+    // The personal plugin folder in the repository is no longer where they go.
+    expect(placement).not.toContain('Extensions/personal/<email part>-<id>/');
     // A skill's own bundled files are part of the skill and stay welcome, so the
     // rule does not deter an agent from writing a COMPLETE skill.
     expect(placement).toContain("each skill's own files");
@@ -365,16 +311,15 @@ describe('what the guide tells an agent', () => {
   });
 
   /**
-   * Every agent-facing mention of the folder calls it the "personal plugin" —
-   * the name the app itself shows. The three phrases the guide used instead are
-   * what an agent matched "keep this private" against, so they are pinned out
-   * of the WHOLE guide rather than out of one section. And every rendered
-   * section names the shared layout, never the retired `personal-<id>`.
+   * A person's own things are two personal spaces now: one for knowledge
+   * (`my_knowledge_folder`) and one for skills and tools (`my_plugin`). No
+   * rendered section still sends them to a folder under the plugins or the
+   * knowledge root, nor uses the retired names.
    */
-  it('calls the folder the "personal plugin" everywhere, names the new paths, and no longer a "space"', async () => {
+  it('names the two personal spaces, and no personal folder under a root', async () => {
     for (const layout of [DEFAULT_KB_LAYOUT, { knowledgeBaseDir: 'Docs', skillsDir: 'Abilities', pluginsDir: 'Extensions' }]) {
       const guide = await composeAgentGuide(layout);
-      for (const retired of ['personal space', 'private space', 'own space', 'personal-<id>']) {
+      for (const retired of ['private space', 'personal knowledge folder', 'personal-<id>']) {
         expect(guide, retired).not.toContain(retired);
       }
       const plugins = 'pluginsDir' in layout ? layout.pluginsDir : DEFAULT_KB_LAYOUT.pluginsDir;
@@ -382,23 +327,35 @@ describe('what the guide tells an agent', () => {
       // The places that introduce it: the `my_plugin` bullet, the sentence
       // on moving a skill, the placement rule, and the `everyone` note.
       const prose = guide.replace(/\s+/g, ' ');
-      expect(prose).toContain(`\`my_plugin\`: the user's personal plugin, \`${plugins}/personal/<email part>-<id>/\`, created on first use.`);
-      expect(prose).toContain('A skill moves from a personal plugin to a shared one by moving its folder.');
-      expect(prose).toContain("A person's private skill goes in their personal plugin");
+      expect(prose).toContain("`my_plugin`: the user's personal space for skills and tools (`<Name>'s Skills and Tools`), created on first use.");
+      expect(prose).toContain('It is no plugin: their own skills go straight in it, each in a folder with a `SKILL.md`, and their own tools as `.tool` files.');
+      expect(prose).toContain('It has no drafts and no MCP servers.');
+      expect(prose).toContain("A person's own skills and tools go in their personal space (`my_plugin`), which only they can open and which is no plugin.");
+      expect(prose).not.toContain(`${plugins}/personal/<email part>-<id>/`);
       expect(prose).toContain(
-        `A person's personal folders (\`${knowledge}/personal/<email part>-<id>/\` and \`${plugins}/personal/<email part>-<id>/\`) grant their owner access and deny \`everyone\` outright`,
+        "A person's personal folders grant their owner access and deny `everyone` outright, Admin included, so opening a parent folder never opens them.",
       );
-      expect(prose).toContain(`${knowledge}/personal/<email part>-<id>/`);
+      // Private knowledge is a space now, not a folder under the knowledge root.
+      expect(prose).not.toContain(`${knowledge}/personal/<email part>-<id>/`);
+      expect(prose).toContain("<Name>'s Knowledge");
     }
   });
 
-  it('says that roles are pre-set and a "new role" is usually a group', async () => {
-    const prose = section(await composeAgentGuide(DEFAULT_KB_LAYOUT), '### Roles are pre-set').replace(/\s+/g, ' ');
-    expect(prose).toContain('A role in `roles.yaml` is an app role');
-    expect(prose).toContain('**Agents never create roles.**');
-    expect(prose).toContain('**Is it really a group?**');
-    expect(prose).toContain('**What to do instead.**');
-    expect(prose).toContain('add people to existing roles, and use a GROUP for a task- or team-scoped set of people');
+  it('says where roles and groups are, that roles are pre-set, and that a "new role" is usually a group', async () => {
+    const prose = section(await composeAgentGuide(DEFAULT_KB_LAYOUT), '### Roles and groups').replace(/\s+/g, ' ');
+    expect(prose).toContain('Roles and groups are not files of a branch');
+    expect(prose).toContain('`Nodes/role/<id>` is one role, `Nodes/group/<id>` is one group');
+    // D117: a write named on any branch applies at once.
+    expect(prose).toContain('The branch you name does not matter: the change applies at once, for everyone, also from a draft.');
+    expect(prose).not.toContain('a write on a draft is refused');
+    expect(prose).toContain('**A role** is an app role');
+    expect(prose).toContain('**Agents never create or rename roles.**');
+    expect(prose).toContain('**A "new role" is usually a group.**');
+    expect(prose).toContain('**Delete a group** with `delete_file`');
+    expect(prose).toContain('**Rename a group** on the app\'s Groups page');
+    // The names the roles and groups had as files are gone from the guide.
+    const whole = await composeAgentGuide(DEFAULT_KB_LAYOUT);
+    for (const gone of ['roles.yaml', 'groups.yaml', 'synced-groups.yaml']) expect(whole, gone).not.toContain(gone);
   });
 
   it('describes delete_branch where it says what happens to a draft', async () => {
@@ -414,31 +371,28 @@ describe('what the guide tells an agent', () => {
     expect(prose).toContain('`lastCommit`');
   });
 
-  it('documents giving a role to a group, with an example that parses as a valid roles.yaml', async () => {
-    const text = section(await composeAgentGuide(DEFAULT_KB_LAYOUT), '### Giving a role to a group');
+  it('documents giving a role to a group, with an example that reads as a role and gives the role to the group', async () => {
+    const text = section(await composeAgentGuide(DEFAULT_KB_LAYOUT), '### Roles and groups');
     const prose = text.replace(/\s+/g, ' ');
-    expect(prose).toContain('`- group:<Name>`');
-    expect(prose).toContain('case- and whitespace-insensitively against the active group source');
-    expect(prose).toContain('validation error');
-    expect(prose).toContain("removes the role's contribution for everyone in the group");
+    expect(prose).toContain('**A member `group:<name>` gives the role to a group**');
+    expect(prose).toContain('matched without regard to case');
+    expect(prose).toContain('refused with a 422');
     expect(prose).toContain('`deny role/Reviewer`');
-    expect(prose).toContain('A group under `Admin` makes every member a full admin');
-    // A change request cannot carry a roles.yaml edit, so the guide says who
-    // changes roles and where, and never walks an agent through drafting one.
-    expect(prose).toContain('Only an Admin changes `roles.yaml`');
-    expect(prose).toContain('Do not propose one');
+    expect(prose).toContain('`Admin` must keep at least one member listed by email');
+    // A role is changed at once, by an Admin: the guide never walks an agent through drafting one.
+    expect(prose).toContain('there is no draft and no change request for it');
     for (const tool of ['create_branch', 'commit_change', 'open_change_request']) {
       expect(prose).not.toContain(`\`${tool}\``);
     }
     const example = /```yaml\n([\s\S]*?)```/.exec(text)?.[1] ?? '';
-    expect(example).toContain('- group:Platform Team');
-    const parsed = parseRolesYaml(example);
-    expect(parsed.ok).toBe(true);
+    const parsed = parseRoleContent(example);
+    expect(parsed).toEqual({ ok: true, value: { name: 'Reviewer', members: ['lee@example.com'], groups: ['platform team'] } });
     if (!parsed.ok) return;
+    const index = rolesIndexOf([{ displayName: parsed.value.name, emails: parsed.value.members, groupRefs: parsed.value.groups }]);
     const groups = new Map([['platform team', { displayName: 'Platform Team', emails: new Set(['pat@example.com']) }]]);
-    expect(mergeGroupsIntoRoles(parsed.index, groups, 'groups.yaml')).toEqual([]);
-    expect(parsed.index.byEmail.get('pat@example.com')?.has('reviewer')).toBe(true);
-    expect(parsed.index.byEmail.get('pat@example.com')?.has('role/admin')).toBe(false);
+    expect(mergeGroupsIntoRoles(index, groups)).toEqual([]);
+    expect(index.byEmail.get('pat@example.com')?.has('reviewer')).toBe(true);
+    expect(index.byEmail.get('pat@example.com')?.has('role/admin')).toBe(false);
   });
 });
 

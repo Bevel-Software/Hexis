@@ -131,7 +131,8 @@ beforeAll(async () => {
     if (pathname === '/api/config') return json({ mcpUrl: `${config.baseUrl}/api/mcp` });
     if (pathname === '/api/agent/all-tools') return json({ manuals: [LOCAL_STDIO_MANUAL] });
     if (pathname === '/api/agent/tools/list_local_tools') {
-      return json({ tools: [{ name: 'gtmprobe', slug: 'gtmprobe', path: 'Plugins/GTM/mcp.json' }] });
+      // The tool names the plugin it is in by id; the folder is the deployment's business.
+      return json({ tools: [{ name: 'gtmprobe', slug: 'gtmprobe', path: 'Plugins/GTM/mcp.json', plugin: 'gtm' }] });
     }
     if (pathname === '/api/mcp') {
       let body = '';
@@ -161,7 +162,7 @@ beforeAll(async () => {
       });
       return;
     }
-    if (req.url?.startsWith('/api/agent/plugins/GTM/archive')) {
+    if (req.url?.startsWith('/api/agent/plugins/gtm/archive')) {
       if (req.headers.authorization !== 'Bearer bevel_e2e') {
         res.writeHead(401).end();
         return;
@@ -190,7 +191,7 @@ describe('stdio end-to-end', () => {
     'materializes the plugin, spawns the server, and the CHILD confirms the contract',
     { timeout: 60_000 },
     async () => {
-      const plugin = await materializePlugin(config, 'GTM');
+      const plugin = await materializePlugin(config, 'gtm');
       // Byte-for-byte materialization, binaries-capable path included.
       expect(await fs.readFile(path.join(plugin.pluginRoot, 'bin', 'server.cjs'), 'utf8')).toBe(
         FIXTURE_SERVER,
@@ -207,15 +208,15 @@ describe('stdio end-to-end', () => {
       // partial could be a concurrent instance's live download, and the sweep
       // must leave it alone. A completed run leaves none of its own.
       const keyDir = path.dirname(plugin.pluginRoot);
-      const stale = path.join(keyDir, '.GTM.zip.aaaaaaaaaaaa.partial');
-      const fresh = path.join(keyDir, '.GTM.zip.bbbbbbbbbbbb.partial');
+      const stale = path.join(keyDir, '.gtm.zip.aaaaaaaaaaaa.partial');
+      const fresh = path.join(keyDir, '.gtm.zip.bbbbbbbbbbbb.partial');
       await fs.writeFile(stale, 'junk');
       const past = new Date(Date.now() - 11 * 60 * 1000);
       await fs.utimes(stale, past, past);
       await fs.writeFile(fresh, 'junk');
-      await materializePlugin(config, 'GTM');
+      await materializePlugin(config, 'gtm');
       const partials = (await fs.readdir(keyDir)).filter((f) => f.endsWith('.partial'));
-      expect(partials).toEqual(['.GTM.zip.bbbbbbbbbbbb.partial']);
+      expect(partials).toEqual(['.gtm.zip.bbbbbbbbbbbb.partial']);
       await fs.rm(fresh, { force: true });
 
       // The same preparation `prepareLocalManuals` applies before registration.
@@ -411,11 +412,11 @@ describe('stdio end-to-end', () => {
     'tolerates a HELD canonical root — sibling fallback on Windows — and sweeps stale fallbacks',
     { timeout: 60_000 },
     async () => {
-      const first = await materializePlugin(config, 'GTM');
+      const first = await materializePlugin(config, 'gtm');
       const keyDir = path.dirname(first.pluginRoot);
       // Fallback roots live in the RESERVED namespace, keyed by plugin —
       // never as keyDir siblings a plugin folder's name could collide with.
-      const fallbacksDir = path.join(keyDir, FALLBACKS_DIR, 'GTM');
+      const fallbacksDir = path.join(keyDir, FALLBACKS_DIR, 'gtm');
 
       // Stale + fresh fallback roots, as a hard-killed prior run leaves them.
       // Contents FIRST, utimes after — adding an entry would bump the dir's
@@ -455,7 +456,7 @@ describe('stdio end-to-end', () => {
         holder.once('exit', () => reject(new Error('holder exited before holding')));
       });
       try {
-        const second = await materializePlugin(config, 'GTM');
+        const second = await materializePlugin(config, 'gtm');
         // PLUGIN_DATA stays canonical either way — state is shared by design.
         expect(second.pluginData).toBe(first.pluginData);
         // The fresh bytes landed wherever the root ended up.

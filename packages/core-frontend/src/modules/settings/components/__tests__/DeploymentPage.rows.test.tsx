@@ -37,7 +37,7 @@ const COMPLETE_STATUS = {
   awaitingRestart: false,
   isAdmin: true,
   settings: [
-    { key: 'kbRepoUrl', section: 'knowledge-base', source: 'saved', value: 'https://git.example.com/kb.git' },
+    { key: 'knowledgeBaseDir', section: 'knowledge-base', source: 'stored', value: 'KnowledgeBase' },
     { key: 'oidcIssuerUrl', section: 'sign-in', source: 'saved', value: '' },
     { key: 'oidcClientId', section: 'sign-in', source: 'saved', value: '' },
     { key: 'oidcClientSecret', section: 'sign-in', source: 'saved', value: '' },
@@ -68,7 +68,7 @@ describe('DeploymentPage: the rows below the form', () => {
     expect(apps.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('is five closed rows of one group, and what agents are told is not among them', async () => {
+  it('is six closed rows of one group, and what agents are told is not among them', async () => {
     authFetchMock.mockClear();
     render(
       <AdminContext.Provider value={{ isAdmin: true } as AdminContextValue}>
@@ -78,9 +78,10 @@ describe('DeploymentPage: the rows below the form', () => {
     const apps = await screen.findByRole('group', { name: 'App registrations' });
     const rows = screen.getAllByRole('group').filter((el) => el.getAttribute('name') === 'deployment');
     expect(rows.map((el) => document.getElementById(el.getAttribute('aria-labelledby')!)?.textContent)).toEqual([
-      'Knowledge, skills & tools',
+      'Folders and updates',
       'Single sign-on',
       'Audit log',
+      'GitHub connection',
       'Marketplace',
       'App registrations',
     ]);

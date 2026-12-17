@@ -120,9 +120,8 @@ export function RenamePluginDialog({
         </div>
         {identifierChanges && !nameError && (
           <Banner tone="wait" role="status">
-            Every grant of <span className="font-mono">plugin/{plugin.name}/…</span> in the knowledge base is
-            rewritten to <span className="font-mono">plugin/{trimmedName}/…</span> in the same change. The folder
-            stays where it is.
+            Every grant of <span className="font-mono">plugin/{plugin.name}/…</span> becomes{' '}
+            <span className="font-mono">plugin/{trimmedName}/…</span> at once. The folder stays where it is.
           </Banner>
         )}
         {error && (

@@ -1,15 +1,16 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { DEFAULT_KB_LAYOUT, configureKbLayout } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH, DEFAULT_KB_LAYOUT, configureKbLayout } from '@bevel-software/platform-shared';
+import { configureSpaces, firstSpaces, spaceFixture } from '../../../../__tests__/space-addresses';
 import type { AccessPrincipalRef, HolderChangeRef, HolderChanges } from '../../../access';
 import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import {
+  ACCESS_FILE_REFUSAL,
   accessChangeLines,
   deleteSentence,
   moveQuestion,
   moveSentence,
   moveWarnings,
   platformFileDeleteRefusal,
-  platformFileDragRefusal,
   platformFileMoveRefusal,
   principalLabel,
 } from '../treeConfirm';
@@ -210,14 +211,14 @@ const KB = 'knowledge-base';
  * the sidebar cannot drift from the endpoint it would have called.
  */
 describe('platformFileDeleteRefusal', () => {
-  it('refuses only the repository\'s own files: the root access.md and roles.yaml', () => {
-    expect(platformFileDeleteRefusal(`${KB}/access.md`, KB)).toBe("access.md is the repository's own file and cannot be deleted.");
-    expect(platformFileDeleteRefusal(`${KB}/roles.yaml`, KB)).toBe("roles.yaml is the repository's own file and cannot be deleted.");
+  it('refuses every access.md, at the root and in any folder: Hexis writes it', () => {
+    expect(platformFileDeleteRefusal(`${KB}/access.md`, KB)).toBe(ACCESS_FILE_REFUSAL);
+    expect(platformFileDeleteRefusal(`${KB}/Team/access.md`, KB)).toBe(ACCESS_FILE_REFUSAL);
   });
 
-  it('leaves a nested access.md, any .bevelignore and content to the server\'s write gate', () => {
-    expect(platformFileDeleteRefusal(`${KB}/Team/access.md`, KB)).toBeNull();
-    expect(platformFileDeleteRefusal(`${KB}/Team/roles.yaml`, KB)).toBeNull();
+  it('leaves any .bevelignore and content to the server\'s write gate', () => {
+    // Roles live in the database: a file of that name is content, at the root too.
+    expect(platformFileDeleteRefusal(`${KB}/roles.yaml`, KB)).toBeNull();
     expect(platformFileDeleteRefusal(`${KB}/.bevelignore`, KB)).toBeNull();
     expect(platformFileDeleteRefusal(`${KB}/Access.md`, KB)).toBeNull();
     expect(platformFileDeleteRefusal('access.md', KB)).toBeNull();
@@ -225,19 +226,16 @@ describe('platformFileDeleteRefusal', () => {
 });
 
 describe('platformFileMoveRefusal', () => {
-  it('refuses the three platform files where the platform reads them', () => {
-    expect(platformFileMoveRefusal(`${KB}/access.md`, KB))
-      .toBe('access.md is a platform file and stays in its folder.');
-    expect(platformFileMoveRefusal(`${KB}/Sales/access.md`, KB))
-      .toBe('access.md is a platform file and stays in its folder.');
+  it('refuses every access.md, and a platform file where the platform reads it', () => {
+    expect(platformFileMoveRefusal(`${KB}/access.md`, KB)).toBe(ACCESS_FILE_REFUSAL);
+    expect(platformFileMoveRefusal(`${KB}/Sales/access.md`, KB)).toBe(ACCESS_FILE_REFUSAL);
     expect(platformFileMoveRefusal(`${KB}/Sales/.bevelignore`, KB))
       .toBe('.bevelignore is a platform file and stays in its folder.');
-    expect(platformFileMoveRefusal(`${KB}/roles.yaml`, KB))
-      .toBe('roles.yaml is a platform file and stays in its folder.');
   });
 
-  it('leaves content alone, including a nested roles.yaml the platform never reads, and any AGENTS.md', () => {
+  it('leaves content alone, including a roles.yaml the platform no longer reads, and any AGENTS.md', () => {
     expect(platformFileMoveRefusal(`${KB}/Sales/deal.md`, KB)).toBeNull();
+    expect(platformFileMoveRefusal(`${KB}/roles.yaml`, KB)).toBeNull();
     expect(platformFileMoveRefusal(`${KB}/Sales/roles.yaml`, KB)).toBeNull();
     // The organisation's own conventions file, at the root or anywhere: the
     // platform's guide is served from code, so nothing under this name is ours.
@@ -256,7 +254,6 @@ describe('platformFileMoveRefusal', () => {
     configureKbLayout({ ...DEFAULT_KB_LAYOUT, agentsFile: 'HEXIS.md' });
     expect(platformFileMoveRefusal(`${KB}/HEXIS.md`, KB)).toBeNull();
     expect(platformFileMoveRefusal(`${KB}/AGENTS.md`, KB)).toBeNull();
-    expect(platformFileDragRefusal(`${KB}/AGENTS.md`, KB, false)).toBeNull();
     expect(platformFileMoveRefusal(`${KB}/Sales/HEXIS.md`, KB)).toBeNull();
   });
 
@@ -268,34 +265,6 @@ describe('platformFileMoveRefusal', () => {
   });
 });
 
-describe('platformFileDragRefusal', () => {
-  const sentence = (n: string) => `${n} is a platform file and stays in its folder.`;
-
-  it('is the rename refusal for anyone who is not an admin', () => {
-    for (const p of [`${KB}/access.md`, `${KB}/Sales/access.md`, `${KB}/Sales/.bevelignore`]) {
-      expect(platformFileDragRefusal(p, KB, false)).toBe(platformFileMoveRefusal(p, KB));
-    }
-  });
-
-  it('lets an admin drag a MISPLACED copy — the drag that puts one back', () => {
-    expect(platformFileDragRefusal(`${KB}/Sales/access.md`, KB, true)).toBeNull();
-    expect(platformFileDragRefusal(`${KB}/Sales/.bevelignore`, KB, true)).toBeNull();
-  });
-
-  it("never lets go of the root's own copy, which is the one a restore puts back", () => {
-    expect(platformFileDragRefusal(`${KB}/access.md`, KB, true)).toBe(sentence('access.md'));
-    expect(platformFileDragRefusal(`${KB}/roles.yaml`, KB, true)).toBe(sentence('roles.yaml'));
-    expect(platformFileDragRefusal(`${KB}/.bevelignore`, KB, true)).toBe(sentence('.bevelignore'));
-  });
-
-  it('leaves ordinary content alone for either of them', () => {
-    for (const admin of [true, false]) {
-      expect(platformFileDragRefusal(`${KB}/Sales/deal.md`, KB, admin)).toBeNull();
-      expect(platformFileDragRefusal(`${KB}/access.md`, null, admin)).toBeNull();
-    }
-  });
-});
-
 describe('moveWarnings', () => {
   it('no longer warns about a platform file — the move never reaches the dialog', () => {
     expect(
@@ -304,56 +273,39 @@ describe('moveWarnings', () => {
         targetDir: `${KB}/KnowledgeBase/Sales`,
         destinationLabel: 'Sales',
         kbDirName: KB,
+        branch: DEFAULT_BRANCH,
         canWrite: null,
       }),
     ).toEqual([]);
   });
 
-  it('still says what it alone knows: a denied destination and a change of root', () => {
+  it('still says what it alone knows: a denied destination and a change of space', () => {
+    configureSpaces([...firstSpaces(), spaceFixture({ id: 'sp-data', name: 'Data' })]);
     expect(
       moveWarnings({
         sourcePath: `${KB}/KnowledgeBase/Legal/contract.pdf`,
         targetDir: `${KB}/Data`,
         destinationLabel: 'Data',
         kbDirName: KB,
+        branch: DEFAULT_BRANCH,
         canWrite: false,
       }),
     ).toEqual([
       "You can't write to Data — the move will be refused.",
-      'This moves it out of KnowledgeBase/ into Data/ — the two roots are handled differently.',
+      'This moves it out of KnowledgeBase into Data — the two spaces are handled differently.',
     ]);
   });
 
-  it('does not predict a refusal for the one move a denied destination still takes', () => {
-    // The admin's restore: a misplaced access.md into a folder that has none.
-    // "The move will be refused" would be the wrong prediction — this is the
-    // move the destination's rules are bypassed for.
+  it('predicts the refusal of a denied destination for everyone, Admin included', () => {
+    // No move goes past a destination that refuses the write.
     expect(
       moveWarnings({
-        sourcePath: `${KB}/KnowledgeBase/Misplaced/access.md`,
-        targetDir: `${KB}/KnowledgeBase/Legal`,
-        destinationLabel: 'Legal',
-        kbDirName: KB,
-        canWrite: false,
-        isAdmin: true,
-      }),
-    ).toEqual([
-      "You can't write to Legal, but putting access.md back where the platform reads it is allowed for an Admin.",
-    ]);
-  });
-
-  it('promises a non-admin nothing: the exception is not theirs to use', () => {
-    // A nested `roles.yaml` is ordinary content, so anyone can drag one at
-    // the root — and for anyone but an admin the destination's refusal is
-    // exactly what happens.
-    expect(
-      moveWarnings({
-        sourcePath: `${KB}/KnowledgeBase/Misplaced/roles.yaml`,
+        sourcePath: `${KB}/KnowledgeBase/Misplaced/.bevelignore`,
         targetDir: KB,
         destinationLabel: 'the top level',
         kbDirName: KB,
+        branch: DEFAULT_BRANCH,
         canWrite: false,
-        isAdmin: false,
       }),
     ).toEqual(["You can't write to the top level — the move will be refused."]);
   });

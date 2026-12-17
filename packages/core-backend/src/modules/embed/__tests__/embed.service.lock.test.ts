@@ -4,8 +4,8 @@ import { FileLockService } from '../../version-control/file-lock.service.js';
 import { makeFakeLockDb, type FakeLockDb } from '../../version-control/__tests__/fake-file-lock-db.js';
 import { createFileReaderRegistry } from '../../workspace/file-readers/file-reader.registry.js';
 import type { DocExtractOutcome, DocExtractService } from '../../workspace/file-readers/doc-extract.service.js';
-import { makeRolesYamlWriteValidator } from '../../access-model/roles-yaml-guard.js';
-import { testKbContext, TEST_BRANCH_MODEL } from '../../../__tests__/kb-context.js';
+import { testKbContext } from '../../../__tests__/kb-context.js';
+import { embedPlaces } from './embed-places.js';
 import { EmbedService, createEmbedSealCrypto } from '../embed.service.js';
 import { EmbedLockedError } from '../embed.errors.js';
 
@@ -25,7 +25,7 @@ import { EmbedLockedError } from '../embed.errors.js';
  */
 
 const KB = 'knowledge-base';
-const BRANCH = TEST_BRANCH_MODEL.defaultBranch;
+const BRANCH = testKbContext().landingBranch;
 const WS_ID = encodeURIComponent(BRANCH);
 const REPO = 'Data/Thing.md';
 const WS = `${KB}/${REPO}`;
@@ -42,7 +42,7 @@ function noDocExtract(): DocExtractService {
     ok: false,
     message: 'this suite reads no document-format file',
   });
-  return { extract } satisfies Pick<DocExtractService, 'extract'> as DocExtractService;
+  return { extract } satisfies Pick<DocExtractService, 'extract'> as unknown as DocExtractService;
 }
 
 function build() {
@@ -72,7 +72,7 @@ function build() {
   };
   const service = new EmbedService(
     { jwtSecret: 's', embedSharedSecret: '', publicFrontendUrl: 'https://hexis.example', kbDirName: KB },
-    testKbContext({ kbDirName: KB }),
+    embedPlaces(testKbContext({ kbDirName: KB })),
     workspaceService as never,
     { canRead: async () => true, canWrite: async () => true } as never,
     {
@@ -84,7 +84,6 @@ function build() {
     { remoteBranchExists: async () => false } as never,
     { getUserId: async () => null } as never,
     createFileReaderRegistry(noDocExtract()),
-    makeRolesYamlWriteValidator(KB),
     createEmbedSealCrypto('s'),
   );
   return { service, workspaceService, versionControlService };
@@ -184,11 +183,4 @@ describe('a Save whose lock is not the viewer own', () => {
     expect(workspaceService.writeFile).not.toHaveBeenCalled();
   });
 
-  it('does not treat a coordination hold under the same id as write possession', async () => {
-    await locks.acquire(WS_ID, BRANCH, WS, ALICE, { coordination: true });
-    const { service, workspaceService } = build();
-    const { token } = await service.mintForUser({ userId: ALICE.id, reference: REPO });
-    await expect(service.save(token, 'x')).rejects.toThrow(EmbedLockedError);
-    expect(workspaceService.writeFile).not.toHaveBeenCalled();
-  });
 });

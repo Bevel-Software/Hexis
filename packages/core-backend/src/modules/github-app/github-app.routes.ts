@@ -23,8 +23,6 @@ export interface GitHubAppRoutesDeps {
   /** Where GitHub sends the browser back to: this deployment's own address. */
   publicBackendUrl: string;
   publicFrontendUrl: string;
-  /** Whether the deployment is set up: decides which page a round trip ends on. */
-  isComplete(): boolean;
   client?: GitHubAppClient;
 }
 
@@ -52,7 +50,8 @@ export function githubAppManifest(publicBackendUrl: string, publicFrontendUrl: s
     // deployment check that the installation they name is one they hold.
     request_oauth_on_install: true,
     public: false,
-    default_permissions: { contents: 'write', metadata: 'read' },
+    // Pull requests: a space can mirror its change requests to the repository.
+    default_permissions: { contents: 'write', metadata: 'read', pull_requests: 'write' },
     default_events: [],
   };
 }
@@ -87,7 +86,9 @@ function same(a: string, b: string): boolean {
  *   POST /setup/github-app/install       where on GitHub the app is installed
  *   POST /setup/github-app/refresh       where to sign in, to read again what may be connected
  *   GET  /setup/github-app/callback      GitHub sends the browser back: the app is installed
- *   GET  /setup/github-app/repositories  what the deployment may be pointed at
+ *
+ * Which repositories a space may be made from is listed with the spaces
+ * (`GET /spaces/repositories`), not here.
  *
  * A ROUND TRIP IS STARTED BY A POST AND ENDED BY A GET. The two routes
  * GitHub sends the browser to are ordinary navigations, authenticated by
@@ -133,10 +134,9 @@ export function createGitHubAppRoutes(deps: GitHubAppRoutesDeps): express.Router
     const given = typeof req.query.state === 'string' ? req.query.state : '';
     return Boolean(kept && given && same(kept, given));
   };
-  /** Back to the setup screen, saying how the round trip ended. */
+  /** Back to the Deployment page, whose GitHub connection row says how the round trip ended. */
   const finish = (res: express.Response, outcome: string): void => {
-    const page = deps.isComplete() ? '/deployment' : '/';
-    res.redirect(`${deps.publicFrontendUrl}${page}?github=${encodeURIComponent(outcome)}`);
+    res.redirect(`${deps.publicFrontendUrl}/deployment?github=${encodeURIComponent(outcome)}`);
   };
   const installUrl = (slug: string, state: string): string =>
     `https://github.com/apps/${encodeURIComponent(slug)}/installations/new?state=${encodeURIComponent(state)}`;
@@ -152,7 +152,6 @@ export function createGitHubAppRoutes(deps: GitHubAppRoutesDeps): express.Router
       installation: connection.installationId()
         ? { id: connection.installationId(), account: settings.resolve('githubInstallationAccount') }
         : null,
-      repository: settings.resolve('githubRepository') || null,
     });
   });
 
@@ -334,24 +333,6 @@ export function createGitHubAppRoutes(deps: GitHubAppRoutesDeps): express.Router
     } catch (err) {
       log.error('the installation could not be confirmed:', { detail: err instanceof Error ? err.message : String(err) });
       finish(res, outcomeOf(err));
-    }
-  });
-
-  router.get('/setup/github-app/repositories', requireAdmin, async (_req, res) => {
-    if (!connection.credentials() || !connection.installationId()) {
-      res.status(409).json({ error: 'Connect GitHub first.' });
-      return;
-    }
-    try {
-      res.json(await connection.repositories());
-    } catch (err) {
-      log.error('the repositories could not be listed:', { detail: err instanceof Error ? err.message : String(err) });
-      const unreachable = err instanceof GitHubAppError && err.kind === 'unreachable';
-      res.status(502).json({
-        error: unreachable
-          ? 'GitHub could not be reached. Try again shortly.'
-          : 'GitHub would not list the repositories. The app may have been uninstalled: connect it again.',
-      });
     }
   });
 

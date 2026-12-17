@@ -15,22 +15,23 @@ to. Write access is not evidence that a file belongs somewhere.
   home for that kind of file. Its shape inside is yours to choose.
 - **A shared skill goes under `{{skillsDir}}/`**, or under
   `{{pluginsDir}}/<Plugin>/skills/<skill>/SKILL.md` when it belongs to one
-  plugin alone. A person's private skill goes in their personal plugin
-  (`my_plugin`).
+  plugin alone. A person's private skill goes in their personal space for
+  skills and tools (`my_plugin`).
 - **Tool manuals, MCP servers and manifests go inside a plugin:** `.tool`
   manuals under `{{pluginsDir}}/<Plugin>/software.bevel.hexis/tools/`, servers
   in its `mcp.json`, `plugin.json` at its root.
 - **A plugin folder never holds a document.** A ticket or a report written
   there is filed where nobody looks for it, under rules written for tools.
-- **What the person calls private goes in their personal knowledge folder,
-  without a question.** `my_knowledge_folder` returns it
-  (`{{knowledgeBaseDir}}/personal/<email part>-<id>/`) and makes it on first
-  use; only they can read it. Write there and tell them it is in their
-  personal notes.
-- **A personal plugin holds only its owner's skills and tools**
-  (`{{pluginsDir}}/personal/<email part>-<id>/`, from `my_plugin`), with each
-  skill's own files (references, scripts, assets) in that skill's folder, and
-  never a note or any other document.
+- **What the person calls private goes in their personal space, without a
+  question.** `my_knowledge_folder` returns its name (`<Name>'s Knowledge`)
+  and makes it on first use; only they can read it. Write there with the
+  file tools and tell them it is in their personal space. It has no drafts:
+  a change applies at once, and the earlier text is kept as a version. It
+  holds text files only.
+- **A personal space for skills and tools holds only its owner's skills and
+  tools** (`<Name>'s Skills and Tools`, from `my_plugin`), with each skill's
+  own files (references, scripts, assets) in that skill's folder, and never a
+  note or any other document.
 - **Anything else: you choose the place.** Read the layout and put the file
   where it belongs. When you cannot tell, ask
   the person about the business, not the folders: who else should see this,
@@ -57,7 +58,7 @@ anyone builds more:
 
 One question, one place: a decision goes in `Status.md`, not in a new page
 beside it. A page that outgrows one screen becomes a folder of its own, with a
-`README.md` linking its parts. Give the team's folder an `access.md` when not
-everyone should read or change it (see `for-git-users` for an example). Search
+`README.md` linking its parts. Give the team's folder its own access rules
+(`set_access`) when not everyone should read or change it. Search
 first: when another team already covers a subject, link to its page rather
 than start a rival.

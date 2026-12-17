@@ -5,6 +5,16 @@ import { WorkspaceContext } from '../state/workspace.context';
 import { useRendererSurface } from '../components/renderers/rendererSurface';
 import { useImageRevision } from './useImageRevision';
 import type { KbImageResolver } from '../components/renderers/kbMarkdownPipeline';
+import { fileOfSpacePath } from '../../spaces';
+
+/** The branch a workspace is of: its id is the branch, encoded. Null for an id that does not decode. */
+function branchOfWorkspaceId(workspaceId: string): string | null {
+  try {
+    return decodeURIComponent(workspaceId);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The resolver every surface that renders workspace markdown hands to
@@ -60,12 +70,18 @@ export function useWorkspaceImageResolver(
       // would truncate a correct path into a 404. See `resolveKbHref`.
       const target = resolveKbHref(src, { basePath, kbDirName, repairMangledPath: false });
       if (target?.kind !== 'workspace') return null;
-      return {
-        src: surface
-          ? surface.rawUrl(target.path, { version: revision })
-          : rawFileUrl(workspaceId!, target.path, { version: revision }),
-        path: target.path,
-      };
+      if (surface) return { src: surface.rawUrl(target.path, { version: revision }), path: target.path };
+      // A path written from the root may name the picture by its space (what
+      // Copy path gives): read it where that space keeps it, which may be
+      // another repository. A workspace's id is its branch, encoded.
+      const bySpace = target.rooted ? fileOfSpacePath(target.path, branchOfWorkspaceId(workspaceId!)) : null;
+      if (bySpace) {
+        return {
+          src: rawFileUrl(encodeURIComponent(bySpace.branch), bySpace.workspacePath, { version: revision }),
+          path: bySpace.workspacePath,
+        };
+      }
+      return { src: rawFileUrl(workspaceId!, target.path, { version: revision }), path: target.path };
     },
     [surface, workspaceId, basePath, kbDirName, revision],
   );

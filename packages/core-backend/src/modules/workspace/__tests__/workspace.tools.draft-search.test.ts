@@ -1,3 +1,5 @@
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import type { Server as HttpServer } from 'node:http';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -7,7 +9,7 @@ import path from 'node:path';
 import express from 'express';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
-import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
+import { oneDefaultBranch, newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import { AccessControlService, createToolContextResolver, createToolHandlerFactory, VersionControlHooks } from '../../../__tests__/tool-wiring.js';
 import { ToolRegistry } from '../../tool-registry/index.js';
 import { realDisk } from '../../../__tests__/real-disk.js';
@@ -30,14 +32,14 @@ import type { WorkspaceService } from '../workspace.service.js';
 
 const execFileAsync = promisify(execFile);
 const KB_DIR = 'knowledge-base';
-const DRAFT = 'ann/draft';
+const DRAFT = primaryBranch('ann/draft');
 const WS = encodeURIComponent(DRAFT);
 const ME = { id: 'u1', email: 'mem@x.io', name: 'Mem' };
 const ANN = { email: 'ann@x.io', name: 'Ann' };
 
 async function git(cwd: string, args: string[]): Promise<string> {
   const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' };
-  return (await execFileAsync('git', args, { cwd, env })).stdout.toString();
+  return (await execFileAsync('git', gitArgsWithBranchNames('primary', args), { cwd, env })).stdout.toString();
 }
 
 let root: string;
@@ -81,31 +83,32 @@ beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'tools-draft-search-'));
   upstream = path.join(root, 'upstream.git');
   seed = path.join(root, 'seed');
-  await git(root, ['init', '-q', '--bare', '-b', 'main', upstream]);
+  await git(root, ['init', '-q', '--bare', '-b', primaryBranch('main'), upstream]);
   await fs.mkdir(seed);
-  await git(seed, ['init', '-q', '-b', 'main']);
+  await git(seed, ['init', '-q', '-b', primaryBranch('main')]);
   await git(seed, ['remote', 'add', 'origin', upstream]);
   await fs.writeFile(path.join(seed, 'roles.yaml'), 'roles:\n  Admin:\n    - admin@x.io\n  Member:\n    - mem@x.io\n');
   await git(seed, ['add', '-A']);
   await git(seed, ['commit', '-qm', 'roles']);
-  await commit('main', {
+  await commit(primaryBranch('main'), {
     'access.md': '---\nread:\n  - everyone\nwrite:\n  - everyone\n---\n',
     'KnowledgeBase/Guide.md': '# Guide\nan old line\n',
     'KnowledgeBase/Both.md': 'both, the original needle\n',
     'KnowledgeBase/Dropped.md': 'needle in a file the draft removes\n',
     'KnowledgeBase/Gone.md': 'needle in a file main removes\n',
+    // The rules are those of the main branch: a draft has none of its own.
+    'KnowledgeBase/Closed/access.md': '---\nread:\n  - deny everyone\n  - Admin\n---\n',
   });
   await git(seed, ['branch', DRAFT]);
   await commit(DRAFT, {
     'KnowledgeBase/Both.md': 'both, by the draft: needle-d\n',
     'KnowledgeBase/Team/Notes.md': '# Notes\n\nthe needle of the notes\n',
     'KnowledgeBase/Team/blob.bin': Buffer.from([0, 1, 2, 255, 254, 10, 13, 0]),
-    'KnowledgeBase/Closed/access.md': '---\nread:\n  - deny everyone\n  - Admin\n---\n',
     'KnowledgeBase/Closed/Secret.md': 'a needle nobody but an admin reads\n',
     'KnowledgeBase/Dropped.md': null,
   });
   // The default branch moves on after the draft left it.
-  await commit('main', {
+  await commit(primaryBranch('main'), {
     'KnowledgeBase/Guide.md': '# Guide\nthe needle main added today\n',
     'KnowledgeBase/Both.md': 'both, by main: needle-m\n',
     'KnowledgeBase/Dropped.md': 'needle in a file the draft removed, edited on main\n',
@@ -124,7 +127,7 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
-const repositoryDir = () => path.join(root, 'workspaces.repository', 'knowledge-base.git');
+const repositoryDir = () => path.join(root, 'workspaces.repository', '.kb-repositories', 'primary', 'knowledge-base.git');
 const workspaceDir = () => path.join(root, 'workspaces', WS);
 const exists = (p: string) => fs.access(p).then(() => true, () => false);
 
@@ -146,9 +149,9 @@ function savesTable() {
 function workspaces(floating = true): WorkspaceService {
   const runner = new NodeGitRunner();
   const saves = savesTable();
-  const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, realDisk(), runner);
+  const svc = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, ...oneDefaultBranch(primaryBranch('main')) }, realDisk(), runner);
   svc.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(runner, repositoryDir()), saves);
-  svc.writeDraftsToStoreWith({ store: new GitDraftStore(runner, repositoryDir()), saves, pluginsDir: 'Plugins' });
+  svc.writeDraftsToStoreWith({ store: new GitDraftStore(runner, repositoryDir()), saves, });
   if (floating) {
     svc.readDraftsOverDefaultBranch(new FloatingReads(runner, repositoryDir()));
     svc.searchDraftsIn(new DraftSearchFolders(path.join(root, 'draft-search')));
@@ -158,7 +161,6 @@ function workspaces(floating = true): WorkspaceService {
 
 async function start(service: WorkspaceService): Promise<string> {
   const accessControl = new AccessControlService(service, KB_DIR, realDisk(), [], new NodeGitRunner());
-  accessControl.readCheckoutlessFromStore();
   extractor = new WorkerDocumentExtractor();
   matcher = new RipgrepPatternMatcher();
   const resolve = createToolContextResolver({
@@ -193,7 +195,6 @@ async function start(service: WorkspaceService): Promise<string> {
     undefined,
     undefined,
     undefined,
-    undefined,
     matcher,
   );
   app.use('/api', router);
@@ -222,7 +223,7 @@ describe('grep on a draft with no checkout, read over the default branch as it s
     const service = workspaces();
     const base = await start(service);
     // A file in the default branch's folder that is in no commit is no file of the draft.
-    const mainDir = path.join(await service.getWorkspacePath('main'), KB_DIR);
+    const mainDir = path.join(await service.getWorkspacePath(primaryBranch('main')), KB_DIR);
     await fs.writeFile(path.join(mainDir, 'KnowledgeBase', 'Untracked.md'), 'needle in a file nobody committed\n');
 
     const all = await call(base, 'grep', { pattern: 'needle' });
@@ -280,15 +281,4 @@ describe('grep on a draft with no checkout, read over the default branch as it s
     expect(await exists(workspaceDir())).toBe(false);
   }, 120_000);
 
-  it('makes the checkout to search it, as before, when drafts are not read over the default branch', async () => {
-    const base = await start(workspaces(false));
-    const all = await call(base, 'grep', { pattern: 'needle' });
-    // The draft at its own commit: the default branch's news is not in it.
-    expect(found(all)).toEqual([
-      `${K}/Both.md:1: both, by the draft: needle-d`,
-      `${K}/Gone.md:1: needle in a file main removes`,
-      `${K}/Team/Notes.md:3: the needle of the notes`,
-    ]);
-    expect(await exists(workspaceDir())).toBe(true);
-  }, 120_000);
 });

@@ -1,3 +1,4 @@
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { execFile } from 'node:child_process';
@@ -20,8 +21,8 @@ import {
   createToolHandlerFactory,
   registerWorkspaceTools,
 } from '../../../__tests__/tool-wiring.js';
-import { LockingFilesystem } from '../../kb-fs/index.js';
-import { AccessDeniedError, type CreationGrantPlan, type IChangeReadGate, type ICreatorAccess } from '../../access-model/index.js';
+import { AccessFileNotEditedError, LockingFilesystem, isAccessFile } from '../../kb-fs/index.js';
+import { AccessDeniedError, type IChangeReadGate, type ICreatorAccess } from '../../access-model/index.js';
 import type { ToolContext } from '../../tool-helpers/index.js';
 import type { ToolAuth } from '../../tool-auth/index.js';
 import { ToolRegistry } from '../../tool-registry/index.js';
@@ -35,22 +36,19 @@ import { createWorkspaceRoutes } from '../workspace.routes.js';
 
 /**
  * An archive lands as ONE commit, through both doors: the agent `unzip` tool
- * and the app's `POST /workspace/:id/unzip`. A branch's reads answer from the
- * rules of the commit its checkout stands on, so an archive whose own
- * `Secret/access.md` restricts `Secret/Budget.xlsx` must bring both into that
- * commit together; landed one file per commit, the spreadsheet was readable
- * by the parent folder's readers until the rule's own commit came.
+ * and the app's `POST /workspace/:id/unzip`.
  *
- * Both doors judge an archive's entries with the one archive judge: an
- * archive's own `access.md` lands in the same commit as its files, an archive
- * carrying a `roles.yaml` or a groups file is refused whole, and when one of
- * its access rules cannot land, nothing in it lands.
+ * Both doors judge an archive's entries with the one archive judge: a
+ * `.bevelignore` lands in the same commit as its files, and when a rule file
+ * cannot land, nothing in the archive lands. An `access.md` never lands (it
+ * is written by Hexis from the access rules): it is skipped, with the reason,
+ * and the rest of the archive lands.
  *
  * Real disk, a real repository, the real access resolver and the real
  * lock-aware filesystem. Only the version-control service is a double, over
  * the same repository, asking an acquire's gates as `acquireLock` asks them,
- * of the real resolver: on a protected branch, the write rule at HEAD, refused
- * with the eligible writers; on every branch, read-before-write against the
+ * of the real resolver: an `access.md` is refused; on a protected branch, the
+ * write rule, refused with the eligible writers; on every branch, read-before-write against the
  * working tree, which lets through a path the person may read and one inside
  * a folder directly under a root that does not exist yet. Its lock table
  * refuses a live lock to everyone, its own holder included, as the real one
@@ -60,15 +58,19 @@ import { createWorkspaceRoutes } from '../workspace.routes.js';
  */
 
 const KB = 'knowledge-base';
-const BRANCH = 'drop-draft';
+// The default branch: the one branch whose archive lands in a working copy (a draft has none, 4fa0b2562;
+// its writes are saves, bundled into one commit). DRAFT_TREE's root access.md lets everyone write.
+const BRANCH = 'target-company-state';
 const ANA: AuthUser = { id: 'u-ana', email: 'ana@x.io', name: 'Ana' };
+const ACCESS_FILE_SENTENCE =
+  'access.md is written by Hexis from the access settings and is not edited; change access in the Share dialog.';
 const FINANCE_READER = 'fin@x.io';
 const CFO = 'cfo@x.io';
 
 const execFileAsync = promisify(execFile);
 const git = async (cwd: string, ...args: string[]): Promise<string> =>
   (
-    await execFileAsync('git', ['-C', cwd, '-c', 'user.email=t@x.io', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args])
+    await execFileAsync('git', gitArgsWithBranchNames('primary', ['-C', cwd, '-c', 'user.email=t@x.io', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args]))
   ).stdout;
 
 /** The version-control service's lock and commit rules, over the repository at `repoDir`. */
@@ -91,13 +93,11 @@ function versionControlOver(repoDir: string) {
   const grantedAt = new Map<string, string>();
   let grants = 0;
   const vcs = {
-    acquireLock: async (ws: string, onBranch: string, p: string, user: AuthUser) => {
-      if (kb.isProtectedBranch(onBranch)) {
-        const verdicts = await access.canWriteBatchAtRef(ws, 'HEAD', user.email, [repoPath(p)]);
-        if (verdicts && verdicts.get(repoPath(p)) !== true) {
-          const eligible = await access.eligibleWritersAtRef(ws, 'HEAD', repoPath(p));
-          throw new AccessDeniedError({ path: p, eligibleRoles: eligible?.roles ?? [], eligibleUsers: eligible?.users ?? [] });
-        }
+    acquireLock: async (ws: string, onBranch: string, p: string, user: AuthUser, opts?: { withFolder?: boolean }) => {
+      if (isAccessFile(p) && !opts?.withFolder) throw new AccessFileNotEditedError(p);
+      if (kb.isProtectedBranch(onBranch) && !(await access.canWrite(ws, user.email, repoPath(p)))) {
+        const eligible = await access.eligibleWriters(ws, repoPath(p));
+        throw new AccessDeniedError({ path: p, eligibleRoles: eligible.roles, eligibleUsers: eligible.users });
       }
       if (!(await mayChange(ws, user.email, repoPath(p)))) {
         throw new AccessDeniedError({ path: p, eligibleRoles: [], eligibleUsers: [], unreadable: repoPath(p) });
@@ -146,37 +146,19 @@ function versionControlOver(repoDir: string) {
   return { held, queued, push, mayChange, vcs: vcs as unknown as IVersionControlService };
 }
 
-/**
- * The creator grant the real planner makes for a creation in a folder that
- * does not exist yet directly under `KnowledgeBase/`, for a person who cannot
- * read that root (as Ana cannot here: the root's rules let only Admin read):
- * a seed of the new folder's `access.md` naming the creator. Anywhere else,
- * no plan.
- */
-function creatorAccessOver(workspaceDir: string): ICreatorAccess {
-  return {
-    planForCreate: async (_ws, creator, wsRelPath): Promise<CreationGrantPlan | null> => {
-      const m = /^knowledge-base\/KnowledgeBase\/([^/]+)\//.exec(wsRelPath);
-      if (!m) return null;
-      const folder = `${KB}/KnowledgeBase/${m[1]}`;
-      const exists = await fs.stat(path.join(workspaceDir, folder)).then(() => true, () => false);
-      if (exists) return null;
-      return {
-        kind: 'seed-access-md',
-        wsRelPath: `${folder}/access.md`,
-        apply: (current) => current || `---\nread:\n  - ${creator.name} <${creator.email}>\n---\n`,
-      };
-    },
-    noteAccessFileWritten: () => {},
-  };
-}
-
-/** The archive the scenario is about: the rule after the file it governs, as capital names sort. */
+/** The archive the scenarios extract: a binary, a page beside it, and an empty folder. */
 function secretArchive(): Buffer {
   const zip = new AdmZip();
   zip.addFile('Secret/Budget.xlsx', Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff]));
-  zip.addFile('Secret/access.md', Buffer.from(`---\nread:\n  - deny everyone\n  - CFO\n---\n`));
+  zip.addFile('Secret/Readme.md', Buffer.from('# Budget\n'));
   zip.addFile('Notes/', Buffer.alloc(0));
+  return zip.toBuffer();
+}
+
+/** The same archive with the rules its author meant for it: an `access.md` beside the files. */
+function archiveWithAccessFile(): Buffer {
+  const zip = new AdmZip(secretArchive());
+  zip.addFile('Secret/access.md', Buffer.from(`---\nread:\n  - deny everyone\n  - CFO\n---\n`));
   return zip.toBuffer();
 }
 
@@ -188,6 +170,7 @@ const DRAFT_TREE: Record<string, string | Buffer> = {
   'Finance/plan.md': '# Plan\n',
   'Finance/Sealed/access.md': '---\nread:\n  - deny everyone\n  - CFO\n---\n',
   'Finance/drop.zip': secretArchive(),
+  'Finance/ruled.zip': archiveWithAccessFile(),
 };
 
 let root = '';
@@ -206,8 +189,8 @@ const kb = testKbContext({ kbDirName: KB });
 
 /** `onBranch`'s checkout holding `tree`, committed, with the services over it. */
 async function seed(onBranch: string, tree: Record<string, string | Buffer>): Promise<void> {
-  branch = onBranch;
-  workspaceId = encodeURIComponent(onBranch);
+  branch = onBranch.startsWith('~') ? onBranch : `~primary~${onBranch}`;
+  workspaceId = encodeURIComponent(branch);
   workspaceDir = path.join(root, workspaceId);
   repoDir = path.join(workspaceDir, KB);
   for (const [rel, content] of Object.entries(tree)) {
@@ -247,8 +230,8 @@ async function listen(app: express.Express): Promise<string> {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
-/** No creator grant planned anywhere. */
-const NO_GRANTS: ICreatorAccess = { planForCreate: async () => null, noteAccessFileWritten: () => {} };
+/** A creator's read rule is a row the access module writes: here nothing is written. */
+const NO_GRANTS: ICreatorAccess = { grantForCreate: async () => {} };
 
 /** The agent `unzip` tool, mounted as the platform mounts it, writing through the lock-aware filesystem. */
 async function startTools(
@@ -269,7 +252,6 @@ async function startTools(
     versionControlService: lockTable.vcs,
     events: {} as never,
     getFilesystem: async () => lockingFs,
-    getWriteValidator: async () => async () => undefined,
   });
   const router = express.Router();
   extractor = new WorkerDocumentExtractor();
@@ -370,16 +352,24 @@ const doors = [
 describe.each(doors)('an archive extracted through %s', (_door, start) => {
   beforeEach(() => seed(BRANCH, DRAFT_TREE));
 
-  it('is governed by its own access.md once the call returns: the parent folder\'s readers cannot read what it closes', async () => {
+  it('lands an archive that holds an access.md without that file, in one commit, and says it was skipped and why', async () => {
     const unzip = await start();
+    const before = await commitCount();
 
-    const res = await unzip({ path: `${KB}/Finance/drop.zip` });
+    const res = await unzip({ path: `${KB}/Finance/ruled.zip` });
 
     expect(res.status).toBe(200);
-    expect(await access.canRead(workspaceId, FINANCE_READER, 'Finance/Secret/Budget.xlsx')).toBe(false);
-    // The rule's own reader can, and the parent folder stays readable.
+    const body = (await res.json()) as { extracted: string[]; skipped: { path: string; reason: string }[] };
+    expect(body.extracted.sort()).toEqual([`${KB}/Finance/Secret/Budget.xlsx`, `${KB}/Finance/Secret/Readme.md`]);
+    expect(body.skipped).toEqual([{ path: 'Secret/access.md', reason: ACCESS_FILE_SENTENCE }]);
+    expect(await commitCount()).toBe(before + 1);
+    expect(await filesOfHead()).toEqual(['Finance/Secret/Budget.xlsx', 'Finance/Secret/Readme.md']);
+    expect(await exists('Finance/Secret/access.md')).toBe(false);
+    expect(await exists('Finance/Notes')).toBe(true);
+    expect(lockTable.held.size).toBe(0);
+    // What landed follows the rules of the folder it landed in: the file in the archive changed nobody's access.
+    expect(await access.canRead(workspaceId, FINANCE_READER, 'Finance/Secret/Budget.xlsx')).toBe(true);
     expect(await access.canRead(workspaceId, CFO, 'Finance/Secret/Budget.xlsx')).toBe(true);
-    expect(await access.canRead(workspaceId, FINANCE_READER, 'Finance/plan.md')).toBe(true);
   });
 
   it('lands as one commit holding every file it extracted, and creates its directory entries', async () => {
@@ -390,9 +380,9 @@ describe.each(doors)('an archive extracted through %s', (_door, start) => {
 
     expect(res.status).toBe(200);
     expect(await commitCount()).toBe(before + 1);
-    expect(await filesOfHead()).toEqual(['Finance/Secret/Budget.xlsx', 'Finance/Secret/access.md']);
+    expect(await filesOfHead()).toEqual(['Finance/Secret/Budget.xlsx', 'Finance/Secret/Readme.md']);
     const body = (await res.json()) as { extracted: string[] };
-    expect(body.extracted.sort()).toEqual([`${KB}/Finance/Secret/Budget.xlsx`, `${KB}/Finance/Secret/access.md`]);
+    expect(body.extracted.sort()).toEqual([`${KB}/Finance/Secret/Budget.xlsx`, `${KB}/Finance/Secret/Readme.md`]);
     // Nothing is left to a worker: no release queued a commit, and no lock is held.
     expect(lockTable.queued).toEqual([]);
     expect(lockTable.held.size).toBe(0);
@@ -402,7 +392,7 @@ describe.each(doors)('an archive extracted through %s', (_door, start) => {
   it('refuses the whole extraction when someone else holds one of its paths, and writes nothing', async () => {
     const unzip = await start();
     const before = await commitCount();
-    lockTable.held.set(`${KB}/Finance/Secret/access.md`, 'Bo');
+    lockTable.held.set(`${KB}/Finance/Secret/Readme.md`, 'Bo');
 
     const res = await unzip({ path: `${KB}/Finance/drop.zip` });
 
@@ -412,12 +402,12 @@ describe.each(doors)('an archive extracted through %s', (_door, start) => {
     expect(await exists('Finance/Notes')).toBe(false);
     expect(await commitCount()).toBe(before);
     // Bo's lock is still Bo's; every lock the extraction took went back.
-    expect([...lockTable.held]).toEqual([[`${KB}/Finance/Secret/access.md`, 'Bo']]);
+    expect([...lockTable.held]).toEqual([[`${KB}/Finance/Secret/Readme.md`, 'Bo']]);
     // The payload `PathHeldError` carries, with the extraction's own sentence.
     expect(await res.json()).toEqual({
       kind: 'path-held',
-      path: `${KB}/Finance/Secret/access.md`,
-      error: `"${KB}/Finance/Secret/access.md" is being edited by Bo, so nothing was extracted. Try again once they are done.`,
+      path: `${KB}/Finance/Secret/Readme.md`,
+      error: `"${KB}/Finance/Secret/Readme.md" is being edited by Bo, so nothing was extracted. Try again once they are done.`,
     });
     // The batch retries a contended lock for a few seconds before it refuses.
   }, 20_000);
@@ -434,9 +424,9 @@ describe.each(doors)('an archive extracted through %s whose commit lands but who
     const res = await unzip({ path: `${KB}/Finance/drop.zip` });
 
     expect(res.status).toBe(409);
-    expect(((await res.json()) as { error: string }).error).toMatch(/^Saved locally on "drop-draft"/);
+    expect(((await res.json()) as { error: string }).error).toMatch(/^Saved locally on "target-company-state"/);
     expect(await commitCount()).toBe(before + 1);
-    expect(await filesOfHead()).toEqual(['Finance/Secret/Budget.xlsx', 'Finance/Secret/access.md']);
+    expect(await filesOfHead()).toEqual(['Finance/Secret/Budget.xlsx', 'Finance/Secret/Readme.md']);
     expect(await exists('Finance/Notes')).toBe(true);
     if (door === 'the app unzip route') expect(routeEvents.map((e) => e.kind)).toContain('fs-tree-changed');
   });
@@ -445,8 +435,14 @@ describe.each(doors)('an archive extracted through %s whose commit lands but who
 describe.each(doors)('an archive extracted through %s into a new folder directly under a root', (_door, start) => {
   beforeEach(() => seed(BRANCH, DRAFT_TREE));
 
-  it('lands the creator\'s grant in the same commit as the files', async () => {
-    const unzip = await start(creatorAccessOver(workspaceDir));
+  it('asks for the creator\'s read rule for each file before anything lands, and lands the files alone', async () => {
+    const asked: unknown[][] = [];
+    const unzip = await start({
+      grantForCreate: async (...args) => {
+        // Asked before the folder is there, so the new folder is told from one that exists.
+        asked.push([...args, await exists('KnowledgeBase/Fresh')]);
+      },
+    });
     const zip = new AdmZip();
     zip.addFile('a.md', Buffer.from('# A\n'));
     await fs.writeFile(path.join(repoDir, 'drop.zip'), zip.toBuffer());
@@ -455,18 +451,19 @@ describe.each(doors)('an archive extracted through %s into a new folder directly
     const res = await unzip({ path: `${KB}/drop.zip`, destination: `${KB}/KnowledgeBase/Fresh` });
 
     expect(res.status).toBe(200);
+    expect(asked).toEqual([[workspaceId, ANA, `${KB}/KnowledgeBase/Fresh/a.md`, 'file', false]]);
     expect(await commitCount()).toBe(before + 1);
-    expect(await filesOfHead()).toEqual(['KnowledgeBase/Fresh/a.md', 'KnowledgeBase/Fresh/access.md']);
-    expect(await fs.readFile(path.join(repoDir, 'KnowledgeBase/Fresh/access.md'), 'utf8')).toBe(
-      `---\nread:\n  - Ana <${ANA.email}>\n---\n`,
-    );
+    // The rule is a row: no rules file is written beside the files.
+    expect(await filesOfHead()).toEqual(['KnowledgeBase/Fresh/a.md']);
   });
 });
 
 describe.each(doors)('an archive extracted through %s into a folder the person cannot read', (_door, start) => {
   beforeEach(() => seed(BRANCH, DRAFT_TREE));
 
-  it('skips the entry read-before-write refuses, with the gate\'s refusal, and lands the rest as one commit', async () => {
+  // On the default branch (the one with a working copy) the write rule is asked first, and it refuses what the
+  // person may not read: the entry is skipped with the write gate's refusal, naming nothing in the folder.
+  it('skips the entry the gates refuse (the write rule, on the default branch), with the gate\'s refusal, and lands the rest as one commit', async () => {
     const unzip = await start();
     const zip = new AdmZip();
     zip.addFile('Sealed/peek.md', Buffer.from('# Peek\n'));
@@ -479,13 +476,13 @@ describe.each(doors)('an archive extracted through %s into a folder the person c
     expect(res.status).toBe(200);
     const body = (await res.json()) as { extracted: string[]; skipped: { path: string; reason: string }[] };
     expect(body.extracted).toEqual([`${KB}/Finance/open.md`]);
-    expect(body.skipped).toEqual([{ path: 'Sealed/peek.md', reason: expect.stringContaining('read access to "Finance/Sealed/peek.md"') }]);
+    expect(body.skipped).toEqual([{ path: 'Sealed/peek.md', reason: `You don't have permission to write to "${KB}/Finance/Sealed/peek.md". Eligible: none.` }]);
     expect(await commitCount()).toBe(before + 1);
     expect(await filesOfHead()).toEqual(['Finance/open.md']);
     expect(await exists('Finance/Sealed/peek.md')).toBe(false);
   });
 
-  it('lands nothing when its own access.md is the entry read-before-write refuses', async () => {
+  it('skips an access.md meant to open a folder the person cannot read, with the same sentence as anywhere, and leaves that folder\'s rules as they were', async () => {
     const unzip = await start();
     const zip = new AdmZip();
     zip.addFile('Sealed/access.md', Buffer.from('---\nread:\n  - everyone\n---\n'));
@@ -495,18 +492,15 @@ describe.each(doors)('an archive extracted through %s into a folder the person c
 
     const res = await unzip({ path: `${KB}/Finance/opener.zip` });
 
-    expect(res.status).toBe(403);
-    const body = (await res.json()) as { error: string; kind: string };
-    expect(body.kind).toBe('archive-refused');
-    expect(body.error).toBe(
-      `"${KB}/Finance/Sealed/access.md" could not land: You don't have permission to write to "${KB}/Finance/Sealed/access.md". ` +
-        'You don\'t have read access to "Finance/Sealed/access.md"; only what you can read can be created, changed or removed. ' +
-        "An archive's access rules land with its files or not at all, so nothing in it was landed.",
-    );
-    expect(await commitCount()).toBe(before);
-    expect(await exists('Finance/open.md')).toBe(false);
-    // Nothing on disk besides the archive the test put there.
-    expect((await git(repoDir, 'status', '--porcelain', '--untracked-files=all')).trim()).toBe('?? Finance/opener.zip');
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { extracted: string[]; skipped: { path: string; reason: string }[] };
+    expect(body.extracted).toEqual([`${KB}/Finance/open.md`]);
+    // The same sentence as for a folder they can read: it says nothing about what is there.
+    expect(body.skipped).toEqual([{ path: 'Sealed/access.md', reason: ACCESS_FILE_SENTENCE }]);
+    expect(await commitCount()).toBe(before + 1);
+    expect(await filesOfHead()).toEqual(['Finance/open.md']);
+    // The folder's own rules are as they were: the file on disk is never overwritten.
+    expect(await fs.readFile(path.join(repoDir, 'Finance/Sealed/access.md'), 'utf8')).toBe(DRAFT_TREE['Finance/Sealed/access.md']);
     expect(lockTable.held.size).toBe(0);
   });
 });
@@ -536,9 +530,9 @@ describe.each(doors)('an archive extracted through %s: under a folder the person
     const body = (await res.json()) as { extracted: string[]; skipped: { path: string; reason: string }[] };
     expect(body.extracted).toEqual([`${KB}/Finance/open.md`]);
     const reasonOf = (name: string) => body.skipped.find((s) => s.path === name)?.reason ?? '';
-    expect(reasonOf('Sealed/link/through.md')).toContain('read access to "Finance/Sealed/link/through.md"');
+    expect(reasonOf('Sealed/link/through.md')).toBe(`You don't have permission to write to "${KB}/Finance/Sealed/link/through.md". Eligible: none.`);
     expect(reasonOf('Sealed/link/through.md').replaceAll('link/through', 'X')).toBe(reasonOf('Sealed/plain.md').replaceAll('plain', 'X'));
-    expect(reasonOf('Sealed/link/sub/')).toContain('read access to "Finance/Sealed/link/sub"');
+    expect(reasonOf('Sealed/link/sub/')).toContain(`"${KB}/Finance/Sealed/link/sub"`);
     expect(reasonOf('Sealed/link/sub/').replaceAll('link/sub', 'X')).toBe(reasonOf('Sealed/fresh/').replaceAll('fresh', 'X'));
     expect(await fs.readdir(elsewhere)).toEqual([]);
   });
@@ -672,10 +666,10 @@ describe.each(doors)('an archive the person cannot read, extracted through %s', 
   });
 });
 
-describe.each(doors)('an archive extracted through %s that carries a file read by its fixed name at the root', (_door, start) => {
+describe.each(doors)('an archive extracted through %s that carries a file of a name the roles and groups once had', (_door, start) => {
   beforeEach(() => seed(BRANCH, DRAFT_TREE));
 
-  it.each(['roles.yaml', 'groups.yaml', 'synced-groups.yaml'])('is refused whole when it carries %s, and lands nothing', async (name) => {
+  it.each(['roles.yaml', 'groups.yaml', 'synced-groups.yaml'])('lands %s at the root as content, with the rest, in one commit', async (name) => {
     const unzip = await start();
     const zip = new AdmZip();
     zip.addFile('Finance/notes.md', Buffer.from('# Notes\n'));
@@ -685,16 +679,13 @@ describe.each(doors)('an archive extracted through %s that carries a file read b
 
     const res = await unzip({ path: `${KB}/Finance/root-drop.zip`, destination: KB });
 
-    expect(res.status).toBe(422);
-    expect(((await res.json()) as { error: string }).error).toBe(
-      `${name} never comes from an archive: edit the file itself, where the change is checked. Nothing in the archive was landed.`,
-    );
-    expect(await commitCount()).toBe(before);
-    expect(await exists('Finance/notes.md')).toBe(false);
+    expect(res.status).toBe(200);
+    expect(await commitCount()).toBe(before + 1);
+    expect((await filesOfHead()).sort()).toEqual(['Finance/notes.md', name].sort());
     expect(lockTable.held.size).toBe(0);
   });
 
-  it('lands a file of one of those names below the root, where the platform does not read it, as content', async () => {
+  it('lands a file of one of those names below the root as content too', async () => {
     const unzip = await start();
     const zip = new AdmZip();
     zip.addFile('roles.yaml', Buffer.from('just a page\n'));
@@ -710,7 +701,7 @@ describe.each(doors)('an archive extracted through %s that carries a file read b
 describe.each(doors)('an archive extracted through %s whose access.md cannot be read out of it', (_door, start) => {
   beforeEach(() => seed(BRANCH, DRAFT_TREE));
 
-  it('lands nothing: the files never arrive without the rule they came with', async () => {
+  it('skips it like any entry that cannot be read, and lands the rest', async () => {
     const unzip = await start();
     const zip = new AdmZip();
     zip.addFile('Secret/access.md', Buffer.from('---\nread:\n  - deny everyone\n  - CFO\n---\n'));
@@ -733,10 +724,12 @@ describe.each(doors)('an archive extracted through %s whose access.md cannot be 
 
     const res = await unzip({ path: `${KB}/Finance/broken.zip` });
 
-    expect(res.status).toBe(422);
-    expect(((await res.json()) as { error: string }).error).toContain(`"${KB}/Finance/Secret/access.md" could not land: Entry could not be read`);
-    expect(await commitCount()).toBe(before);
-    expect(await exists('Finance/Secret')).toBe(false);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { extracted: string[]; skipped: { path: string; reason: string }[] };
+    expect(body.extracted).toEqual([`${KB}/Finance/Secret/Budget.md`]);
+    expect(body.skipped).toEqual([{ path: 'Secret/access.md', reason: expect.stringContaining('Entry could not be read') }]);
+    expect(await commitCount()).toBe(before + 1);
+    expect(await exists('Finance/Secret/access.md')).toBe(false);
   });
 });
 
@@ -782,7 +775,7 @@ describe.each(doors)('an archive extracted through %s, by the plan apply_file_up
     expect(await exists('Finance/__MACOSX')).toBe(false);
   });
 
-  it('skips a symbolic link entry and lands the rest, and lands nothing when the link is one of its access rules', async () => {
+  it('skips a symbolic link entry and lands the rest, a link named access.md like any other', async () => {
     const unzip = await start();
     const zip = new AdmZip();
     zip.addFile('note.md', Buffer.from('../plan.md')).header.attr = LINK_ATTR;
@@ -799,16 +792,12 @@ describe.each(doors)('an archive extracted through %s, by the plan apply_file_up
     rule.addFile('Secret/access.md', Buffer.from('../access.md')).header.attr = LINK_ATTR;
     rule.addFile('Secret/Budget.md', Buffer.from('numbers\n'));
     await fs.writeFile(path.join(repoDir, 'Finance/rule-link.zip'), rule.toBuffer());
-    const before = await commitCount();
 
-    const refused = await unzip({ path: `${KB}/Finance/rule-link.zip` });
+    const linked = await answerOf(await unzip({ path: `${KB}/Finance/rule-link.zip` }));
 
-    expect(refused.status).toBe(422);
-    expect(((await refused.json()) as { error: string }).error).toContain(
-      `"${KB}/Finance/Secret/access.md" could not land: Entry is a symbolic link, not a file.`,
-    );
-    expect(await commitCount()).toBe(before);
-    expect(await exists('Finance/Secret')).toBe(false);
+    expect(linked.extracted).toEqual([`${KB}/Finance/Secret/Budget.md`]);
+    expect(linked.skipped).toEqual([{ path: 'Secret/access.md', reason: 'Entry is a symbolic link, not a file' }]);
+    expect(await exists('Finance/Secret/access.md')).toBe(false);
   });
 
   it('lands both entries of a path the archive carries twice in its one commit, the later bytes on disk, and lists the path twice', async () => {
@@ -892,7 +881,7 @@ describe.each(doors)('an archive extracted through %s on a protected branch', (_
     expect(await exists('Finance/Locked/Inner')).toBe(false);
   });
 
-  it('lands nothing when its own access.md is a path the person may not write', async () => {
+  it('skips an access.md for a folder the person may not write, lands the rest, and leaves that folder\'s rules as they were', async () => {
     const unzip = await start();
     const zip = new AdmZip();
     zip.addFile('Open.md', Buffer.from('# Open\n'));
@@ -902,13 +891,12 @@ describe.each(doors)('an archive extracted through %s on a protected branch', (_
 
     const res = await unzip({ path: `${KB}/Finance/rewrite.zip` });
 
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { error: string }).error).toBe(
-      `"${KB}/Finance/Locked/access.md" could not land: You don't have permission to write to "${KB}/Finance/Locked/access.md". Eligible: Admin. ` +
-        "An archive's access rules land with its files or not at all, so nothing in it was landed.",
-    );
-    expect(await commitCount()).toBe(before);
-    expect(await exists('Finance/Open.md')).toBe(false);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { extracted: string[]; skipped: { path: string; reason: string }[] };
+    expect(body.extracted).toEqual([`${KB}/Finance/Open.md`]);
+    expect(body.skipped).toEqual([{ path: 'Locked/access.md', reason: ACCESS_FILE_SENTENCE }]);
+    expect(await commitCount()).toBe(before + 1);
+    expect(await filesOfHead()).toEqual(['Finance/Open.md']);
     expect(await fs.readFile(path.join(repoDir, 'Finance/Locked/access.md'), 'utf8')).toBe(PROTECTED_TREE['Finance/Locked/access.md']);
     expect(lockTable.held.size).toBe(0);
   });

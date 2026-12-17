@@ -10,7 +10,12 @@ export {
   type InstallationToken,
   type RegisteredApp,
 } from './github-app.client.js';
-export { GitHubAppConnection, repositoriesAsSetting, type GitHubAppConnectionOptions } from './github-app.connection.js';
+export {
+  GitHubAppConnection,
+  githubRepositoryNameOf,
+  repositoriesAsSetting,
+  type GitHubAppConnectionOptions,
+} from './github-app.connection.js';
 export {
   createGitHubAppRoutes,
   githubAppCallbackUrl,

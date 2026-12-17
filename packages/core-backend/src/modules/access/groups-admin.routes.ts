@@ -8,7 +8,7 @@ import '../auth/index.js'; // Express Request augmentation
 
 /**
  * Admin surface for GROUPS — the "who you are" half of the roles/groups
- * split. Manual-mode CRUD on `groups.yaml`; in IdP mode the service refuses
+ * split. Manual-mode CRUD on the deployment's groups; in IdP mode the service refuses
  * mutations with a typed 409 (`kind: 'idp-mode'`) and this router simply
  * relays it. Admin-gated like the other admin routers: the roster is the org
  * chart, not something every signed-in user may enumerate.
@@ -47,14 +47,10 @@ export function createGroupsAdminRoutes(deps: {
     sharedRequireNonEmptyString(value, field, { trim: true });
 
   // GET /api/admin/groups — mode + roster (groups with grant references and
-  // role assignments) + `groupsHealth` (the broken-source banner marker; a
-  // broken MANUAL groups.yaml instead answers 422 with the parse message so
-  // the operator sees what to fix).
+  // role assignments).
   router.get('/admin/groups', requireAdmin, async (req, res) => {
     try {
-      // A read needs no commit attribution: the roster is filtered for the
-      // email `requireAdmin` just checked, with no second user lookup to fail.
-      res.json(await groupsAdmin.getRoster(req.userEmail!));
+      res.json(await groupsAdmin.getRoster());
     } catch (err) {
       sendError(res, err);
     }

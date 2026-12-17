@@ -3,6 +3,7 @@ import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NO_SUCH_BOT, createSecretsVaultPublicRoutes, createSecretsVaultRoutes } from '../secrets-vault.routes.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { releasedPlacesOf } from '../../../__tests__/released-places.js';
 
 /**
  * The aggregated `/connect/pending` surface: everything standing between the
@@ -87,6 +88,7 @@ async function baseUrlWith(auth: { userId?: string; email?: string }): Promise<s
     '/api',
     createSecretsVaultRoutes({
       kb: testKbContext(),
+      places: releasedPlacesOf(testKbContext()),
       secretsVault,
       toolManualService,
       accessControl,
@@ -173,6 +175,7 @@ describe('GET /api/connect/pending — the workspace tier', () => {
       '/api',
       createSecretsVaultRoutes({
       kb: testKbContext(),
+      places: releasedPlacesOf(testKbContext()),
         secretsVault: {
           statusFor: async (_u: string, keys: string[]) =>
             keys.map((key) => ({
@@ -262,6 +265,7 @@ describe('GET /api/connect/pending — readability', () => {
       '/api',
       createSecretsVaultRoutes({
       kb: testKbContext(),
+      places: releasedPlacesOf(testKbContext()),
         secretsVault: {
           statusFor: async (_u: string, keys: string[]) =>
             keys.map((key) => ({
@@ -396,6 +400,7 @@ describe('the Secrets and Connect tools routes opened for a bot (?bot=)', () => 
     };
     const deps = {
       kb: testKbContext(),
+      places: releasedPlacesOf(testKbContext()),
       secretsVault: { statusFor, list, getById, beginOAuth, completeOAuth } as unknown as Parameters<typeof createSecretsVaultRoutes>[0]['secretsVault'],
       toolManualService: oneTool,
       accessControl,
@@ -554,6 +559,7 @@ describe('GET /api/connect/pending — OAuth scope coverage', () => {
       '/api',
       createSecretsVaultRoutes({
       kb: testKbContext(),
+      places: releasedPlacesOf(testKbContext()),
         secretsVault: vaultWithGranted(grantedScopes),
         toolManualService: oauthTool,
         accessControl,
@@ -649,6 +655,7 @@ describe('GET /api/connect/pending — tool sign-ins are not double-listed as st
       '/api',
       createSecretsVaultRoutes({
       kb: testKbContext(),
+      places: releasedPlacesOf(testKbContext()),
         secretsVault: vault,
         toolManualService: oauthTool,
         accessControl,
@@ -710,6 +717,7 @@ describe('GET /api/connect/pending — a row of the wrong KIND is not "set up"',
       '/api',
       createSecretsVaultRoutes({
       kb: testKbContext(),
+      places: releasedPlacesOf(testKbContext()),
         secretsVault: {
           statusFor: async (_u: string, keys: string[]) => keys.map(opts.status),
           list: async () => [],

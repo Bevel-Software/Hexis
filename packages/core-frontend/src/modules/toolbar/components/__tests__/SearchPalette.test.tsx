@@ -103,15 +103,12 @@ function adminValue(isAdmin: boolean): AdminContextValue {
     lastSeen: null,
     markSeen: () => {},
     refresh: () => {},
-    rolesConfigCorrupted: false,
-    rolesConfigErrors: [],
-    runRolesRecovery: async () => {},
   };
 }
 
 /** The two core apps, as the shell merges them into the registry. */
 const APPS: AppDef[] = [
-  { id: 'knowledge', label: 'Knowledge', path: '/workspace', order: 10, element: <></> },
+  { id: 'knowledge', label: 'Knowledge', path: '/knowledge', order: 10, element: <></> },
   { id: 'skills-tools', label: 'Skills & Tools', path: '/skills-and-tools', order: 20, element: <></> },
 ];
 
@@ -136,14 +133,15 @@ function renderPalette({
   commandActions,
 }: PaletteOptions = {}) {
   const git = {
-    status: { branch: 'main', hasUpstream: true, unmergedFromUpstream: false },
+    // The branch the suite's spaces are read on: a page opens at its address with no draft.
+    status: { branch: DEFAULT_BRANCH, hasUpstream: true, unmergedFromUpstream: false },
   } as unknown as GitContextValue;
   const auth = authValue({
     user: { id: 'u1', email: 'juan@bevel.software', name: 'Juan Viera', onboardingDone: !onboardingPending },
   });
   const registry = makeRegistry({ apps: APPS, adminMenuItems, commandActions });
   return render(
-    <MemoryRouter initialEntries={['/workspace/main']}>
+    <MemoryRouter initialEntries={['/knowledge/KnowledgeBase']}>
       <AppRegistryContext.Provider value={registry}>
         <ActiveAppIdContext.Provider value="knowledge">
           <AuthContext.Provider value={auth}>
@@ -165,7 +163,8 @@ function renderPalette({
   );
 }
 
-const trigger = () => screen.getByRole('button', { name: /search or run a command/i });
+// The closed box says what a search reaches. The open palette keeps "Search or run a command".
+const trigger = () => screen.getByRole('button', { name: /search every space/i });
 const input = () => screen.getByRole('combobox', { name: /search or run a command/i });
 const options = () => within(screen.getByRole('listbox')).queryAllByRole('option');
 const group = (name: string) => screen.queryByRole('group', { name });
@@ -219,7 +218,7 @@ describe('SearchPalette', () => {
   it('is reachable by Ctrl+K on a compact toolbar, where the box itself is not drawn', async () => {
     const user = userEvent.setup();
     renderPalette({ compact: true });
-    expect(screen.queryByRole('button', { name: /search or run a command/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /search every space/i })).toBeNull();
     await user.keyboard('{Control>}k{/Control}');
     expect(input()).toHaveFocus();
   });
@@ -265,7 +264,7 @@ describe('SearchPalette', () => {
 
     await user.keyboard('{Enter}');
     expect(screen.getByTestId('location')).toHaveTextContent(
-      `/workspace/main/${KB}/KnowledgeBase/GTM/Team%20pricing.md`,
+      '/knowledge/KnowledgeBase/GTM/Team%20pricing.md',
     );
     expect(screen.queryByRole('combobox')).toBeNull();
     expect(trigger()).toHaveFocus();
@@ -287,7 +286,7 @@ describe('SearchPalette', () => {
     const row = await screen.findByRole('option', { name: /linear/i });
     await user.click(row);
     expect(screen.getByTestId('location')).toHaveTextContent(
-      `/workspace/${encodeURIComponent(DEFAULT_BRANCH)}/${KB}/Plugins/GTM/linear.tool`,
+      '/skills-and-tools/Plugins/GTM/linear.tool',
     );
   });
 
@@ -459,7 +458,8 @@ describe('SearchPalette: commands', () => {
     await user.type(input(), 'on');
     const groups = within(screen.getByRole('listbox')).getAllByRole('group');
     expect(groups[0]).toHaveAccessibleName('Actions');
-    expect(groupRows('Pages')).toContain('OnboardingKnowledge');
+    // A page at the top of its space says the space's name (here the first space, `KnowledgeBase`).
+    expect(groupRows('Pages')).toContain('OnboardingKnowledgeBase');
   });
 
   it('keeps admin-only commands from members', async () => {
@@ -615,7 +615,7 @@ describe('SearchPalette: commands', () => {
     await user.type(input(), 'edit');
     await user.keyboard('{Enter}');
     expect(screen.getByTestId('location')).toHaveTextContent(
-      '/workspace/main/knowledge-base/KnowledgeBase/Onboarding.md',
+      '/knowledge/KnowledgeBase/Onboarding.md',
     );
     expect(screen.getByTestId('location-state')).toHaveTextContent(
       '{"startEditing":true,"startEditingPath":"knowledge-base/KnowledgeBase/Onboarding.md"}',
@@ -737,7 +737,7 @@ describe('SearchPalette: shortcuts', () => {
     shift('s');
     expect(location()).toBe('/skills-and-tools');
     shift('k');
-    expect(location()).toBe('/workspace');
+    expect(location()).toBe('/knowledge');
   });
 
   it('runs C only without Shift, and the Shift keys only with it', () => {
@@ -748,7 +748,7 @@ describe('SearchPalette: shortcuts', () => {
     press('s');
     expect(createPage).not.toHaveBeenCalled();
     expect(inviteOpen).not.toHaveBeenCalled();
-    expect(location()).toBe('/workspace/main');
+    expect(location()).toBe('/knowledge/KnowledgeBase');
   });
 
   it('does nothing for G then K, G then S, ⇧E or ⇧A', () => {
@@ -760,7 +760,7 @@ describe('SearchPalette: shortcuts', () => {
     press('s');
     shift('e');
     shift('a');
-    expect(location()).toBe('/workspace/main');
+    expect(location()).toBe('/knowledge/KnowledgeBase');
     expect(screen.getByTestId('location-state').textContent).toBe('null');
   });
 
@@ -848,7 +848,7 @@ describe('SearchPalette: shortcuts', () => {
       }
       expect(createPage).not.toHaveBeenCalled();
       expect(inviteOpen).not.toHaveBeenCalled();
-      expect(location()).toBe('/workspace/main');
+      expect(location()).toBe('/knowledge/KnowledgeBase');
     } finally {
       field.remove();
       select.remove();
@@ -866,7 +866,7 @@ describe('SearchPalette: shortcuts', () => {
     }
     expect(createPage).not.toHaveBeenCalled();
     expect(inviteOpen).not.toHaveBeenCalled();
-    expect(location()).toBe('/workspace/main');
+    expect(location()).toBe('/knowledge/KnowledgeBase');
   });
 
   it('leaves keys alone while a modal dialog is up', () => {
@@ -881,7 +881,7 @@ describe('SearchPalette: shortcuts', () => {
       shift('s');
       expect(createPage).not.toHaveBeenCalled();
       expect(inviteOpen).not.toHaveBeenCalled();
-      expect(location()).toBe('/workspace/main');
+      expect(location()).toBe('/knowledge/KnowledgeBase');
     } finally {
       modal.remove();
     }
@@ -895,10 +895,10 @@ describe('SearchPalette: shortcuts', () => {
     expect(input()).toHaveValue('cSIK');
     expect(createPage).not.toHaveBeenCalled();
     expect(inviteOpen).not.toHaveBeenCalled();
-    expect(location()).toBe('/workspace/main');
+    expect(location()).toBe('/knowledge/KnowledgeBase');
     // A key on the panel around the input is the query's too, not a command's.
     shift('s', {}, screen.getByRole('listbox'));
-    expect(location()).toBe('/workspace/main');
+    expect(location()).toBe('/knowledge/KnowledgeBase');
   });
 
   it('lets the key through where its command is not on offer: ⇧I for someone who is not an admin', () => {
@@ -969,7 +969,7 @@ describe('SearchPalette: shortcuts', () => {
     expect(createPage).toHaveBeenCalledTimes(1);
     shift('s');
     shift('k');
-    expect(location()).toBe('/workspace');
+    expect(location()).toBe('/knowledge');
     press('g');
     press('k');
     press('1');

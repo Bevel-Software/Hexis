@@ -1,11 +1,10 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   PLUGIN_MANIFEST_FILE,
   PLUGIN_MCP_FILE,
   isPersonalPluginDir,
   isPluginIdentifier,
-  linkedSkillRoots,
+  linkedSkillIds,
   pluginDisplayNameOf,
   pluginIdentityOf,
   type KbLayout,
@@ -36,6 +35,8 @@ export async function readNativePlugin(
   layout: KbLayout,
 ): Promise<DiscoveredPlugin | null> {
   const folderName = path.posix.basename(relFolder);
+  // Through the reader the walk used: a tree with no working copy has no files on the disk.
+  const readText = (abs: string, inFolder: string, into: string[]) => readTextWith(disk, abs, inFolder, into);
   const manifestRead = await readText(path.join(dir, PLUGIN_MANIFEST_FILE), folder, warnings);
   if (manifestRead.failed) {
     unreadable.push(`${folder}/${PLUGIN_MANIFEST_FILE}`);
@@ -85,18 +86,6 @@ export async function readNativePlugin(
       ? (mcp.mcpServers as Record<string, unknown>)
       : null;
   const mcpServers = servers && Object.keys(servers).length > 0 ? servers : null;
-  // The plugin EXISTS to the index when its folder carries an `access.md`
-  // (links followed). Absence is "no rules yet"; a probe that fails for any
-  // other reason is a hole like an unreadable manifest — the plugin is not
-  // listed under a guessed answer, and a writer can refuse.
-  let exists: boolean;
-  try {
-    exists = (await disk.statOrNull(path.join(dir, 'access.md')))?.isFile() ?? false;
-  } catch (err) {
-    warnings.push(`${folder}/access.md could not be read — ${err instanceof Error ? err.message : String(err)}`);
-    unreadable.push(`${folder}/access.md`);
-    return null;
-  }
   return {
     name,
     displayName,
@@ -104,10 +93,9 @@ export async function readNativePlugin(
     relFolder,
     // The one structural rule: a direct child of the root with the prefix.
     personal: isPersonalPluginDir(folder, layout),
-    exists,
     manifest,
     manifestText,
-    linkedRoots: linkedSkillRoots(manifest),
+    linkedRoots: linkedSkillIds(manifest),
     mcpServers,
     mcpJsonText,
     manifestPath: `${folder}/${PLUGIN_MANIFEST_FILE}`,
@@ -121,13 +109,14 @@ export async function readNativePlugin(
  * IS there could not be read. Absence and failure are different answers;
  * the caller decides what a failure means for the file in question.
  */
-async function readText(
+async function readTextWith(
+  disk: Pick<IFsProbe, 'readTextFile'>,
   abs: string,
   folder: string,
   warnings: string[],
 ): Promise<{ text: string | null; failed: boolean }> {
   try {
-    return { text: await fs.readFile(abs, 'utf-8'), failed: false };
+    return { text: await disk.readTextFile(abs), failed: false };
   } catch (err) {
     if (isAbsence(err)) return { text: null, failed: false };
     warnings.push(`${folder}/${path.basename(abs)} could not be read — ${err instanceof Error ? err.message : String(err)}`);

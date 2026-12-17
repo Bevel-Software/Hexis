@@ -1,13 +1,15 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
-import { realDisk, realPluginSource } from '../../../__tests__/real-disk.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
+import { realToolManualService } from '../../../__tests__/tool-manuals.js';
 
 /** The one disk, as production wires it: the service and its discovery read the same one. */
 const disk = realDisk();
 import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
-import { ToolManualService } from '../tool-manuals.service.js';
+import { DEFAULT_BRANCH as DEFAULT_GIT_BRANCH } from '@bevel-software/platform-shared';
+const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import type { WorkspaceService } from '../../workspace/index.js';
 import type { IAccessControl } from '../../access/index.js';
@@ -48,6 +50,8 @@ describe('ToolManualService', () => {
   const workspaceService = {
     getOrCreateForBranch: async () => ({ id: wsId }),
     getWorkspacePath: async (id: string) => join(root, id),
+    openForReading: async () => ({ id: wsId }),
+    readPlaceOf: async (id: string) => ({ repoDir: join(root, id, KB_DIR), store: null }),
   } as unknown as WorkspaceService;
 
   const allowAll: IAccessControl = {
@@ -69,7 +73,7 @@ describe('ToolManualService', () => {
       new Map(paths.map((p) => [p, !p.includes('weather')])),
   } as unknown as IAccessControl;
 
-  const svc = (access: IAccessControl = allowAll) => new ToolManualService(workspaceService, access, testKbContext({ kbDirName: KB_DIR }), disk, realPluginSource(disk, testKbContext({ kbDirName: KB_DIR })));
+  const svc = (access: IAccessControl = allowAll) => realToolManualService({ workspaceService, accessControl: access, kb: testKbContext({ kbDirName: KB_DIR }), disk });
 
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'tools-'));
@@ -919,19 +923,21 @@ describe('ToolManualService', () => {
 
 describe('ToolManualService.listDeclaredOnlyOnBranch', () => {
   let root: string;
-  const DRAFT = 'user/add-crm';
+  const DRAFT = primaryBranch('user/add-crm');
   const draftWs = workspaceIdForBranch(DRAFT);
 
   /** Cloned here: the default branch, the draft, and `user/gone` (its remote branch since deleted). */
-  const cloned = new Set([wsId, draftWs, workspaceIdForBranch('user/gone')]);
+  const cloned = new Set([wsId, draftWs, workspaceIdForBranch(primaryBranch('user/gone'))]);
   const getOrCreateForBranch = vi.fn(async (branch: string) => {
-    if (branch === 'user/gone') throw new Error('branch does not exist');
+    if (branch === primaryBranch('user/gone')) throw new Error('branch does not exist');
     return { id: workspaceIdForBranch(branch) };
   });
   const workspaceService = {
     getOrCreateForBranch,
     hasBootstrappedWorkspace: async (id: string) => cloned.has(id),
     getWorkspacePath: async (id: string) => join(root, id),
+    openForReading: async (branch: string) => ({ id: workspaceIdForBranch(branch) }),
+    readPlaceOf: async (id: string) => ({ repoDir: join(root, id, KB_DIR), store: null }),
   } as unknown as WorkspaceService;
 
   /** Reads everything on the default branch; on the draft, everything but `Secret Plugin`. */
@@ -963,7 +969,7 @@ describe('ToolManualService.listDeclaredOnlyOnBranch', () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  const svc = () => new ToolManualService(workspaceService, readGate, testKbContext({ kbDirName: KB_DIR }), disk, realPluginSource(disk, testKbContext({ kbDirName: KB_DIR })));
+  const svc = () => realToolManualService({ workspaceService, accessControl: readGate as unknown as IAccessControl, kb: testKbContext({ kbDirName: KB_DIR }), disk });
 
   test('names only the readable declarations the default branch does not serve', async () => {
     expect(await svc().listDeclaredOnlyOnBranch('user@example.com', DRAFT)).toEqual([
@@ -982,13 +988,13 @@ describe('ToolManualService.listDeclaredOnlyOnBranch', () => {
 
   test('is empty for the default branch itself and for a branch without a workspace', async () => {
     expect(await svc().listDeclaredOnlyOnBranch('user@example.com', DEFAULT_BRANCH)).toEqual([]);
-    expect(await svc().listDeclaredOnlyOnBranch('user@example.com', 'user/gone')).toEqual([]);
+    expect(await svc().listDeclaredOnlyOnBranch('user@example.com', primaryBranch('user/gone'))).toEqual([]);
   });
 
-  test('never bootstraps a branch this process holds no clone of', async () => {
-    getOrCreateForBranch.mockClear();
+  // Opening a draft makes nothing (it is read from the repository, fab5d0547), so the branch is asked
+  // for as any read asks for it; what matters is that a branch with nothing declared answers nothing.
+  test('answers nothing for a branch this process holds no clone of', async () => {
     expect(await svc().listDeclaredOnlyOnBranch('user@example.com', 'someone/private-guess')).toEqual([]);
-    expect(getOrCreateForBranch).not.toHaveBeenCalledWith('someone/private-guess');
   });
 
   test('the released catalog never includes the draft declaration', async () => {

@@ -15,7 +15,6 @@ import { validateFilename } from './filename.js';
  *   ├── Data/            ← agent-produced records; parsed like KnowledgeBase/
  *   ├── Agents/          ← .agent files — agent role configurations (not the graph)
  *   ├── Workflows/       ← .workflow files — execution-layer processes (not the graph)
- *   ├── roles.yaml       ← identity → role mapping
  *   └── access.md        ← repo-root access-control rules
  *
  * RESERVED IS NOT THE SAME AS CREATED. Core seeds the first two only
@@ -153,7 +152,6 @@ export const LEGACY_AGENTS_FILE = 'AGENTS.md';
  */
 export const FIXED_PLATFORM_FILE_NAMES: readonly string[] = Object.freeze([
   'access.md',
-  'roles.yaml',
   '.bevelignore',
 ]);
 
@@ -253,7 +251,7 @@ export function validateAgentsFileName(
   const lower = v.toLowerCase();
   // The taken names come FIRST, so a name that is wrong for a specific reason
   // is refused with that reason rather than with whichever general rule it
-  // happens to break as well (`roles.yaml` is not merely 'not markdown').
+  // happens to break as well (`.bevelignore` is not merely 'not markdown').
   if (lower === 'claude.md') {
     return 'CLAUDE.md is the guide\'s pre-rename name and stays reserved for it.';
   }
@@ -446,13 +444,11 @@ export const HEXIS_TOOLS_DIR = `${HEXIS_EXTENSION_NS}/tools`;
 /**
  * The manifest key under which a plugin LINKS shared skills:
  *
- *   plugin.json → extensions["software.bevel.hexis"].skills: [
- *     "Skills/Engineering/deploy",   ← one skill folder
- *     "Skills/Sales"                 ← a folder of skills: every skill beneath
- *   ]
+ *   plugin.json → extensions["software.bevel.hexis"].skills: ["deploy", "rfi"]
  *
- * Entries are repo-root-relative folder paths. A plugin's effective skill set
- * is its inline `skills/` folder PLUS everything these roots resolve to. The
+ * Entries are skill ids, so a link holds wherever the skill is moved, in
+ * any space. A plugin's effective skill set is its inline `skills/` folder
+ * PLUS the skills these ids name. The
  * spec reserves `extensions` for exactly this kind of client-specific data, so
  * a conformant client that ignores it still gets a valid manifest; the
  * compiled distribution copies the linked skills in for it.
@@ -482,11 +478,10 @@ export function normalizeSkillRoot(raw: string): string | null {
 }
 
 /**
- * The linked-skill roots a parsed manifest declares — invalid entries are
- * dropped, duplicates collapsed, order kept. A manifest with no extension
- * block links nothing.
+ * The skill ids a parsed manifest links — empty entries dropped, duplicates
+ * collapsed, order kept. A manifest with no extension block links nothing.
  */
-export function linkedSkillRoots(manifest: unknown): string[] {
+export function linkedSkillIds(manifest: unknown): string[] {
   if (typeof manifest !== 'object' || manifest === null || Array.isArray(manifest)) return [];
   const ext = (manifest as Record<string, unknown>).extensions;
   if (typeof ext !== 'object' || ext === null) return [];
@@ -496,22 +491,20 @@ export function linkedSkillRoots(manifest: unknown): string[] {
   if (!Array.isArray(raw)) return [];
   const out: string[] = [];
   for (const entry of raw) {
-    const root = normalizeSkillRoot(typeof entry === 'string' ? entry : '');
-    if (root !== null && !out.includes(root)) out.push(root);
+    const id = typeof entry === 'string' ? entry.trim() : '';
+    if (id !== '' && !out.includes(id)) out.push(id);
   }
   return out;
 }
 
 /**
- * The manifest with its linked-skill roots REPLACED by `roots`, every other
- * byte of the object preserved (the MCP extension block beside it, the
- * portable fields above it). An empty list removes the key rather than
- * leaving `skills: []` behind.
+ * The manifest with its linked skill ids REPLACED by `ids`, every other byte
+ * of the object preserved (the MCP extension block beside it, the portable
+ * fields above it). An empty list removes the key rather than leaving
+ * `skills: []` behind.
  */
-export function withLinkedSkillRoots(
-  manifest: Record<string, unknown>,
-  roots: readonly string[],
-): Record<string, unknown> {
+export function withLinkedSkillIds(manifest: Record<string, unknown>, ids: readonly string[]): Record<string, unknown> {
+  const roots = ids;
   const extensions =
     typeof manifest.extensions === 'object' && manifest.extensions !== null && !Array.isArray(manifest.extensions)
       ? { ...(manifest.extensions as Record<string, unknown>) }

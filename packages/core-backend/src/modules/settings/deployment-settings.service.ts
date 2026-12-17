@@ -8,7 +8,6 @@ import {
   DEFAULT_KB_LAYOUT,
   type KbLayout,
   parseRetentionWindow,
-  validateBranchModel,
   validateKbLayout,
   validateKbRootName,
 } from '@bevel-software/platform-shared';
@@ -174,29 +173,37 @@ export const CORE_SETTINGS: SettingDef[] = [
      * using them. The save that completes first-run setup runs that phase
      * itself, and owes no restart.
      */
+    // FORMER (`repository-source.ts`): read once, at the start that makes the
+    // first repository's row, and then cleared. Nobody sees or saves it.
     key: 'gitMode',
     envVar: 'GIT_MODE',
     section: 'knowledge-base',
+    internal: true,
     validate: (v) => (isGitMode(v) ? null : `Choose one of: ${GIT_MODES.join(', ')}.`),
-    restartToApply: true,
   },
   {
+    // FORMER, as `gitMode`.
     key: 'kbRepoUrl',
     envVar: 'KB_REPO_URL',
     section: 'knowledge-base',
+    internal: true,
     validate: validateHttpsRemote,
   },
   {
+    // FORMER, as `gitMode`.
     key: 'gitToken',
     envVar: 'GIT_TOKEN',
     section: 'knowledge-base',
+    internal: true,
     secret: true,
     validate: (v) => (v.trim() ? null : 'A token is required to read and write the repository.'),
   },
   {
+    // FORMER, as `gitMode`.
     key: 'gitUsername',
     envVar: 'GIT_USERNAME',
     section: 'knowledge-base',
+    internal: true,
     // Interpolated into the credential-helper shell snippet, so anything that
     // is not a plain token is rejected rather than escaped.
     validate: (v) =>
@@ -219,9 +226,13 @@ export const CORE_SETTINGS: SettingDef[] = [
    * and a host serving many deployments can supply one app for all of them.
    */
   {
+    // The repository a deployment was pointed at through the GitHub App, before
+    // repositories had rows: read once into the first repository's row
+    // (`repository-source.ts`), then cleared.
     key: 'githubRepository',
     envVar: 'GITHUB_APP_REPOSITORY',
     section: 'knowledge-base',
+    internal: true,
     validate: (v) =>
       /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\/[A-Za-z0-9._-]+$/.test(v) && !v.endsWith('.git')
         ? null
@@ -317,27 +328,20 @@ export const CORE_SETTINGS: SettingDef[] = [
 
 
   /**
-   * The branch model. Both are restart-to-apply and could not be otherwise:
-   * the backend hands `DEFAULT_BRANCH` to services at construction, and the
-   * browser is served the pair once at boot — a live swap would leave half the
-   * app on the old model and half on the new one.
-   *
-   * The pair is ALSO checked together in `save`, because neither field is
-   * valid or invalid on its own: the default branch must appear in the
-   * protected list, and a per-field rule cannot see the other side.
+   * The default branch: the one people read, and the only protected one
+   * (D43, D124). Restart-to-apply and could not be otherwise: the backend
+   * hands it to services at construction, and the browser is served it once
+   * at boot — a live swap would leave half the app on the old branch and
+   * half on the new one.
    */
   {
+    // FORMER (`repository-source.ts`): read once into the first repository's
+    // row, whose default branch is the truth from then on.
     key: 'defaultBranch',
     envVar: 'DEFAULT_BRANCH',
     section: 'knowledge-base',
+    internal: true,
     validate: (v) => (v.includes(',') ? 'One branch name, not a list.' : null),
-    restartToApply: true,
-  },
-  {
-    key: 'protectedBranches',
-    envVar: 'PROTECTED_BRANCHES',
-    section: 'knowledge-base',
-    restartToApply: true,
   },
 
   {
@@ -459,6 +463,21 @@ export const CORE_SETTINGS: SettingDef[] = [
 
   {
     /**
+     * How long earlier versions and deleted files of spaces kept in the
+     * database stay: a number of days, a year when unset, zero or less for
+     * ever (D95). Read at every sweep. Set by the environment variable: the
+     * setup screen has no field for it yet, so it is not taken from a save.
+     */
+    key: 'versionRetentionDays',
+    envVar: 'VERSION_RETENTION_DAYS',
+    section: 'audit',
+    internal: true,
+    blankMeansDefault: true,
+    validate: (v) => (parseRetentionWindow(v) === null ? 'Enter a whole number of days, or 0 to keep versions for ever.' : null),
+  },
+
+  {
+    /**
      * The read-only hints an admin set on the Tools page, overriding a
      * platform tool's or a code-mode meta-tool's built-in one: a JSON map from
      * tool name to `true`/`false`. Written by the Tools page's admin route
@@ -472,6 +491,45 @@ export const CORE_SETTINGS: SettingDef[] = [
     internal: true,
     blankMeansDefault: true,
     validate: (v) => (parseToolReadOnlyOverrides(v) === null ? 'A map from tool name to true or false.' : null),
+  },
+
+  {
+    /**
+     * What an admin tells every connected agent about this deployment: the
+     * text sent after the platform's own header at the start of each session
+     * (`modules/agent-instructions`). It belongs to the deployment and to no
+     * space, so it is kept here (D17). Written by the admin route of that
+     * module alone. A blank clears it. The composer cuts what it sends at
+     * its own cap; this bound only keeps a row from holding a whole file
+     * someone pasted by mistake.
+     */
+    key: 'agentDescription',
+    section: 'knowledge-base',
+    internal: true,
+    blankMeansDefault: true,
+    validate: (v) => (v.length > 100_000 ? 'The description is too long.' : null),
+  },
+  {
+    /**
+     * Set once, at the first start on a version that keeps the description
+     * above in the database: a deployment that had written it into
+     * `mcp-description.md` at the root of its repository has that text copied
+     * then, and never again, so a description cleared later stays cleared.
+     */
+    key: 'agentDescriptionImported',
+    section: 'knowledge-base',
+    internal: true,
+  },
+  {
+    /**
+     * Set once a deployment older than spaces has been given the spaces of
+     * the folders it had (`SpacesService.seedFirstSpaces`), or was found to
+     * have none of them: they are made once, and a deployment whose every
+     * space was removed since is not given them again.
+     */
+    key: 'firstSpacesSeeded',
+    section: 'knowledge-base',
+    internal: true,
   },
 
   {
@@ -501,6 +559,19 @@ export const CORE_SETTINGS: SettingDef[] = [
     section: 'knowledge-base',
     internal: true,
     validate: (v) => (/^\S+ \d+$/.test(v) ? null : 'A claim is a user id and a time.'),
+  },
+  {
+    /**
+     * Where the deployment's groups come from: `manual` (admins make them in
+     * the app) or `directory` (the directory sync writes them). Absent means
+     * `manual`. Written by the roles and groups store in the same transaction
+     * as the groups it goes with (`modules/roles-groups`), and read there, so
+     * it is declared here only to be a known setting.
+     */
+    key: 'groupsSource',
+    section: 'sign-in',
+    internal: true,
+    validate: (v) => (v === 'manual' || v === 'directory' ? null : 'Groups come from "manual" or "directory".'),
   },
 ];
 
@@ -961,9 +1032,6 @@ export class DeploymentSettingsService {
     // nothing, so there is nothing to tell.
     if (toClear.length > 0 || toWrite.length > 0) this.announceChange();
 
-    // A token saved here is in effect at once: the git runner's credentials
-    // read `resolve('gitToken')` on every call, so nothing is published to
-    // the process environment and no restart is needed.
     return { restartRequired: restartKeys.length > 0, restartKeys };
   }
 
@@ -1105,24 +1173,6 @@ export class DeploymentSettingsService {
         continue;
       }
       toWrite.push({ key, value, def });
-    }
-
-    // The branch pair is the one cross-field rule: neither name is valid or
-    // invalid alone, since the default must appear in the protected list. Check
-    // the model this save WOULD produce — the written value where there is one,
-    // the value already in effect where there is not — so setting one half
-    // against an existing other half is judged on the result, not the input.
-    const branchKeys = ['defaultBranch', 'protectedBranches'];
-    if (toWrite.some((w) => branchKeys.includes(w.key))) {
-      const effective = (key: string) =>
-        toWrite.find((w) => w.key === key)?.value ?? this.resolve(key);
-      const problem = validateBranchModel({
-        defaultBranch: effective('defaultBranch'),
-        protectedBranches: effective('protectedBranches'),
-      });
-      // Reported against the protected list: it is the field with room to hold
-      // the answer, and "add it to this list" is the usual fix.
-      if (problem) problems.protectedBranches = problem;
     }
 
     // The layout trio is the other cross-field rule: three folder names that

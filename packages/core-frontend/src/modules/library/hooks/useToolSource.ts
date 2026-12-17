@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { readFileOnBranch } from '../../change-requests';
+import { cataloguePlaceOf } from '../../spaces';
 
 /**
  * The raw bytes of a tool's definition file, read LAZILY — nothing is asked
  * for until the caller says the source section is open.
  *
  * Why the official version and not the reader's current branch: the tool
- * catalog is resolved against the default branch, so that is the file the
+ * catalog is resolved against each space's default branch, so that is the file the
  * platform actually runs AND the file whose read verdict admitted the tool to
  * the page in the first place. Reading any other branch could 404 (or refuse)
  * a file the listing just showed, and would show a draft as if it were live.
@@ -17,7 +17,7 @@ import { readFileOnBranch } from '../../change-requests';
  * repo-relative path — so the endpoint is the authority, and a refusal simply
  * lands as the error state.
  *
- * Not `useDefaultBranchFile`, which reads the same file from the same branch:
+ * Not `useFileOnBranch`, which would read the same file from the same branch:
  * that hook collapses "still reading" and "could not read" into one `null`,
  * because its callers (a diff, an editor seed) render nothing either way. A
  * disclosure must tell them apart — it owes the reader a visible answer when
@@ -35,8 +35,12 @@ const IDLE: ToolSourceState = { status: 'idle', content: null };
 const LOADING: ToolSourceState = { status: 'loading', content: null };
 const FAILED: ToolSourceState = { status: 'error', content: null };
 
+/** A path in no space has nowhere to be read from: said at once, with no request. */
+function stateForKey(key: string | null): ToolSourceState {
+  return key === null ? IDLE : cataloguePlaceOf(key) ? LOADING : FAILED;
+}
+
 export function useToolSource(path: string | null, open: boolean): ToolSourceState {
-  const [state, setState] = useState<ToolSourceState>(IDLE);
   const requestRef = useRef(0);
 
   /**
@@ -50,10 +54,13 @@ export function useToolSource(path: string | null, open: boolean): ToolSourceSta
    * what `react-hooks/set-state-in-effect` flags.
    */
   const key = open && path ? path : null;
+  // The first render decides from the key as well: a hook mounted open on a
+  // path in no space owes its error at once, as a key change does.
+  const [state, setState] = useState<ToolSourceState>(() => stateForKey(key));
   const [seenKey, setSeenKey] = useState(key);
   if (key !== seenKey) {
     setSeenKey(key);
-    setState(key === null ? IDLE : LOADING);
+    setState(stateForKey(key));
   }
 
   useEffect(() => {
@@ -62,7 +69,10 @@ export function useToolSource(path: string | null, open: boolean): ToolSourceSta
     const request = ++requestRef.current;
     if (key === null) return;
 
-    readFileOnBranch(DEFAULT_BRANCH, key)
+    // `key` is the tool's catalogue path: read where its space keeps it.
+    const place = cataloguePlaceOf(key);
+    if (!place) return;
+    readFileOnBranch(place.branch, place.path)
       .then((content) => {
         if (requestRef.current === request) setState({ status: 'loaded', content });
       })

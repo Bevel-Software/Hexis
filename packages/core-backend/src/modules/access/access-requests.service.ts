@@ -1,379 +1,139 @@
-import path from 'node:path';
-import {
-  joinBranchFor,
-  type AuthUser,
-  type IVersionControlService,
-} from '@bevel-software/platform-shared';
-import {
-  ChangeRequestConflictsError,
-  DuplicateChangeRequestError,
-} from '../../shared/domain-errors.js';
-import { isAbsence } from '../../shared/fs.contract.js';
-import type { KbContext } from '../../shared/kb-context.js';
-import { spliceGrant } from '../access-model/index.js';
-import type { WorkspaceService } from '../workspace/index.js';
-import { logger } from '../../shared/logging.js';
-import { AccessMutationError } from './access-mutation.service.js';
-import {
-  rulesFileFor,
-  type AccessRequestTarget,
-  type IAccessRequestLifecycle,
-  type RequestLevel,
-} from './access-requests.contract.js';
+/**
+ * Requests for access: someone asks for a verb on a file or folder, and
+ * whoever may change its rules answers. A request is a row. Approving it
+ * writes the rule in the same transaction, and the access applies at once.
+ * The same service answers the Manage access dialog's requests, a skill
+ * page's "Request write access" and a plugin's "Subscribe".
+ */
+import type { AuthUser } from '@bevel-software/platform-shared';
+import { repositoryKeyOfWorkspaceId } from '../../shared/workspace-id.js';
+import type { AccessRequestRecord, AccessVerb, IAccessRequestStore, IAccessRules, RuleNode } from '../access-index/index.js';
+import type { SpaceView } from '../spaces/index.js';
+import type { IAccessControl } from './access-control.interface.js';
+import { AccessMutationError, PUBLISH_FIRST_MESSAGE, mayChangeRules } from './access-mutation.service.js';
+import { inSpace } from './creator-access.js';
 
-/** How the dialog spells each level — the same words the request is answered in. */
-const log = logger('access.request');
+/** The optional note a requester may attach, in characters. */
+export const REQUEST_NOTE_MAX = 500;
 
-export const LEVEL_LABEL: Record<RequestLevel, string> = {
-  write: 'Can edit',
-  owner: 'Owner',
-};
-
-/** What the requester's own dialog shows in place of the control. */
+/** What the requester sees of their own request on one item. */
 export interface AccessRequestStatus {
-  /**
-   *  - `none`         nothing outstanding; show the control.
-   *  - `pending`      a request is open and still asking for something.
-   *  - `not-accepted` their last request closed without the access landing.
-   */
   state: 'none' | 'pending' | 'not-accepted';
-  level?: RequestLevel;
-  number?: number;
+  verb?: AccessVerb;
+  /** The request's id, when there is one. */
+  id?: string;
 }
 
-/** The name an item is called by in a title — the last path segment. */
-export function itemNameOf(repoRelPath: string): string {
-  if (!repoRelPath) return 'the workspace';
-  return path.posix.basename(repoRelPath) || repoRelPath;
+/** One pending request, as the people who answer it see it. */
+export interface AccessRequestSummary {
+  id: string;
+  requesterName: string;
+  requesterEmail: string;
+  verb: AccessVerb;
+  createdAt: string;
+  note?: string;
 }
 
-/**
- * Neutralise every character a markdown renderer would read as structure.
- *
- * The note is somebody's free text and it is quoted in a change request's
- * description, which IS rendered. Escaping it is what makes "plain text" true:
- * without this a note can carry a heading, a link, or an image pointing at a
- * URL that logs whoever opens the request.
- */
-export function escapeMarkdown(text: string): string {
-  return text.replace(/[\\`*_{}[\]()#+\-.!|<>~]/g, (c) => `\\${c}`);
+export interface AccessRequestsDeps {
+  readonly store: IAccessRequestStore;
+  readonly rules: Pick<IAccessRules, 'nodeAt' | 'write'>;
+  readonly accessControl: Pick<IAccessControl, 'canWrite' | 'canRead' | 'isAdmin' | 'rulesChanged' | 'isBot'>;
+  readonly spaces: () => readonly SpaceView[];
 }
 
-/**
- * Asking for Can edit or Owner on ONE item, and reading back what came of it.
- *
- * A request is a change request whose branch proposes exactly one grant in the
- * item's own rules — a folder's `access.md`, or a file's own frontmatter — and
- * nothing else. There is no request table: the branch IS the request, named
- * deterministically from (person, item), so a second click finds the first
- * click's request instead of opening a rival. Editors answer it by granting
- * through the ordinary access path, and it retires itself
- * ({@link IAccessRequestLifecycle}) once the access has landed however it
- * landed.
- *
- * Keyed on the ITEM'S PATH, which is what the skill page's "Request write
- * access" keys on too — so a Can edit request on a skill's folder and that
- * button open one request, shown on both surfaces.
- */
 export class AccessRequestsService {
-  constructor(
-    private readonly deps: {
-      versionControl: IVersionControlService;
-      workspaceService: WorkspaceService;
-      lifecycle: IAccessRequestLifecycle;
-      kb: Pick<KbContext, 'defaultBranch' | 'defaultWorkspaceId' | 'kbDirName'>;
-    },
-  ) {}
+  constructor(private readonly deps: AccessRequestsDeps) {}
 
-  /** The branch a request from `email` about `target` always lives on. */
-  branchFor(email: string, target: AccessRequestTarget): string {
-    return joinBranchFor(email, target.path);
+  /** The node a request on this path is about. Refused when the main branch holds nothing there. */
+  private async nodeOf(workspaceId: string, repoRelPath: string): Promise<RuleNode> {
+    const at = inSpace(this.deps.spaces(), repositoryKeyOfWorkspaceId(workspaceId), repoRelPath);
+    const node = at ? await this.deps.rules.nodeAt({ spaceId: at.space.id, path: at.path }) : null;
+    if (!node) throw new AccessMutationError(PUBLISH_FIRST_MESSAGE, 409, { kind: 'publish-first' });
+    return node;
+  }
+
+  /** Whether `email` may answer requests on this path: whoever may change its rules. */
+  async mayAnswer(workspaceId: string, email: string, repoRelPath: string): Promise<boolean> {
+    return mayChangeRules(this.deps.accessControl, workspaceId, email, repoRelPath);
+  }
+
+  /** Ask for `verb` on a path. Asking again while the request is pending answers the same request. */
+  async open(input: { user: AuthUser; workspaceId: string; path: string; verb: AccessVerb; note?: string }): Promise<{ id: string; verb: AccessVerb }> {
+    const node = await this.nodeOf(input.workspaceId, input.path);
+    const record = await this.deps.store.open({
+      requesterEmail: input.user.email,
+      requesterName: input.user.name,
+      nodeId: node.id,
+      verb: input.verb,
+      note: input.note,
+    });
+    return { id: record.id, verb: record.verb };
+  }
+
+  /** The requester's own request on a path: pending, not accepted, or none. */
+  async status(user: AuthUser, workspaceId: string, path: string): Promise<AccessRequestStatus> {
+    const at = inSpace(this.deps.spaces(), repositoryKeyOfWorkspaceId(workspaceId), path);
+    const node = at ? await this.deps.rules.nodeAt({ spaceId: at.space.id, path: at.path }) : null;
+    if (!node) return { state: 'none' };
+    const [latest] = await this.deps.store.ofRequester(user.email, node.id);
+    if (!latest || latest.status === 'approved') return { state: 'none' };
+    return { state: latest.status === 'pending' ? 'pending' : 'not-accepted', verb: latest.verb, id: latest.id };
+  }
+
+  /** The node ids the requester has a pending request on. */
+  async pendingNodesOf(email: string): Promise<Map<string, AccessRequestRecord>> {
+    return new Map((await this.deps.store.pendingOf(email)).map((record) => [record.nodeId, record]));
+  }
+
+  /** The node at a path, or null: for a caller that matches {@link pendingNodesOf}. */
+  async nodeIdAt(workspaceId: string, path: string): Promise<string | null> {
+    const at = inSpace(this.deps.spaces(), repositoryKeyOfWorkspaceId(workspaceId), path);
+    return at ? ((await this.deps.rules.nodeAt({ spaceId: at.space.id, path: at.path }))?.id ?? null) : null;
+  }
+
+  /** The pending requests on a path, oldest first. The caller has checked {@link mayAnswer}. */
+  async list(workspaceId: string, path: string): Promise<AccessRequestSummary[]> {
+    const at = inSpace(this.deps.spaces(), repositoryKeyOfWorkspaceId(workspaceId), path);
+    const node = at ? await this.deps.rules.nodeAt({ spaceId: at.space.id, path: at.path }) : null;
+    if (!node) return [];
+    return (await this.deps.store.pendingOn(node.id)).map((record) => ({
+      id: record.id,
+      requesterName: record.requesterName,
+      requesterEmail: record.requesterEmail,
+      verb: record.verb,
+      createdAt: record.createdAt.toISOString(),
+      ...(record.note ? { note: record.note } : {}),
+    }));
   }
 
   /**
-   * Open `user`'s request for `level` on `target`, or answer with the one they
-   * already have open. Never opens a second request for the same pair.
+   * Answer a pending request on a path. Approving writes the rule and marks
+   * the request in one transaction. False when the request is not a pending
+   * one on this path. The caller has checked {@link mayAnswer}.
    */
-  async open(input: {
-    user: AuthUser;
-    target: AccessRequestTarget;
-    itemName: string;
-    level: RequestLevel;
-    note?: string;
-  }): Promise<{ number: number; level: RequestLevel }> {
-    const { user, target, itemName, level } = input;
-    const note = (input.note ?? '').trim();
-    const { versionControl, workspaceService, kb } = this.deps;
-    const wsId = kb.defaultWorkspaceId();
-    const branch = this.branchFor(user.email, target);
-
-    // FRESH, and matched on the BRANCH rather than on the author: a repeated
-    // click must find the request the previous one opened (the cached listing
-    // can trail it), and the same lookup has to prove the branch free before
-    // it is recut below. The branch name already carries the person, so
-    // matching it is matching them.
-    const openOnBranch = async () =>
-      (await versionControl.listChangeRequests({ fresh: true })).find(
-        (cr) => cr.state === 'open' && cr.branch === branch,
-      );
-    const existing = await openOnBranch();
-    if (existing) return { number: existing.number, level: await this.levelOf(existing.number) };
-
-    // Existence is PROBED, before and — if creation fails — after: the race
-    // shows up as "already exists" locally or as a rejected push when origin
-    // got there first, and a message is not a contract. STRICT: the list
-    // proves absence, and a listing that could not fetch proves nothing.
-    const branchExists = async () =>
-      (await versionControl.listBranches(wsId, { freshFetch: true, strictFetch: true })).some(
-        (b) => b.name === branch,
-      );
-    // A branch still standing here belonged to an ANSWERED request: it holds a
-    // dead proposal on a base that may be months old. It cannot simply be
-    // written to. `openChangeRequest` merges live INTO the source branch, and
-    // that merge conflicts the moment live has touched the same rules file —
-    // which an editor granting anyone anything on this item does. The person
-    // asking would be shown "resolve the conflicts on <an internal branch>",
-    // about a branch they cannot reach, for good.
-    //
-    // So the branch is CUT AGAIN from live. Live's tip is then the merge base,
-    // the auto-merge is a no-op, and the diff is exactly the one grant this
-    // request proposes. Deleting it also retires its clone, so the old content
-    // cannot come back (`deleteBranch`), and `deleteBranch` refuses a branch
-    // with an open request — the guard against recutting one under a request
-    // that opened in the meantime.
-    let present = await branchExists();
-    if (present) {
-      try {
-        await versionControl.deleteBranch(wsId, branch, user);
-        // A delete that RETURNED is proof enough; re-probing here would let a
-        // ref list that has not caught up talk us out of cutting the branch we
-        // just removed, and the proposal would have nowhere to go.
-        present = false;
-      } catch (err) {
-        // It raced into an open request, or could not be removed. Answer with
-        // the request if there is one; otherwise carry on against the branch
-        // as it stands, which is what this did before and still works whenever
-        // the live rules have not moved.
-        const raced = await openOnBranch();
-        if (raced) return { number: raced.number, level: await this.levelOf(raced.number) };
-        log.warn(
-          `could not recut the request branch "${branch}": ${
-            err instanceof Error ? err.message : String(err)
-          }`,
-        );
-      }
-    }
-    if (!present) {
-      try {
-        await versionControl.createBranch(wsId, branch, kb.defaultBranch);
-      } catch (err) {
-        if (!(await branchExists())) throw err;
-      }
-    }
-
-    const rulesPath = rulesFileFor(target);
-    const wsRulesPath = `${kb.kbDirName}/${rulesPath}`;
-    // The proposal is spliced onto the LIVE copy, never onto whatever the
-    // branch holds. Belt and braces with the recut above: a branch that could
-    // not be recut still carries a declined proposal, and splicing onto it
-    // would ask for two levels at once. Starting from live means the request
-    // proposes exactly what was chosen this time.
-    const live = await this.readLive(target, wsRulesPath);
-    const spliced = spliceGrant(
-      live,
-      level,
-      { kind: 'user', email: user.email, displayName: user.name },
-      { allowScalar: target.kind === 'file', target: target.kind === 'folder' ? 'folder' : 'node' },
-    );
-
-    // A request's branch is a draft with no checkout: read from the repository, written as the person's save.
-    const ws = await workspaceService.openForReading(branch);
-    const onBranch = await workspaceService
-      .readFile(ws.id, wsRulesPath)
-      .catch((err: unknown) => {
-        if (!isAbsence(err)) throw err;
-        return null;
+  async decide(actor: AuthUser, workspaceId: string, path: string, id: string, answer: 'approved' | 'declined'): Promise<boolean> {
+    const node = await this.nodeOf(workspaceId, path);
+    const record = await this.deps.store.byId(id);
+    if (!record || record.nodeId !== node.id || record.status !== 'pending') return false;
+    if (answer === 'declined') return this.deps.store.decide(id, 'declined', actor.id);
+    const by = { userId: actor.id, bot: this.deps.accessControl.isBot(actor.email) ? actor.email : null };
+    const { value, nodeIds } = await this.deps.rules.write(by, async (writer) => {
+      if (!(await this.deps.store.decide(id, 'approved', actor.id, writer.tx ?? undefined))) return false;
+      const word = { verb: record.verb, deny: false };
+      const done = await writer.edit({
+        target: node.kind === 'space' ? { spaceId: node.id, path: '' } : { spaceId: node.spaceId!, path: node.path! },
+        principal: { kind: 'person', email: record.requesterEmail, displayName: record.requesterName },
+        next: (now) => (now.some((held) => held.verb === word.verb && !held.deny) ? now : [...now, word]),
+        action: 'grant',
+        verb: record.verb,
       });
-    if (onBranch !== spliced.text) {
-      await workspaceService.writeFile(ws.id, wsRulesPath, spliced.text, { author: user });
-      await versionControl.commitChanges(
-        ws.id,
-        user,
-        `Request ${LEVEL_LABEL[level].toLowerCase()} access to ${itemName}`,
-      );
-    }
-
-    try {
-      // The level and the note are the request's own columns — what the
-      // dialog and the editors' banner read back. The description is for the
-      // people who read the request, and says the same things in prose.
-      const detail = await versionControl.openChangeRequest(ws.id, user, {
-        sourceBranch: branch,
-        targetBranch: kb.defaultBranch,
-        title: `Access request: ${itemName}`,
-        description: this.describe({ user, target, level, note }),
-        accessRequest: { level, ...(note ? { note } : {}) },
-      });
-      return { number: detail.number, level };
-    } catch (err) {
-      // Two sends that raced past the listing above meet here, at the partial
-      // unique index on open (source, target). The loser answers with the
-      // winner's request rather than an error: the person asked once, and one
-      // request is what they get.
-      if (err instanceof DuplicateChangeRequestError) {
-        return { number: err.existingNumber, level: await this.levelOf(err.existingNumber) };
-      }
-      // The branch is recut from live above precisely so this cannot happen;
-      // reaching it means something raced. Whatever the cause, the person
-      // asking cannot act on "resolve the conflicts on
-      // reader2/join-artest3-04i7dr4" — they have never heard of that branch
-      // and could not reach it if they had. Say the one thing that IS theirs
-      // to do, and keep the detail where an operator will find it.
-      if (err instanceof ChangeRequestConflictsError) {
-        log.warn(
-          `request branch "${branch}" conflicted with live after being recut: ${err.message}`,
-        );
-        throw new AccessMutationError(
-          'The rules changed while your request was being sent. Try again.',
-          409,
-          { kind: 'request-raced' },
-        );
-      }
-      throw err;
-    }
-  }
-
-  /**
-   * What `user`'s dialog should say about `target`.
-   *
-   * The two states are answered from DIFFERENT sources, because different
-   * things prove them:
-   *
-   *   pending       an open request on this branch. That is the whole proof,
-   *                 and the level comes off the request itself — asking the
-   *                 branch would make "Requested: …" depend on whether this
-   *                 clone has fetched a ref that may be seconds old.
-   *   not-accepted  a closed request AND a branch that still carries an unmet
-   *                 proposal naming this person. A settled request has no
-   *                 branch left, so an accepted one can never read as
-   *                 declined; a branch that cannot be read proves nothing and
-   *                 reads as `none`, which shows the control rather than
-   *                 claiming a refusal nobody made.
-   */
-  async status(user: AuthUser, target: AccessRequestTarget): Promise<AccessRequestStatus> {
-    const { versionControl } = this.deps;
-    const branch = this.branchFor(user.email, target);
-
-    const open = (await versionControl.listChangeRequests({ fresh: true })).find(
-      (cr) => cr.state === 'open' && cr.branch === branch,
-    );
-    if (open) {
-      return { state: 'pending', level: await this.levelOf(open.number), number: open.number };
-    }
-
-    const level = await this.levelAskedOn(branch, target, user.email);
-    if (!level) return { state: 'none' };
-    const last = await versionControl.latestClosedChangeRequest(user.email, branch);
-    return last ? { state: 'not-accepted', level, number: last.number } : { state: 'none' };
-  }
-
-  /**
-   * The level change request `number` asks for, off the request's own row.
-   *
-   * The branch says what is proposed, but only while it can be read — and a
-   * clone whose refs are a few seconds stale cannot read a branch cut moments
-   * ago. The request's row always can. `write` when the row does not say:
-   * every request that predates the column came from the skill page's
-   * "Request write access", which asks for exactly that. A detail that cannot
-   * be fetched falls there too — the line it feeds says which level was asked
-   * for, and Can edit is the lesser claim.
-   */
-  private async levelOf(number: number): Promise<RequestLevel> {
-    const detail = await this.deps.versionControl
-      .getChangeRequestDetail(number, { patches: false })
-      .catch(() => null);
-    return detail?.accessRequest?.level ?? 'write';
-  }
-
-  /**
-   * The level `email`'s branch still asks for on `target`, or null when it
-   * asks for nothing they do not already hold. Owner wins when a branch
-   * somehow carries both — it is the larger of the two, and it is the one the
-   * person is still waiting on.
-   */
-  private async levelAskedOn(
-    branch: string,
-    target: AccessRequestTarget,
-    email: string,
-  ): Promise<RequestLevel | null> {
-    const needle = email.trim().toLowerCase();
-    // null ⇒ the branch could not be read at all, which is not "asks for
-    // nothing". Saying nothing is outstanding shows the control, which is
-    // recoverable; claiming a refusal would not be.
-    const proposals = await this.deps.lifecycle.proposalsOn(branch, target);
-    if (proposals === null) return null;
-    const mine = proposals.filter(
-      (p) => p.principal.kind === 'user' && p.principal.email.trim().toLowerCase() === needle,
-    );
-    if (mine.some((p) => p.verb === 'owner')) return 'owner';
-    return mine.some((p) => p.verb === 'write') ? 'write' : null;
-  }
-
-  /**
-   * The live rules text to splice onto. A folder with no `access.md` yet is
-   * normal and reads as empty; a FILE that is not there is not — a request
-   * must not conjure the file it asks about.
-   */
-  private async readLive(target: AccessRequestTarget, wsRulesPath: string): Promise<string> {
-    const { workspaceService, kb } = this.deps;
-    await workspaceService.getOrCreateForBranch(kb.defaultBranch);
-    try {
-      return await workspaceService.readFile(kb.defaultWorkspaceId(), wsRulesPath);
-    } catch (err) {
-      if (target.kind === 'folder' && isAbsence(err)) return '';
-      if (isAbsence(err)) {
-        throw new AccessMutationError(`"${target.path}" is not there any more.`, 404, {
-          kind: 'unknown-target',
-        });
-      }
-      throw err;
-    }
-  }
-
-  /**
-   * The description an editor reads: who, what, where, the note, and how to
-   * answer. Prose only — the level and the note the platform reads back are
-   * the request's own columns, so nothing hidden is written here and an edit
-   * of the description loses nothing.
-   */
-  private describe(input: {
-    user: AuthUser;
-    target: AccessRequestTarget;
-    level: RequestLevel;
-    note: string;
-  }): string {
-    const { user, target, level, note } = input;
-    const who = escapeMarkdown(user.name || user.email);
-    const lines = [
-      `${who} (${escapeMarkdown(user.email)}) asked for **${LEVEL_LABEL[level]}** on ` +
-        `${escapeMarkdown(target.path || 'the workspace')}.`,
-    ];
-    if (note) {
-      lines.push('', `Note from ${who}:`, '');
-      for (const line of note.split(/\r?\n/)) lines.push(`> ${escapeMarkdown(line)}`);
-    }
-    lines.push(
-      '',
-      `Anyone who can edit this ${target.kind}'s access answers it: Accept in the ` +
-        `${target.kind}'s Manage access dialog, or approve and merge this request. It closes ` +
-        `itself once ${who} holds that access, however it was given.`,
-    );
-    return lines.join('\n');
+      if (!done.ok) throw new AccessMutationError(PUBLISH_FIRST_MESSAGE, 409, { kind: 'publish-first' });
+      return true;
+    });
+    if (nodeIds.length > 0) this.deps.accessControl.rulesChanged(nodeIds);
+    return value;
   }
 }
 
-/**
- * What another module needs of the access-request service: to open one.
- * Injected by the composition root, which owns the implementation.
- */
-export type IAccessRequests = Pick<AccessRequestsService, 'open'>;
+/** What another module needs of the requests. */
+export type IAccessRequests = Pick<AccessRequestsService, 'open' | 'status' | 'list' | 'decide' | 'mayAnswer' | 'pendingNodesOf' | 'nodeIdAt'>;

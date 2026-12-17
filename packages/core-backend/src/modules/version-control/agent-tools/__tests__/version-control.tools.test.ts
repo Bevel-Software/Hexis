@@ -85,16 +85,6 @@ function detailOf(files: Record<string, unknown>[]): Record<string, unknown> {
 const BIG = () => detailOf(Array.from({ length: 27 }, (_, i) => addedFile(i)));
 
 let calls: unknown[][] = [];
-/** A merge refused over a save the repository is not known to hold, as the service answers it. */
-const STUCK_REFUSAL = {
-  kind: 'pending-commits',
-  branch: 'me/stuck',
-  pending: 3,
-  needsAttention: '422 the repository host refused the push',
-  stuck: { files: ['knowledge-base/Notes/A.md'], more: 2 },
-  message: 'A save on "me/stuck" failed and the shared repository is not known to hold it.',
-};
-
 /** The name the stub service answers for an asked draft name; a test sets the one it needs. */
 const draftNames = new Map<string, string>();
 /** What the service answers `openChangeRequest` with; a test replaces it. */
@@ -121,7 +111,11 @@ const workspaceService = {
   openForReading: async (b: string) => ({ id: b }),
   // Repo-global tools resolve any existing clone instead of cloning a named branch.
   findAnyWorkspaceId: async () => 'existing-ws',
+  // The branches of that name in other repositories: create_branch refuses a draft name taken there.
+  branchesNamed: async (name: string) => takenElsewhere.get(name) ?? [],
 } as never;
+/** Draft names another repository already has, as their references. */
+const takenElsewhere = new Map<string, string[]>();
 const versionControlService = {
   listBranches: async (ws: string) => {
     calls.push(['listBranches', ws]);
@@ -202,7 +196,6 @@ const versionControlService = {
   mergeBranch: async (user: { id: string }, source: string, target: string) => {
     calls.push(['mergeBranch', user.id, source, target]);
     if (source === 'me/conflicting') return { kind: 'conflicts-need-resolution', conflictedPaths: ['A.md'] };
-    if (source === 'me/stuck') return STUCK_REFUSAL;
     if (source === 'me/proposed') {
       throw new OpenChangeRequestBlocksMergeError(source, target, 12);
     }
@@ -286,12 +279,9 @@ const versionControlService = {
   updateBranch: async (
     ws: string,
     user: { id: string },
-    opts: { from?: string; resolutions?: { path: string; content?: string }[]; validateWrite?: (wsPath: string, content: string) => Promise<void> },
+    opts: { from?: string; resolutions?: { path: string; content?: string }[] },
   ) => {
     calls.push(['updateBranch', ws, user.id, opts]);
-    if (opts.from === 'me/stuck') return STUCK_REFUSAL;
-    // As the service: the caller's write gate is asked for every resolution that brings content.
-    for (const r of opts.resolutions ?? []) if (r.content !== undefined && opts.validateWrite) await opts.validateWrite(`knowledge-base/${r.path}`, r.content);
     if (opts.from === 'me/conflicting' && opts.resolutions?.length) {
       return { kind: 'merged', sha: 'resolved-sha', from: 'me/conflicting', resolvedPaths: opts.resolutions.map((r) => r.path) };
     }
@@ -319,30 +309,16 @@ const events = {
   },
 } as never;
 /**
- * The per-file read gate the history tools take. `Secret/` is readable by
- * nobody on any branch; `me/hidden` is a branch whose refs grant nothing;
- * `me/unknown` a branch none of whose refs resolve.
+ * The per-file read gate the history tools take: the live rules, the same
+ * on every branch and at every commit. `Secret/` is readable by nobody.
  */
 const accessControl = {
   canRead: async (ws: string, email: string, rel: string) => {
     calls.push(['canRead', ws, email, rel]);
     return !rel.startsWith('Secret/');
   },
-  canReadAtRef: async (ws: string, ref: string, email: string, rel: string) => {
-    calls.push(['canReadAtRef', ws, ref, email, rel]);
-    if (ref.endsWith('me/unknown')) return null;
-    if (ref.endsWith('me/hidden')) return false;
-    // `me/moved`: its published tip grants, its local head (past it) denies.
-    if (ref === 'local-of-me/moved') return false;
-    return !rel.startsWith('Secret/');
-  },
   canReadBatch: async (ws: string, email: string, rels: string[]) => {
     calls.push(['canReadBatch', ws, email, rels]);
-    return new Map(rels.map((r) => [r, !r.startsWith('Secret/')]));
-  },
-  canReadBatchAtRef: async (ws: string, ref: string, email: string, rels: string[]) => {
-    calls.push(['canReadBatchAtRef', ws, ref, email, rels]);
-    if (ref.endsWith('me/unknown')) return null;
     return new Map(rels.map((r) => [r, !r.startsWith('Secret/')]));
   },
   canWrite: async (ws: string, email: string, rel: string) => {
@@ -376,7 +352,7 @@ async function start(): Promise<string> {
   const registry = new ToolRegistry();
   registryRef = registry;
   const toolAuth = createToolAuthMiddleware(externalApiKeyService, internalToken);
-  const resolve = createToolContextResolver({ authService, workspaceService, versionControlService, events, kbDirName: 'knowledge-base', creatorAccess: { planForCreate: async () => null, grantInExtractedFile: async () => null, noteAccessFileWritten: () => {} } });
+  const resolve = createToolContextResolver({ authService, workspaceService, versionControlService, events, kbDirName: 'knowledge-base', creatorAccess: { grantForCreate: async () => {} } });
   const toolHandler = createToolHandlerFactory(resolve);
 
   const router = express.Router();
@@ -680,24 +656,23 @@ describe('registerVersionControlTools', () => {
       expect(body).toMatch(/Apply #12 with `merge_change_request`/);
     });
 
-    it('merge_branch and update_branch hand the caller the stuck files the service named, and document the field', async () => {
-      const base = await start();
-      const merged = await post(`${base}/api/agent/tools/merge_branch`, writeTok(), { source: 'me/stuck', target: 'me/draft' });
-      expect(merged.status).toBe(200);
-      expect(await merged.json()).toEqual({ outcome: STUCK_REFUSAL });
-      const updated = await post(`${base}/api/agent/tools/update_branch`, writeTok(), { branch: 'me/draft', from: 'me/stuck' });
-      expect(updated.status).toBe(200);
-      expect(await updated.json()).toEqual(STUCK_REFUSAL);
+    it('merge_branch and update_branch never name a `pending-commits` answer: what waits on a branch is committed before the merge', async () => {
+      await start();
       for (const tools of [await registryRef!.listInternal(), await registryRef!.listExternal()]) {
         const mergeTool = tools.find((t) => t.name === 'merge_branch')!;
         const updateTool = tools.find((t) => t.name === 'update_branch')!;
-        const mergeOut = (mergeTool.outputs as { properties: { outcome: { properties: Record<string, unknown> } } }).properties.outcome.properties;
-        const updateOut = (updateTool.outputs as { properties: Record<string, unknown> }).properties;
-        for (const stuck of [mergeOut.stuck, updateOut.stuck] as Array<{ description: string; properties: Record<string, unknown> }>) {
-          expect(Object.keys(stuck.properties)).toEqual(['files', 'more']);
-          expect(stuck.description).toMatch(/at most ten you may read/);
+        const mergeOutcome = (mergeTool.outputs as { properties: { outcome: { properties: Record<string, { enum?: string[] }> } } }).properties.outcome;
+        const updateOutcome = updateTool.outputs as { properties: Record<string, { enum?: string[] }> };
+        expect(mergeOutcome.properties.kind.enum).toEqual(['merged', 'nothing-to-merge', 'conflicts-need-resolution']);
+        expect(updateOutcome.properties.kind.enum).toEqual(['merged', 'nothing-to-merge', 'conflicts']);
+        for (const t of [mergeTool, updateTool]) {
+          const whole = JSON.stringify({ description: t.description, outputs: t.outputs });
+          expect(whole, t.name).not.toMatch(/pending-commits|pendingCommits|needsAttention|\bstuck\b|waits up to/);
         }
-        for (const t of [mergeTool, updateTool]) expect(t.description, t.name).toMatch(/`stuck` names the files to save again/);
+        // Neither the field the old refusal carried nor its stuck files are in either answer.
+        for (const props of [mergeOutcome.properties, updateOutcome.properties]) {
+          for (const gone of ['pending', 'needsAttention', 'stuck', 'message']) expect(Object.keys(props)).not.toContain(gone);
+        }
       }
     });
 
@@ -723,19 +698,16 @@ describe('registerVersionControlTools', () => {
         expect(mergeBranch.description).toMatch(/never lands a change request/);
         expect(mergeBranch.description).toMatch(/`merge_change_request` applies that one/);
         expect(mergeBranch.description).toMatch(/SYNC/);
-        // Every outcome is named, and the asynchronous commit the merge waits for.
-        for (const kind of ['merged', 'nothing-to-merge', 'pending-commits', 'conflicts-need-resolution']) {
+        // Every outcome is named, and what waits on `source` is committed before the merge.
+        for (const kind of ['merged', 'nothing-to-merge', 'conflicts-need-resolution']) {
           expect(mergeBranch.description, kind).toContain(`\`${kind}\``);
         }
-        expect(mergeBranch.description).toMatch(/committed asynchronously/);
-        expect(mergeBranch.description).toMatch(/waits up to 20s/);
+        expect(mergeBranch.description).not.toContain('`pending-commits`');
+        expect(mergeBranch.description).toMatch(/is not committed yet is committed first/);
         const outcome = (mergeBranch.outputs as { properties: { outcome: { description: string; properties: Record<string, { enum?: string[] }> } } })
           .properties.outcome;
-        expect(outcome.properties.kind.enum).toEqual(['merged', 'nothing-to-merge', 'pending-commits', 'conflicts-need-resolution']);
-        expect(Object.keys(outcome.properties)).toEqual(
-          expect.arrayContaining(['sha', 'conflictedPaths', 'branch', 'pending', 'needsAttention', 'message']),
-        );
-        expect(outcome.description).toMatch(/committed asynchronously and the merge waits/);
+        expect(outcome.properties.kind.enum).toEqual(['merged', 'nothing-to-merge', 'conflicts-need-resolution']);
+        expect(Object.keys(outcome.properties)).toEqual(expect.arrayContaining(['sha', 'conflictedPaths']));
       }
     });
   });
@@ -1064,6 +1036,23 @@ describe('registerVersionControlTools', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ branch: { name: 'named/by-the-service' } });
     expect(calls).toContainEqual(['createBranch', WS, 'named/by-the-service']);
+  });
+
+  it('create_branch refuses a draft name another repository has, 409 branch-name-taken, and makes nothing; the same repository is not "another"', async () => {
+    takenElsewhere.set('me/shared-name', ['~second~me/shared-name']);
+    try {
+      const base = await start();
+      const res = await post(`${base}/api/agent/tools/create_branch`, writeTok(), { name: 'me/shared-name', branch: WS });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ kind: 'branch-name-taken' });
+      expect(calls.some((c) => c[0] === 'createBranch')).toBe(false);
+      // Known only in the base's own repository: not taken elsewhere.
+      takenElsewhere.set('me/shared-name', ['me/shared-name']);
+      const again = await post(`${base}/api/agent/tools/create_branch`, writeTok(), { name: 'me/shared-name', branch: WS });
+      expect(again.status).toBe(200);
+    } finally {
+      takenElsewhere.clear();
+    }
   });
 
   it('create_branch rejects `branch` naming the draft being created with a 400, not a clone 500', async () => {
@@ -1401,37 +1390,25 @@ describe('history and syncing tools', () => {
     expect(calls).toContainEqual(['fileAtChange', DRAFT_WS, 'knowledge-base/KnowledgeBase/Foo.md', SHA]);
   });
 
-  it('read_file_at reads another branch at its published tip and authorizes at that very commit, never at a ref', async () => {
+  it('read_file_at reads another branch at its published tip, authorized by the live rules for the path', async () => {
     const base = await start();
     const res = await post(tool(base, 'read_file_at'), writeTok(), { branch: DRAFT, path: 'KnowledgeBase/Foo.md', at: 'main' });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ path: 'KnowledgeBase/Foo.md', at: 'main', kind: 'branch', sha: 'tip-of-main', content: 'on main\n' });
     expect(calls).toContainEqual(['fileAtBranch', DRAFT_WS, 'knowledge-base/KnowledgeBase/Foo.md', 'main']);
-    expect(calls).toContainEqual(['canReadAtRef', DRAFT_WS, 'tip-of-main', 'e@x', 'KnowledgeBase/Foo.md']);
-    expect(calls.filter((c) => c[0] === 'canReadAtRef').map((c) => c[2])).toEqual(['tip-of-main']);
+    expect(calls).toContainEqual(['canRead', DRAFT_WS, 'e@x', 'KnowledgeBase/Foo.md']);
   });
 
-  it('read_file_at and compare_file require every commit a branch resolves to grant: a served tip that grants never outruns a local head that denies', async () => {
+  it('read_file_at and compare_file refuse a path the caller may not read, whichever branch or commit is named, disclosing nothing', async () => {
     const base = await start();
-    const read = await post(tool(base, 'read_file_at'), writeTok(), { branch: DRAFT, path: 'KnowledgeBase/Foo.md', at: 'me/moved' });
-    expect(read.status).toBe(403);
-    expect(JSON.stringify(await read.json())).not.toContain('on me/moved');
-    expect(calls.filter((c) => c[0] === 'canReadAtRef').map((c) => c[2])).toEqual(['tip-of-me/moved', 'local-of-me/moved']);
-
-    calls = [];
-    const diff = await post(tool(base, 'compare_file'), writeTok(), { branch: DRAFT, path: 'KnowledgeBase/Foo.md', from: 'me/moved', to: DRAFT });
-    expect(diff.status).toBe(403);
-    expect(JSON.stringify(await diff.json())).not.toContain('@@');
-    expect(calls.filter((c) => c[0] === 'canReadAtRef').map((c) => c[2])).toEqual(['tip-of-me/moved', 'local-of-me/moved']);
-  });
-
-  it('read_file_at refuses a branch whose commit denies the read, and one whose rules cannot be read, disclosing nothing', async () => {
-    const base = await start();
-    for (const at of ['me/hidden', 'me/unknown']) {
-      const res = await post(tool(base, 'read_file_at'), writeTok(), { branch: DRAFT, path: 'KnowledgeBase/Foo.md', at });
+    for (const at of ['main', 'me/moved', SHA]) {
+      const res = await post(tool(base, 'read_file_at'), writeTok(), { branch: DRAFT, path: 'Secret/Plan.md', at });
       expect(res.status, at).toBe(403);
       expect(JSON.stringify(await res.json())).not.toContain(`on ${at}`);
     }
+    const diff = await post(tool(base, 'compare_file'), writeTok(), { branch: DRAFT, path: 'Secret/Plan.md', from: 'me/moved', to: DRAFT });
+    expect(diff.status).toBe(403);
+    expect(JSON.stringify(await diff.json())).not.toContain('@@');
   });
 
   it('compare_file diffs one commit, or two branches after gating both', async () => {
@@ -1443,17 +1420,11 @@ describe('history and syncing tools', () => {
     const between = await post(tool(base, 'compare_file'), writeTok(), { branch: DRAFT, path: 'KnowledgeBase/Foo.md', from: 'main', to: DRAFT });
     expect(between.status).toBe(200);
     expect(await between.json()).toEqual({ path: 'KnowledgeBase/Foo.md', diff: '@@ main..me/draft' });
-    // Authorized at the two commits the diff was made between, never at a ref.
-    for (const b of ['main', DRAFT]) {
-      expect(calls).toContainEqual(['canReadAtRef', DRAFT_WS, `tip-of-${b}`, 'e@x', 'KnowledgeBase/Foo.md']);
-    }
-    expect(calls.filter((c) => c[0] === 'canReadAtRef').map((c) => c[2])).toEqual(['tip-of-main', `tip-of-${DRAFT}`]);
+    // Authorized by the live rules for the path.
+    expect(calls).toContainEqual(['canRead', DRAFT_WS, 'e@x', 'KnowledgeBase/Foo.md']);
 
     const neither = await post(tool(base, 'compare_file'), writeTok(), { branch: DRAFT, path: 'KnowledgeBase/Foo.md' });
     expect(neither.status).toBe(400);
-    const hidden = await post(tool(base, 'compare_file'), writeTok(), { branch: DRAFT, path: 'KnowledgeBase/Foo.md', from: 'me/hidden', to: DRAFT });
-    expect(hidden.status).toBe(403);
-    expect(JSON.stringify(await hidden.json())).not.toContain('@@');
   });
 
   it('branch_status composes the branch\'s standing, against the fork base unless a base is named', async () => {
@@ -1501,16 +1472,15 @@ describe('history and syncing tools', () => {
     });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ kind: 'merged', sha: 'merge-sha', from: 'main', resolvedPaths: [] });
-    // Handed as given, plus the agent's write gate for the content one brings.
+    // Handed as given.
     expect(calls).toContainEqual([
       'updateBranch',
       DRAFT_WS,
       'user-A',
-      expect.objectContaining({
+      {
         from: 'main',
         resolutions: [{ path: 'KnowledgeBase/Foo.md', content: 'resolved\n' }, { path: 'KnowledgeBase/Bar.md', choose: 'theirs' }],
-        validateWrite: expect.any(Function),
-      }),
+      },
     ]);
 
     calls = [];
@@ -1557,7 +1527,7 @@ describe('history and syncing tools', () => {
     const res = await post(tool(base, 'compare_file'), writeTok(), { branch: DRAFT, path: 'Secret/Plan.md', from: 'main', to: DRAFT });
     expect(res.status).toBe(403);
     expect(calls).toContainEqual(['canRead', DRAFT_WS, 'e@x', 'Secret/Plan.md']);
-    expect(calls.some((c) => c[0] === 'canReadAtRef')).toBe(false);
+    expect(calls.some((c) => c[0] === 'compareFile')).toBe(false);
   });
 
   it('read_file_at takes a full commit id; a short hex string is a branch name', async () => {
@@ -1574,14 +1544,8 @@ describe('history and syncing tools', () => {
     const res = await post(tool(base, 'branch_status'), writeTok(), { branch: DRAFT, base: 'main' });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ changedPaths: ['KnowledgeBase/Changed.md'], uncommittedPaths: ['KnowledgeBase/Pending.md'], withheldPaths: 0 });
-    expect(calls).toContainEqual(['canReadBatchAtRef', DRAFT_WS, 'origin/main', 'e@x', ['KnowledgeBase/Changed.md']]);
+    expect(calls).toContainEqual(['canReadBatch', DRAFT_WS, 'e@x', ['KnowledgeBase/Changed.md']]);
     expect(calls).toContainEqual(['canReadBatch', DRAFT_WS, 'e@x', ['KnowledgeBase/Pending.md']]);
-
-    // A base whose rules do not resolve withholds every changed path.
-    calls = [];
-    const unknown = await post(tool(base, 'branch_status'), writeTok(), { branch: DRAFT, base: 'me/unknown' });
-    expect(unknown.status).toBe(200);
-    expect(await unknown.json()).toMatchObject({ changedPaths: [], withheldPaths: 1 });
   });
 
   it('update_branch leaves a conflicted file the caller may not read on both sides out by name, and refuses to let them settle it', async () => {
@@ -1609,32 +1573,23 @@ describe('history and syncing tools', () => {
       'updateBranch',
       DRAFT_WS,
       'user-A',
-      expect.objectContaining({ from: 'me/conflicting', resolutions: [{ path: 'KnowledgeBase/Open.md', choose: 'theirs' }], validateWrite: expect.any(Function) }),
+      { from: 'me/conflicting', resolutions: [{ path: 'KnowledgeBase/Open.md', choose: 'theirs' }] },
     ]);
   });
 
-  it("update_branch takes the agent's pre-disk write gate for a resolution's content: a roles.yaml that creates a role is refused as the file tools refuse it", async () => {
+  it('update_branch resolves a file of the old roles name as any other file: its content is not checked', async () => {
     const base = await start();
     const res = await post(tool(base, 'update_branch'), writeTok(), {
       branch: DRAFT,
       from: 'me/conflicting',
-      // Well-formed, and declaring a role the draft's (absent) roles.yaml does not: the agent gate's new-role refusal.
-      resolutions: [{ path: 'roles.yaml', content: 'roles:\n  Admin:\n    - a@x.eu\n' }],
+      resolutions: [{ path: 'roles.yaml', content: 'roles:\n  Phoenix:\n    - a@x.eu\n' }],
     });
-    expect(res.status).toBe(422);
-    expect(((await res.json()) as { error: string }).error).toMatch(/never create app roles/);
-    // The gate travels with every resolution set (the service refuses one
-    // without); a side kept whole brings no content and is never asked.
-    const call = calls.find((c) => c[0] === 'updateBranch') as unknown[] | undefined;
-    expect(typeof (call?.[3] as { validateWrite?: unknown })?.validateWrite).toBe('function');
-    calls = [];
-    const side = await post(tool(base, 'update_branch'), writeTok(), { branch: DRAFT, from: 'me/conflicting', resolutions: [{ path: 'roles.yaml', choose: 'theirs' }] });
-    expect(side.status).toBe(200);
+    expect(res.status).toBe(200);
     expect(calls).toContainEqual([
       'updateBranch',
       DRAFT_WS,
       'user-A',
-      expect.objectContaining({ from: 'me/conflicting', resolutions: [{ path: 'roles.yaml', choose: 'theirs' }], validateWrite: expect.any(Function) }),
+      { from: 'me/conflicting', resolutions: [{ path: 'roles.yaml', content: 'roles:\n  Phoenix:\n    - a@x.eu\n' }] },
     ]);
   });
 

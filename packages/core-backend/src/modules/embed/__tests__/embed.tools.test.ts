@@ -16,6 +16,8 @@ import {
   toRepoRelative,
 } from '../embed.tools.js';
 
+import { embedPlaces } from './embed-places.js';
+
 const KB = 'knowledge-base';
 const BRANCH = TEST_BRANCH_MODEL.defaultBranch;
 const PAGE = '# Thing\n\nWhat it is.\n';
@@ -78,6 +80,11 @@ async function serve(opts: Opts = {}) {
   registerEmbedTools(registry, router, auth, createToolHandlerFactory(resolve), {
     embedService: embedService as never,
     kb: testKbContext({ kbDirName: KB }),
+    // As the composition root wires it: the page's space's repository's default branch.
+    placeOf: (repoRelative) => {
+      const place = embedPlaces(testKbContext({ kbDirName: KB })).of(repoRelative);
+      return { branch: place.space?.repositoryKey === null ? '' : place.branch, path: place.path };
+    },
     readForTool,
     canBeReached: () => opts.canBeReached ?? true,
     appUrlFor: (repoRelative, slug) =>
@@ -197,6 +204,7 @@ describe('open_page: the answer', () => {
       branch: BRANCH,
     });
   });
+
 
   it('mints for the caller identity — which under a connection key is the key owner', async () => {
     const { call, mints } = await serve({

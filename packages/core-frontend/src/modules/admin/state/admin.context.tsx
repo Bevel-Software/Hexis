@@ -11,7 +11,7 @@ import {
 import { useAuth } from '../../auth';
 import { fetchAdminAccess } from '../services/admin.api';
 import { useAppRegistry } from '../../../core/registry';
-import { getRolesHealth, recoverRoles } from '../services/roles.api';
+import { useEventBusSubscription } from '../../version-control';
 
 // Exported because it is already the return type of `useAdmin()`, so it was
 // public in everything but name — and a consumer providing this context (a
@@ -34,17 +34,6 @@ export interface AdminContextValue {
   markSeen(): void;
   /** Force a fresh count fetch — used after opening the inbox. */
   refresh(): void;
-  /**
-   * True when the default-branch roles.yaml fails to parse — an app-wide admin
-   * lockout. Tracked independently of `isAdmin` (a corrupted file resolves
-   * nobody as admin, so this must surface even to non-admins) to drive the
-   * recovery banner.
-   */
-  rolesConfigCorrupted: boolean;
-  /** Parser errors backing `rolesConfigCorrupted`, for display. */
-  rolesConfigErrors: string[];
-  /** Run the Bevel Recovery: restore roles.yaml from the known-good default. */
-  runRolesRecovery(): Promise<void>;
 }
 
 export const AdminContext = createContext<AdminContextValue | null>(null);
@@ -70,8 +59,6 @@ export function AdminProvider({ children }: { children: ReactNode }) {
   const [isAdminLoading, setIsAdminLoading] = useState(true);
   const [lastSeen, setLastSeen] = useState<string | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [rolesConfigCorrupted, setRolesConfigCorrupted] = useState(false);
-  const [rolesConfigErrors, setRolesConfigErrors] = useState<string[]>([]);
 
   // Latest lastSeen for the poller without re-creating the interval on every
   // markSeen. Mirrors the pattern used in FeedbackDialog for submitting state.
@@ -113,56 +100,25 @@ export function AdminProvider({ children }: { children: ReactNode }) {
     };
   }, [email]);
 
-  // roles.yaml health — polled INDEPENDENTLY of admin status. A corrupted file
-  // locks everyone out (nobody resolves as admin), so the recovery banner must
-  // reach non-admins too. On mount per signed-in user, then every 60s while the
-  // tab is visible so a mid-session corruption surfaces without a reload.
+  // A role or a group changed: this person may have become an admin, or
+  // stopped being one. Asked again without the reset above, so nothing on
+  // screen blinks, and a failed ask keeps the last answer.
+  const emailRef = useRef(email);
   useEffect(() => {
-    // No synchronous reset here: the immediate check() below sets the correct
-    // value, and on logout the whole AdminProvider unmounts (state goes with
-    // it). Health is deployment-wide, so it never differs between users anyway.
-    if (!email) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setInterval> | null = null;
-
-    const check = () => {
-      getRolesHealth().then((h) => {
-        if (cancelled) return;
-        setRolesConfigCorrupted(!h.ok);
-        setRolesConfigErrors(h.errors);
-      });
-    };
-    const start = () => {
-      check();
-      if (timer === null) timer = setInterval(check, 60_000);
-    };
-    const stop = () => {
-      if (timer !== null) {
-        clearInterval(timer);
-        timer = null;
-      }
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') start();
-      else stop();
-    };
-
-    if (document.visibilityState === 'visible') start();
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      cancelled = true;
-      stop();
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
+    emailRef.current = email;
   }, [email]);
-
-  const runRolesRecovery = useCallback(async () => {
-    await recoverRoles();
-    // The known-good default is now on disk; clear the banner. A full reload
-    // lets every view re-fetch with working access (the lockout poisoned them).
-    setRolesConfigCorrupted(false);
-    setRolesConfigErrors([]);
+  const onRolesGroupsChanged = useCallback(() => {
+    const askedFor = emailRef.current;
+    if (!askedFor) return;
+    fetchAdminAccess()
+      .then((res) => {
+        if (emailRef.current !== askedFor) return;
+        setIsAdmin(res.isAdmin);
+        if (res.isAdmin) setLastSeen(localStorage.getItem(lastSeenKey(askedFor)));
+      })
+      .catch(() => undefined);
   }, []);
+  useEventBusSubscription('roles-groups-changed', onRolesGroupsChanged);
 
   const refresh = useCallback(() => {
     if (!isAdmin || !countUnread) return;
@@ -220,21 +176,8 @@ export function AdminProvider({ children }: { children: ReactNode }) {
       lastSeen,
       markSeen,
       refresh,
-      rolesConfigCorrupted,
-      rolesConfigErrors,
-      runRolesRecovery,
     }),
-    [
-      isAdmin,
-      isAdminLoading,
-      unreadCount,
-      lastSeen,
-      markSeen,
-      refresh,
-      rolesConfigCorrupted,
-      rolesConfigErrors,
-      runRolesRecovery,
-    ],
+    [isAdmin, isAdminLoading, unreadCount, lastSeen, markSeen, refresh],
   );
 
   return <AdminContext.Provider value={value}>{children}</AdminContext.Provider>;

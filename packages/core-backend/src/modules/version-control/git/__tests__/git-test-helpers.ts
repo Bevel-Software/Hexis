@@ -1,3 +1,4 @@
+import { gitArgsWithBranchNames } from '../../../../shared/git-branch-args.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { WorkspaceService } from '../../../workspace/index.js';
@@ -14,7 +15,7 @@ const execFileAsync = promisify(execFile);
 
 /** Run git with a pinned test committer identity, discarding output. */
 export async function runGit(cwd: string, args: string[]): Promise<void> {
-  await execFileAsync('git', args, {
+  await execFileAsync('git', gitArgsWithBranchNames('primary', args), {
     cwd,
     env: {
       ...process.env,
@@ -26,7 +27,7 @@ export async function runGit(cwd: string, args: string[]): Promise<void> {
 
 /** Run git and return its trimmed stdout. */
 export async function gitOut(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync('git', args, { cwd });
+  const { stdout } = await execFileAsync('git', gitArgsWithBranchNames('primary', args), { cwd });
   return stdout.toString().trim();
 }
 

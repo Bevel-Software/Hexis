@@ -77,23 +77,15 @@ describe('PullRequestService.getPrDetail — git work per read', () => {
     };
   }
 
-  it('carries the body as stored, and an access request\'s level and note off the row — absent on an ordinary request', async () => {
+  it('carries the body as stored, and no access request', async () => {
     const plain = await harness().svc.getPrDetail(7, { fresh: true });
     expect(plain?.body).toBe('');
     expect(plain).not.toHaveProperty('accessRequest');
 
-    const asked = await harness({
-      ...ROW,
-      body: 'Rita asked for **Owner** on Research.',
-      accessRequestLevel: 'owner',
-      accessRequestNote: 'I maintain these pages now',
-    }).svc.getPrDetail(7, { fresh: true });
+    // A request an older release opened for access: its body is served as prose.
+    const asked = await harness({ ...ROW, body: 'Rita asked for **Owner** on Research.' }).svc.getPrDetail(7, { fresh: true });
     expect(asked?.body).toBe('Rita asked for **Owner** on Research.');
-    expect(asked?.accessRequest).toEqual({ level: 'owner', note: 'I maintain these pages now' });
-
-    // A level with no note: the note never stands alone, and never as ''.
-    const noNote = await harness({ ...ROW, accessRequestLevel: 'write', accessRequestNote: null }).svc.getPrDetail(7, { fresh: true });
-    expect(noNote?.accessRequest).toEqual({ level: 'write' });
+    expect(asked).not.toHaveProperty('accessRequest');
   });
 
   it('pins the file list to the SHAs it just resolved, and keeps patches for a client read', async () => {
@@ -368,11 +360,11 @@ describe('PullRequestService.getPrDetail — close and edit hints on a move', ()
       findAnyWorkspaceId: async () => 'ws-main',
       ensureRemotesFetched: async () => undefined,
     } as unknown as WorkspaceService;
-    const canWriteBatchAtRef = vi.fn(async (_ws: string, _ref: string, _email: string, asked: string[]) =>
+    const canWriteBatch = vi.fn(async (_ws: string, _email: string, asked: string[]) =>
       new Map(asked.map((p) => [p, writable(p)])),
     );
-    // Not an admin: no write on roles.yaml.
-    const access = { canWriteAtRef: async () => false, canWriteBatchAtRef } as unknown as IAccessControl;
+    // Not an admin.
+    const access = { canWrite: async () => false, isAdmin: async () => false, canWriteBatch } as unknown as IAccessControl;
     const svc = new PullRequestService(makeDb(), workspace, access, git);
     svc.setDetailEnricher({
       // The enricher is stubbed: the approval state is fixed, not computed,
@@ -391,17 +383,17 @@ describe('PullRequestService.getPrDetail — close and edit hints on a move', ()
       ],
       evaluateMergeGate: () => ({ mergeable: false, reasons: [], warnings: [] }),
     });
-    return { svc, canWriteBatchAtRef };
+    return { svc, canWriteBatch };
   }
 
   it('a person who writes only the destination is offered neither Close nor Edit', async () => {
-    const { svc, canWriteBatchAtRef } = harness((p) => p.startsWith('Shared/'));
+    const { svc, canWriteBatch } = harness((p) => p.startsWith('Shared/'));
     const detail = await svc.getPrDetail(7, { fresh: true, viewerEmail: 'bob@bevel.software' });
     expect(detail?.approvals[0]?.viewerCanApprove).toBe(true);
     expect(detail?.viewerCanCancel).toBe(false);
     expect(detail?.viewerCanEdit).toBe(false);
     // Asked about both ends of the move.
-    expect(canWriteBatchAtRef.mock.calls.at(-1)?.[3]).toEqual(['Shared/plan.md', 'Finance/plan.md']);
+    expect(canWriteBatch.mock.calls.at(-1)?.[2]).toEqual(['Shared/plan.md', 'Finance/plan.md']);
   });
 
   it('a person who writes only the source is offered neither Close nor Edit', async () => {

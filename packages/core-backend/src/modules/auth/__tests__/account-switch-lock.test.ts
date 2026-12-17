@@ -16,7 +16,7 @@ function fakeTx(failLockWith?: { code: string; message: string }) {
     }
     return [];
   });
-  return { tx: { execute }, ran };
+  return { tx: { execute } as unknown as Parameters<typeof takeAccountSwitchLock>[0], ran };
 }
 
 describe('takeAccountSwitchLock', () => {

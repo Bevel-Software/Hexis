@@ -1,3 +1,5 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -7,8 +9,9 @@ import path from 'node:path';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import { NodeGitRunner } from '../../version-control/index.js';
 import { GitStoreObjects } from '../../workspace/index.js';
-import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
+import { oneDefaultBranch, newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { withSpaces } from '../../../__tests__/released-places.js';
 import { realGitService, realVersionControlHooks } from '../../../__tests__/real-version-control.js';
 import { AccessControlService } from '../../../__tests__/tool-wiring.js';
 import { SkillService } from '../skills.service.js';
@@ -21,13 +24,13 @@ import { SkillService } from '../skills.service.js';
 
 const execFileAsync = promisify(execFile);
 const KB_DIR = 'knowledge-base';
-const DRAFT = 'ann/draft';
+const DRAFT = primaryBranch('ann/draft');
 const WS = encodeURIComponent(DRAFT);
 const ME = 'mem@x.io';
 
 async function git(cwd: string, args: string[]): Promise<string> {
   const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' };
-  return (await execFileAsync('git', args, { cwd, env })).stdout.toString();
+  return (await execFileAsync('git', gitArgsWithBranchNames('primary', args), { cwd, env })).stdout.toString();
 }
 
 async function writeAll(dir: string, files: Record<string, string>): Promise<void> {
@@ -91,11 +94,13 @@ afterEach(async () => {
 });
 
 function services(objectsRunner: NodeGitRunner = new NodeGitRunner()) {
-  const ws = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, realDisk(), new NodeGitRunner());
-  ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(objectsRunner, path.join(root, 'workspaces.repository', 'knowledge-base.git')));
+  const ws = newWorkspaceService(path.join(root, 'workspaces'), upstream, { kbDirName: KB_DIR, ...oneDefaultBranch(primaryBranch('main')) }, realDisk(), new NodeGitRunner());
+  ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(objectsRunner, path.join(root, 'workspaces.repository', '.kb-repositories', 'primary', 'knowledge-base.git')));
+  // The rules are the same on every branch: the draft is judged by them with no checkout.
   const access = new AccessControlService(ws, KB_DIR, realDisk(), [], new NodeGitRunner());
-  access.readCheckoutlessFromStore();
-  const skills = new SkillService(ws, access, testKbContext({ kbDirName: KB_DIR }), realDisk());
+  // The repository's default branch is main here, and the catalogue reads its spaces there.
+  const kb = testKbContext({ kbDirName: KB_DIR, branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } });
+  const skills = withSpaces(new SkillService(ws, access, kb, realDisk()), kb);
   skills.readCheckoutlessFromStore();
   const gitService = realGitService(ws, realVersionControlHooks(), testKbContext({ kbDirName: KB_DIR }));
   gitService.readCheckoutlessFromStore();
@@ -121,7 +126,7 @@ describe('the skills of a draft with no checkout', () => {
   it('list and load as on its checkout, and make no checkout', async () => {
     const { ws, skills } = services();
     // As on a deployment: the default branch has its checkout.
-    await ws.getOrCreateForBranch('main');
+    await ws.getOrCreateForBranch(primaryBranch('main'));
 
     const fromStore = await skillsOf(skills);
     expect(await exists(checkoutDir())).toBe(false);
@@ -132,8 +137,9 @@ describe('the skills of a draft with no checkout', () => {
     expect(byName.triage).toMatchObject({ unmerged: true });
     expect(JSON.stringify(fromStore.notes)).toContain('step two');
 
+    // A draft has no working copy: opening it makes none, and the answers are the same.
     await ws.getOrCreateForBranch(DRAFT);
-    expect(await exists(checkoutDir())).toBe(true);
+    expect(await exists(checkoutDir())).toBe(false);
     expect(fromStore).toEqual(await skillsOf(skills));
   }, 120_000);
 
@@ -151,9 +157,9 @@ describe('the skills of a draft with no checkout', () => {
     }
     await git(seed, ['push', '-q', 'origin', DRAFT]);
     const { ws, skills } = services();
-    await ws.getOrCreateForBranch('main');
+    await ws.getOrCreateForBranch(primaryBranch('main'));
     // Where git's default branch is `main`, the repository's HEAD names it: history read from HEAD has no v2.
-    await git(root, ['-C', path.join(root, 'workspaces.repository', 'knowledge-base.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main']);
+    await git(root, ['-C', path.join(root, 'workspaces.repository', '.kb-repositories', 'primary', 'knowledge-base.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main']);
 
     const earlier = async () => ({
       skill: await skills.getSkill(ME, 'deploy', undefined, { branch: DRAFT, version: '2' }),
@@ -166,28 +172,38 @@ describe('the skills of a draft with no checkout', () => {
     expect(JSON.stringify(fromStore.file)).toContain('notes of v2');
     expect(fromStore.none).toMatchObject({ ok: false, error: 'version_not_found' });
 
+    // A draft has no working copy: opening it makes none, and the answers are the same.
     await ws.getOrCreateForBranch(DRAFT);
-    expect(await exists(checkoutDir())).toBe(true);
+    expect(await exists(checkoutDir())).toBe(false);
     expect(fromStore).toEqual(await earlier());
   }, 120_000);
 
-  it('say a failed read of the repository, never taking it for a missing file', async () => {
-    // Object reads that start failing once the skills are listed, as in an outage.
+  /** A git runner whose object reads fail while `broken.now` is set, as in an outage. */
+  const flakyRunner = (broken: { now: boolean }): NodeGitRunner => {
     const real = new NodeGitRunner();
-    let broken = false;
-    const flaky = Object.assign(Object.create(Object.getPrototypeOf(real)) as NodeGitRunner, real, {
+    return Object.assign(Object.create(Object.getPrototypeOf(real)) as NodeGitRunner, real, {
       run: (async (cwd: string, args: string[], opts?: unknown) => {
-        if (broken && args[0] === 'cat-file') throw new Error('git cat-file failed: the object store is unreadable');
+        if (broken.now && args[0] === 'cat-file') throw new Error('git cat-file failed: the object store is unreadable');
         return (real.run as (...a: unknown[]) => unknown)(cwd, args, opts);
       }) as NodeGitRunner['run'],
     });
-    const { ws, skills } = services(flaky);
-    await ws.getOrCreateForBranch('main');
-    expect(JSON.stringify(await skills.listSkills(ME, { branch: DRAFT }))).toContain('deploy');
-    broken = true;
+  };
+
+  // Fixed in 11a159d75: the scan's SKILL.md read skips only absence, and raises anything else.
+  it('say a failed read of the repository, never taking it for a missing file', async () => {
+    const broken = { now: false };
+    const { ws, skills } = services(flakyRunner(broken));
+    await ws.getOrCreateForBranch(primaryBranch('main'));
+    // Asked of a server that has read and kept no object of the draft yet.
+    broken.now = true;
     await expect(skills.getSkill(ME, 'deploy', 'notes.txt', { branch: DRAFT })).rejects.toThrow(/unreadable/);
-    broken = false;
-    // A file the skill does not have is still not found.
+  }, 120_000);
+
+  it('a file the skill does not have is not found, and no checkout is made', async () => {
+    const broken = { now: false };
+    const { ws, skills } = services(flakyRunner(broken));
+    await ws.getOrCreateForBranch(primaryBranch('main'));
+    expect(JSON.stringify(await skills.listSkills(ME, { branch: DRAFT }))).toContain('deploy');
     expect(await skills.getSkill(ME, 'deploy', 'nope.txt', { branch: DRAFT })).toMatchObject({ ok: false, error: 'not_found' });
     expect(await exists(checkoutDir())).toBe(false);
   }, 120_000);

@@ -16,13 +16,9 @@ import { BranchNotFoundError, RemoteBranchGoneError } from '../../../shared/doma
 
 const USER = { id: 'user-1', email: 'alice@example.com', name: 'Alice' };
 
-const stubCreatorAccess: ICreatorAccess = {
-  planForCreate: async () => null,
-  grantInExtractedFile: async () => null,
-  noteAccessFileWritten: () => {},
-};
+const stubCreatorAccess: ICreatorAccess = { grantForCreate: async () => {} };
 
-const emptyTree: FileTreeEntry = { name: 'knowledge-base', path: '', type: 'directory', children: [] };
+const emptyTree: FileTreeEntry = { name: 'knowledge-base', relativePath: '', type: 'directory', children: [] };
 
 /**
  * `GET /api/workspace` is where a browser learns that the branch in its URL
@@ -104,7 +100,7 @@ describe('GET /api/workspace — a branch that cannot be opened', () => {
     expect(body).toEqual({
       kind: 'branch-not-found',
       branch: 'nobody/never-made-this',
-      error: 'There is no branch named nobody/never-made-this.',
+      error: `There is no branch named nobody/never-made-this. A branch belongs to the repository of a space: when several spaces could hold it, name the space (\`space\`) or a file in it.`,
     });
   });
 

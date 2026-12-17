@@ -209,13 +209,11 @@ describe('GitService.changedFilesForPr / resolvePrShas', () => {
   });
 
   /**
-   * roles.yaml can never change through a merge — `preserveBaseRolesYaml`
-   * restores the base copy onto the source before every merge — so the review
-   * surface must not list it as changed: the claim would be false, the empty
-   * diff reads as a bug, and its per-file approval would gate the merge on a
-   * change that cannot land. Counts stay aligned with the surviving files.
+   * Roles are not a file of the repository. A file of that old name is an
+   * ordinary file: a request that changes it lists it, and it is reviewed
+   * and merged like any other.
    */
-  it('excludes roles.yaml from the changed-file list and the touched paths', async () => {
+  it('lists a file of the old roles name in the changed-file list like any other', async () => {
     const { repo } = await seedWorkspace(root, workspaceId);
     await runGit(repo, ['checkout', '-b', 'mallory/self-promote']);
     await fs.writeFile(path.join(repo, 'roles.yaml'), 'roles:\n  Admin:\n    - mallory@x.com\n');
@@ -235,8 +233,7 @@ describe('GitService.changedFilesForPr / resolvePrShas', () => {
       'current-company-state',
       'mallory/self-promote',
     );
-    expect(files.map((f) => f.path)).toEqual(['honest.md']);
-    // The counts filter moved in step with the statuses filter.
+    expect(files.map((f) => f.path)).toEqual(['honest.md', 'roles.yaml']);
     expect(files[0].additions).toBe(2);
 
     const paths = await git.changedPathsForPr(
@@ -244,7 +241,7 @@ describe('GitService.changedFilesForPr / resolvePrShas', () => {
       'current-company-state',
       'mallory/self-promote',
     );
-    expect(paths).toEqual(['honest.md']);
+    expect(paths).toEqual(['honest.md', 'roles.yaml']);
   });
 
   /**
@@ -617,7 +614,7 @@ describe('GitService.changedPathsAndPairsForPr agrees with changedFilesForPr', (
     expect(summary).toContain('new-home.md<=old-home.md');
   });
 
-  it('agrees that roles.yaml and the folder placeholder are not files of the request', async () => {
+  it('agrees that the folder placeholder is not a file of the request, and that a file of the old roles name is', async () => {
     const { repo } = await seedWorkspace(root, workspaceId);
     await runGit(repo, ['checkout', '-b', 'alice/config']);
     await fs.writeFile(path.join(repo, 'roles.yaml'), 'roles:\n  Admin:\n    - a@x.io\n');
@@ -630,7 +627,7 @@ describe('GitService.changedPathsAndPairsForPr agrees with changedFilesForPr', (
 
     const git = new GitService(stubWorkspaceService(workspaceId, repo), new VersionControlHooks(), testKbContext());
     const { detail, summary, paths } = await bothViews(git, 'alice/config');
-    expect(summary).toEqual(['Reports/q3.md<=']);
+    expect(summary).toEqual(['Reports/q3.md<=', 'roles.yaml<=']);
     expect(summary).toEqual(detail);
     // The flat list keeps the placeholder — it is the authoritative
     // empty-request check — which is a third reason not to gate reads on it.

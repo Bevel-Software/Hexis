@@ -85,7 +85,7 @@ describe('ChangeRequestLink', () => {
       api.getPullRequest.mockResolvedValue(CR);
       renderAt('/change-requests/276');
       await userEvent.click(await screen.findByRole('button', { name: verb }));
-      expect(screen.getByTestId('pathname')).toHaveTextContent(/^\/workspace$/);
+      expect(screen.getByTestId('pathname')).toHaveTextContent(/^\/knowledge$/);
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     },
   );
@@ -109,7 +109,7 @@ describe('ChangeRequestLink', () => {
     // a click that lands while the answer replaces it hits a detached node.
     await screen.findByText(/There is no change request #276/);
     await userEvent.click(screen.getByRole('link', { name: 'Back to the knowledge base' }));
-    expect(screen.getByTestId('pathname')).toHaveTextContent(/^\/workspace$/);
+    expect(screen.getByTestId('pathname')).toHaveTextContent(/^\/knowledge$/);
     await userEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.getByTestId('pathname')).toHaveTextContent(/^\/somewhere-before$/);
   });
@@ -124,7 +124,7 @@ describe('ChangeRequestLink', () => {
       await screen.findByText(/There is no change request #276 — it does not exist, or you may not see it\./),
     ).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Back to the knowledge base' })).toHaveAttribute('href', '/workspace');
+    expect(screen.getByRole('link', { name: 'Back to the knowledge base' })).toHaveAttribute('href', '/knowledge');
   });
 
   it('keeps the platform\'s own words for any other failure', async () => {

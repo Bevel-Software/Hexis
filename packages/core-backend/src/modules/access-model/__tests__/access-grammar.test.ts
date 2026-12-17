@@ -1,15 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import {
   parseYamlSubset,
-  hasAccessFrontmatterExtension,
-  registerAccessFrontmatterExtensions,
-  accessFrontmatterExtensionList,
   parseOwnAccessEntries,
-  parseRolesYaml,
   parseAccessEntry,
   mergeGroupsIntoRoles,
+  roleNameProblem,
+  rolesIndexOf,
 } from '../access-grammar.js';
-import { parseGroupsFile, unsafeNameReason } from '../group-files.js';
+import { groupMemberProblem, groupNameProblem, unsafeNameReason } from '../group-names.js';
 
 describe('principal spellings — a bare name is the role, group/<Name> the group', () => {
   it('parses group/<Name> into the canonical group token, spacing normalised', () => {
@@ -21,27 +19,60 @@ describe('principal spellings — a bare name is the role, group/<Name> the grou
   });
 
   it('reserves the group/ prefix for roles and groups alike', () => {
-    const roles = parseRolesYaml('roles:\n  Admin:\n    - a@x.io\n  group/Ops:\n    - b@x.io\n');
-    expect(roles.ok).toBe(false);
-    if (!roles.ok) expect(roles.errors.join(' ')).toMatch(/reserved 'group\/' prefix/);
+    expect(roleNameProblem('group/Ops')).toMatch(/cannot start with 'group\/'/);
+    expect(roleNameProblem('role/Ops')).toMatch(/cannot start with 'role\/'/);
     expect(unsafeNameReason('group/Ops')).toMatch(/group\//);
+    expect(groupNameProblem('role/Ops')).toMatch(/role\//);
+  });
+
+  it('a role is named by a name that is not empty and not a built-in word; a group by one that is also safe to write', () => {
+    expect(roleNameProblem('Usage Manager')).toBeNull();
+    expect(roleNameProblem('  ')).toBe('a role needs a name');
+    expect(roleNameProblem('Everyone')).toMatch(/special meaning/);
+    expect(groupNameProblem('GTM Team')).toBeNull();
+    expect(groupNameProblem('everyone')).toMatch(/reserved name/);
+    for (const unsafe of ['', 'Bad<Name>', '-lead', 'a: b', 'Dev #ops', 'two\nlines']) expect(groupNameProblem(unsafe), unsafe).not.toBeNull();
+  });
+
+  it('a group member is a person\'s address, never the token a role names a group with', () => {
+    expect(groupMemberProblem(' Lee@X.io ')).toBeNull();
+    expect(groupMemberProblem('not-an-address')).toBe('is not an email address');
+    expect(groupMemberProblem('group:lee@x.io')).toMatch(/groups cannot contain other groups/);
+  });
+
+  it('the index of roles is forgiving: an entry that is no address, or a second role of one name, is left out', () => {
+    const index = rolesIndexOf([
+      { displayName: 'Admin', emails: [' Admin@X.io ', 'not-an-address'], groupRefs: ['ops'] },
+      { displayName: 'admin', emails: ['second@x.io'], groupRefs: [] },
+    ]);
+    expect([...index.byCanonical.get('admin')!.emails]).toEqual(['admin@x.io']);
+    expect(index.byEmail.has('second@x.io')).toBe(false);
   });
 
   it('merging keeps the bare key for the role and registers group/ for every group', () => {
-    const parsed = parseRolesYaml('roles:\n  Admin:\n    - admin@x.io\n');
-    if (!parsed.ok) throw new Error('roles');
-    const groups = parseGroupsFile('groups:\n  Admin:\n    - mallory@x.io\n  Sales:\n    - sam@x.io\n', 'groups.yaml');
-    if (!groups.ok) throw new Error('groups');
-    const warnings = mergeGroupsIntoRoles(parsed.index, groups.groups, 'groups.yaml');
-    const idx = parsed.index.byCanonical;
+    const index = rolesIndexOf([{ displayName: 'Admin', emails: ['admin@x.io'], groupRefs: [] }]);
+    const groups = new Map([
+      ['admin', { displayName: 'Admin', emails: new Set(['mallory@x.io']) }],
+      ['sales', { displayName: 'Sales', emails: new Set(['sam@x.io']) }],
+    ]);
+    const warnings = mergeGroupsIntoRoles(index, groups);
+    const idx = index.byCanonical;
     expect(idx.get('admin')?.kind).toBe('role');
     expect(idx.get('role/admin')).toBe(idx.get('admin'));
     expect(idx.get('group/admin')?.kind).toBe('group');
     expect(idx.get('sales')?.kind).toBe('group');
     expect(idx.get('group/sales')).toBe(idx.get('sales'));
     // The group's member holds only the group's keys, never the role's.
-    expect([...(parsed.index.byEmail.get('mallory@x.io') ?? [])]).toEqual(['group/admin']);
-    expect(warnings.join(' ')).toMatch(/resolves to the ROLE; use 'group\/admin'/);
+    expect([...(index.byEmail.get('mallory@x.io') ?? [])]).toEqual(['group/admin']);
+    expect(warnings.join(' ')).toMatch(/group\/admin/);
+  });
+
+  it('merging gives a role to the members of the group it is assigned to, and says when that group is not there', () => {
+    const index = rolesIndexOf([{ displayName: 'Leads', emails: ['lee@x.io'], groupRefs: ['ops', 'ghosts'] }]);
+    const warnings = mergeGroupsIntoRoles(index, new Map([['ops', { displayName: 'Ops', emails: new Set(['dana@x.io']) }]]));
+    expect([...index.byCanonical.get('leads')!.emails].sort()).toEqual(['dana@x.io', 'lee@x.io']);
+    expect([...(index.byEmail.get('dana@x.io') ?? [])].sort()).toEqual(['group/ops', 'leads', 'ops', 'role/leads']);
+    expect(warnings).toEqual(["role 'Leads' is assigned to a group 'ghosts' that does not exist. The assignment is ignored."]);
   });
 });
 
@@ -60,105 +91,17 @@ describe('parseYamlSubset — inline empty collections', () => {
 });
 
 describe("the reserved 'plugin/' prefix — no role or group may pose as a plugin principal", () => {
-  it('parseGroupsFile skips such a group with a warning and keeps the rest', () => {
-    const res = parseGroupsFile('groups:\n  plugin/GTM/read:\n    - mallory@x.io\n  Sales:\n    - sam@x.io\n', 'groups.yaml');
-    expect(res.ok).toBe(true);
-    if (!res.ok) return;
-    expect([...res.groups.keys()]).toEqual(['sales']);
-    expect(res.warnings.some((w) => w.includes("reserved 'plugin/'"))).toBe(true);
+  it('is no name for a group', () => {
+    expect(groupNameProblem('plugin/GTM/read')).toMatch(/reserved 'plugin\/'/);
   });
 
-  it('parseRolesYaml refuses such a role outright', () => {
-    const res = parseRolesYaml('roles:\n  Admin:\n    - admin@x.io\n  plugin/GTM/read:\n    - mallory@x.io\n');
-    expect(res.ok).toBe(false);
-    if (res.ok) return;
-    expect(res.errors.some((e) => e.includes("reserved 'plugin/'"))).toBe(true);
+  it('is no name for a role', () => {
+    expect(roleNameProblem('plugin/GTM/read')).toMatch(/cannot start with 'plugin\/'/);
   });
 });
 
-describe('parseGroupsFile — empty group sources', () => {
-  it('accepts a bare `groups:` as a valid empty set', () => {
-    const res = parseGroupsFile('groups:\n', 'groups.yaml');
-    expect(res.ok).toBe(true);
-    if (res.ok) expect(res.groups.size).toBe(0);
-  });
-
-  it('accepts the hand-written `groups: {}` as the same valid empty set', () => {
-    const res = parseGroupsFile('groups: {}\n', 'groups.yaml');
-    expect(res.ok).toBe(true);
-    if (res.ok) expect(res.groups.size).toBe(0);
-  });
-});
-
-describe('the access-frontmatter extension set', () => {
-  // Registration is process-global and deliberately has no way to undo it, so
-  // these tests never assert that a REAL extension is absent — that would
-  // depend on no earlier test (in any order, in any file) having registered it.
-  // They use extensions nothing else will ever register instead, which makes
-  // every assertion here true regardless of what ran first.
-  it('covers nodes and tool manuals out of the box', () => {
-    // `.tool` is whole-document YAML with its verbs as ordinary keys inside;
-    // `access.md` is covered by `.md`.
-    expect(hasAccessFrontmatterExtension('Data/E/Knowledge/T.md')).toBe(true);
-    expect(hasAccessFrontmatterExtension('Plugins/E/tools/github.tool')).toBe(true);
-    expect(hasAccessFrontmatterExtension('Plugins/E/access.md')).toBe(true);
-  });
-
-  it('is case-sensitive on the path, as it always was', () => {
-    // Which files are governed must not change because the set became
-    // registrable. An uppercase extension was never a node and still is not.
-    expect(hasAccessFrontmatterExtension('Data/E/Knowledge/T.MD')).toBe(false);
-    expect(hasAccessFrontmatterExtension('Plugins/E/tools/github.TOOL')).toBe(false);
-    // Registration itself normalizes, so a mixed-case REGISTRATION governs the
-    // lowercase files it meant.
-    registerAccessFrontmatterExtensions(['.CaseKind']);
-    expect(hasAccessFrontmatterExtension('Overlay/x.casekind')).toBe(true);
-    expect(hasAccessFrontmatterExtension('Overlay/x.CaseKind')).toBe(false);
-  });
-
-  it('covers nothing an overlay has not registered', () => {
-    // The grammar is core's; the file kinds are not necessarily.
-    expect(hasAccessFrontmatterExtension('Some/File.neverregistered')).toBe(false);
-    expect(hasAccessFrontmatterExtension('notes.txt')).toBe(false);
-  });
-
-  it('covers a file kind once an overlay registers it', () => {
-    expect(hasAccessFrontmatterExtension('Overlay/thing.testkind')).toBe(false);
-    registerAccessFrontmatterExtensions(['.testkind']);
-    expect(hasAccessFrontmatterExtension('Overlay/thing.testkind')).toBe(true);
-    // A near-miss must still miss: a backup is not a live grant.
-    expect(hasAccessFrontmatterExtension('Overlay/thing.testkind.bak')).toBe(false);
-  });
-
-  it('is additive and idempotent', () => {
-    // Removing an extension would silently drop grants already being enforced,
-    // so there is no way to remove one.
-    registerAccessFrontmatterExtensions(['.testidem']);
-    const after = accessFrontmatterExtensionList().length;
-    registerAccessFrontmatterExtensions(['.testidem', '.TESTIDEM']);
-    expect(accessFrontmatterExtensionList()).toHaveLength(after);
-    expect(accessFrontmatterExtensionList()).toContain('.md');
-    expect(accessFrontmatterExtensionList()).toContain('.tool');
-    expect(accessFrontmatterExtensionList()).not.toContain('.agent');
-  });
-
-  it('throws on a malformed extension rather than skipping it', () => {
-    // A typo would otherwise leave capability-granting files ungoverned, at
-    // boot, with nothing to distinguish it from a successful registration.
-    expect(() => registerAccessFrontmatterExtensions(['workflow'])).toThrow(/malformed/);
-    expect(() => registerAccessFrontmatterExtensions(['.two.dots'])).toThrow(/malformed/);
-    expect(() => registerAccessFrontmatterExtensions([''])).toThrow(/malformed/);
-    expect(hasAccessFrontmatterExtension('x.pipeline_typo_guard')).toBe(false);
-  });
-
-  it('applies nothing from a list that contains a malformed entry', () => {
-    // Validate all, then apply: a list half-applied when it throws leaves later
-    // scans governing a set nobody asked for.
-    expect(() => registerAccessFrontmatterExtensions(['.validfirst', 'broken'])).toThrow(/malformed/);
-    expect(hasAccessFrontmatterExtension('a.validfirst')).toBe(false);
-  });
-
-  it('reads verbs out of a registered file kind, ignoring its other keys', () => {
+describe('the access verbs of a whole-document configuration file', () => {
+  it('reads the verbs, ignoring the other keys', () => {
     // The point of per-file access on these: they are configuration rather than
     // graph nodes, but they are exactly the files whose edits grant capability.
     // The verbs are ordinary keys beside the rest of the definition, exactly as

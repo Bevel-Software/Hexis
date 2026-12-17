@@ -105,13 +105,13 @@ describe('MarkdownDiffViewer', () => {
     });
 
     it("carry the target the caller resolves: the new tab's address, target=_blank, rel=noopener", () => {
-      const nodeIdLinkTarget = vi.fn(() => ({ href: '/workspace/main/order-intake', newTab: true }));
+      const nodeIdLinkTarget = vi.fn(() => ({ href: '/knowledge/KnowledgeBase/order-intake', newTab: true }));
       render(
         <MarkdownDiffViewer payload={withIdLink} onOpenNodeId={vi.fn()} nodeIdLinkTarget={nodeIdLinkTarget} />,
       );
       const link = screen.getByRole('link', { name: 'the process' });
       expect(nodeIdLinkTarget).toHaveBeenCalledWith('order-intake');
-      expect(link).toHaveAttribute('href', '/workspace/main/order-intake');
+      expect(link).toHaveAttribute('href', '/knowledge/KnowledgeBase/order-intake');
       expect(link).toHaveAttribute('target', '_blank');
       expect(link).toHaveAttribute('rel', 'noopener');
     });
@@ -119,7 +119,7 @@ describe('MarkdownDiffViewer', () => {
 
   it("gives a file link the target the caller resolves, and follows a click through the caller", async () => {
     const onOpenFile = vi.fn();
-    const fileLinkTarget = vi.fn(() => ({ href: '/workspace/main/Knowledge/Plan.md', newTab: true }));
+    const fileLinkTarget = vi.fn(() => ({ href: '/knowledge/KnowledgeBase/Plan.md', newTab: true }));
     render(
       <MarkdownDiffViewer
         payload={payload('Nothing\n', 'See [the plan](Plan.md)\n')}
@@ -129,7 +129,7 @@ describe('MarkdownDiffViewer', () => {
     );
     const link = screen.getByRole('link', { name: 'the plan' });
     expect(fileLinkTarget).toHaveBeenCalledWith('Plan.md');
-    expect(link).toHaveAttribute('href', '/workspace/main/Knowledge/Plan.md');
+    expect(link).toHaveAttribute('href', '/knowledge/KnowledgeBase/Plan.md');
     expect(link).toHaveAttribute('target', '_blank');
     expect(link).toHaveAttribute('rel', 'noopener');
     await userEvent.click(link);

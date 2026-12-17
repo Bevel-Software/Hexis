@@ -14,10 +14,9 @@ import type { ToolManualDescriptor } from '../../../tool-manuals/index.js';
 import { normalizeToolManual } from '../../../tool-manuals/index.js';
 import { parseOwnAccessEntries } from '../../../access-model/index.js';
 import { containsVariableReference } from '../../../../shared/variable-refs.js';
-import { IGNORE_FILENAME, isAbsence, isSkippedEntry, type IFsProbe, type ITreeWalker } from '../../../../shared/fs.contract.js';
+import { isSkippedEntry, type IFsProbe, type ITreeWalker } from '../../../../shared/fs.contract.js';
 import type { KbBranch, OnServerStart, ServerStartContext, StepResult } from '../on-server-start.js';
 import type { KbContext } from '../../../../shared/kb-context.js';
-import { withoutIgnoreLine } from './template-files.step.js';
 import { PluginLayout, hasManifestEntry } from './plugin-layout.js';
 
 const log = logger('groups-to-plugins');
@@ -215,40 +214,24 @@ export class GroupsToPluginsStep implements OnServerStart {
     // Detail notes are held back until we know ops were declared: the subject
     // line must describe a commit that will actually exist.
     const details: string[] = [];
-    // On EVERY run and every branch, whatever roots it has: the two root
-    // rules are stale for one reason (the plugins root is drawn by the sidebar
-    // now), and a draft migrated by an earlier release carries the `Plugins/`
-    // line that release wrote — the template step, which retires it on the
-    // protected branches, never visits a draft. BEFORE the early returns: a
-    // branch with both roots (refused below) or neither (nothing to migrate)
-    // is no less stale. Idempotent: nothing to drop, nothing declared.
-    const changed = await this.retireIgnoreRootRules(repoDir, branch, details);
-    const retiredSubject = `Retire the stale ${LEGACY_GROUPS_DIR}/ and ${this.pluginsDir}/ ignore rules`;
 
     if (hasLegacy && hasPlugins) {
       // Both present: somebody is mid-migration by hand, or two branches merged
       // badly. Merging them here would guess at which copy of a same-named
       // plugin wins, so we refuse and say so — loudly, because the KB is in a
       // state a human needs to look at. The branch contributes no migration
-      // ops, only a note (which surfaces in a commit only if the ignore
-      // retirement above, or a later step, dirties it).
+      // ops, only a note (which surfaces in a commit only if a later step
+      // dirties it).
       log.warn(
         `${branch.name}: both ${LEGACY_GROUPS_DIR}/ and ${this.pluginsDir}/ exist — leaving both alone. ` +
           `Merge ${LEGACY_GROUPS_DIR}/ into ${this.pluginsDir}/ by hand; nothing is being migrated automatically.`,
       );
-      if (changed) branch.note(retiredSubject);
       branch.note(
         `${LEGACY_GROUPS_DIR}/ and ${this.pluginsDir}/ both exist — merge by hand; nothing was migrated automatically`,
       );
-      for (const line of details) branch.note(line);
       return;
     }
-    if (!hasLegacy && !hasPlugins) {
-      if (!changed) return;
-      branch.note(retiredSubject);
-      for (const line of details) branch.note(line);
-      return;
-    }
+    if (!hasLegacy && !hasPlugins) return;
 
     // Every read below goes against the PRE-STEP tree: when the root rename is
     // declared this run it is NOT yet on disk, so the plugin folders are still
@@ -257,8 +240,7 @@ export class GroupsToPluginsStep implements OnServerStart {
     // per-folder ops apply, the tree is already under `Plugins/`.
     const rootOnDisk = hasLegacy ? legacyDir : pluginsDir;
 
-    // Whether any MIGRATION op was declared — apart from the ignore retirement
-    // above, which is its own subject when it is all that happened.
+    // Whether any migration op was declared.
     let migrated = false;
     if (hasLegacy) {
       // The Groups→Plugins root rename is ONE declared op, directory and all.
@@ -284,59 +266,14 @@ export class GroupsToPluginsStep implements OnServerStart {
       migrated = migrated || folderChanged;
     }
 
-    if (!changed && !migrated) return;
-    // First note becomes the commit subject — the same messages the lazy
-    // top-up committed under; the detail notes become its body. The subject
-    // names what happened: a branch that only lost its stale ignore rules
-    // was not reorganised.
+    if (!migrated) return;
+    // First note becomes the commit subject; the detail notes become its body.
     branch.note(
       hasLegacy
         ? `Move ${LEGACY_GROUPS_DIR}/ to ${this.pluginsDir}/ (Agent Plugins layout)`
-        : migrated
-          ? `Reorganise ${this.pluginsDir}/ to the Agent Plugins layout`
-          : retiredSubject,
+        : `Reorganise ${this.pluginsDir}/ to the Agent Plugins layout`,
     );
     for (const line of details) branch.note(line);
-  }
-
-  /**
-   * Retire the KB's `.bevelignore` rules for the plugins root, old name and
-   * new: every exact `Groups/` and `Plugins/` line goes. `Groups/` used to
-   * become `Plugins/` — the rename's companion edit, so plugin internals
-   * stayed out of the file tree and the agent view. The plugins root is no
-   * longer hidden at all (the Skills & Tools sidebar draws it as a file tree
-   * read from the workspace tree), so the old rule has nothing to become and
-   * the new one is as stale as it: a KB this step migrated under an earlier
-   * release carries the `Plugins/` line that release wrote, on every branch
-   * it visited — drafts included, which the template step never reaches.
-   *
-   * The file is the operator's — this touches only the lines the platform's
-   * own root rules put there. Every exact match goes, not just the first: a
-   * duplicate left behind would be found again on every boot and never
-   * touched, since the first pass is what makes the run a no-op. A `!…`
-   * negation is not the rule and stays.
-   */
-  private async retireIgnoreRootRules(repoDir: string, branch: KbBranch, details: string[]): Promise<boolean> {
-    let current: string;
-    try {
-      current = await this.disk.readTextFile(path.join(repoDir, IGNORE_FILENAME));
-    } catch (err) {
-      // No ignore file — nothing went stale. Anything else (a directory in
-      // its place, a permission hole) is NOT "no file": a rule that may still
-      // be there would hide the tree while the run reports success, so the
-      // hole surfaces as the step's failure instead.
-      if (isAbsence(err)) return false;
-      throw err;
-    }
-    const stale = [`${LEGACY_GROUPS_DIR}/`, `${this.pluginsDir}/`];
-    const present = stale.filter((rule) => current.split('\n').some((l) => l.trim() === rule));
-    if (present.length === 0) return false;
-    // The same drop the template step makes, so a platform comment above a
-    // rule, and the blank line that opened an appended block, go with it.
-    const merged = present.reduce((text, rule) => withoutIgnoreLine(text, rule), current);
-    branch.write(IGNORE_FILENAME, merged);
-    details.push(`${IGNORE_FILENAME}: ${present.join(', ')} dropped`);
-    return true;
   }
 
   /**

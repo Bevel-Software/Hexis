@@ -7,7 +7,6 @@ import type { IChangeRequestReviewService } from '../change-request-review/chang
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
 import type { IAccessControl } from '../../access/access-control.interface.js';
 import { FileLockService } from '../file-lock.service.js';
-import { PendingCommitsService } from '../pending-commits.service.js';
 import { VersionControlEventBus } from '../event-bus.js';
 import { VersionControlService } from '../version-control.service.js';
 import type { Database } from '../../database/connection.js';
@@ -91,20 +90,6 @@ function makeGit(overrides: Partial<{
 }
 
 function makeFacade(git: GitService, locks: FileLockService, events: VersionControlEventBus): VersionControlService {
-  // Pending-commits is irrelevant to commitFileWhileLocked (autosave
-  // checkpoint commits land synchronously, not through the queue), so a
-  // bare stub suffices.
-  const pending = {
-    enqueue: vi.fn().mockResolvedValue(undefined),
-    claimNext: vi.fn().mockResolvedValue(null),
-    markSucceeded: vi.fn().mockResolvedValue(undefined),
-    markTransientFailure: vi.fn().mockResolvedValue(undefined),
-    markRecoveryStarted: vi.fn().mockResolvedValue(undefined),
-    markNeedsAttention: vi.fn().mockResolvedValue(undefined),
-    listNeedsAttention: vi.fn().mockResolvedValue([]),
-    countPending: vi.fn().mockResolvedValue(0),
-    startupReconcile: vi.fn().mockResolvedValue(undefined),
-  } as unknown as PendingCommitsService;
   return new VersionControlService(
     {} as unknown as Database,
     git,
@@ -113,7 +98,6 @@ function makeFacade(git: GitService, locks: FileLockService, events: VersionCont
     {} as WorkspaceService,
     {} as IAccessControl,
     locks,
-    pending,
     testKbContext(),
     openChangeGate(),
     events,
@@ -176,38 +160,6 @@ describe('VersionControlService.commitFileWhileLocked', () => {
       VersionControlValidationError,
     );
     expect(git.commitFile).not.toHaveBeenCalled();
-    expect(emitSpy).not.toHaveBeenCalled();
-  });
-
-  it('REFUSES a coordination hold — it is not write possession', async () => {
-    // A coordination hold skipped the write-authorization gate on acquire
-    // (pure mutex, see acquireLock). Letting the same holder checkpoint
-    // bytes through it would publish to a path — machine-owned files
-    // included — whose write rule they never passed.
-    const git = makeGit();
-    const locks = {
-      ...makeFileLocks(USER.id),
-      get: vi.fn().mockResolvedValue({
-        branch: 'feat/x',
-        path: 'foo.md',
-        holderUserId: USER.id,
-        holderName: 'Alice',
-        mode: 'coordination',
-        acquiredAt: '',
-        lastHeartbeatAt: '',
-        expiresAt: '',
-      }),
-    } as unknown as FileLockService;
-    const svc = makeFacade(git, locks, events);
-
-    const err = await svc
-      .commitFileWhileLocked('ws-1', 'feat/x', 'foo.md', USER)
-      .then(() => null)
-      .catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(VersionControlValidationError);
-    expect((err as VersionControlValidationError).payload?.kind).toBe('coordination-hold');
-    expect(git.commitFile).not.toHaveBeenCalled();
-    expect(git.push).not.toHaveBeenCalled();
     expect(emitSpy).not.toHaveBeenCalled();
   });
 

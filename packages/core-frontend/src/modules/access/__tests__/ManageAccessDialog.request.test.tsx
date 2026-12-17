@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { DEFAULT_BRANCH, type FileTreeEntry } from '@bevel-software/platform-shared';
+import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import type { AccessResponse } from '../api';
 
 /**
@@ -10,14 +10,13 @@ import type { AccessResponse } from '../api';
  *
  * Three things are asserted here, because each of them is a way the surface
  * could lie:
- *  - the control appears exactly where a request can actually be made, and
- *    nowhere else (an editor, a draft branch, a change-request-only file, a
- *    file whose folder governs it);
+ *  - the control appears for someone who cannot change the item's access,
+ *    and not for someone who can;
  *  - nothing says "Requested" unless the server said the request exists — a
  *    failed send keeps the control and says why;
- *  - an editor's Accept is the dialog's own grant, and a refused one leaves
- *    the request on screen with its refusal, rather than in a toast this
- *    dialog has no host for.
+ *  - an editor's Accept approves that request, and a refused one leaves the
+ *    request on screen with its refusal, rather than in a toast this dialog
+ *    has no host for.
  */
 
 const api = vi.hoisted(() => ({
@@ -35,15 +34,12 @@ const requests = vi.hoisted(() => ({
   fetchAccessRequestStatus: vi.fn(),
   sendAccessRequest: vi.fn(),
   listAccessRequests: vi.fn(),
-  reconcileAccessRequest: vi.fn(),
+  answerAccessRequest: vi.fn(),
 }));
 vi.mock('../requests.api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../requests.api')>();
   return { ...actual, ...requests };
 });
-
-const cancelPullRequest = vi.hoisted(() => vi.fn());
-vi.mock('../../pr/services/pr-cancel.api', () => ({ cancelPullRequest }));
 
 const workspace = vi.hoisted(() => ({ workspaceId: 'target-company-state' }));
 vi.mock('../../workspace/state/workspace.context', () => ({
@@ -65,6 +61,7 @@ const PDF: FileTreeEntry = {
   relativePath: 'knowledge-base/Research/Deck.pdf',
   type: 'file',
 } as unknown as FileTreeEntry;
+const PUBLISH_FIRST = 'Access is set on published content. Publish this first, then change its access.';
 
 const ED = { name: 'Ed', email: 'ed@x.io' };
 
@@ -84,19 +81,12 @@ const READER_VIEW = {
 const EDITOR_VIEW = { ...READER_VIEW, canWrite: true } as AccessResponse;
 const NO_OWNER_VIEW = { ...READER_VIEW, owners: { roles: [], users: [] } } as AccessResponse;
 
-const RITA_PROPOSAL = {
-  verb: 'owner' as const,
-  id: 'user:rita@x.io',
-  principal: { kind: 'user' as const, email: 'rita@x.io', displayName: 'Rita' },
-  label: 'Rita',
-};
-
 const requestRow = (over: Record<string, unknown> = {}) => ({
-  number: 77,
-  branch: 'rita/join-research',
+  id: 'req-77',
   requesterName: 'Rita',
+  requesterEmail: 'rita@x.io',
+  level: 'owner',
   createdAt: '2026-01-01T00:00:00.000Z',
-  proposals: [RITA_PROPOSAL],
   ...over,
 });
 
@@ -110,10 +100,9 @@ beforeEach(() => {
   api.grantAccess.mockResolvedValue(EDITOR_VIEW);
   api.revokeAccess.mockResolvedValue(READER_VIEW);
   requests.fetchAccessRequestStatus.mockResolvedValue({ state: 'none' });
-  requests.sendAccessRequest.mockResolvedValue({ number: 77, level: 'write' });
+  requests.sendAccessRequest.mockResolvedValue({ id: 'req-77', level: 'write' });
   requests.listAccessRequests.mockResolvedValue([]);
-  requests.reconcileAccessRequest.mockResolvedValue(true);
-  cancelPullRequest.mockResolvedValue(undefined);
+  requests.answerAccessRequest.mockResolvedValue(undefined);
 });
 
 describe('the person asking', () => {
@@ -133,7 +122,7 @@ describe('the person asking', () => {
 
   it('sends the level chosen and the note, then says who it is waiting on', async () => {
     const user = userEvent.setup();
-    requests.sendAccessRequest.mockResolvedValue({ number: 77, level: 'owner' });
+    requests.sendAccessRequest.mockResolvedValue({ id: 'req-77', level: 'owner' });
     render(<ManageAccessDialog entry={FOLDER} onClose={() => {}} />);
 
     await user.click(await screen.findByRole('radio', { name: 'Owner' }));
@@ -159,7 +148,7 @@ describe('the person asking', () => {
 
   it('a double click sends once — the button waits for the answer', async () => {
     const user = userEvent.setup();
-    let release: (value: { number: number; level: 'write' }) => void = () => {};
+    let release: (value: { id: string; level: 'write' }) => void = () => {};
     requests.sendAccessRequest.mockReturnValue(
       new Promise((resolve) => {
         release = resolve;
@@ -173,17 +162,17 @@ describe('the person asking', () => {
     await user.click(button);
 
     expect(requests.sendAccessRequest).toHaveBeenCalledTimes(1);
-    release({ number: 77, level: 'write' });
+    release({ id: 'req-77', level: 'write' });
     expect(await screen.findByText('Requested: Can edit. Waiting on Ed.')).toBeInTheDocument();
   });
 
   it('shows the level the SERVER reports, not the one this tab typed', async () => {
     // Two tabs. This one sends Can edit while an Owner request is already
-    // open; the server answers with that open request, Owner and all. Echoing
+    // pending; the server answers with that request, Owner and all. Echoing
     // what was typed would caption somebody else's request with the wrong
     // level until the dialog was reopened.
     const user = userEvent.setup();
-    requests.sendAccessRequest.mockResolvedValue({ number: 31, level: 'owner' });
+    requests.sendAccessRequest.mockResolvedValue({ id: 'req-31', level: 'owner' });
     render(<ManageAccessDialog entry={FOLDER} onClose={() => {}} />);
 
     await user.click(await screen.findByRole('button', { name: 'Request access' }));
@@ -192,11 +181,11 @@ describe('the person asking', () => {
     expect(screen.queryByText(/Requested: Can edit/)).not.toBeInTheDocument();
   });
 
-  it('shows the same line, and no control, when the dialog is reopened while the request is open', async () => {
+  it('shows the same line, and no control, when the dialog is reopened while the request is pending', async () => {
     requests.fetchAccessRequestStatus.mockResolvedValue({
       state: 'pending',
       level: 'owner',
-      number: 77,
+      id: 'req-77',
     });
     render(<ManageAccessDialog entry={FOLDER} onClose={() => {}} />);
     expect(await screen.findByText('Requested: Owner. Waiting on Ed.')).toBeInTheDocument();
@@ -226,12 +215,12 @@ describe('the person asking', () => {
     expect(screen.queryByText(/^Requested:/)).not.toBeInTheDocument();
   });
 
-  it('after a request closed without the access, offers a new one at the level chosen that time', async () => {
+  it('after a request was declined, offers a new one', async () => {
     const user = userEvent.setup();
     requests.fetchAccessRequestStatus.mockResolvedValue({
       state: 'not-accepted',
       level: 'owner',
-      number: 31,
+      id: 'req-31',
     });
     render(<ManageAccessDialog entry={FOLDER} onClose={() => {}} />);
 
@@ -260,39 +249,33 @@ describe('where no request control appears', () => {
     expect(requests.fetchAccessRequestStatus).not.toHaveBeenCalled();
   });
 
-  it('not on a draft branch view', async () => {
+});
+
+describe('the same control everywhere else', () => {
+  it('on a draft branch view: a request is about the item as published', async () => {
     workspace.workspaceId = 'rita%2Fdraft';
     render(<ManageAccessDialog entry={FOLDER} onClose={() => {}} />);
     expect(await screen.findByText(/Ask an owner: Ed\./)).toBeInTheDocument();
-    expect(control()).not.toBeInTheDocument();
-    expect(requests.fetchAccessRequestStatus).not.toHaveBeenCalled();
-    expect(requests.listAccessRequests).not.toHaveBeenCalled();
+    expect(await screen.findByRole('button', { name: 'Request access' })).toBeInTheDocument();
+    expect(requests.fetchAccessRequestStatus).toHaveBeenCalledWith('rita%2Fdraft', {
+      path: FOLDER.relativePath,
+      kind: 'folder',
+    });
   });
 
-  it('not on a file that exists only in a change request', async () => {
-    render(
-      <ManageAccessDialog
-        entry={{ ...FOLDER, name: 'New.md', relativePath: 'knowledge-base/Research/New.md', type: 'file' } as FileTreeEntry}
-        proposal={{ number: 12, branch: 'rita/draft' }}
-        onClose={() => {}}
-      />,
-    );
-    expect(await screen.findByText(/Ask an owner: Ed\./)).toBeInTheDocument();
-    expect(control()).not.toBeInTheDocument();
-    expect(requests.fetchAccessRequestStatus).not.toHaveBeenCalled();
+  it('on any file, a PDF included: every file can have rules of its own', async () => {
+    render(<ManageAccessDialog entry={PDF} onClose={() => {}} />);
+    expect(await screen.findByRole('button', { name: 'Request access' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Manage access on/ })).not.toBeInTheDocument();
   });
 
-  it('not on a file its folder governs — which keeps its pointer at the folder', async () => {
-    api.fetchFileAccess.mockResolvedValue({ ...READER_VIEW, governedByFolder: 'Research' });
-    const onManageAncestor = vi.fn();
-    render(
-      <ManageAccessDialog entry={PDF} onClose={() => {}} onManageAncestor={onManageAncestor} />,
-    );
-    expect(
-      await screen.findByRole('button', { name: 'Manage access on Research' }),
-    ).toBeInTheDocument();
-    expect(control()).not.toBeInTheDocument();
-    expect(requests.fetchAccessRequestStatus).not.toHaveBeenCalled();
+  it("for an item only in a draft, the server's sentence is what the send says", async () => {
+    const user = userEvent.setup();
+    requests.sendAccessRequest.mockRejectedValue(new Error(PUBLISH_FIRST));
+    render(<ManageAccessDialog entry={PDF} onClose={() => {}} />);
+    await user.click(await screen.findByRole('button', { name: 'Request access' }));
+    expect(await screen.findByText(new RegExp(PUBLISH_FIRST.replace(/\./g, '\\.')))).toBeInTheDocument();
+    expect(screen.queryByText(/^Requested:/)).not.toBeInTheDocument();
   });
 });
 
@@ -304,7 +287,7 @@ describe('the editors', () => {
     ]);
   };
 
-  it('shows one line per open request, with the note, Accept and Decline — and no Manage access link', async () => {
+  it('shows one line per pending request, with the note, Accept and Decline — and no Manage access link', async () => {
     asEditor();
     render(<ManageAccessDialog entry={FOLDER} onClose={() => {}} />);
 
@@ -322,7 +305,7 @@ describe('the editors', () => {
     });
   });
 
-  it('Accept is the dialog\'s own grant: the row is re-read, then the request is settled', async () => {
+  it('Accept approves that request, and the rows are re-read so the new holder shows', async () => {
     const user = userEvent.setup();
     asEditor();
     render(<ManageAccessDialog entry={FOLDER} onClose={() => {}} />);
@@ -330,47 +313,50 @@ describe('the editors', () => {
     await user.click(await screen.findByRole('button', { name: 'Grant Owner to Rita' }));
 
     await waitFor(() =>
-      expect(api.grantAccess).toHaveBeenCalledWith(encodeURIComponent(DEFAULT_BRANCH), {
-        path: FOLDER.relativePath,
-        kind: 'folder',
-        verb: 'owner',
-        principal: RITA_PROPOSAL.principal,
-      }),
+      expect(requests.answerAccessRequest).toHaveBeenCalledWith(
+        'target-company-state',
+        'req-77',
+        { path: FOLDER.relativePath, kind: 'folder' },
+        'approve',
+      ),
     );
-    // The dialog re-reads its rows BEFORE the line goes, so the new row is on
-    // screen by the time the request disappears.
+    // The server writes the rule; the dialog grants nothing itself.
+    expect(api.grantAccess).not.toHaveBeenCalled();
     await waitFor(() => expect(api.fetchFileAccess.mock.calls.length).toBeGreaterThan(1));
-    await waitFor(() =>
-      expect(requests.reconcileAccessRequest).toHaveBeenCalledWith('target-company-state', 77, {
-        path: FOLDER.relativePath,
-        kind: 'folder',
-      }),
-    );
   });
 
   it('a failed Accept shows its error on that line, and the request stays', async () => {
     const user = userEvent.setup();
     asEditor();
-    api.grantAccess.mockRejectedValue(new Error('You can no longer edit this folder'));
+    requests.answerAccessRequest.mockRejectedValue(new Error('You can no longer edit this folder'));
     render(<ManageAccessDialog entry={FOLDER} onClose={() => {}} />);
 
     await user.click(await screen.findByRole('button', { name: 'Grant Owner to Rita' }));
 
     expect(await screen.findByText('You can no longer edit this folder')).toBeInTheDocument();
     expect(screen.getByText(/Rita asked for access to Research:/)).toBeInTheDocument();
-    expect(requests.reconcileAccessRequest).not.toHaveBeenCalled();
   });
 
-  it('Decline closes the change request and grants nothing', async () => {
+  it('Decline declines that request and grants nothing', async () => {
     const user = userEvent.setup();
     asEditor();
     render(<ManageAccessDialog entry={FOLDER} onClose={() => {}} />);
 
-    await user.click(
-      await screen.findByRole('button', { name: 'Decline the request from Rita' }),
-    );
+    const decline = await screen.findByRole('button', { name: 'Decline the request from Rita' });
+    requests.listAccessRequests.mockResolvedValue([]);
+    await user.click(decline);
 
-    await waitFor(() => expect(cancelPullRequest).toHaveBeenCalledWith(77));
+    await waitFor(() =>
+      expect(requests.answerAccessRequest).toHaveBeenCalledWith(
+        'target-company-state',
+        'req-77',
+        { path: FOLDER.relativePath, kind: 'folder' },
+        'decline',
+      ),
+    );
     expect(api.grantAccess).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(screen.queryByText(/Rita asked for access to Research:/)).not.toBeInTheDocument(),
+    );
   });
 });

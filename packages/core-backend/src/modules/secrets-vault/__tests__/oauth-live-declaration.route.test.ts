@@ -65,6 +65,8 @@ async function serve(opts: {
     accessControl: { canRead: async () => true, canWrite: async () => opts.canWrite ?? false },
     connectionProbe: {},
     kb: { defaultWorkspaceId: () => 'main' },
+    // Every path is kept in one workspace here; the question is asked there.
+    places: { ask: async (path: string, question: (wsId: string, at: string) => Promise<unknown>, otherwise: unknown) => question('main', path).catch(() => otherwise) },
     stateSecret: 'state-secret',
     publicBackendUrl: 'http://localhost:3000',
     publicFrontendUrl: 'http://localhost:5173',

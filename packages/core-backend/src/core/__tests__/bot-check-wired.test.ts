@@ -41,10 +41,13 @@ function lastArgument(construction: string): string {
 }
 
 describe('the bot check the composition root wires', () => {
-  it('hands the bot service’s address book to access, version control and auth, as each one’s last argument', async () => {
+  it('hands the bot service’s address book to access, version control and auth', async () => {
     const source = await fs.readFile(compositionRoot, 'utf8');
 
-    expect(lastArgument(constructionOf(source, 'AccessControlService'))).toBe('botAddresses');
+    // Access takes one object of what it needs: the book is its `bots`.
+    const access = source.slice(source.indexOf('new AccessControlService({'));
+    expect(source.match(/new AccessControlService\(/g) ?? [], 'AccessControlService is constructed once in the root').toHaveLength(1);
+    expect(access.slice(0, access.indexOf('\n  });'))).toMatch(/\n {4}bots: botAddresses,/);
     expect(lastArgument(constructionOf(source, 'AuthService'))).toBe('botAddresses');
     // Version control asks the access module, which holds the same book.
     expect(lastArgument(constructionOf(source, 'VersionControlService'))).toBe('(email) => accessControl.isBot(email)');

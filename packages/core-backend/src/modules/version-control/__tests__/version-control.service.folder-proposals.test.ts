@@ -7,7 +7,6 @@ import type { IChangeRequestReviewService } from '../change-request-review/chang
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
 import type { IAccessControl } from '../../access/access-control.interface.js';
 import type { FileLockService } from '../file-lock.service.js';
-import type { PendingCommitsService } from '../pending-commits.service.js';
 import type { Database } from '../../database/connection.js';
 import { hashEmail } from '../../../shared/email-identity.js';
 import { VersionControlService } from '../version-control.service.js';
@@ -42,7 +41,7 @@ function summary(over: Partial<PullRequestSummary> & { number: number; branch: s
 }
 
 interface Access {
-  /** Emails with write on roles.yaml at the base. */
+  /** The admins. */
   admins?: string[];
   /** Email → the folder prefixes it may write under at the base. */
   writes?: Record<string, string[]>;
@@ -83,13 +82,8 @@ function makeHarness(requests: PullRequestSummary[], access: Access = {}) {
   } as unknown as PullRequestService;
 
   const accessControl = {
-    canWriteAtRef: vi.fn(async (_ws: string, ref: string, email: string, p: string) => {
-      expect(ref).toBe('origin/main');
-      if (p === 'roles.yaml') return (access.admins ?? []).includes(email);
-      return false;
-    }),
-    canWriteBatchAtRef: vi.fn(async (_ws: string, ref: string, email: string, paths: string[]) => {
-      expect(ref).toBe('origin/main');
+    isAdmin: vi.fn(async (email: string) => (access.admins ?? []).includes(email)),
+    canWriteBatch: vi.fn(async (_ws: string, email: string, paths: string[]) => {
       const prefixes = access.writes?.[email] ?? [];
       return new Map(paths.map((p) => [p, prefixes.some((prefix) => p.startsWith(prefix))]));
     }),
@@ -100,9 +94,11 @@ function makeHarness(requests: PullRequestSummary[], access: Access = {}) {
     release: vi.fn().mockResolvedValue(undefined),
     hasAnyActive: vi.fn().mockResolvedValue(false),
   } as unknown as FileLockService;
-  const pendingCommits = {
-    hasAnyForWorkspace: vi.fn().mockResolvedValue(false),
-  } as unknown as PendingCommitsService;
+  // A draft's saves held in the database and not bundled yet: none, unless a test says so.
+  const draftSaves = {
+    bundle: vi.fn(async () => {}),
+    pending: vi.fn<(ws: string) => Promise<boolean>>(async () => false),
+  };
 
   const workspaceService = {
     getOrCreateForBranch: vi.fn(async (branch: string) => ({ id: encodeURIComponent(branch) })),
@@ -140,7 +136,6 @@ function makeHarness(requests: PullRequestSummary[], access: Access = {}) {
     workspaceService,
     accessControl,
     fileLocks,
-    pendingCommits,
     testKbContext(),
     openChangeGate(),
   );
@@ -155,7 +150,8 @@ function makeHarness(requests: PullRequestSummary[], access: Access = {}) {
       updating = null;
     }
   });
-  return { svc, git, prs, changed, closed, fileLocks, pendingCommits };
+  svc.bundleDraftsWith(draftSaves);
+  return { svc, git, prs, changed, closed, fileLocks, draftSaves };
 }
 
 const aliceRequest = summary({
@@ -359,9 +355,9 @@ describe('VersionControlService.removeFolderFromChangeRequests', () => {
   });
 
   it('keeps a request open, and says so, when it looks empty while a save to its branch is still landing', async () => {
-    const { svc, closed, pendingCommits } = makeHarness([bobRequest], { admins: [ALICE.email] });
-    // Bob's save is on disk, its commit still queued: not in the diff yet.
-    vi.mocked(pendingCommits.hasAnyForWorkspace).mockImplementation(async (ws) => ws === bobWs);
+    const { svc, closed, draftSaves } = makeHarness([bobRequest], { admins: [ALICE.email] });
+    // Bob's save is in the change queue, not bundled into a commit yet: not in the diff.
+    draftSaves.pending.mockImplementation(async (ws) => ws === bobWs);
     await expect(svc.removeFolderFromChangeRequests('Data/Reports', ALICE)).resolves.toEqual([
       { number: 40, removedPaths: ['Data/Reports/q3.md'], withdrawn: false, stillProposed: [], keptForSaves: true },
     ]);
@@ -563,8 +559,8 @@ describe('VersionControlService.closeEmptyChangeRequest', () => {
   });
 
   it('keeps it open when whether saves are landing cannot be read', async () => {
-    const { svc, closed, pendingCommits } = makeHarness([emptied]);
-    vi.mocked(pendingCommits.hasAnyForWorkspace).mockRejectedValue(new Error('db down'));
+    const { svc, closed, draftSaves } = makeHarness([emptied]);
+    draftSaves.pending.mockRejectedValue(new Error('db down'));
     await expect(svc.closeEmptyChangeRequest(40, ALICE)).resolves.toBe(false);
     expect(closed).toEqual([]);
   });

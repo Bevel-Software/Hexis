@@ -185,19 +185,16 @@ export interface RosterEntry {
 
 export type AccessRoster = Record<Verb, RosterEntry[]>;
 
-/** A grant source in the folder / frontmatter terms `file_stat` reports. */
+/** A grant source in the folder / file terms `file_stat` reports. */
 function toDecisionSource(
   source: GrantSource,
   kind: AccessTargetKind,
   repoRelTarget: string,
 ): AccessDecisionSource {
-  if (source.kind === 'ancestor') {
-    const slash = source.path.lastIndexOf('/');
-    return { kind: 'folder', path: slash === -1 ? '' : source.path.slice(0, slash), inherited: true };
-  }
+  if (source.kind === 'ancestor') return { kind: 'folder', path: source.path, inherited: true };
   return kind === 'folder'
     ? { kind: 'folder', path: repoRelTarget, inherited: false }
-    : { kind: 'frontmatter', path: repoRelTarget, inherited: false };
+    : { kind: 'file', path: repoRelTarget, inherited: false };
 }
 
 /**

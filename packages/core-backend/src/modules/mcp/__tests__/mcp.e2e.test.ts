@@ -281,7 +281,7 @@ const INITIALIZE = {
   params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'raw', version: '0' } },
 };
 
-const toolText = (res: { content?: unknown }) => (res.content as Array<{ text: string }>)[0].text;
+const toolText = (res: unknown) => ((res as { content: Array<{ text: string }> }).content)[0].text;
 const toolNames = async (client: Client) => (await client.listTools()).tools.map((t) => t.name).sort();
 
 afterEach(async () => {

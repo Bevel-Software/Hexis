@@ -30,9 +30,12 @@ export interface PublicConfigAddresses {
  */
 export function publicConfig(kb: KbContext, { marketplaceGitUrl, mcpUrl }: PublicConfigAddresses) {
   return {
+    // The branch the interface starts on. A deployment with no repository
+    // from before spaces starts on the first one its spaces have, and says
+    // none while it has no space.
     branchModel: {
-      defaultBranch: kb.defaultBranch,
-      protectedBranches: [...kb.protectedBranches],
+      defaultBranch: kb.landingBranch,
+      protectedBranches: kb.landingBranch ? [kb.landingBranch] : [],
     },
     /**
      * The three renameable KB roots, for the same reason as the branch
@@ -40,6 +43,13 @@ export function publicConfig(kb: KbContext, { marketplaceGitUrl, mcpUrl }: Publi
      * them, and they used to be compile-time constants.
      */
     kbLayout: kb.layout,
+    /**
+     * The folder of a workspace that holds the repository: the second
+     * segment of every file address the application reads. The browser
+     * needs it before it has a workspace, to read an address that names a
+     * space (`/knowledge/<Space>/<path>`).
+     */
+    kbDirName: kb.kbDirName,
     /**
      * The per-user marketplace git remote (see modules/marketplace). Same
      * derivation as `mcpUrl`: our address, userinfo stripped; the caller

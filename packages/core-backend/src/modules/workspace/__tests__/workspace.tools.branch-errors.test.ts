@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import type { Server as HttpServer } from 'node:http';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
@@ -13,6 +14,8 @@ import { exampleArguments } from '@bevel-software/platform-mcp-core';
 import { CodeModeUtcpClient } from '../../code-mode/index.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { NodeFs } from '../../kb-fs/node-fs.js';
+import { NodeGitRunner } from '../../version-control/index.js';
+import { DraftSearchFolders, FloatingReads, GitStoreObjects } from '../index.js';
 import { ToolRegistry } from '../../tool-registry/tool-registry.js';
 import { createToolHandlerFactory } from '../../tool-helpers/tool-handler.js';
 import { createToolContextResolver } from '../../tool-helpers/tool-context.js';
@@ -41,11 +44,7 @@ const allowAll = {
     new Map(paths.map((p) => [p, true])),
 } as unknown as IAccessControl;
 
-const stubCreatorAccess: ICreatorAccess = {
-  planForCreate: async () => null,
-  grantInExtractedFile: async () => null,
-  noteAccessFileWritten: () => {},
-};
+const stubCreatorAccess: ICreatorAccess = { grantForCreate: async () => {} };
 
 async function runGit(cwd: string, args: string[]): Promise<void> {
   await execFileAsync('git', args, {
@@ -136,6 +135,11 @@ describe('workspace tools — a branch that cannot be opened', () => {
       testKbContext({ kbDirName: KB_DIR }),
       new NodeFs(),
     );
+    // As production builds it: a draft is read from the repository, never from a working copy.
+    const repositoryDir = join(`${workspacesRoot}.repository`, '.kb-repositories', 'primary', `${KB_DIR}.git`);
+    workspaces.readCheckoutlessFromStore(new NodeFs(), new GitStoreObjects(new NodeGitRunner(), repositoryDir));
+    workspaces.readDraftsOverDefaultBranch(new FloatingReads(new NodeGitRunner(), repositoryDir));
+    workspaces.searchDraftsIn(new DraftSearchFolders(join(root, 'draft-search')));
 
     const resolve = createToolContextResolver({
       authService: {
@@ -183,7 +187,8 @@ describe('workspace tools — a branch that cannot be opened', () => {
       // Wired as the composition root wires it, so a missing branch is
       // answered before the tool runs, as it is in production.
       createToolHandlerFactory(resolve, undefined, {
-        defaultBranch: () => 'target-company-state',
+        defaultBranch: () => primaryBranch('target-company-state'),
+        inward: async (name) => name.startsWith('~') || ['undefined', 'null', ''].includes(name) ? name : primaryBranch(name),
         isMissing: (branch) => workspaces!.isBranchMissing(branch),
       }),
       new DocExtractService(docCacheDir, new WorkerDocumentExtractor()),
@@ -197,7 +202,6 @@ describe('workspace tools — a branch that cannot be opened', () => {
       new RoutineWritePolicyService(),
       {} as never,
       // Skill check, change gate, uploads, guide, downloads, starter packs, disk: not this file's business.
-      undefined,
       undefined,
       undefined,
       undefined,
@@ -468,15 +472,19 @@ describe('workspace tools — a branch that cannot be opened', () => {
     expect(await workspaceDirs()).toEqual([]);
   });
 
-  it('410s a branch a listing showed us and origin no longer has', async () => {
+  // A draft is read from the repository (4fa0b2562): one the host deleted is no branch, 404, whether a listing
+  // showed it or not. The 410 `remote-branch-gone` was a working copy's answer.
+  it('404s a draft a listing showed us and origin no longer has', async () => {
     const base = await start();
-    workspaces!.noteBranchesListed(['target-company-state', 'alice/draft']);
+    // A listing hands over references, as the git layer does.
+    workspaces!.noteBranchesListed([primaryBranch('target-company-state'), primaryBranch('alice/draft')]);
     await deleteOnHost('alice/draft');
 
     const { status, body } = await listFiles(base, 'alice/draft');
 
-    expect(status).toBe(410);
-    expect(body).toMatchObject({ kind: 'remote-branch-gone', branch: 'alice/draft' });
+    expect(status).toBe(404);
+    expect(body).toMatchObject({ kind: 'branch-not-found', branch: 'alice/draft' });
+    expect(await workspaceDirs()).toEqual([]);
   });
 
   it('serves a branch that exists', async () => {

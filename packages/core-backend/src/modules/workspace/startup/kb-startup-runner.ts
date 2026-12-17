@@ -9,7 +9,7 @@ import { logger } from '../../../shared/logging.js';
 // callback of its own, and a module logger of the same name would be
 // shadowed exactly where it is meant to be the default.
 const startupLog = logger('kb-startup');
-import { branchForWorkspaceId, workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import { branchForWorkspaceId, branchRefFor, gitBranchOf, repositoryKeyOfBranch, workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import type { KbBranch, OnServerStart, ServerStartContext } from './on-server-start.js';
 import { BOT_EMAIL, BOT_NAME, git, lsRemoteHeads, stampIdentity, withTempDir } from './kb-git.js';
 import { StoreTree, type StoreObjects } from './store-tree.js';
@@ -24,10 +24,11 @@ import {
   type GitFailureKind,
 } from '../../../shared/git-failure.js';
 import { redactSecret, urlQuerySecrets } from '../../../shared/redact-secret.js';
-import { normalizeRepositoryAddress, sameRepository, assertValidBranchName } from '../../kb-fs/index.js';
+import { normalizeRepositoryAddress, sameRepository, assertValidBranchName, readGitfile } from '../../kb-fs/index.js';
 import { setAsideClone, setAsideRepository, setAsideRootFor, setAsideStamp } from '../set-aside-clone.js';
 import { workingCopyShape, type WorkingCopyShape } from '../kb-repository.js';
 import type { FetchOptions, IKbRepository } from '../kb-repository.contract.js';
+import type { IKbRepositories } from '../kb-repositories.js';
 import { fetchInstant } from '../fetch-instant.js';
 import { SharedStartupPhase, type PhaseRunOptions, type SharedStartupPhaseState } from './shared-startup-phase.js';
 
@@ -85,6 +86,13 @@ export interface KbStartupRunnerOptions {
   checkouts?: { run<T>(key: string, fn: () => Promise<T>): Promise<T> };
   workspacesRoot: string;
   /**
+   * Where this repository's folder was in a release before every repository
+   * followed one folder rule (`formerRepositoryDirFor`). A folder still
+   * there is moved to where the repository is now, at the start of the
+   * phase. Absent: nothing is moved.
+   */
+  formerRepositoryDir?: string;
+  /**
    * Where a working copy of a repository that is no longer the configured one
    * is moved to, under a folder named for the moment it happened — see
    * `reconcileClonesWithConfiguredRepository`. THE SAME VALUE THE WORKSPACE
@@ -94,21 +102,10 @@ export interface KbStartupRunnerOptions {
    */
   setAsideRoot?: string;
   kbDirName: string;
-  templateDir: string;
   defaultBranch: () => string;
   protectedBranches: () => readonly string[];
-  /** Admins written into a freshly-seeded repo's roles.yaml (`ADMIN_EMAIL`). */
-  seedAdminEmails: readonly string[];
   /** The ordered step chain — core's steps plus whatever the distribution appends. */
   steps: readonly OnServerStart[];
-  /** The empty-remote seed commit builder (template tree + roles.yaml), injected
-      so the runner stays free of template knowledge. Receives the temp dir to
-      fill; the runner handles init/commit/push around it. Resolves to the
-      repo-relative paths the builder GENERATED itself (rather than copied from
-      the template) — the runner force-adds them after `git add -A`, so a
-      template `.gitignore` rule can never silently drop a required seed file
-      from the commit. */
-  buildSeedTree: (dir: string) => Promise<string[]>;
   /**
    * Called with the workspace id of each working copy the phase is ABOUT TO
    * set aside for being a clone of another repository, and awaited first.
@@ -172,6 +169,16 @@ export interface KbStartupRunnerOptions {
    */
   repository: IKbRepository;
   /**
+   * Every repository of the deployment, {@link repository} first, and the
+   * default branch of each by its key (as a branch reference; `''` when not
+   * known). Given both, each repository beside the first is made on disk and
+   * its default branch given a working copy, after the phase and whenever
+   * {@link KbStartupRunner.prepareOtherRepositories} is called. The phase
+   * itself (the seed, the steps, the conversions) is the first repository's.
+   */
+  repositories?: IKbRepositories;
+  defaultBranchOfRepository?: (repositoryKey: string) => string;
+  /**
    * The disk the steps were given (see `startup-fs.ts`). Given, a draft that
    * has no working copy is read from the repository and its changes are
    * committed from there: the phase makes no checkout for it. Absent, every
@@ -185,18 +192,10 @@ export interface KbStartupRunnerOptions {
    * from only together with `startupFs`.
    */
   storeObjects?: (repositoryDir: string) => StoreObjects;
-  /**
-   * What the one-time removal of draft checkouts asks of the rest of the
-   * process (see `removeDraftCheckouts`): whether anything is still queued or
-   * locked on a working copy, and the workspace service's word that a copy
-   * went. Absent, no checkout is ever removed.
-   */
-  draftCheckouts?: {
-    /** True while a commit is queued for the working copy (held ones included) or a lock in it is live. */
-    inUse(workspaceId: string): Promise<boolean>;
-    /** The copy is gone: the workspace service makes a fresh one on the next open. */
-    forget(workspaceId: string): void;
-  };
+  /** A draft's working copy from an earlier release went (`foldInDraftWorkingCopies`): the workspace service forgets it. */
+  onDraftWorkingCopyRemoved?: (workspaceId: string) => void;
+  /** Whether the change queue holds an entry not committed yet for a default branch's workspace: its working copy is the runner's then. */
+  changesWaitFor?: (workspaceId: string) => Promise<boolean>;
 }
 
 const UNFINISHED_CLONE_QUIET_MS = 60_000;
@@ -339,6 +338,73 @@ export class KbStartupRunner {
     });
   }
 
+  /**
+   * The repository a branch's working copy is a worktree of: the one its
+   * reference names. Every branch the phase itself visits is the first
+   * repository's; another one's is asked for only when its default branch is
+   * given a working copy ({@link prepareOtherRepositories}).
+   */
+  private repositoryOf(branch: string): IKbRepository {
+    return this.opts.repositories?.ofBranch(branch) ?? this.repository;
+  }
+
+  /** The repositories beside the first that this server-worker has seen made, with a working copy of their default branch. */
+  // eslint-disable-next-line bevel/no-worker-local-state -- spares this worker asking again for what is on the shared disk; a worker that has not seen one made looks at the disk, and finds it made
+  private readonly otherRepositoriesPrepared = new Set<string>();
+  /** The preparation in progress on this worker: a second caller's follows it. */
+  private preparingOthers: Promise<void> = Promise.resolve();
+
+  /**
+   * For each repository beside the first: make sure it is on disk, and that
+   * its default branch has a working copy, made or brought up to the remote
+   * as the first repository's default branch's is. One that fails (its remote
+   * cannot be reached, its default branch is not there) is logged and tried
+   * again at the next call; it never fails the caller, the boot, or the first
+   * repository's phase.
+   *
+   * `onlyNew` leaves alone the ones this worker has already seen made: for a
+   * repository that appears while the server runs, when the others' working
+   * copies are in use and must not be moved under whoever works in them.
+   */
+  prepareOtherRepositories(opts: { onlyNew?: boolean } = {}): Promise<void> {
+    const next = this.preparingOthers.then(async () => {
+      // Never beside the phase, which may be setting working copies aside.
+      await this.inFlight?.catch(() => undefined);
+      await this.prepareOthersOnce(opts.onlyNew === true);
+    });
+    this.preparingOthers = next.catch(() => undefined);
+    return this.preparingOthers;
+  }
+
+  private async prepareOthersOnce(onlyNew: boolean): Promise<void> {
+    const { repositories, defaultBranchOfRepository } = this.opts;
+    if (!repositories || !defaultBranchOfRepository) return;
+    // Whether or not the deployment has a repository from before spaces: a new one has none, and its spaces' repositories are these.
+    const others = repositories.all().filter((repository) => repository !== this.repository);
+    for (const key of [...this.otherRepositoriesPrepared]) {
+      // One that was removed and is added again is new again.
+      if (!others.some((repository) => repository.key === key)) this.otherRepositoriesPrepared.delete(key);
+    }
+    for (const repository of others) {
+      if (onlyNew && this.otherRepositoriesPrepared.has(repository.key)) continue;
+      try {
+        const branch = defaultBranchOfRepository(repository.key);
+        if (!branch) throw new Error('its default branch is not known');
+        await repository.ensure();
+        await this.ensureClone(branch);
+        // Its collection, once per start as the first repository's (never throws). Not for one added to a server that is serving.
+        if (!onlyNew) await repository.maintain();
+        this.otherRepositoriesPrepared.add(repository.key);
+        startupLog.info(`repository "${repository.key}": ready, with a working copy of its default branch "${branch}".`);
+      } catch (err) {
+        this.otherRepositoriesPrepared.delete(repository.key);
+        startupLog.error(`repository "${repository.key}" could not be prepared; the rest of the deployment is not affected, and it is tried again later:`, {
+          detail: this.redact(err instanceof Error ? err.message : String(err)),
+        });
+      }
+    }
+  }
+
   /** The run in progress on THIS worker, so two invokers share one rather than racing clones. */
   private inFlight: Promise<void> | null = null;
   /**
@@ -365,7 +431,9 @@ export class KbStartupRunner {
    * them without the URL around them.
    */
   private redact(text: string): string {
-    return redactSecret(text, [this.opts.gitRunner.credentials.token(), ...urlQuerySecrets(this.opts.kbRepoUrl())]);
+    // Every repository's token: the other repositories are brought up here too.
+    const tokens = this.opts.gitRunner.tokens?.() ?? [this.opts.gitRunner.credentials.token()];
+    return redactSecret(text, [...tokens, ...urlQuerySecrets(this.opts.kbRepoUrl())]);
   }
 
   /**
@@ -561,6 +629,11 @@ export class KbStartupRunner {
       // each run asks afresh.
       this.goneFromRemote.clear();
       this.listedAt = fetchInstant();
+      // Before the remote is asked: it needs none, and a server that starts
+      // with the remote down must still find its checkouts where it looks.
+      // The repository's own folder first: everything after asks it.
+      await this.moveRepositoryFolder();
+      await this.qualifyCheckoutFolders();
       const heads = await this.ensureRemote();
       // AFTER the remote answered: the configured address is known to be a
       // repository we can reach, so a clone of a different one is stale, not
@@ -570,9 +643,9 @@ export class KbStartupRunner {
       // one repository — after the address check, so a clone of another
       // repository is set aside rather than imported.
       await this.convertLegacyClones();
-      // Asked for by the operator, once: drafts whose checkouts can go are
-      // read from the repository from here on, this run included.
-      if (process.env.KB_REMOVE_DRAFT_CHECKOUTS === '1') await this.removeDraftCheckouts(heads);
+      // A draft has no working copy: what an earlier release left of them is
+      // folded into the repository, before anything reads a draft.
+      await this.foldInDraftWorkingCopies();
       const ctx = this.buildContext(heads, handles, objects);
 
       for (const step of this.opts.steps) {
@@ -656,6 +729,9 @@ export class KbStartupRunner {
       // disk no more: a later run reads them afresh.
       for (const h of handles.values()) if (h instanceof StoreBranchHandle) h.release();
     }
+    // The first repository is maintained. The others are made and given a
+    // working copy of their default branch; none of them can fail the run.
+    await this.prepareOthersOnce(false);
     startupLog.info(`phase complete (${((Date.now() - phaseStart) / 1000).toFixed(1)}s).`);
   }
 
@@ -672,7 +748,7 @@ export class KbStartupRunner {
     // fails for reasons of ours; this fails for reasons of the host's.
     let heads: Set<string>;
     try {
-      heads = await lsRemoteHeads(this.opts.gitRunner, url);
+      heads = await lsRemoteHeads(this.opts.gitRunner, url, this.repository.key);
       this.remoteContact = { at: Date.now(), ok: true };
     } catch (err) {
       // Git that never ran — no executable, a spawn refused — is a fact about
@@ -694,29 +770,19 @@ export class KbStartupRunner {
     const defaultBranch = this.opts.defaultBranch();
 
     if (heads.size === 0) {
-      if (this.opts.seedAdminEmails.length === 0) {
-        throw new Error(
-          'KB remote is empty and cannot be seeded: no initial Admin was supplied (ADMIN_EMAIL).',
-        );
-      }
       const seededByOther = await withTempDir(async (dir) => {
-        await git(this.opts.gitRunner, dir, ['init', '-b', defaultBranch]);
+        // Git's own names from here on: a branch reference names its repository too.
+        await git(this.opts.gitRunner, dir, ['init', '-b', gitBranchOf(defaultBranch)]);
         await stampIdentity(this.opts.gitRunner, dir);
-        const generated = await this.opts.buildSeedTree(dir);
-        await git(this.opts.gitRunner, dir, ['add', '-A']);
-        // The template may ship a `.gitignore` whose rules happen to match a
-        // GENERATED seed file (roles.yaml, a reserved root's .gitkeep) —
-        // `add -A` would silently drop it from the seed commit. Force-add
-        // exactly what the builder generated; `-f` on an already-staged path
-        // is a no-op.
-        if (generated.length > 0) await git(this.opts.gitRunner, dir, ['add', '-f', '--', ...generated]);
-        await git(this.opts.gitRunner, dir, ['commit', '-m', 'Seed knowledge base from Bevel template']);
+        // An empty repository gets its default branch, and no file: a
+        // repository holds what its spaces hold.
+        await git(this.opts.gitRunner, dir, ['commit', '--allow-empty', '-m', 'Start the repository']);
         for (const b of protectedBranches) {
-          if (b !== defaultBranch) await git(this.opts.gitRunner, dir, ['branch', b]);
+          if (b !== defaultBranch) await git(this.opts.gitRunner, dir, ['branch', gitBranchOf(b)]);
         }
         await git(this.opts.gitRunner, dir, ['remote', 'add', 'origin', url]);
         try {
-          await git(this.opts.gitRunner, dir, ['push', '-u', 'origin', ...protectedBranches]);
+          await git(this.opts.gitRunner, dir, ['push', '-u', 'origin', ...protectedBranches.map(gitBranchOf)]);
           return null;
         } catch (err) {
           // Two replicas racing to seed the same empty remote: both saw it
@@ -729,7 +795,7 @@ export class KbStartupRunner {
           // who seeded. A foreign seed is just an "existing remote"
           // discovered late, the same contract as a repo populated before
           // boot.
-          const reread = await lsRemoteHeads(this.opts.gitRunner, url);
+          const reread = await lsRemoteHeads(this.opts.gitRunner, url, this.repository.key);
           if (protectedBranches.every((b) => reread.has(b))) return reread;
           throw err;
         }
@@ -750,8 +816,8 @@ export class KbStartupRunner {
     for (const b of protectedBranches) {
       if (heads.has(b)) continue;
       await withTempDir(async (dir) => {
-        await git(this.opts.gitRunner, dir, ['clone', '--depth', '1', '-b', base, url, 'seed']);
-        await git(this.opts.gitRunner, path.join(dir, 'seed'), ['push', 'origin', `HEAD:refs/heads/${b}`]);
+        await git(this.opts.gitRunner, dir, ['clone', '--depth', '1', '-b', gitBranchOf(base), url, 'seed']);
+        await git(this.opts.gitRunner, path.join(dir, 'seed'), ['push', 'origin', `HEAD:refs/heads/${gitBranchOf(b)}`]);
       });
       heads.add(b);
       startupLog.info(`created missing protected branch "${b}" from "${base}"`);
@@ -774,23 +840,21 @@ export class KbStartupRunner {
       }
       return h;
     };
-    // A draft with no working copy is served from the repository (see
-    // `startupFs`): a boot reads it there instead of checking it out. A draft
-    // that has one is read from it, as before, so work queued against it and
-    // commits it holds unpushed stay exactly as they were. Protected branches
-    // keep their checkouts: they are the ones a running server works in.
+    // A draft is served from the repository (see `startupFs`): a boot reads
+    // it there and never checks it out, whatever an earlier release left at
+    // its path (a working copy `foldInDraftWorkingCopies` could not push
+    // stays there, and is not read). Protected branches keep their
+    // checkouts: they are the ones a running server works in.
     const draftFor = async (branch: string): Promise<PhaseBranch> => {
       const known = handles.get(branch);
       if (known) return known;
       const startupFs = this.opts.startupFs;
-      const checkout = path.join(this.opts.workspacesRoot, workspaceIdForBranch(branch), this.opts.kbDirName);
-      if (!startupFs || !objects || (await workingCopyShape(checkout)) !== 'none') return handleFor(branch);
+      if (!startupFs || !objects) return handleFor(branch);
       const h = new StoreBranchHandle(branch, startupFs, () => this.openStoreTree(branch, objects));
       handles.set(branch, h);
       return h;
     };
     return {
-      templateDir: this.opts.templateDir,
       defaultBranch: async () => handleFor(this.opts.defaultBranch()),
       protectedBranches: async () => this.opts.protectedBranches().map(handleFor),
       allBranches: async () => {
@@ -802,57 +866,58 @@ export class KbStartupRunner {
   }
 
   /**
-   * Remove the checkout of every draft that holds nothing the repository does
-   * not: asked for once, by setting `KB_REMOVE_DRAFT_CHECKOUTS=1` for one
-   * start, to give back the disk drafts' checkouts take. The draft itself is
-   * untouched, and the workspace service makes its checkout again the first
-   * time it is opened. With `startupFs` given, this boot reads it from the
-   * repository already.
-   *
-   * A checkout goes only when ALL of these hold, read just before it goes:
-   *  - it is a worktree of the repository (a full clone, a broken worktree or
-   *    anything else at the path is left for the paths that know it);
-   *  - its branch is on the remote, and its tip is there (equal to or behind
-   *    the remote-tracking tip): no commit of it exists only here;
-   *  - git sees no change in it, untracked and ignored files included: no
-   *    file saved to it waits for a commit;
-   *  - nothing is queued for it (held commits included, whose bytes are in
-   *    it) and no lock in it is live (`draftCheckouts.inUse`).
-   * Anything else keeps the checkout, and the boot goes on. Protected
-   * branches are never touched.
+   * A draft has no working copy: it is read from the repository, and a write
+   * to it is a save the bundler commits. A deployment from before that still
+   * has one working copy per draft it ever opened. Each start folds what is
+   * left of them into the repository and removes them:
+   *  - a file in it that no commit holds is committed, as the platform's;
+   *  - a commit the remote does not have is pushed to the draft's branch;
+   *  - then the working copy goes. Files git ignores go with it: no commit
+   *    would ever have held them.
+   * Only a worktree of this repository is touched (a full clone, a broken
+   * worktree or anything else at the path is left for the paths that know
+   * it). A default branch keeps its working copy; what it holds beyond its
+   * commits is committed and pushed the same way. One that cannot be folded in (the
+   * remote refused the push, or could not be reached) stays on disk and is
+   * tried again at the next start: its draft is read from the repository
+   * meanwhile, without what only the working copy holds.
    */
-  private async removeDraftCheckouts(heads: Set<string>): Promise<void> {
-    const draftCheckouts = this.opts.draftCheckouts;
-    if (!draftCheckouts) {
-      startupLog.warn('KB_REMOVE_DRAFT_CHECKOUTS=1, but this deployment cannot tell whether a checkout is in use: none is removed.');
-      return;
-    }
-    if (!(await this.repository.fetch(this.fetchWindow()))) {
-      startupLog.warn('KB_REMOVE_DRAFT_CHECKOUTS=1, but the repository could not be fetched: no checkout is removed this start.');
-      return;
-    }
+  private async foldInDraftWorkingCopies(): Promise<void> {
     const protectedSet = new Set(this.opts.protectedBranches());
     const entries = await fs.readdir(this.opts.workspacesRoot, { withFileTypes: true }).catch(() => []);
     let removed = 0;
     const kept: string[] = [];
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-      const branch = branchForWorkspaceId(entry.name);
-      if (protectedSet.has(branch)) continue;
+      let branch: string;
+      try {
+        branch = branchForWorkspaceId(entry.name);
+      } catch {
+        continue;
+      }
+      if (repositoryKeyOfBranch(branch) !== this.repository.key) continue;
       const checkout = path.join(this.opts.workspacesRoot, entry.name, this.opts.kbDirName);
       if ((await workingCopyShape(checkout)) !== 'worktree') continue;
-      // A check that cannot be made keeps the checkout: removal is only for
-      // what is proven to hold nothing the repository does not.
-      const why = await this.whyCheckoutStays(branch, entry.name, checkout, heads, draftCheckouts).catch(
-        (err: unknown) => `could not be checked: ${this.redact(err instanceof Error ? err.message : String(err))}`,
-      );
-      if (why) {
-        kept.push(`${branch} (${why})`);
+      if (protectedSet.has(branch)) {
+        // A default branch keeps its working copy. Files an earlier release
+        // saved into it and never committed (its commit queue is gone) are
+        // committed and pushed here, so the nodes read them from git. Not
+        // while the change queue holds an entry for it: the runner is then
+        // in the middle of writing that entry's files, and commits them itself.
+        try {
+          if (!(await this.opts.changesWaitFor?.(entry.name))) await this.foldIn(branch, checkout);
+        } catch (err) {
+          startupLog.warn(
+            `what the working copy of "${gitBranchOf(branch)}" holds beyond its commits could not be committed and pushed; the next start tries again: ` +
+              this.redact(err instanceof Error ? err.message : String(err)),
+          );
+        }
         continue;
       }
       try {
+        await this.foldIn(branch, checkout);
         await this.repository.removeWorktree(checkout, branch);
-        draftCheckouts.forget(entry.name);
+        this.opts.onDraftWorkingCopyRemoved?.(entry.name);
         removed++;
         // The workspace's folder too, when the checkout was all it held: one
         // that still holds staged files (its `tmp/`) keeps them, and itself.
@@ -864,34 +929,39 @@ export class KbStartupRunner {
         await removeEmptyDirs(path.join(workspaceDir, WORKSPACE_TMP_DIR)).catch(() => undefined);
         await fs.rmdir(workspaceDir).catch(() => undefined);
       } catch (err) {
-        kept.push(`${branch} (could not be removed: ${this.redact(err instanceof Error ? err.message : String(err))})`);
+        kept.push(`${gitBranchOf(branch)} (${this.redact(err instanceof Error ? err.message : String(err))})`);
       }
     }
-    startupLog.info(`removed ${removed} draft checkout(s); they are read from the repository and made again when opened.`);
-    if (kept.length > 0) startupLog.info(`kept ${kept.length} draft checkout(s): ${kept.join('; ')}`);
+    if (removed > 0) startupLog.info(`folded ${removed} draft working cop${removed === 1 ? 'y' : 'ies'} into the repository; a draft is read from the repository.`);
+    if (kept.length > 0) {
+      startupLog.warn(
+        `${kept.length} draft working cop${kept.length === 1 ? 'y' : 'ies'} could not be folded into the repository and will be tried again at the next start. ` +
+          `Until then the draft is read without what only its working copy holds: ${kept.join('; ')}`,
+      );
+    }
   }
 
-  /** Why the checkout of `branch` must stay, or null when nothing in it is missing from the repository. */
-  private async whyCheckoutStays(
-    branch: string,
-    workspaceId: string,
-    checkout: string,
-    heads: Set<string>,
-    draftCheckouts: NonNullable<KbStartupRunnerOptions['draftCheckouts']>,
-  ): Promise<string | null> {
-    if (!heads.has(branch) || !(await this.hasRemoteBranch(this.repository.dir, branch))) return 'not on the remote';
+  /** Everything the working copy of `branch` holds and the remote does not, on the remote; throws when it cannot get there. */
+  private async foldIn(branch: string, checkout: string): Promise<void> {
     const runner = this.opts.gitRunner;
+    const name = gitBranchOf(branch);
+    if ((await git(runner, checkout, ['status', '--porcelain=v1', '--untracked-files=all'])).trim() !== '') {
+      const env = {
+        GIT_AUTHOR_NAME: BOT_NAME,
+        GIT_AUTHOR_EMAIL: BOT_EMAIL,
+        GIT_COMMITTER_NAME: BOT_NAME,
+        GIT_COMMITTER_EMAIL: BOT_EMAIL,
+      };
+      await git(runner, checkout, ['add', '-A'], { env });
+      await git(runner, checkout, ['commit', '-m', 'Keep the changes saved before the upgrade'], { env });
+    }
     const local = (await git(runner, checkout, ['rev-parse', 'HEAD'])).trim();
-    const remote = (await git(runner, checkout, ['rev-parse', `refs/remotes/origin/${branch}`])).trim();
-    if (local !== remote) {
-      const behind = await git(runner, checkout, ['merge-base', '--is-ancestor', local, remote]).then(() => true, () => false);
-      if (!behind) return 'commits not on the remote';
-    }
-    if ((await git(runner, checkout, ['status', '--porcelain=v1', '--untracked-files=all', '--ignored'])).trim() !== '') {
-      return 'files not committed';
-    }
-    if (await draftCheckouts.inUse(workspaceId)) return 'queued commits or live locks';
-    return null;
+    // Pushed only when the working copy holds a commit no branch of the host
+    // has. One that holds nothing of its own is not pushed: a draft merged
+    // and then deleted on the host would come back.
+    const onRemote =
+      (await git(runner, checkout, ['for-each-ref', '--count=1', '--contains', local, 'refs/remotes/origin'])).trim() !== '';
+    if (!onRemote) await git(runner, checkout, ['push', 'origin', `${local}:refs/heads/${name}`]);
   }
 
   /**
@@ -1107,6 +1177,96 @@ export class KbStartupRunner {
    * in place (its tip was imported before it moved, and the worktree was not
    * used yet: the rename of step 5 comes first), and put back when it is not.
    */
+  /**
+   * The repository's folder follows the rule every repository's does
+   * (`repositoryDirOf`): a folder still where a release before that kept it
+   * is moved, and each checkout that names the old place is told the new one
+   * (`git worktree repair`).
+   *
+   * Safe to run again, and after a crash between the two halves: the move is
+   * made only while the old folder is there and the new one is not, and the
+   * repair is asked for every checkout that still names the old place,
+   * whichever start moved the folder. With both folders there nothing is
+   * touched: said in the log, for a person to look at.
+   */
+  private async moveRepositoryFolder(): Promise<void> {
+    const from = this.opts.formerRepositoryDir;
+    const to = this.repository.dir;
+    if (!from || path.resolve(from) === path.resolve(to)) return;
+    const there = (dir: string): Promise<boolean> => fs.stat(dir).then(() => true, () => false);
+    if (await there(from)) {
+      if (await there(to)) {
+        startupLog.warn(`the repository folder "${from}" was not moved: "${to}" is already there.`);
+        return;
+      }
+      await fs.mkdir(path.dirname(to), { recursive: true });
+      await fs.rename(from, to);
+      // The folder it was alone in, when it is empty now.
+      await fs.rmdir(path.dirname(from)).catch(() => undefined);
+      startupLog.info(`moved the repository folder to "${to}".`);
+    }
+    if (!(await there(to))) return;
+    const inOldPlace = (dir: string): boolean => {
+      const rel = path.relative(path.resolve(from), dir);
+      return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+    };
+    const checkouts: string[] = [];
+    for (const entry of await fs.readdir(this.opts.workspacesRoot, { withFileTypes: true }).catch(() => [])) {
+      if (!entry.isDirectory()) continue;
+      const checkout = path.join(this.opts.workspacesRoot, entry.name, this.opts.kbDirName);
+      const named = await readGitfile(path.join(checkout, '.git')).catch(() => null);
+      if (named !== null && inOldPlace(named)) checkouts.push(checkout);
+    }
+    if (checkouts.length === 0) return;
+    await git(this.opts.gitRunner, to, ['worktree', 'repair', ...checkouts]);
+    startupLog.info(`told ${checkouts.length} checkout(s) where the repository is now.`);
+  }
+
+  /**
+   * The disk half of migration `0028_spaces_and_nodes`: a checkout
+   * folder is named by its workspace id, and an id written before every
+   * branch named its repository has no `~<key>~` in front. Each such folder
+   * is renamed to the id it has now, and the repository is told where its
+   * worktrees went (`git worktree repair`).
+   *
+   * Safe to run again: a folder already renamed is not looked at, and the
+   * repair is asked for every checkout of this repository at each start that
+   * renamed one. A folder whose new name is taken stays, named in the log.
+   */
+  private async qualifyCheckoutFolders(): Promise<void> {
+    const entries = await fs.readdir(this.opts.workspacesRoot, { withFileTypes: true }).catch(() => []);
+    const prefix = branchRefFor(this.repository.key, '');
+    let renamed = 0;
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name.startsWith('~')) continue;
+      // Only a folder named as a workspace id of a branch: anything else is not ours.
+      const branch = branchForWorkspaceId(entry.name);
+      try {
+        if (workspaceIdForBranch(branch) !== entry.name) continue;
+        assertValidBranchName(branch);
+      } catch {
+        continue;
+      }
+      const from = path.join(this.opts.workspacesRoot, entry.name);
+      const to = path.join(this.opts.workspacesRoot, `${prefix}${entry.name}`);
+      if (await fs.stat(to).then(() => true, () => false)) {
+        startupLog.warn(`the checkout folder "${entry.name}" was not renamed: "${prefix}${entry.name}" is already there.`);
+        continue;
+      }
+      await fs.rename(from, to);
+      renamed += 1;
+    }
+    if (renamed === 0) return;
+    const checkouts: string[] = [];
+    for (const entry of await fs.readdir(this.opts.workspacesRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith(prefix)) continue;
+      const checkout = path.join(this.opts.workspacesRoot, entry.name, this.opts.kbDirName);
+      if ((await workingCopyShape(checkout).catch(() => 'none')) === 'worktree') checkouts.push(checkout);
+    }
+    if (checkouts.length > 0) await git(this.opts.gitRunner, this.repository.dir, ['worktree', 'repair', ...checkouts]);
+    startupLog.info(`renamed ${renamed} checkout folder(s) to name their repository.`);
+  }
+
   private async convertLegacyClones(): Promise<void> {
     let entries: import('node:fs').Dirent[];
     try {
@@ -1184,7 +1344,8 @@ export class KbStartupRunner {
 
   private async convertOneClone(branch: string, repoDir: string, aside: string, converted: string): Promise<void> {
     const onBranch = (await git(this.opts.gitRunner, repoDir, ['symbolic-ref', '--quiet', '--short', 'HEAD'])).trim();
-    if (onBranch !== branch) throw new Error(`it is on "${onBranch}", not on its own branch`);
+    // Git answers its own name for the branch.
+    if (onBranch !== gitBranchOf(branch)) throw new Error(`it is on "${onBranch}", not on its own branch`);
     // Uncommitted work is in the working tree, not in a commit the import can
     // carry; the clone keeps it, and is converted once it is committed.
     const dirty = (await git(this.opts.gitRunner, repoDir, ['status', '--porcelain=v1'])).trim();
@@ -1347,7 +1508,8 @@ export class KbStartupRunner {
       // of them: said here, so the log names the one to look at. The kind of
       // failure git's words were read as is kept, since the setup screen and
       // the degraded start decide by it.
-      const message = `the working copy of branch "${branch}" could not be prepared: ${err instanceof Error ? err.message : String(err)}`;
+      // The setup screen shows this sentence: the branch by its git name.
+      const message = `the working copy of branch "${gitBranchOf(branch)}" could not be prepared: ${err instanceof Error ? err.message : String(err)}`;
       throw new ClassifiedFailure(message, failureOf(err), { cause: err });
     }
   }
@@ -1508,8 +1670,9 @@ export class KbStartupRunner {
     // The phase opens every branch: the repository's one fetch in the window
     // brought them all, so each add reads it instead of asking the remote
     // for its branch again. A fetch that failed leaves the add to ask.
-    await this.repository.fetch(this.fetchWindow());
-    await this.repository.addWorktree(branch, repoDir, { fetchedSince: this.fetchedSince() });
+    const repository = this.repositoryOf(branch);
+    await repository.fetch(this.fetchWindow());
+    await repository.addWorktree(branch, repoDir, { fetchedSince: this.fetchedSince() });
     try {
       this.opts.onCloneCreated?.(workspaceIdForBranch(branch));
     } catch (err) {
@@ -1544,8 +1707,9 @@ export class KbStartupRunner {
       // ONE fetch for every worktree the phase visits, within the window: the
       // repository's. The phase is fail-closed, so a failed fetch stops it
       // with git's words, as the clone's own fetch did.
-      if (!(await this.repository.fetch(this.fetchWindow()))) {
-        const raw = `git fetch origin failed: ${String(this.repository.lastFetchFailure() ?? 'unknown failure')}`;
+      const repository = this.repositoryOf(branch);
+      if (!(await repository.fetch(this.fetchWindow()))) {
+        const raw = `git fetch origin failed: ${String(repository.lastFetchFailure() ?? 'unknown failure')}`;
         throw new ClassifiedFailure(this.redact(raw), classifyGitFailure(raw));
       }
       // The branch was listed before the fetch and deleted on the remote

@@ -1,15 +1,13 @@
 import {
   KNOWLEDGE_BASE_DIR,
   SKILLS_DIR,
-  currentKbLayout,
-  isPersonalPluginFolder,
-  pluginOfPath,
   type FileTreeEntry,
 } from '@bevel-software/platform-shared';
 import type { LibrarySkillSummary, PluginSummary } from '../../library';
 import type { ToolSecrets } from '../../secrets-vault';
-import { pathForPlugin, urlForLibraryItem, pluginLabel, pluginNameForPath, PERSONAL_PLUGIN_NAME } from '../../library';
+import { pathForPlugin, urlForLibraryItem, pluginLabel, pluginNameForPath } from '../../library';
 import { displayFileName } from '../../workspace';
+import { currentSpaceAddresses, pathBelowKbDir, spaceHolding } from '../../spaces';
 
 /**
  * What the search palette lists, flattened out of the two places it reads:
@@ -44,11 +42,20 @@ function pageTitle(path: string, kbDirName: string | null): string {
 
 /**
  * The folder a page sits in, said the way the explorer says it: relative to
- * the Knowledge section, which hoists `KnowledgeBase/`'s children and folds
- * any other content folder in beside them. A page at the top of the section
- * sits in "Knowledge".
+ * the space that holds it on `branch`, its name for a page at the space's
+ * top, as a hit of another space names its space. With no space to ask (no
+ * branch), relative to the Knowledge section, which hoists `KnowledgeBase/`'s
+ * children and folds any other content folder in beside them: a page at its
+ * top sits in "Knowledge".
  */
-function pageLocation(relativePath: string, kbDirName: string | null): string {
+function pageLocation(relativePath: string, kbDirName: string | null, branch: string | null): string {
+  const repositoryPath = pathBelowKbDir(relativePath, kbDirName);
+  const space = repositoryPath === null ? null : spaceHolding(currentSpaceAddresses().spaces, branch, repositoryPath);
+  if (space && repositoryPath !== null) {
+    const inside = space.folder === '' ? repositoryPath : repositoryPath.slice(space.folder.length + 1);
+    const folders = inside.split('/').slice(0, -1);
+    return folders.length > 0 ? folders.join(' / ') : space.name;
+  }
   let segments = relativePath.split('/');
   if (kbDirName && segments[0] === kbDirName) segments = segments.slice(1);
   if (segments[0] === KNOWLEDGE_BASE_DIR) segments = segments.slice(1);
@@ -66,6 +73,8 @@ export function pageResults(
   files: readonly FileTreeEntry[],
   kbDirName: string | null,
   excluded: { has(path: string): boolean },
+  /** The branch on screen, whose spaces locate each page. */
+  branch: string | null = null,
 ): SearchResult[] {
   return files
     .filter((f) => !excluded.has(f.relativePath))
@@ -73,16 +82,41 @@ export function pageResults(
       key: `page:${f.relativePath}`,
       kind: 'page',
       name: pageTitle(f.relativePath, kbDirName),
-      location: pageLocation(f.relativePath, kbDirName),
+      location: pageLocation(f.relativePath, kbDirName, branch),
       target: { kind: 'workspace', path: f.relativePath },
     }));
 }
 
 /**
+ * Page rows for files the server found by name in other spaces. Each opens
+ * at its own address, in its own space, and says which space it is in.
+ * `addressOf` is null for a file whose space cannot be opened: no row.
+ */
+export function foundPageResults(
+  found: readonly { spaceId: string; space: string; path: string; name: string }[],
+  addressOf: (file: { spaceId: string; path: string }) => string | null,
+): SearchResult[] {
+  return found.flatMap((file) => {
+    const url = addressOf(file);
+    if (url === null) return [];
+    const folders = file.path.split('/').slice(0, -1);
+    return [
+      {
+        key: `found:${file.spaceId}:${file.path}`,
+        kind: 'page' as const,
+        name: file.name.replace(/\.(md|markdown)$/i, ''),
+        location: [file.space, ...folders].join(' / '),
+        target: { kind: 'url' as const, url },
+      },
+    ];
+  });
+}
+
+/**
  * Where a skill or tool lives, as the Library names it: its plugin's display
  * name (the inline membership a skill carries, else the plugin whose folder
- * holds the path), the personal plugin for a personal shelf, and the shared
- * `Skills/` root by its own name.
+ * holds the path), the shared `Skills/` root by its own name, else
+ * "Skills & Tools".
  */
 function itemLocation(
   path: string,
@@ -91,8 +125,6 @@ function itemLocation(
 ): string {
   const plugin = memberships?.find((m) => !m.linked)?.name ?? pluginNameForPath(path, plugins);
   if (plugin) return pluginLabel(plugin, plugins);
-  const folder = pluginOfPath(path, currentKbLayout());
-  if (folder !== null && isPersonalPluginFolder(folder)) return PERSONAL_PLUGIN_NAME;
   if (path === SKILLS_DIR || path.startsWith(`${SKILLS_DIR}/`)) return SKILLS_DIR;
   return 'Skills & Tools';
 }

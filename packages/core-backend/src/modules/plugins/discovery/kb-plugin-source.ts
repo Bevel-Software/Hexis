@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { PLUGIN_MANIFEST_FILE, pluginManifestName, type KbLayout } from '@bevel-software/platform-shared';
-import type { DiscoveredPlugin, Discovery, PluginSource, PluginSourceWalk } from './plugin-source.js';
+import type { DiscoveredPlugin, Discovery, PluginSource, SpaceToDiscover } from './plugin-source.js';
 import type { IFsProbe, ITreeWalker, WalkListener } from '../../../shared/fs.contract.js';
 import type { KbContext } from '../../../shared/kb-context.js';
 import { readNativePlugin } from './native.source.js';
@@ -8,9 +8,8 @@ import { BUNDLE_FILE, loadRegistry, readBundlePlugin } from './bundle-dialect/bu
 import type { McpRegistry } from './bundle-dialect/registry.js';
 
 /**
- * THE plugin source: a LISTENER on the one walk of the checkout
- * (`walkKb`), reading every folder under the plugins root in whichever of
- * the two file shapes it carries.
+ * THE plugin source: a walk of one space's folder (`walkKb`), reading every
+ * folder in it in whichever of the two file shapes it carries.
  *
  *   plugin.json          → a native plugin (this platform's layout)
  *   plugin.bundle.json   → a bundle (the customer dialect, read-only)
@@ -45,16 +44,21 @@ export class KbPluginSource implements PluginSource {
     private readonly kb: Pick<KbContext, 'layout'>,
   ) {}
 
-  async discover(kbRoot: string): Promise<Discovery> {
-    return (await this.walkWith(kbRoot, [])).discovery;
-  }
-
-  async walkWith(kbRoot: string, listeners: readonly WalkListener[]): Promise<PluginSourceWalk> {
+  async discover(kbRoot: string, space: SpaceToDiscover): Promise<Discovery> {
+    // The space's folder is the root, read through whatever reads that tree.
+    const disk = space.files ?? this.disk;
     const warnings: string[] = [];
-    const registry = await loadRegistry(kbRoot, warnings);
-    const listener = pluginListener(this.disk, kbRoot, this.kb.layout, registry, warnings);
-    const { holes } = await this.disk.walkKb(kbRoot, [listener.listener, ...listeners]);
-    return { discovery: listener.result(), holes };
+    const registry = await loadRegistry(disk, kbRoot, warnings);
+    const found = pluginListener(disk, kbRoot, this.kb.layout, registry, warnings, space.folder);
+    // The walk starts at the space's folder. The listener takes paths from the repository's root.
+    const fromRoot = (rel: string) => (space.folder === '' ? rel : rel === '' ? space.folder : `${space.folder}/${rel}`);
+    await disk.walkKb(path.join(kbRoot, ...space.folder.split('/')), [
+      {
+        onDir: (rel, entries, dir) => found.listener.onDir?.(fromRoot(rel), entries, dir),
+        onHole: (rel, err) => found.listener.onHole?.(fromRoot(rel), err),
+      },
+    ]);
+    return found.result();
   }
 }
 
@@ -65,15 +69,16 @@ function pluginListener(
   layout: KbLayout,
   registry: McpRegistry | null,
   warnings: string[],
+  /** The folder of the space to look in; `''` is the whole repository. */
+  pluginsDir: string,
 ): { listener: WalkListener; result(): Discovery } {
-  const { pluginsDir } = layout;
   const unreadable: string[] = [];
   const plugins: DiscoveredPlugin[] = [];
   const seen = new Map<string, string>();
   /** Folders claimed as plugins (or as holes standing where a plugin may be): nothing beneath is looked at. */
   const claimed: string[] = [];
 
-  const underRoot = (rel: string) => rel === pluginsDir || rel.startsWith(`${pluginsDir}/`);
+  const underRoot = (rel: string) => pluginsDir === '' || rel === pluginsDir || rel.startsWith(`${pluginsDir}/`);
   const beneathClaimed = (rel: string) => claimed.some((c) => rel === c || rel.startsWith(`${c}/`));
 
   // Uniqueness is judged on the MANIFEST SLUG, not the raw name: `Sales Team`
@@ -97,7 +102,7 @@ function pluginListener(
         if (!underRoot(rel) || rel === pluginsDir || beneathClaimed(rel)) return;
         const has = (name: string) => entries.some((e) => e.isFile() && e.name === name);
         const dir = path.join(kbRoot, rel);
-        const relFolder = rel.slice(pluginsDir.length + 1);
+        const relFolder = pluginsDir === '' ? rel : rel.slice(pluginsDir.length + 1);
         if (has(PLUGIN_MANIFEST_FILE)) {
           claimed.push(rel);
           // A manifest that could not be read: a hole, and still claimed.
@@ -105,7 +110,7 @@ function pluginListener(
           if (native) claim(native);
         } else if (has(BUNDLE_FILE)) {
           claimed.push(rel);
-          const bundle = await readBundlePlugin(dir, rel, relFolder, registry, warnings, unreadable, layout);
+          const bundle = await readBundlePlugin(disk, dir, rel, relFolder, registry, warnings, unreadable, layout);
           if (bundle) claim(bundle);
         }
       },

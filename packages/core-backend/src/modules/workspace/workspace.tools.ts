@@ -15,7 +15,12 @@ import type { IRoutineWritePolicy } from './routine-write-policy.js';
 import type { ToolHandlerFactory } from '../tool-helpers/index.js';
 import { requireInternalSource, requireExternalSource } from '../tool-auth/index.js';
 import { workspaceIdForBranch } from '../../shared/workspace-id.js';
-import { GitInternalsError, PushNeedsAgentResolutionError, VersionControlValidationError } from '../../shared/domain-errors.js';
+import { ANSWERED_PATH_KEYS, SENTENCE_KEYS, toWorkspaceArgs, withOutwardPaths, type ISpaceDirectory } from '../spaces/index.js';
+import { parseNodeAddress, type AddressableKinds } from '../nodes/index.js';
+import { createNodeAddressTools } from './node-address-tools.js';
+import { IN_GIT, createDatabaseSpaceTools, type SearchOnDraft } from './database-space-tools.js';
+import type { SpaceFiles } from '../space-files/index.js';
+import { BranchNotFoundError, GitInternalsError, PushNeedsAgentResolutionError, VersionControlValidationError } from '../../shared/domain-errors.js';
 import { landingObstacle } from './landing-obstacle.js';
 // Leaf-level shared primitive (same exception `workspace.service.ts` already
 // relies on) — not a version-control service, so this stays inside the module boundary.
@@ -28,16 +33,17 @@ import {
   normalizePathArgs,
   normalizeWorkspacePath,
 } from '../kb-fs/index.js';
-import { GitGuardedFilesystem, MoveLockedError, MoveRacedError, type LockingFilesystem } from '../kb-fs/index.js';
+import { ACCESS_FILE_REFUSAL, AccessFileNotEditedError, GitGuardedFilesystem, MoveLockedError, MoveRacedError, isAccessFile, type LockingFilesystem } from '../kb-fs/index.js';
 import { assertNoGitInternalsSegment, assertNotGitInternals, hasGitInternalsSegment } from '../../shared/git-internals.js';
-import { FIXED_NAME_SOURCES, toKbRelative, resolveReadableMap, AccessDeniedError, unwritableRefusal } from '../access-model/index.js';
+import { toKbRelative, resolveReadableMap, AccessDeniedError, unwritableRefusal } from '../access-model/index.js';
 import type { ISessionSink } from './session-sink.js';
 import { isAbsence, type EntryStat, type ITreeWalker } from '../../shared/fs.contract.js';
 import { StoreLockingFilesystem } from './store-locking-filesystem.js';
 import { StoreReadFilesystem } from './store-read-filesystem.js';
 import { DraftSearch, type DraftSearchPlace } from './draft-search.js';
-import type { AccessDecisionSource, AccessTargetKind, IAccessControl } from '../access/index.js';
-import { accessRoster, resolveAccessView, accessMdPathForFolder, fileCarriesAccessRules, governingFolderOf } from '../access/index.js';
+import { ruledMoveInDraft } from './ruled-move.js';
+import type { AccessAction, AccessDecisionSource, AccessTargetKind, IAccessControl, createAccessTools } from '../access/index.js';
+import { accessRoster, resolveAccessView } from '../access/index.js';
 import type { DocExtractService } from './file-readers/doc-extract.service.js';
 import { displayPath, type FileKind, type FileReader, type FileReaderRegistry, type ReadOrigin, type ReadResult } from './file-readers/file-reader.js';
 import { fileTypeOf, needsContent } from './file-readers/content-mode.js';
@@ -49,25 +55,14 @@ import {
   folderPlaceholderPath,
   isFolderPlaceholder,
   isPlatformFile,
-  isPlatformFolder,
   platformFileCreationRefusal,
   platformFileRefusal,
-  platformFilesByDepth,
   platformFolderRefusal,
-  isRepositoryOwnFile,
-  repositoryOwnFileDeleteRefusal,
   entryExistsMessage,
   PERSONAL_DIR,
   type ExistingEntryKind,
 } from '@bevel-software/platform-shared';
 import type { KbContext } from '../../shared/kb-context.js';
-import {
-  AGENT_GUIDE_FILE,
-  isAgentGuidePath,
-  isManagedGuide,
-  withPlatformGuideAppended,
-  type AgentGuideReader,
-} from '../agent-guide/index.js';
 import { removeEmptyDirs } from './empty-dirs.js';
 import {
   compareSearchPaths,
@@ -81,7 +76,7 @@ import { FIRST_RUN_SECTION_ID, firstRunNote, knowledgeFolderIsNew, type FirstRun
 import { planMoveLinks } from './move-links.js';
 import { rethrowAsWriteDenial } from './write-denial.js';
 import type { IChangeReadGate } from '../access-model/index.js';
-import { notFound, orDeclaredNotFound, orNotFound } from './not-found.js';
+import { MISSING_LEAD, notFound, orDeclaredNotFound, orNotFound } from './not-found.js';
 import { sliceContent } from './content-slice.js';
 import { logger } from '../../shared/logging.js';
 import { printable } from '../../shared/printable.js';
@@ -351,6 +346,7 @@ const RESERVED_ROOT_NAME_TARGETS: Readonly<Record<string, readonly string[]>> = 
  * the folder is read-only through the ref, and `copy_file` to a repository
  * path is how a file is kept.
  */
+
 const TMP_REF_INPUTS: Readonly<Record<string, readonly string[]>> = {
   read_file: ['path'],
   file_stat: ['path'],
@@ -365,7 +361,7 @@ const TMP_REF_INPUTS: Readonly<Record<string, readonly string[]>> = {
  */
 const orTmpRef = (schema: JsonSchema): JsonSchema => ({
   ...schema,
-  description: `${schema.description ?? ''} Or a \`__tmp__/…\` ref to one file you staged in the workspace's tmp folder.`,
+  description: `${schema.description ?? ''} Or a \`__tmp__/…\` ref to one file you staged.`,
 });
 
 function asText(content: string | Buffer): string {
@@ -688,7 +684,7 @@ function refuseEntry(entry: Record<string, unknown>, err: unknown): void {
     entry.message = err.message;
     return;
   }
-  if (err instanceof GitInternalsError || err instanceof VersionControlValidationError) {
+  if (err instanceof GitInternalsError || err instanceof VersionControlValidationError || err instanceof AccessFileNotEditedError) {
     entry.error = (err.payload as { kind?: string } | undefined)?.kind ?? 'refused';
     entry.message = err.message;
     return;
@@ -980,8 +976,6 @@ async function grepTree(
   gate: ReadGate,
   notifyRead: (path: string) => Promise<void>,
   docs: DocGrepState,
-  /** A file the search leaves to its caller: never answered, never counted against `max`. */
-  skip: (path: string) => boolean = () => false,
 ): Promise<GrepMatch[]> {
   const scope = await look.scope(root);
   // A folder named with a trailing slash answers the paths it is spelled
@@ -991,7 +985,7 @@ async function grepTree(
   const at = (p: string): string => (base === '' ? p : `${base}/${p}`);
   // ripgrep already stays out of `.git`; the folder's every other spelling,
   // and the folder placeholder, are left out as everywhere else.
-  const shown = (p: string): boolean => !hasGitInternalsSegment(p) && !isFolderPlaceholder(p) && !skip(p);
+  const shown = (p: string): boolean => !hasGitInternalsSegment(p) && !isFolderPlaceholder(p);
   // Which reader owns an extension is the registry's answer, asked of a name
   // carrying it; a TextReader greps the bytes themselves, which is ripgrep's
   // pass. Extensions any other reader owns are left out of it.
@@ -1152,9 +1146,8 @@ export interface WorkspaceToolsPorts {
 /**
  * The paths among `paths` that `email` may NOT write on `branch`, judged
  * exactly as the lock gate judges them (`VersionControlService.acquireLock`):
- * on a protected branch only, against the access tree at HEAD, with no rules
- * at HEAD meaning allow. Empty on a draft branch — changes there reach a
- * protected branch only through a change request.
+ * on a protected branch only. Empty on a draft branch: changes there reach
+ * a protected branch only through a change request.
  */
 async function writeBlockedAtHead(
   accessControl: IAccessControl,
@@ -1170,13 +1163,7 @@ async function writeBlockedAtHead(
     if (rel !== null) byRel.set(rel, p);
   }
   if (byRel.size === 0) return [];
-  const verdicts = await accessControl.canWriteBatchAtRef(
-    workspaceIdForBranch(branch),
-    'HEAD',
-    email,
-    [...byRel.keys()],
-  );
-  if (!verdicts) return [];
+  const verdicts = await accessControl.canWriteBatch(workspaceIdForBranch(branch), email, [...byRel.keys()]);
   return [...byRel].filter(([rel]) => verdicts.get(rel) !== true).map(([, p]) => p);
 }
 
@@ -1224,14 +1211,13 @@ const isCallerRefusal = (err: unknown): err is Error & { status: number } =>
  *
  *  - the path rules: inside the repository, never the git folder in any
  *    spelling, never the checkout's own name at the repository root;
- *  - the platform's rule files. A file the platform reads by its fixed name
- *    at the root (`roles.yaml`, `groups.yaml`, `synced-groups.yaml`) never
- *    comes from an archive: an archive carrying one is refused whole. A
- *    folder's rules (`access.md` and `.bevelignore`, at any depth) land in
- *    the same commit as the files beside them, when the person may write
- *    them, and when one will not land, for any reason, nothing in the archive
- *    lands: files never arrive without the restriction they came with. A
- *    plugin's manifest (`plugin.json`) is content and lands like any file;
+ *  - the platform's rule files. A `.bevelignore`, at any depth, lands in the
+ *    same commit as the files beside it, when the person may write it. When
+ *    a rule file will not land, for any reason, nothing in the archive
+ *    lands: files never arrive without the rules they came with. An
+ *    `access.md` never lands, because the lock refuses it: it is skipped
+ *    with that reason and the rest lands. A plugin's manifest (`plugin.json`)
+ *    is content and lands like any file;
  *  - the write rule and read-before-write. A file's are the lock's own: the
  *    landing takes each file's lock, `acquireLock` asks them, and a refusal
  *    there comes back through `refusedAtLock`, so a gate the lock asks is
@@ -1240,7 +1226,7 @@ const isCallerRefusal = (err: unknown): err is Error & { status: number } =>
  *    protected branch, then read-before-write for a folder.
  *
  * `also` is the caller's own checks of each entry (the agent's write hook and
- * its run's write policy), asked after the path rules and the fixed-name rule;
+ * its run's write policy), asked after the path rules;
  * what it throws is passed on as it is. A gate that fails rather than refuses
  * (anything but a 4xx), the archive's read, a folder's or a file's at its
  * lock, is logged, and the caller is told only that it could not be checked.
@@ -1253,28 +1239,11 @@ export function archiveEntryJudge(
 ): ArchiveEntryJudge {
   const { accessControl, kb, changeGate } = gates;
   /**
-   * Which rule file an entry is: `never` (refuses the archive), `rule` (lands
-   * with the files or none do), or null (content). An entry whose name gives
-   * it no place is judged by its last segment, which names a folder's rules
-   * at any depth.
+   * Whether an entry is a rule file (`.bevelignore`): when one
+   * does not land, nothing lands. An entry whose name gives it no place is
+   * judged by its last segment, which names a rule file at any depth.
    */
-  const ruleFileOf = (wsPath: string | null, entryName: string): 'never' | 'rule' | null => {
-    if (wsPath === null) {
-      const name = entryName.replace(/\/+$/, '').split('/').pop() ?? '';
-      return platformFilesByDepth(kb.layout).anyDepth.includes(name) ? 'rule' : null;
-    }
-    const rel = toKbRelative(wsPath, kb.kbDirName);
-    if (rel === null) return null;
-    if ((FIXED_NAME_SOURCES as readonly string[]).includes(rel)) return 'never';
-    return isPlatformFile(rel, kb.layout) ? 'rule' : null;
-  };
-  const neverRefusal = (wsPath: string): ArchiveRefusedError =>
-    new ArchiveRefusedError(
-      wsPath,
-      `${displayPath(wsPath.slice(wsPath.lastIndexOf('/') + 1))} never comes from an archive: edit the file itself, ` +
-        'where the change is checked. Nothing in the archive was landed.',
-      422,
-    );
+  const isRuleFile = (wsPath: string | null, entryName: string): boolean => isPlatformFile(wsPath ?? entryName, kb.layout);
   /** Asked when it fails rather than refuses: logged, and named to the caller as unchecked. */
   const unchecked = (what: string, wsPath: string, err: unknown): ToolError => {
     log.warn(`archive: checking ${printable(wsPath)} on ${printable(branch)} failed: ${printable(err instanceof Error ? err.message : String(err))}`);
@@ -1308,7 +1277,6 @@ export function archiveEntryJudge(
       assertInsideRepo(wsPath, kb.kbDirName);
       assertNoGitInternalsSegment(wsPath);
       assertRepoRootNameFree(wsPath, kb.kbDirName, kb.layout.pluginsDir);
-      if (ruleFileOf(wsPath, wsPath) === 'never') throw neverRefusal(wsPath);
       await also?.(wsPath);
       if (kind === 'file') return;
       try {
@@ -1323,21 +1291,20 @@ export function archiveEntryJudge(
     },
     refusedAtLock: (wsPath, err) => {
       // The gate's refusal of this path: its own, and the entry's reason.
-      if (err instanceof AccessDeniedError) return;
+      // The lock's refusal of an `access.md` is that entry's reason too.
+      if (err instanceof AccessDeniedError || err instanceof AccessFileNotEditedError) return;
       // Any other refusal is the lock service's answer about the whole batch
       // (the branch is being deleted, a race to retry).
       if (isCallerRefusal(err)) throw err;
       throw unchecked('Whether these files may be written could not be checked, so nothing was landed.', wsPath, err);
     },
     skipped: (wsPath, entryName, why) => {
-      const rule = ruleFileOf(wsPath, entryName);
-      if (rule === null) return null;
+      if (!isRuleFile(wsPath, entryName)) return null;
       const at = wsPath ?? entryName;
-      if (rule === 'never') return neverRefusal(at);
       const reason = (why instanceof Error ? why.message : String(why)).replace(/\.\s*$/, '');
       return new ArchiveRefusedError(
         at,
-        `"${displayPath(at)}" could not land: ${reason}. An archive's access rules land with its files or not at all, ` +
+        `"${displayPath(at)}" could not land: ${reason}. An archive's rule files land with its files or not at all, ` +
           'so nothing in it was landed.',
         isCallerRefusal(why) ? why.status : 422,
       );
@@ -1389,15 +1356,6 @@ export function registerWorkspaceTools(
    */
   uploads?: AgentUploadStore,
   /**
-   * The start of the platform's agent guide and the list of its sections
-   * (`guideStartText` in `modules/agent-guide`), which `read_file` and
-   * `file_stat` answer at the guide's name in the repository root — after
-   * the knowledge base's own file of that name, when it has one. Optional for
-   * the harnesses that are about the file primitives; without it the two
-   * tools read the disk and nothing else.
-   */
-  agentGuide?: AgentGuideReader,
-  /**
    * The download-link store behind `request_file_download` — the way an agent
    * takes files OUT without their content passing through the model. Optional
    * for the harnesses about the file primitives; without it the tool is not
@@ -1425,6 +1383,36 @@ export function registerWorkspaceTools(
    * other file primitives; without it `grep` is not mounted.
    */
   patternMatcher?: IPatternMatcher,
+  /**
+   * The spaces of the deployment (see `modules/spaces`). A path names its
+   * space first (`<kbDirName>/<Space>/…`), and a space may live in a
+   * repository of its own: with this, every tool turns such a path into the
+   * branch and path of that repository before its handler runs, and the paths
+   * it answers back into space paths. Optional for the harnesses about the
+   * file primitives; without it a path is a path of the first repository.
+   */
+  spaces?: Pick<ISpaceDirectory, 'resolve' | 'spacePathOf' | 'spaces'>,
+  /**
+   * The kinds of node that are in no space and are addressed
+   * `<kbDirName>/Nodes/<Kind>/<id>` (a role, a group: see
+   * `nodes/node-addresses.ts`). With this, the file tools read and write
+   * such a node (`node-address-tools.ts`). Optional for the harnesses about
+   * the file primitives; without it `Nodes` is a path like any other.
+   */
+  nodeKinds?: AddressableKinds,
+  /**
+   * What `get_access` and `set_access` run (`access/access.tools.ts`).
+   * Optional for the harnesses about the file primitives; without it the two
+   * tools are not mounted.
+   */
+  accessTools?: ReturnType<typeof createAccessTools>,
+  /**
+   * The files of the spaces kept in the database only: personal spaces
+   * (`modules/space-files`). With this and `spaces`, the file tools read and
+   * write such a space (`database-space-tools.ts`). Optional for the
+   * harnesses about the file primitives.
+   */
+  spaceFiles?: SpaceFiles,
 ): WorkspaceToolsPorts {
   const { kbDirName } = kb;
   /**
@@ -1454,8 +1442,38 @@ export function registerWorkspaceTools(
     userEmail: ctx.user.email,
   });
 
+  /**
+   * A listing of the root: the spaces, as folders, and nothing else. Every
+   * file is in a space, so what a repository holds beside its spaces'
+   * folders is not listed. The spaces kept in a repository that the caller
+   * may read, as any folder; the caller's own spaces kept in the database
+   * and `Nodes/` are added by what follows this. On any branch: a space is
+   * listed whichever branch the call names.
+   */
+  const spacesAtRoot = async <T,>(result: T, named: Record<string, unknown>, ctx: ToolContext): Promise<T> => {
+    const listing = result as { entries?: Array<{ name: string }> } | null;
+    if (!spaces || !listing || !Array.isArray(listing.entries) || named.path !== kbDirName) return result;
+    const entries: Array<{ name: string; type: 'directory'; canWrite: boolean }> = [];
+    for (const space of spaces.spaces()) {
+      if (space.repositoryKey === null) continue;
+      const branch = kb.defaultBranchOfRepository(space.repositoryKey);
+      if (!branch) continue;
+      const workspaceId = workspaceIdForBranch(branch);
+      // A space that cannot be judged (its repository is not on this disk yet) is left out, not guessed at.
+      if (!(await accessControl.canRead(workspaceId, ctx.user.email, space.folder).catch(() => false))) continue;
+      const inside = space.folder ? `${space.folder}/.gitkeep` : '.gitkeep';
+      entries.push({
+        name: space.name,
+        type: 'directory',
+        canWrite: await accessControl.canWrite(workspaceId, ctx.user.email, inside).catch(() => false),
+      });
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    return { ...listing, entries } as T;
+  };
+
   /** A repo-relative path in the workspace-relative form every tool speaks. */
-  const toWs = (rel: string): string => (rel ? `${kbDirName}/${rel}` : kbDirName);
+  const toWs =(rel: string): string => (rel ? `${kbDirName}/${rel}` : kbDirName);
 
   /**
    * `canWrite` for workspace paths, as `list_files` and `read_file` report it:
@@ -1465,14 +1483,15 @@ export function registerWorkspaceTools(
    * the repository root; a path outside the repository never lands on the
    * default branch, so it is `false`.
    */
-  const canWriteAt = async (ctx: ToolContext, wsPaths: string[]): Promise<Map<string, boolean>> => {
+  const canWriteAt = async (ctx: ToolContext, wsPaths: string[], branch: string): Promise<Map<string, boolean>> => {
     const relOf = (p: string): string | null => {
       const norm = p.replace(/^\/+/, '').replace(/\/+$/, '');
       return norm === kbDirName ? '' : toKbRelative(norm, kbDirName);
     };
     const rels = wsPaths.map(relOf);
     const verdicts = await defaultBranchWriteVerdicts(
-      { accessControl, defaultWorkspaceId: () => kb.defaultWorkspaceId() },
+      // The default branch of the repository the read branch is in: where its change would land.
+      { accessControl, defaultWorkspaceId: () => workspaceIdForBranch(kb.defaultBranchOf(branch) || kb.landingBranch) },
       ctx,
       rels.filter((r): r is string => r !== null),
     );
@@ -1483,10 +1502,8 @@ export function registerWorkspaceTools(
   /**
    * What `file_stat` adds to its `access` verdicts when asked to explain them:
    * `why` each verdict holds, from the resolver the gates use, and — only for
-   * someone who may write the path's access rules, the same gate the Manage
-   * access dialog's grant route applies — the roster that dialog lists. A file
-   * that cannot carry rules of its own is governed by its folder's
-   * `access.md`, so that is the file the gate asks about.
+   * someone who may change the path's access rules, the same gate the Manage
+   * access dialog's grant route applies — the roster that dialog lists.
    */
   const explainAccessAt = async (branch: string, ctx: ToolContext, p: string, kind: AccessTargetKind) => {
     const norm = p.replace(/^\/+/, '').replace(/\/+$/, '');
@@ -1501,17 +1518,11 @@ export function registerWorkspaceTools(
     const why = Object.fromEntries(
       Object.entries(explained).map(([verb, { source, via, principal }]) => [verb, { source: sourceToWs(source), via, principal }]),
     );
-    const rulesPath =
-      kind === 'folder'
-        ? accessMdPathForFolder(rel)
-        : fileCarriesAccessRules(rel)
-          ? rel
-          : accessMdPathForFolder(governingFolderOf(rel));
-    if (!(await accessControl.canWrite(workspaceId, email, rulesPath))) {
+    if (!(await accessControl.canWrite(workspaceId, email, rel)) && !(await accessControl.isAdmin(email))) {
       return {
         why,
         roster: null,
-        rosterReason: `You cannot change who has access here (no write on ${toWs(rulesPath)}), so only your own access is shown.`,
+        rosterReason: `You cannot change who has access here (no write on ${toWs(rel)}), so only your own access is shown.`,
       };
     }
     const roster = accessRoster(await resolveAccessView(accessControl, workspaceId, rel, email, kind), kind, rel);
@@ -1635,11 +1646,11 @@ export function registerWorkspaceTools(
    * move's or copy's preview.
    *
    * `accessAt(dest)` is the wrong answer to that question for a folder: the
-   * destination on disk has neither the folder nor the `access.md` files it
-   * carries, so it describes the destination's PARENT. A rename of a folder
-   * that names the caller owner in its own `access.md` therefore warned
-   * about losing owner access the move was about to hand straight back, and
-   * a warning that is wrong is a warning people learn to click through.
+   * destination has neither the folder nor the rules that go with it, so it
+   * describes the destination's PARENT. A rename of a folder whose own rules
+   * name the caller owner therefore warned about losing owner access the
+   * move was about to hand straight back, and a warning that is wrong is a
+   * warning people learn to click through.
    *
    * Preview only, like everything else in this section: it answers what the
    * caller WILL have, never whether they may do it. The write verdicts that
@@ -1678,9 +1689,9 @@ export function registerWorkspaceTools(
    * carries no rules — so the preview never answers before the write
    * verdict. Whether the file is there at all is `statTmpFile`'s to say.
    */
-  const tmpSourceText = (branch: string, ctx: ToolContext, ref: string): Promise<string> =>
+  const tmpSourceText = (ctx: ToolContext, ref: string): Promise<string> =>
     ctx.workspaceService
-      .readTmpFile(workspaceIdForBranch(branch), ctx.user.id, ref)
+      .readTmpFile(ctx.user.id, ref)
       .then((bytes) => bytes.toString('utf-8'))
       .catch(() => '');
 
@@ -1719,7 +1730,7 @@ export function registerWorkspaceTools(
     // no rules from the source ('' — what an unreadable source carries), so
     // its `access.after` is the destination's own rules for the caller.
     const blocked = await writeBlocked(branch, ctx, [dest]);
-    const sourceContent = fromTmp ? (blocked.length > 0 ? '' : await tmpSourceText(branch, ctx, src)) : undefined;
+    const sourceContent = fromTmp ? (blocked.length > 0 ? '' : await tmpSourceText(ctx, src)) : undefined;
     const [before, after] = await Promise.all([
       fromTmp ? TMP_ACCESS : accessAt(branch, ctx, src),
       accessAfter(branch, ctx, src, dest, { sourceRemains: true, sourceContent }),
@@ -1743,7 +1754,7 @@ export function registerWorkspaceTools(
     // A tmp ref names one file by rule: resolving it is the whole look, and
     // a folder or nothing there is refused by the resolver itself.
     const kind = fromTmp
-      ? (await orNotFound(src, () => ctx.workspaceService.statTmpFile(workspaceIdForBranch(branch), ctx.user.id, src), 'Nothing to copy'), 'file' as const)
+      ? (await orNotFound(src, () => ctx.workspaceService.statTmpFile(ctx.user.id, src), 'Nothing to copy'), 'file' as const)
       : await kindOf(fs, src);
     if (kind === null) throw notFound(src, 'Nothing to copy');
     const srcFiles = kind === 'folder' ? (await filesUnder(fs, src)).files : [src];
@@ -1800,7 +1811,7 @@ export function registerWorkspaceTools(
   const copyFromTmp = async (fs: LocalFilesystem, branch: string, ctx: ToolContext, src: string, dest: string): Promise<void> => {
     const bytes = await orNotFound(
       src,
-      () => ctx.workspaceService.readTmpFile(workspaceIdForBranch(branch), ctx.user.id, src),
+      () => ctx.workspaceService.readTmpFile(ctx.user.id, src),
       'Nothing to copy',
     );
     try {
@@ -1864,34 +1875,33 @@ export function registerWorkspaceTools(
    * spelling (see `onDiskSpelling`), so an alternate casing on a
    * case-insensitive disk is judged as the item it opens.
    */
-  const managedReason = (path: string, kind: 'file' | 'folder'): string | undefined => {
+  const managedReason = (path: string, kind: 'file' | 'folder', branch: string): string | undefined => {
     const norm = path.replace(/^\.?\/+/, '').replace(/\/+$/, '');
     if (isGitMetadata(norm)) return `"${norm}" is git metadata and cannot be moved or deleted.`;
     if (kind === 'file') {
+      if (isAccessFile(norm)) return ACCESS_FILE_REFUSAL;
       const rel = toKbRelative(norm, kbDirName);
       return rel !== null && isPlatformFile(rel, kb.layout) ? platformFileRefusal(rel) : undefined;
     }
     if (norm === '' || norm === kbDirName) return platformFolderRefusal('');
     const rel = toKbRelative(norm, kbDirName);
-    return rel !== null && isPlatformFolder(rel, kb.layout) ? platformFolderRefusal(rel) : undefined;
+    return rel !== null && kb.isPlatformFolder(branch, rel) ? platformFolderRefusal(rel) : undefined;
   };
 
   /**
    * Why `delete_file` may not delete the FILE at `path` whoever asks, or
-   * undefined when the caller's write access decides. Narrower than
-   * {@link managedReason}: a nested `access.md` never moves, but whoever may
-   * write it may delete it — as in the app — and its folder then follows its
-   * parent's rules. The root's `access.md` and `roles.yaml` are deleted by
-   * nobody. Judged on the on-disk spelling, as `managedReason` is.
+   * undefined when the caller's write access decides. Git metadata and an
+   * `access.md` are refused as a move of them is. Any other platform file is
+   * refused with a sentence about deleting. Judged on the on-disk spelling,
+   * as `managedReason` is.
    */
   const fileDeleteRefusal = (path: string): string | undefined => {
     const norm = path.replace(/^\.?\/+/, '').replace(/\/+$/, '');
-    if (isGitMetadata(norm)) return managedReason(norm, 'file');
+    if (isGitMetadata(norm) || isAccessFile(norm)) return managedReason(norm, 'file', '');
     const rel = toKbRelative(norm, kbDirName);
     if (rel === null || !isPlatformFile(rel, kb.layout)) return undefined;
-    if (isRepositoryOwnFile(rel, kb.layout)) return repositoryOwnFileDeleteRefusal(rel);
     const name = rel.slice(rel.lastIndexOf('/') + 1);
-    return name === 'access.md' ? undefined : `${name} is a platform file and cannot be deleted through the agent tools.`;
+    return `${name} is a platform file and cannot be deleted through the agent tools.`;
   };
 
   /**
@@ -2116,6 +2126,54 @@ export function registerWorkspaceTools(
   const linkRefusal = (path: string): string =>
     `"${path}" is a symbolic link; the agent tools never follow or remove links.`;
 
+  /** The file tools' answers for a node outside any space; null when no kind is registered. */
+  const nodeAddresses = nodeKinds
+    ? createNodeAddressTools({
+        kinds: nodeKinds,
+        kbDirName,
+        beforeRead: (ctx, branch, path) => notifyAgentRead(agentAccessGate, ctx, branch, path),
+        beforeWrite: async (ctx, branch, path) => {
+          writePolicy.assertPathWritable(ctx.sessionId, path);
+          await assertAgentWriteAllowed(agentAccessGate, ctx, branch, path);
+        },
+        modeOf,
+        decideWrite,
+      })
+    : null;
+
+  /** The file tools' answers for a space kept in the database only; null when there is none to reach. */
+  const databaseSpaces =
+    spaces && spaceFiles
+      ? createDatabaseSpaceTools({
+          spaces,
+          files: spaceFiles,
+          kbDirName,
+          beforeRead: (ctx, branch, path) => notifyAgentRead(agentAccessGate, ctx, branch, path),
+          beforeWrite: async (ctx, branch, path) => {
+            writePolicy.assertPathWritable(ctx.sessionId, path);
+            await assertAgentWriteAllowed(agentAccessGate, ctx, branch, path);
+          },
+          modeOf,
+          decideWrite,
+          isDefaultBranch: (branch) => kb.isDefaultBranch(branch),
+          defaultBranchOf: (repositoryKey) => kb.defaultBranchOfRepository(repositoryKey),
+          workspaceIdOf: workspaceIdForBranch,
+          access: accessControl,
+          assertTextWritable: (path) => assertNotDocumentEdit(readers, path),
+          // A document's text is its extraction, made once and remembered by
+          // content (`searchableText`): the same one a draft's search reads.
+          isDocument: (path) => readers.readerFor(path) instanceof DocumentReader,
+          documentText: async (ctx, branch, path, budget) => {
+            const fs = await ctx.getFilesystem(branch);
+            const docs: DocGrepState = { readers, origin: { workspaceId: workspaceIdForBranch(branch) }, uncachedBudget: budget.left, skippedUncached: 0 };
+            // A document that cannot be read (gone since the listing, damaged) holds nothing to search.
+            const found = await searchableText(async (p) => (await fs.readFile(p)) as Buffer, path, docs).catch(() => ({ kind: 'no-text' as const }));
+            budget.left = docs.uncachedBudget;
+            return found.kind === 'text' ? found.text : found.kind === 'budget-skipped' ? 'later' : null;
+          },
+        })
+      : null;
+
   const mount = (spec: {
     name: string;
     /**
@@ -2156,6 +2214,12 @@ export function registerWorkspaceTools(
     writeScope?: boolean;
     /** Arguments this tool refuses by name itself, with its own wording (see `ToolDefSpec.refusesItself`). */
     refusesItself?: string[];
+    /**
+     * The tool takes no branch: it runs on the default branch of the
+     * repository its path is in, and it answers a `Nodes/<Kind>` path itself
+     * (the access tools: access is the same on every branch).
+     */
+    everyBranch?: boolean;
     handler: ToolHandler;
   }): void => {
     const path = `/api/agent/tools/${spec.name}`;
@@ -2187,14 +2251,8 @@ export function registerWorkspaceTools(
     registry.registerInternalTool(def);
     if (!spec.internalOnly) registry.registerExternalTool(def);
     /**
-     * What the agent reads about this tool, rebuilt from whatever is in effect
-     * NOW: the layout's names and the notes the deployment registered.
-     *
-     * The catalog FOLLOWS the layout. The conventions reminder above names the
-     * guide, and several descriptions name it again as a platform file, so the
-     * save that completes first-run setup — which applies the names the admin
-     * just chose, in that same request, without a restart — must be able to
-     * move the text with them. Rewritten in place: the registry holds this
+     * What the agent reads about this tool, rebuilt from the notes the
+     * deployment registered. Rewritten in place: the registry holds this
      * object, both surfaces hold the same one, and re-registering would be a
      * duplicate name. The `sessionId` input is rewritten on the DEF rather
      * than on `SESSION_ID_INPUT`, because `toolDef` copies the schema it is
@@ -2210,7 +2268,6 @@ export function registerWorkspaceTools(
     // runs), and then on every later change: a note may be registered AFTER
     // the mount, from the tool-surface hook an overlay registers on.
     redescribe();
-    kb.onLayoutApplied(redescribe);
     agentAccessGate.notes.onChange(redescribe);
     // Internal-only tools keep their route mounted — our agent calls them over
     // the same loopback — but gate them to internal-source callers so an
@@ -2228,15 +2285,68 @@ export function registerWorkspaceTools(
       // exactly the inputs `TMP_REF_INPUTS` names and refused in every other
       // one first, so no tool sees one it does not resolve itself.
       toolHandler(
-        async (args, ctx) => {
+        async function run(args, ctx): Promise<unknown> {
           // BEFORE the normaliser: see `assertToolPathsNotGitInternals`.
           if (spec.fileTool !== false) await assertToolPathsNotGitInternals(args, ctx);
           // The normaliser admits a tmp ref in exactly the inputs
           // `TMP_REF_INPUTS` names and refuses it in every other one first.
-          const normalized = normalizePathArgs(args, kbDirName, {
+          const named = normalizePathArgs(spec.everyBranch ? { ...args, branch: kb.defaultBranchName } : args, kbDirName, {
             tool: spec.name,
             tmpRefInputs: TMP_REF_INPUTS[spec.name],
           });
+          const isNodeAddress = (value: string): boolean => {
+            const rel = toKbRelative(value, kbDirName);
+            return rel !== null && parseNodeAddress(rel) !== null;
+          };
+          // A node outside any space (`<kbDirName>/Nodes/<Kind>/<id>`) is no
+          // file of a branch: a call that names one is answered from the
+          // database, here, and no handler runs.
+          const ofNode = spec.everyBranch ? undefined : nodeAddresses?.answer(spec.name, named, ctx);
+          if (ofNode !== undefined) return ofNode;
+          // A space kept in the database only (a personal space) has no
+          // branch either: a call into one is answered from its nodes.
+          // A search of the root on a draft looks at the draft: each space of
+          // the draft's repository is searched by this same tool, called
+          // with that space as its path.
+          const searchOnDraft: SearchOnDraft | undefined =
+            spec.name === 'grep'
+              ? async (spacePath, max) => {
+                  try {
+                    const found = (await run({ ...args, path: spacePath, max_results: max }, ctx)) as {
+                      matches?: { path: string; line: number; text: string }[];
+                      truncated?: boolean;
+                    };
+                    return { matches: found.matches ?? [], truncated: found.truncated === true };
+                  } catch (err) {
+                    const status = (err as { status?: unknown }).status;
+                    // No such draft in that space's repository: it is searched as its default branch holds it.
+                    if (err instanceof BranchNotFoundError || (err as { payload?: { kind?: unknown } }).payload?.kind === 'branch-not-found') return null;
+                    // A space the caller may not read at its top is not there for them.
+                    if (status === 403) return { matches: [], truncated: false };
+                    throw err;
+                  }
+                }
+              : undefined;
+          const ofDatabaseSpace = spec.everyBranch ? undefined : databaseSpaces?.answer(spec.name, named, ctx, searchOnDraft);
+          if (ofDatabaseSpace !== undefined) {
+            const fromNodes = await ofDatabaseSpace;
+            // What a node does not keep is read by the handler below, from git.
+            if (fromNodes !== IN_GIT) return fromNodes;
+          }
+          // A path names its space first. For a space in a repository of
+          // its own, the call runs on that repository's branch, at the path
+          // from its root; a space of the first repository is its folder
+          // there, and nothing changes.
+          const skip = spec.everyBranch ? (value: string) => isTmpRef(value) || isNodeAddress(value) : isTmpRef;
+          // The access rules name a path without the repository folder in front, in a refusal and in its reason.
+          const placed = spaces ? toWorkspaceArgs(spaces, kbDirName, named, { skip, bareNames: true }) : null;
+          const normalized = placed?.args ?? named;
+          // What a handler answers names paths of the repository it ran in:
+          // turned back into the paths the caller would pass.
+          const answered = <T,>(result: T): T =>
+            placed && !placed.same
+              ? withOutwardPaths(withOutwardPaths(result, ANSWERED_PATH_KEYS, placed.outward), SENTENCE_KEYS, placed.said)
+              : result;
           // The checkout's own name is reserved at the repository root on this
           // surface too. The routes meet that rule inside `WorkspaceService`;
           // these tools write through the locking filesystem, which never
@@ -2249,18 +2359,40 @@ export function registerWorkspaceTools(
           // write-denial wrapper below, which would otherwise offer to propose
           // a change to it.
           if (spec.fileTool !== false) await assertToolPathsNotGitInternals(normalized, ctx);
-          if (!spec.proposable) return spec.handler(normalized, ctx);
+          if (!spec.proposable) {
+            // The root is no place of any repository, and its listing is the
+            // spaces. On a deployment with no repository from before spaces
+            // there is no branch to run the handler on: the answer starts empty.
+            const rootWithNoRepository = spec.name === 'list_files' && named.path === kbDirName;
+            const result = rootWithNoRepository
+              ? { path: kbDirName, entries: [] }
+              : await Promise.resolve(spec.handler(normalized, ctx)).catch((err: unknown) => {
+                  throw placed ? placed.refusal(err) : err;
+                });
+            if (spec.name === 'list_files') {
+              const others = await spacesAtRoot(result, named, ctx);
+              const listed = databaseSpaces ? await databaseSpaces.withOwnSpaces(others, named, ctx) : others;
+              return answered(nodeAddresses ? await nodeAddresses.withNodesRoot(listed, named, ctx) : listed);
+            }
+            return answered(result);
+          }
           try {
             // Awaited here so a refusal is caught; proposable tools never stream.
-            return await spec.handler(normalized, ctx);
+            // With both ways between a space path and the handler's, for what it reads in a page (its links).
+            const inSpace = placed ? { ...ctx, spacePaths: { inward: placed.inward, outward: placed.outward } } : ctx;
+            return answered(await spec.handler(normalized, inSpace));
           } catch (err) {
-            return rethrowAsWriteDenial(
+            // The write denial is made from the handler's refusal, its path
+            // among its fields: what it throws is turned, once.
+            return await rethrowAsWriteDenial(
               err,
-              { tool: spec.name, branch: args.branch, userEmail: ctx.user.email, userId: ctx.user.id },
+              { tool: spec.name, branch: normalized.branch, userEmail: ctx.user.email, userId: ctx.user.id },
               accessControl,
               kb,
               changeGate,
-            );
+            ).catch((refused: unknown) => {
+              throw placed ? placed.refusal(refused) : refused;
+            });
           }
         },
         { write: spec.write, writeScope: spec.writeScope },
@@ -2342,7 +2474,8 @@ export function registerWorkspaceTools(
       const { sessionId } = await sessionSink.createSession(ctx.user.id, new Date());
       // Read here, not at registration: the setup save applies a branch model
       // to the running graph, and the name in effect is the one to give.
-      const defaultBranch = kb.defaultBranch;
+      // With no repository from before spaces, the name alone: it means the default branch of whichever space a path is in.
+      const defaultBranch = kb.defaultBranchName;
       // What the connection was made as, read off the scope the tool handler
       // already resolved from the token: no lookup, no clone.
       const agent = ctx.connectionScope?.toWire()?.agent;
@@ -2353,42 +2486,34 @@ export function registerWorkspaceTools(
   );
 
   /**
-   * The `firstRun` note (see `first-run.ts`) while the default branch's
-   * knowledge folder holds nothing but the starter guide, else null. Asked of
-   * a clone that is ALREADY there — never one this call would have to make, so
-   * the first call of a conversation does no clone — and never allowed to fail
-   * the call: minting the id is what `start_session` is for, and the note is a
-   * courtesy on top of it.
+   * The `firstRun` note (see `first-run.ts`) while a starter pack's
+   * Knowledge space holds nothing but the pages the pack wrote, else null.
+   * Asked of a clone that is ALREADY there, never one this call would have
+   * to make, so the first call of a conversation does no clone. Never
+   * allowed to fail the call: minting the id is what `start_session` is
+   * for, and the note is a courtesy on top of it.
    */
   const firstRunFor = async (ctx: ToolContext): Promise<string | null> => {
     try {
-      if (!disk || !kb.isBranchModelConfigured()) return null;
-      const workspaceId = kb.defaultWorkspaceId();
-      if (!(await ctx.workspaceService.hasBootstrappedWorkspace(workspaceId))) return null;
-      const knowledgeDir = kb.layout.knowledgeBaseDir;
-      // GATED LIKE A READ. The note says what the knowledge folder holds —
-      // nothing, or a pack's pages still as the pack wrote them — so it goes
-      // only to a caller who may read that folder, and judges the folder as
-      // THEY may see it: a page they may not read does not make it old for
-      // them (`mayRead` below), since reading the folder is no leave to learn
-      // what restricted pages sit in it.
-      if (!(await accessControl.canRead(workspaceId, ctx.user.email, knowledgeDir))) return null;
-      const root = await ctx.workspaceService.getWorkspacePath(workspaceId);
-      const mayRead = async (rels: string[]) => {
-        const verdicts = await accessControl.canReadBatch(workspaceId, ctx.user.email, rels.map((rel) => `${knowledgeDir}/${rel}`));
-        return new Map(rels.map((rel) => [rel, verdicts.get(`${knowledgeDir}/${rel}`) === true]));
-      };
-      // A starter pack's pages, still as the pack wrote them, are tasks to
-      // fill in rather than pages anyone wrote: they leave the note standing,
-      // and the note names what the pack suggests drafting first. A pack
-      // page the caller may not read keeps the note away altogether: it
-      // names the pack and what it suggests drafting, which is about pages
-      // this caller is not to know of — in the checkout or gone from it.
+      if (!disk) return null;
+      // A starter pack's pages are in the Knowledge space the pack made
+      // (D126). Still as the pack wrote them, they are tasks to fill in
+      // rather than pages anyone wrote, and the note names the space and
+      // what the pack suggests drafting first. GATED LIKE A READ: a pack
+      // page the caller may not read keeps the note away altogether, since
+      // it names the pack and what it suggests drafting, which is about
+      // pages this caller is not to know of.
       const starter = (await starterPacks?.firstRunStarter()) ?? null;
-      const pages = starter ? await readableStarterPages(ctx, workspaceId, knowledgeDir, starter.pages) : undefined;
-      if (starter && pages && pages.size < starter.pages.size) return null;
-      if (!(await knowledgeFolderIsNew(disk, join(root, kbDirName), knowledgeDir, pages, mayRead))) return null;
-      return firstRunNote(`${kbDirName}/${knowledgeDir}`, starter ?? undefined);
+      if (!starter) return null;
+      const starterWs = workspaceIdForBranch(starter.branch);
+      if (!(await ctx.workspaceService.hasBootstrappedWorkspace(starterWs))) return null;
+      const pages = await readableStarterPages(ctx, starterWs, starter.pages);
+      if (pages.size < starter.pages.size) return null;
+      const starterRoot = await ctx.workspaceService.getWorkspacePath(starterWs);
+      const mayReadStarter = (rels: string[]) => accessControl.canReadBatch(starterWs, ctx.user.email, rels);
+      const starterDir = join(starterRoot, kbDirName);
+      if (!(await knowledgeFolderIsNew(ctx.workspaceService.defaultBranchFiles(starterWs, starterDir) ?? disk, starterDir, '', pages, mayReadStarter))) return null;
+      return firstRunNote(starter);
     } catch (err) {
       log.debug('start_session: could not tell whether the knowledge base is new', {
         error: err instanceof Error ? err.message : String(err),
@@ -2397,16 +2522,15 @@ export function registerWorkspaceTools(
     }
   };
 
-  /** The starter pages (paths below the knowledge folder → text) the caller may read, and no other. */
+  /** The starter pages (paths in the pack's space → text) the caller may read, and no other. */
   const readableStarterPages = async (
     ctx: ToolContext,
     workspaceId: string,
-    knowledgeDir: string,
     pages: ReadonlyMap<string, string>,
   ): Promise<ReadonlyMap<string, string>> => {
     const rels = [...pages.keys()];
-    const verdicts = await accessControl.canReadBatch(workspaceId, ctx.user.email, rels.map((rel) => `${knowledgeDir}/${rel}`));
-    return new Map(rels.filter((rel) => verdicts.get(`${knowledgeDir}/${rel}`)).map((rel) => [rel, pages.get(rel)!]));
+    const verdicts = await accessControl.canReadBatch(workspaceId, ctx.user.email, rels);
+    return new Map(rels.filter((rel) => verdicts.get(rel)).map((rel) => [rel, pages.get(rel)!]));
   };
 
   // ── reads ──────────────────────────────────────────────────────────────
@@ -2424,7 +2548,16 @@ export function registerWorkspaceTools(
    * hook, the extraction and the not-found message all have to match, and a
    * copy drifts on the first change to any of them.
    */
-  const readForTool: ReadForTool = async (branch, p, ctx) => (await readServed(branch, p, ctx)).result;
+  const readForTool: ReadForTool = async (branch, p, ctx) => {
+    await notifyAgentRead(agentAccessGate, ctx, branch, p);
+    await assertCanRead(readGateFor(branch, ctx), p);
+    const fs = await readFilesystem(ctx, branch);
+    // Reading (extraction, image and binary handling included) happens AFTER
+    // the access gate and the read hook above — a document read is still a
+    // KB read. ONE registry dispatch picks the reader by extension.
+    const bytes = await orNotFound(p, async () => asBytes(await fs.readFile(p)));
+    return readers.readerFor(p).read(bytes, p, { workspaceId: workspaceIdForBranch(branch) });
+  };
 
   /**
    * What a tmp ref (see `workspace-tmp.ts`) reads as: the bytes of the one
@@ -2439,7 +2572,7 @@ export function registerWorkspaceTools(
    */
   const readTmp = async (branch: string, ref: string, ctx: ToolContext): Promise<ReadResult> => {
     const workspaceId = workspaceIdForBranch(branch);
-    const bytes = await orNotFound(ref, () => ctx.workspaceService.readTmpFile(workspaceId, ctx.user.id, ref));
+    const bytes = await orNotFound(ref, () => ctx.workspaceService.readTmpFile(ctx.user.id, ref));
     return readers.readerFor(ref).read(bytes, ref, { workspaceId });
   };
 
@@ -2451,15 +2584,14 @@ export function registerWorkspaceTools(
    * platform's own files are a repository notion), and so not text-editable
    * either, whatever its content.
    */
-  const statTmp = async (branch: string, ref: string, ctx: ToolContext): Promise<Record<string, unknown>> => {
-    const workspaceId = workspaceIdForBranch(branch);
-    const stat = await orNotFound(ref, () => ctx.workspaceService.statTmpFile(workspaceId, ctx.user.id, ref));
+  const statTmp = async (ref: string, ctx: ToolContext): Promise<Record<string, unknown>> => {
+    const stat = await orNotFound(ref, () => ctx.workspaceService.statTmpFile(ctx.user.id, ref));
     const reader = readers.readerFor(ref);
     // One read of the file at most: the type decision and the remembered
     // extraction below both want the bytes, and a staged document can be large.
     let bytes: Buffer | undefined;
     const bytesOf = async () =>
-      (bytes ??= await orNotFound(ref, () => ctx.workspaceService.readTmpFile(workspaceId, ctx.user.id, ref)));
+      (bytes ??= await orNotFound(ref, () => ctx.workspaceService.readTmpFile(ctx.user.id, ref)));
     const type = fileTypeOf(reader, ref, needsContent(reader) ? await bytesOf() : undefined);
     const out = {
       ...stat,
@@ -2481,57 +2613,6 @@ export function registerWorkspaceTools(
       if (remembered?.kind === 'refusal') return { ...out, unreadable: remembered.message };
     }
     return out;
-  };
-
-  /**
-   * {@link readForTool}, also saying, at the guide's name, whether a file of
-   * the knowledge base's own answered first on THIS branch (`guide`: `own`)
-   * or the platform's guide answered alone (`alone`); `null` for any other
-   * path. `read_file` needs it to judge `canWrite` there (see its handler).
-   */
-  const readServed = async (
-    branch: string,
-    p: string,
-    ctx: ToolContext,
-  ): Promise<{ result: ReadResult; guide: 'own' | 'alone' | null }> => {
-    // The guide's name at the repository root answers with the platform's
-    // guide, which is text the code owns and every agent may read: no gate
-    // and no read hook for it. A file the knowledge base keeps under that
-    // name is ITS OWN conventions page and is read as any file is — gated,
-    // noted — and comes first, with the guide after it. A copy of the
-    // guide an earlier release wrote to disk (still on a draft, say) is
-    // recognised by its header and not served a second time.
-    if (agentGuide && isAgentGuidePath(toKbRelative(p, kbDirName) ?? '')) {
-      const { text, own } = await guideServed(branch, ctx, p);
-      return { result: { kind: 'text', text }, guide: own ? 'own' : 'alone' };
-    }
-    await notifyAgentRead(agentAccessGate, ctx, branch, p);
-    await assertCanRead(readGateFor(branch, ctx), p);
-    const fs = await readFilesystem(ctx, branch);
-    // Reading (extraction, image and binary handling included) happens AFTER
-    // the access gate and the read hook above — a document read is still a
-    // KB read. ONE registry dispatch picks the reader by extension.
-    const bytes = await orNotFound(p, async () => asBytes(await fs.readFile(p)));
-    return { result: await readers.readerFor(p).read(bytes, p, { workspaceId: workspaceIdForBranch(branch) }), guide: null };
-  };
-
-  /**
-   * Whether the DEFAULT branch has a file of the knowledge base's own at the
-   * guide's name that this caller may read — not a copy of the platform's
-   * guide an earlier release wrote. Telling the two apart reads the file, so
-   * that branch's read hook is asked first, as {@link ownGuideFile} does —
-   * after the gate, before the bytes. A refusal, like any failure, is
-   * `false`, so `canWrite` fails closed.
-   */
-  const ownGuideOnDefault = async (ctx: ToolContext, p: string): Promise<boolean> => {
-    try {
-      const fs = await readFilesystem(ctx, kb.defaultBranch);
-      if (!(await ownGuideReadable(fs, kb.defaultBranch, ctx, p))) return false;
-      await notifyAgentRead(agentAccessGate, ctx, kb.defaultBranch, p);
-      return await isOwnEntryStill(fs, p);
-    } catch {
-      return false;
-    }
   };
 
   mount({
@@ -2580,20 +2661,10 @@ export function registerWorkspaceTools(
       const branch = a.branch as string;
       // A tmp ref is no repository path, so the `canWrite` below is false for
       // it by the same rule as for any path outside the repository.
-      const { result, guide } = isTmpRef(p)
-        ? { result: await readTmp(branch, p, ctx), guide: null }
-        : await readServed(branch, p, ctx);
+      const result = isTmpRef(p) ? await readTmp(branch, p, ctx) : await readForTool(branch, p, ctx);
       // Judged after the read, so a path the caller may not read is refused
-      // before anything is said about writing it. At the guide's name this
-      // answers for the knowledge base's own file there, as `file_stat` does:
-      // where the platform's guide stands alone there is nothing to change —
-      // `false`, whether nothing is there or a file the caller may not read.
-      // Like every verdict here, that is decided on the DEFAULT branch, not
-      // the one read: a draft that deleted or added the file must not move
-      // the answer about what can land directly.
-      const ownOnDefault =
-        guide === null || (branch === kb.defaultBranch ? guide === 'own' : await ownGuideOnDefault(ctx, p));
-      const canWrite = ownOnDefault && (await canWriteAt(ctx, [p])).get(p) === true;
+      // before anything is said about writing it.
+      const canWrite = (await canWriteAt(ctx, [p], branch)).get(p) === true;
       // Images return the picture itself as an MCP image content block, so a
       // multimodal model SEES it. The handler returns the `McpImageResult`
       // sentinel; the MCP result shaping (`toCallToolResult` in
@@ -2618,105 +2689,6 @@ export function registerWorkspaceTools(
       return { path: p, content: slice(content), canWrite };
     },
   });
-
-  /**
-   * The knowledge base's OWN file at the guide's path, read as any file is —
-   * through the read hook and the access gate — or null when there is none,
-   * when the caller MAY NOT READ IT, or when what is there is a copy of the
-   * platform's guide an earlier release wrote (recognised by its header),
-   * which the guide served beside it would only repeat. A file that is not
-   * text (a binary squatting the name) is read for what it is: its honest
-   * textual answer.
-   *
-   * A file the caller may not read answers EXACTLY as no file does: the guide
-   * alone, with nothing said. A refusal here would tell a caller the root
-   * denies that a conventions file exists, which is the one thing the
-   * platform never tells about a file someone may not read — a restricted
-   * node is indistinguishable from an absent one on every other read.
-   */
-  /** What a read of the guide's path answers: the guide, after the knowledge base's own readable file when it has one. */
-  const guideAt = async (branch: string, ctx: ToolContext, p: string): Promise<string> =>
-    (await guideServed(branch, ctx, p)).text;
-
-  /** {@link guideAt}, also saying whether a file of the knowledge base's own came first. */
-  const guideServed = async (branch: string, ctx: ToolContext, p: string): Promise<{ text: string; own: boolean }> => {
-    const guide = await agentGuide!();
-    const own = await ownGuideFile(branch, ctx, p);
-    return own === null ? { text: guide, own: false } : { text: withPlatformGuideAppended(own, guide), own: true };
-  };
-
-  const ownGuideFile = async (branch: string, ctx: ToolContext, p: string): Promise<string | null> => {
-    const fs = await readFilesystem(ctx, branch);
-    // Existence first, then the gate, then the hook and the bytes — nothing of
-    // theirs is read, or noted as read, before they are allowed to read it.
-    if (!(await ownGuideReadable(fs, branch, ctx, p))) return null;
-    await notifyAgentRead(agentAccessGate, ctx, branch, p);
-    // Gone between the probe and the read — a concurrent delete — is the
-    // absent case: the guide alone, as a read a moment later would answer.
-    const bytes = await fs.readFile(p).then(asBytes, (err: unknown) => {
-      if (isAbsence(err)) return null;
-      throw err;
-    });
-    if (bytes === null) return null;
-    const result = await readers.readerFor(p).read(bytes, p);
-    const text = result.kind === 'text' ? result.text : result.kind === 'image' ? result.note : result.message;
-    return isManagedGuide(text) ? null : text;
-  };
-
-  /**
-   * Whether there is a file of the knowledge base's own at the guide's path
-   * that THIS caller may read. False for nothing there and for a file the
-   * access rules close to them, on purpose and without distinction (see
-   * {@link ownGuideFile}).
-   */
-  const ownGuideReadable = async (fs: LocalFilesystem, branch: string, ctx: ToolContext, p: string): Promise<boolean> => {
-    // The permission verdict BEFORE the filesystem is asked anything, as on
-    // every other read: a caller the rules close the path to learns nothing
-    // from it — not that something is there, and not what the filesystem
-    // says about an entry it cannot stat.
-    const gate = readGateFor(branch, ctx);
-    const rel = toKbRelative(p, gate.kbDirName);
-    if (rel !== null && !(await gate.accessControl.canRead(gate.workspaceId, gate.userEmail, rel))) return false;
-    return existsAt(fs, p);
-  };
-
-  /** Whether something is at `p` on `fs` — absence is false, any other failure is thrown. */
-  const existsAt = async (fs: LocalFilesystem, p: string): Promise<boolean> =>
-    fs.stat(p).then(
-      () => true,
-      (err: unknown) => {
-        if (isAbsence(err)) return false;
-        throw err;
-      },
-    );
-
-  /**
-   * Whether what is at `p` is an entry of the knowledge base's own for the
-   * ordinary stat to describe: anything there except a plain file that is a
-   * copy of the guide an earlier release wrote (recognised by its header).
-   * A folder at the guide's name is theirs and is never read — reading a
-   * folder is an error, not an absence. Nothing there, at the stat or at the
-   * read a moment later (a concurrent delete), is the absent case, which the
-   * caller answers with the guide.
-   */
-  const isOwnEntryStill = async (fs: LocalFilesystem, p: string): Promise<boolean> => {
-    const type = await fs.stat(p).then(
-      (st) => st.type,
-      (err: unknown) => {
-        if (isAbsence(err)) return undefined;
-        throw err;
-      },
-    );
-    if (type === undefined) return false;
-    if (type !== 'file') return true;
-    const bytes = await fs.readFile(p).then(asBytes, (err: unknown) => {
-      if (isAbsence(err)) return null;
-      throw err;
-    });
-    if (bytes === null) return false;
-    const result = await readers.readerFor(p).read(bytes, p);
-    return !(result.kind === 'text' && isManagedGuide(result.text));
-  };
 
   mount({
     name: 'list_files',
@@ -2798,13 +2770,94 @@ export function registerWorkspaceTools(
         listed = filtered.filter((e) => through.has(e.name));
       }
       // One batch for the listing. A folder is judged at its own path, whose
-      // rules (its `access.md` and those above it) are what a file added
+      // rules (its own and those above it) are what a file added
       // directly inside it would get.
       const wsPathOf = (e: DirEntry): string => (dir ? `${dir}/${e.name}` : e.name);
-      const verdicts = await canWriteAt(ctx, listed.map(wsPathOf));
+      const verdicts = await canWriteAt(ctx, listed.map(wsPathOf), a.branch as string);
       return { path: a.path ?? '', entries: listed.map((e) => ({ ...e, canWrite: verdicts.get(wsPathOf(e)) === true })) };
     },
   });
+
+  if (accessTools) {
+    const accessPath = str(
+      `A file or folder under \`${kbDirName}/<Space>/\`, or \`${kbDirName}/Nodes/<Kind>\` (such as \`${kbDirName}/Nodes/role\`) for every node of a kind. ` +
+        'A kind whose nodes have access of their own takes `Nodes/<Kind>/<id>` too; a role and a group have not. Access is the same on every branch, so no branch is named. A path only a draft has has no access of its own yet: publish it first.',
+    );
+    const holders = { type: 'array', items: { type: 'object' } } as JsonSchema;
+    const accessOutputs: JsonSchema = {
+      type: 'object',
+      properties: {
+        path: str('The path asked about.'),
+        target: str('`folder`, `file`, `kind` or `node`.'),
+        read: holders,
+        write: holders,
+        download: holders,
+        owner: holders,
+        denied: { type: 'array', items: { type: 'string' }, description: 'Principals a rule on this item denies, spelled `deny <principal>`.' },
+        mayChange: { type: 'boolean', description: 'Whether you may change this access with `set_access`.' },
+      },
+      required: ['path', 'target', 'read', 'write', 'download', 'owner', 'denied', 'mayChange'],
+    };
+
+    mount({
+      name: 'get_access',
+      everyBranch: true,
+      description:
+        'Who may read, write, download and own a file, a folder, every node of a kind (`Nodes/<Kind>`), or one node of a kind that allows it. ' +
+        'Each holder is `{ principal, from, path? }`: `from` is `this item`, `folder above` (with its `path`), `followed item` (what a node follows) or `implied`. ' +
+        '`mayChange` says whether you may change it with `set_access`.',
+      inputs: {
+        type: 'object',
+        properties: { path: accessPath, sessionId: SESSION_ID_INPUT },
+        required: ['path'],
+        additionalProperties: false,
+      },
+      outputs: accessOutputs,
+      write: false,
+      handler: (a, ctx: ToolContext) => accessTools.getAccess({ path: a.path as string, branch: a.branch as string }, ctx.user),
+    });
+
+    mount({
+      name: 'set_access',
+      everyBranch: true,
+      write: true,
+      description:
+        'Grant, revoke or deny one verb for one principal on a file, a folder, every node of a kind (`Nodes/<Kind>`), or one node of a kind that allows it. ' +
+        'It applies at once on every branch, is not part of a draft or a change request, and is recorded. ' +
+        'You may change it when you may write the item, or are an Admin who may read it. ' +
+        'Answers as `get_access` does, with `changed`.',
+      inputs: {
+        type: 'object',
+        properties: {
+          path: accessPath,
+          action: {
+            type: 'string',
+            enum: ['grant', 'revoke', 'deny'],
+            description:
+              '`grant` adds the verb (on a folder, for everything in it); `revoke` takes a rule here away (a grant from a folder above is refused with that folder\'s path); `deny` refuses the verb here even when a folder above grants it.',
+          },
+          verb: {
+            type: 'string',
+            enum: ['read', 'write', 'download', 'owner'],
+            description: '`owner` includes write and download; write and download each include read. `everyone` can be granted read only.',
+          },
+          principal: str(
+            'Who, as `role/<Name>`, `group/<Name>`, `Name <email>`, `plugin/<id>/<read|write|owner>`, `everyone` or `Agents`. ' +
+              'A bare name is the role. A person may be named before they have signed in.',
+          ),
+          sessionId: SESSION_ID_INPUT,
+        },
+        required: ['path', 'action', 'verb', 'principal'],
+        additionalProperties: false,
+      },
+      outputs: accessOutputs,
+      handler: (a, ctx: ToolContext) =>
+        accessTools.setAccess(
+          { path: a.path as string, branch: a.branch as string, action: a.action as AccessAction, verb: a.verb as 'read' | 'write' | 'download' | 'owner', principal: a.principal as string },
+          ctx.user,
+        ),
+    });
+  }
 
   mount({
     name: 'file_stat',
@@ -2829,7 +2882,7 @@ export function registerWorkspaceTools(
         explainAccess: {
           type: 'boolean',
           description:
-            'Also explain `access` (default false): `access.why` says what decided each of your verdicts — the folder rules or file frontmatter and whether that is inherited; `access.roster` lists who holds each verb and where each grant is written, given only when you can manage this path\'s access (otherwise null, with `access.rosterReason`).',
+            'Also explain `access` (default false): `access.why` says what decided each of your verdicts — the rules of a folder or of the file itself, and whether that is inherited; `access.roster` lists who holds each verb and where each grant is written, given only when you can manage this path\'s access (otherwise null, with `access.rosterReason`).',
         },
         sessionId: SESSION_ID_INPUT,
       },
@@ -2857,7 +2910,7 @@ export function registerWorkspaceTools(
             why: {
               type: ['object', 'null'],
               description:
-                'Only with `explainAccess: true`. `why.<verb>` is `{ source, via, principal }`: `source` is `{ kind: folder | frontmatter, path, inherited }` (null when no rule decided it — default-deny, admin rescue, a machine-owned file, or Admin\'s write at a root with no rules); `via` is `person`, `group`, `role`, `plugin`, `everyone`, `admin-rescue`, `admin-floor` (Admin always keeps write at the repository root), `machine-owned` or `default-deny`. Null for a path outside the repository.',
+                'Only with `explainAccess: true`. `why.<verb>` is `{ source, via, principal }`: `source` is `{ kind: folder | file, path, inherited }` (null when no rule decided it: default-deny, or Admin\'s write at the top of a space); `via` is `person`, `group`, `role`, `plugin`, `everyone`, `admin-floor` (Admin always keeps write at the top of a space) or `default-deny`. Null for a path outside the repository.',
             },
             roster: {
               type: ['object', 'null'],
@@ -2889,11 +2942,6 @@ export function registerWorkspaceTools(
         textEditable: { type: 'boolean', description: 'Files only: whether write_file/write_files/edit_file accept this file as it is now.' },
         unreadable: str('Documents only, and only when its text could not be extracted: the one-line notice read_file answers for it.'),
         mimeNote: str('Present when `mimeSource` is `fallback`: says the MIME type is a fallback, not a detected type.'),
-        platformGuide: {
-          type: 'boolean',
-          description:
-            "True at the agent guide's name in the repository root when the knowledge base has no file of its own there: what read_file answers is the platform's guide, which is not on disk and cannot be written, moved or deleted.",
-        },
       },
       required: ['managed', 'movable', 'deletable', 'access'],
       additionalProperties: true,
@@ -2902,49 +2950,8 @@ export function registerWorkspaceTools(
     handler: async (a, ctx: ToolContext) => {
       const p = a.path as string;
       const branch = a.branch as string;
-      if (isTmpRef(p)) return statTmp(branch, p, ctx);
-      // The guide's name with no file of the knowledge base's own under it —
-      // or one the caller may not read, or a copy of the guide an earlier
-      // release wrote, none of which `read_file` serves: what a read answers
-      // there is the platform's guide, so stat says a text file is there to
-      // read — ungated, like the read — and that nothing can be moved,
-      // deleted or written at it through these tools. The three cases get
-      // ONE answer on purpose: a different one for the file the caller may
-      // not read would tell them it exists. A file of the knowledge base's
-      // own that the caller may read is a file like any other, and the
-      // ordinary answer below describes it.
-      let noted = false;
-      if (agentGuide && isAgentGuidePath(toKbRelative(p, kbDirName) ?? '')) {
-        const fs = await readFilesystem(ctx, branch);
-        const readable = await ownGuideReadable(fs, branch, ctx, p);
-        // Telling the organisation's own file from a stale copy READS it, so
-        // the read hook hears of it as it hears of a read_file there — after
-        // the gate, never before, and once (the ordinary stat below is told).
-        if (readable) {
-          await notifyAgentRead(agentAccessGate, ctx, branch, p);
-          noted = true;
-        }
-        const own = readable && (await isOwnEntryStill(fs, p));
-        if (!own) {
-          const guide = await agentGuide();
-          return {
-            name: p.slice(p.lastIndexOf('/') + 1),
-            type: 'file',
-            size: Buffer.byteLength(guide, 'utf8'),
-            managed: true,
-            movable: false,
-            deletable: false,
-            access: { read: true, write: false, download: false, owner: false },
-            contentMode: 'text',
-            kind: 'text',
-            mime: 'text/markdown',
-            mimeSource: 'extension',
-            textEditable: false,
-            platformGuide: true,
-          };
-        }
-      }
-      if (!noted) await notifyAgentRead(agentAccessGate, ctx, branch, p);
+      if (isTmpRef(p)) return statTmp(p, ctx);
+      await notifyAgentRead(agentAccessGate, ctx, branch, p);
       await assertCanRead(readGateFor(branch, ctx), p);
       // Nothing there is a 404, and the placeholder — never content — gets
       // exactly that answer: the one every file tool gives (see not-found.ts).
@@ -2974,9 +2981,8 @@ export function registerWorkspaceTools(
       delete stat.mimeType;
       const kind = stat.type === 'directory' ? 'folder' : 'file';
       const onDisk = await onDiskSpelling(root, p);
-      const managed = managedReason(onDisk, kind) !== undefined;
-      // A nested `access.md` is managed — it never moves — yet deleted by
-      // whoever may write it, so a FILE's delete is judged on its own rule.
+      const managed = managedReason(onDisk, kind, branch) !== undefined;
+      // A file's delete has its own sentence for a platform file.
       const undeletable = kind === 'file' ? fileDeleteRefusal(onDisk) !== undefined : managed;
       const verdicts = await accessAt(branch, ctx, p);
       const access =
@@ -3072,7 +3078,7 @@ export function registerWorkspaceTools(
         properties: {
           branch: BRANCH_INPUT,
           pattern: str('Regular expression, RE2-style (ripgrep): no look-around, no backreferences.'),
-          path: str(`Subtree to search, or a single file to search on its own, with or without a leading slash — a path without the \`${kbDirName}/\` prefix is placed under \`${kbDirName}/\` (default: the whole repository, \`${kbDirName}/\`) — or a \`__tmp__/…\` ref to one staged file.`),
+          path: str(`Subtree to search, or a single file to search on its own, with or without a leading slash — a path without the \`${kbDirName}/\` prefix is placed under \`${kbDirName}/\` (default: every space, as its default branch holds it) — or a \`__tmp__/…\` ref to one staged file.`),
           ignore_case: { type: 'boolean', description: 'Case-insensitive match.' },
           max_results: { type: 'integer', minimum: 1, maximum: 1000, description: 'Cap on matches (default 200).' },
           sessionId: SESSION_ID_INPUT,
@@ -3157,44 +3163,17 @@ export function registerWorkspaceTools(
               : await searchRootKind(fs, searchRoot);
         /** Why a single-file search found nothing, when "no matches" would be a lie. */
         let fileNote: string | undefined;
-        // The guide is searched where it is read: a search of the repository
-        // root covers it, and a search of its own path is a search of what
-        // `read_file` answers there. The composed text is what is searched —
-        // the knowledge base's own readable file first, then the platform's
-        // guide — under the guide's path and with the line numbers a read of
-        // it gives. The walk leaves that one file to this: a match the walk
-        // made there would be the same line again, and one it COUNTED against
-        // `max_results` would be a file later in the tree never searched while
-        // the answer says nothing was cut. A file the caller may not read is
-        // absent from it, as it is from the read.
-        const guidePath = `${kbDirName}/${AGENT_GUIDE_FILE}`;
-        const rel = toKbRelative(searchRoot, kbDirName);
-        const coversGuide =
-          agentGuide !== undefined && (kind === 'directory' ? rel === null : isAgentGuidePath(rel ?? ''));
-        // The search root goes to the read hook — once, and only when it is
-        // repository content: a folder, or a file of the knowledge base's own.
-        // The guide's own path is not told here, because `guideAt` tells the
-        // hook of the organisation's file there exactly as `read_file` does
-        // (after the gate), and the platform's guide alone is nobody's file to
-        // note. Each file the search opens goes to the hook per file below,
-        // before it is opened and whether or not a line of it is answered
-        // (`grepTree`'s admission), so a hook sees every file a grep reads
-        // rather than only its root, and may refuse one as it refuses a
-        // read_file. A tmp ref is no repository content, so there is nothing
-        // to tell.
-        if (!tmp && !(coversGuide && kind !== 'directory')) {
-          await notifyAgentRead(agentAccessGate, ctx, a.branch as string, searchRoot);
-        }
+        // The search root goes to the read hook, once. Each file the search
+        // opens goes to the hook per file below, before it is opened and
+        // whether or not a line of it is answered (`grepTree`'s admission),
+        // so a hook sees every file a grep reads rather than only its root,
+        // and may refuse one as it refuses a read_file. A tmp ref is no
+        // repository content, so there is nothing to tell.
+        if (!tmp) await notifyAgentRead(agentAccessGate, ctx, a.branch as string, searchRoot);
         const notifyRead = (p: string): Promise<void> => notifyAgentRead(agentAccessGate, ctx, a.branch as string, p);
-        if (coversGuide) {
-          if (kind === 'directory') {
-            out.push(...(await grepTree(fs, look, searchRoot, search, max, gate, notifyRead, docs, (p) => p === guidePath)));
-          }
-          const guide = await guideAt(a.branch as string, ctx, guidePath);
-          const [hits] = await search.matchingLines([guide]);
-          pushMatches(out, guidePath, guide, hits!);
-        } else if (kind === 'directory') {
-          out.push(...(await grepTree(fs, look, searchRoot, search, max, gate, notifyRead, docs)));
+        if (kind === 'directory') {
+          // One more than asked for: a match past the cap is what says the answer was cut.
+          out.push(...(await grepTree(fs, look, searchRoot, search, max + 1, gate, notifyRead, docs)));
         } else {
           // Not a directory: the permission verdict comes BEFORE every other
           // one, and it is `read_file`'s own gate on the same path — so grep
@@ -3216,11 +3195,11 @@ export function registerWorkspaceTools(
           // searches, so it is always read through its reader, its bytes from
           // the tmp resolver.
           const bytesOf = tmp
-            ? (ref: string) => ctx.workspaceService.readTmpFile(docs.origin.workspaceId, ctx.user.id, ref)
+            ? (ref: string) => ctx.workspaceService.readTmpFile(ctx.user.id, ref)
             : fileBytes(fs);
           const found =
             (!tmp && readers.readerFor(searchRoot) instanceof TextReader
-              ? await grepTextFile(look, searchRoot, search, max, out)
+              ? await grepTextFile(look, searchRoot, search, max + 1, out)
               : null) ?? (await orNotFound(searchRoot, () => searchableText(bytesOf, searchRoot, docs), 'Nothing to search'));
           if (found.kind === 'text') {
             const [hits] = await search.matchingLines([found.text]);
@@ -3244,7 +3223,8 @@ export function registerWorkspaceTools(
         out.sort((x, y) => compareSearchPaths(x.path, y.path) || x.line - y.line);
         return {
           matches: out.slice(0, max),
-          truncated: out.length >= max,
+          // Cut only when a match was left out, as a search of a default branch says it.
+          truncated: out.length > max,
           ...(note !== undefined ? { note } : {}),
         };
       },
@@ -3699,7 +3679,7 @@ export function registerWorkspaceTools(
       await notifyAgentRead(agentAccessGate, ctx, branch, path);
       const fs = await ctx.getFilesystem(branch);
       const kind = await kindOf(fs, path);
-      if (kind === null) throw new ToolError(`"${path}" does not exist.`, 404);
+      if (kind === null) throw notFound(path, MISSING_LEAD.delete_folder);
       if (kind === 'file') {
         throw new ToolError(`"${path}" is a file, not a folder — use delete_file to delete it.`, 400);
       }
@@ -3716,7 +3696,7 @@ export function registerWorkspaceTools(
         const content = files.filter((f) => !isFolderPlaceholder(f));
         // A restricted run is judged on what it would actually delete: the files.
         for (const f of files) writePolicy.assertPathWritable(ctx.sessionId, f);
-        const managed = managedReason(await onDiskSpelling(root, path), 'folder');
+        const managed = managedReason(await onDiskSpelling(root, path), 'folder', branch);
         const blocked = managed !== undefined ? [] : await writeBlocked(branch, ctx, [path, ...files]);
         const linked = managed === undefined && links.length > 0 ? linksRefusal(path, links) : undefined;
         const reason = managed ?? linked ?? (blocked.length > 0
@@ -3756,13 +3736,12 @@ export function registerWorkspaceTools(
         // (`batchLandingOf`): `writeFiles` takes every path's lock BEFORE
         // touching disk, deletes inside those locks and commits the set as a
         // single change (fail-closed: a refusal commits nothing). A folder
-        // therefore never half-disappears, and its own `access.md` needs no
-        // ordering trick to keep the rest governed on the way — nothing lands
-        // until all of it does. The placeholders go too: this is the one
+        // therefore never half-disappears. Its `access.md` goes with it, which
+        // the last argument says. The placeholders go too: this is the one
         // operation that removes a folder.
         if (files.length > 0) {
           const batch = await batchLandingOf(ctx, branch);
-          await batch.writeFiles([], `Delete ${path} and its ${content.length} file(s)`, files);
+          await batch.writeFiles([], `Delete ${path} and its ${content.length} file(s)`, files, undefined, undefined, true);
         }
         // Git tracks no folders: once the files are gone, the shells left on
         // disk are swept so the folder stops appearing in listings. Only empty
@@ -3847,7 +3826,7 @@ export function registerWorkspaceTools(
         dest: str('Destination path (echoes the input).'),
         kind: str('`file` or `folder`.'),
         descendants: int('Files that move: 1 for a file, the file count under a folder.'),
-        access: { type: 'object', description: 'Your `{ read, write, download, owner }` at the source (`before`) and at the destination once the move has landed (`after`), with every `access.md` inside a moved folder counted at its new place.' },
+        access: { type: 'object', description: 'Your `{ read, write, download, owner }` at the source (`before`) and at the destination once the move has landed (`after`). The access rules of what moves go with it.' },
         accessChanges: { type: 'boolean', description: 'True when any of your verdicts differs between `before` and `after`.' },
         holderChanges: {
           type: 'object',
@@ -3917,8 +3896,8 @@ export function registerWorkspaceTools(
         writePolicy.assertPathWritable(ctx.sessionId, dest + f.slice(src.length));
       }
 
-      // `after` is the destination as it WILL be — with the `access.md` files
-      // under `src` counted where they land. See `accessAfter`.
+      // `after` is the destination as it WILL be, with the rules of what
+      // moves counted where it lands. See `accessAfter`.
       const [before, after] = await Promise.all([
         accessAt(branch, ctx, src),
         accessAfter(branch, ctx, src, dest),
@@ -3938,11 +3917,13 @@ export function registerWorkspaceTools(
       // The placeholder moves with its folder, but it is never content.
       const descendants = srcFiles.filter((f) => !isFolderPlaceholder(f)).length;
       // Neither end may be the platform's own: a move neither takes a platform
-      // item away nor makes one (a note renamed to `access.md` would start
-      // governing its folder). The source end is judged here; the destination
+      // item away nor makes one. The source end is judged here; the destination
       // end waits for the write verdict below, because reading it at all is
       // what the caller has to have earned.
-      const srcManaged = managedReason(await onDiskSpelling(root, src), kind);
+      // In a draft, what has access rules of its own stays where it is too.
+      const srcManaged =
+        managedReason(await onDiskSpelling(root, src), kind, branch) ??
+        (fromRel !== null ? await ruledMoveInDraft(accessControl, kb, workspaceIdForBranch(branch), fromRel) : undefined);
       // A folder move deletes every file under `src` and creates it again under
       // `dest`, so every one of them is judged at both paths — a file its own
       // rules deny you is not carried off because its folder is writable. The
@@ -3960,7 +3941,7 @@ export function registerWorkspaceTools(
         : await writeBlocked(branch, ctx, [src, dest, ...srcFiles, ...destFiles]);
       const mayReadDestination = blocked.length === 0;
       const destOnDisk = mayReadDestination ? await onDiskSpelling(root, dest) : dest;
-      const destManaged = mayReadDestination ? managedReason(destOnDisk, kind) : undefined;
+      const destManaged = mayReadDestination ? managedReason(destOnDisk, kind, branch) : undefined;
       const occupiedBy = srcManaged === undefined && mayReadDestination
         ? await existingAt(root, dest, src)
         : null;
@@ -3972,7 +3953,7 @@ export function registerWorkspaceTools(
         : isGitMetadata(destOnDisk)
           ? destManaged
           : kind === 'file'
-            ? platformFileCreationRefusal(destOnDisk)
+            ? isAccessFile(destOnDisk) ? ACCESS_FILE_REFUSAL : platformFileCreationRefusal(destOnDisk)
             : `"${destOnDisk}" is a platform folder; a move cannot create one.`;
       const managedWhy = srcManaged ?? createsManaged;
       const managed = managedWhy !== undefined;
@@ -3994,6 +3975,8 @@ export function registerWorkspaceTools(
           dest,
           branch,
           kbDirName,
+          // A root link names a file by its space (D31); this handler's paths are the repository's.
+          rooted: ctx.spacePaths ? { read: ctx.spacePaths.inward, write: ctx.spacePaths.outward } : undefined,
           allFiles: await (async () => {
             const { files, links } = await filesUnder(fs, kbDirName);
             const symlinks = new Set(links);
@@ -4237,7 +4220,7 @@ export function registerWorkspaceTools(
     description:
       'Extract a .zip already in the workspace (defaults to the zip\'s parent). Returns extracted files + skipped entries. Existing files are overwritten. ' +
       'The extracted files are committed and shared as one change, like any write; if someone is editing any of them, nothing is extracted. ' +
-      'An `access.md` or `.bevelignore` in it lands with its files or nothing lands; an archive that would land `roles.yaml` or a groups file at the root is refused whole.',
+      'A `.bevelignore` in it lands with its files or nothing lands. An `access.md` in it is skipped and listed in `skipped`: access is changed in the Share dialog.',
     inputs: {
       type: 'object',
       properties: {
@@ -4276,8 +4259,9 @@ export function registerWorkspaceTools(
       await notifyAgentRead(agentAccessGate, ctx, a.branch as string, zipPath);
       const branch = a.branch as string;
       // The landing is the filesystem's batch: every entry's lock, then one
-      // commit of them all as the person, so an `access.md` that came in the
-      // archive and the files beside it enter one commit together.
+      // commit of them all as the person, so a `.bevelignore` that came in
+      // the archive and the files beside it enter one commit together.
+      // An `access.md` in the archive is skipped, with the lock's sentence.
       const landing = await batchLandingOf(ctx, branch);
       // A .zip that is not there is a missing PATH, not an unreadable archive:
       // the service now says so (PathNotFoundError) and the helper turns it
@@ -4320,9 +4304,8 @@ export function registerWorkspaceTools(
    * the mode before), so a path those gates refuse is never answered
    * `symlink`, `exists` or `missing`. A path that fails one
    * is that path's outcome and no more, with one exception the judge decides:
-   * when one of the upload's own access rules (`access.md`, `.bevelignore`)
-   * will not land, or the upload would land a `roles.yaml` or a groups file at
-   * the repository root, nothing lands. What is judged ONCE for the whole call is the destination —
+   * when a `.bevelignore` of the upload will not land, nothing lands. An
+   * `access.md` never lands: it is that path's own refusal. What is judged ONCE for the whole call is the destination —
    * a caller who may not write the folder at all gets one refusal naming the
    * change-request route, rather than the same refusal repeated per entry.
    */
@@ -4577,8 +4560,8 @@ export function registerWorkspaceTools(
         'Returns `{ destination, count, total, files }`: one entry per path, each `{ path, outcome }` — `created` / ' +
         '`replaced` / `updated`, or `refused` with `error` (the code) and `message` (why). `count` is how many of the ' +
         '`total` paths landed; `files` is cut to the first 25 unless you pass `all: true`. ' +
-        'A refused path does not stop the others, except: an `access.md` or `.bevelignore` lands with its files or nothing lands; ' +
-        '`roles.yaml` or a groups file at the root refuses the whole upload; and if someone is editing any of the paths, nothing lands. ' +
+        'A refused path does not stop the others, except: a `.bevelignore` lands with its files or nothing lands, an `access.md` is never landed and is listed as skipped; ' +
+        'and if someone is editing any of the paths, nothing lands. ' +
         'The token is single-use, spent by an apply that answers `files` (even with every path refused) or lands a commit, ' +
         'and refused if used twice, expired, or issued to somebody else. `mode` means what it means on `write_file`.',
       inputs: {
@@ -4751,56 +4734,103 @@ export function registerWorkspaceTools(
     }
     // At the cap, say so before a branch is resolved; the slot below counts again.
     await store.assertCanIssue(ctx.user);
-    // Resolves (clones, if need be) the branch's workspace, as a read does —
-    // so an unknown branch is the call's refusal, not every path's.
-    await readFilesystem(ctx, branch);
-    const workspaceId = workspaceIdForBranch(branch);
     const refusedSpelling: { path: string; reason: string }[] = [];
-    const requested: string[] = [];
+    /**
+     * The requested paths, by the branch they are read on. A path names its
+     * space first, and each space is in a repository of its own or shares
+     * one: a path is read on `branch` as its space's repository has it.
+     * `outward` turns a path of that repository back into the one a caller
+     * passes.
+     */
+    const groups = new Map<string, { branch: string; requested: string[]; outward: (p: string) => string }>();
     for (const p of raw as string[]) {
       try {
         // As written: a name may begin or end with a space, and trimming it
         // would ask for another file. A trailing slash is the one spelling
         // folded, so `Shared/` and `Shared` are one request, not two zips.
-        requested.push(normalizeWorkspacePath(p, kbDirName).replace(/\/+$/, ''));
+        const asked = normalizeWorkspacePath(p, kbDirName).replace(/\/+$/, '');
+        if (!spaces) {
+          const group = groups.get(branch) ?? { branch, requested: [], outward: (q: string) => q };
+          group.requested.push(asked);
+          groups.set(branch, group);
+          continue;
+        }
+        const address = spaces.resolve(branch, toKbRelative(asked, kbDirName) ?? '');
+        if (address.space === null || address.repositoryKey === null) {
+          refusedSpelling.push({
+            path: p,
+            reason: address.space === null ? 'name a file or a folder of a space' : 'a personal space is kept in the database: read its files with read_file',
+          });
+          continue;
+        }
+        const key = address.repositoryKey;
+        const group = groups.get(address.branch) ?? {
+          branch: address.branch,
+          requested: [],
+          outward: (q: string) => {
+            const inSpace = spaces.spacePathOf(key, toKbRelative(q, kbDirName) ?? '');
+            return inSpace === null ? q : `${kbDirName}/${inSpace}`;
+          },
+        };
+        group.requested.push(address.path === '' ? kbDirName : `${kbDirName}/${address.path}`);
+        groups.set(address.branch, group);
       } catch (err) {
         if (!hasHttpStatus(err)) throw err;
         refusedSpelling.push({ path: p, reason: err.message });
       }
     }
+    // Resolves (clones, if need be) each branch's workspace, as a read does —
+    // so an unknown branch is the call's refusal, not every path's.
+    if (groups.size === 0) await readFilesystem(ctx, branch);
+    for (const group of groups.values()) await readFilesystem(ctx, group.branch);
     // A slot is taken before anything is built (a caller at the cap is told
     // so at once) and given back when nothing is issued.
     return store.withRequestSlot(ctx.user, async (issue) => {
-      const built = await buildDownload(requested, {
-        kbDirName,
-        maxBytes: ZIP_DOWNLOAD_MAX_BYTES,
-        maxFiles: DOWNLOAD_MAX_FILES,
-        candidatesAt: (p) => ctx.workspaceService.downloadCandidatesAt(workspaceId, p),
-        canReadBatch: (paths) => accessControl.canReadBatch(workspaceId, ctx.user.email, paths),
-        canDownloadBatch: (paths) => accessControl.canDownloadBatch(workspaceId, ctx.user.email, paths),
-        // The folder-level gate the app's zip route applies, before the files.
-        canDownloadFolder: (p) =>
-          accessControl.canDownload(workspaceId, ctx.user.email, toKbRelative(p, kbDirName) ?? p),
-        notifyRead: (p) => notifyAgentRead(agentAccessGate, ctx, branch, p),
-        readFile: (p) => ctx.workspaceService.readFileBinary(workspaceId, p),
-        contentTypeOf: downloadContentType,
-      });
-      const refused = [...refusedSpelling, ...built.refused];
-      if (built.artifacts.length === 0) {
+      const refused = [...refusedSpelling];
+      const files: { path: string; bytes: number; sha256: string }[] = [];
+      const folders: { path: string; bytes: number; files: string[] }[] = [];
+      const fileArtifacts: Awaited<ReturnType<typeof buildDownload>>['artifacts'] = [];
+      const folderArtifacts: typeof fileArtifacts = [];
+      for (const group of groups.values()) {
+        const workspaceId = workspaceIdForBranch(group.branch);
+        const built = await buildDownload(group.requested, {
+          kbDirName,
+          maxBytes: ZIP_DOWNLOAD_MAX_BYTES,
+          maxFiles: DOWNLOAD_MAX_FILES,
+          candidatesAt: (p) => ctx.workspaceService.downloadCandidatesAt(workspaceId, p),
+          canReadBatch: (paths) => accessControl.canReadBatch(workspaceId, ctx.user.email, paths),
+          canDownloadBatch: (paths) => accessControl.canDownloadBatch(workspaceId, ctx.user.email, paths),
+          // The folder-level gate the app's zip route applies, before the files.
+          canDownloadFolder: (p) => accessControl.canDownload(workspaceId, ctx.user.email, toKbRelative(p, kbDirName) ?? p),
+          notifyRead: (p) => notifyAgentRead(agentAccessGate, ctx, group.branch, p),
+          readFile: (p) => ctx.workspaceService.readFileBinary(workspaceId, p),
+          contentTypeOf: downloadContentType,
+          // A zip's entries start at the space, as the answered paths do:
+          // put back at the root, each file lands where it came from.
+          entryNameOf: (rel) => {
+            const passed = group.outward(`${kbDirName}/${rel}`);
+            return toKbRelative(passed, kbDirName) ?? rel;
+          },
+        });
+        // Each answer names paths as the caller would pass them.
+        refused.push(...built.refused.map((r) => ({ ...r, path: group.outward(r.path) })));
+        files.push(...built.files.map((f) => ({ ...f, path: group.outward(f.path) })));
+        folders.push(...built.folders.map((f) => ({ path: group.outward(f.path), bytes: f.bytes, files: f.files.map(group.outward) })));
+        fileArtifacts.push(...built.artifacts.slice(0, built.files.length));
+        folderArtifacts.push(...built.artifacts.slice(built.files.length));
+      }
+      // One artifact per file, then one per folder: the order the links come back in.
+      const artifacts = [...fileArtifacts, ...folderArtifacts];
+      if (artifacts.length === 0) {
         return { expiresAt: null, expiresInSeconds: 0, files: [], folders: [], refused };
       }
-      const issued = await issue(built.artifacts);
+      const issued = await issue(artifacts);
       const urls = issued.downloadUrls;
       return {
         expiresAt: issued.expiresAt,
         expiresInSeconds: issued.expiresInSeconds,
-        files: built.files.map((f, i) => ({ ...f, downloadUrl: urls[i]! })),
-        folders: built.folders.map((f, i) => ({
-          path: f.path,
-          bytes: f.bytes,
-          downloadUrl: urls[built.files.length + i]!,
-          files: f.files,
-        })),
+        files: files.map((f, i) => ({ ...f, downloadUrl: urls[i]! })),
+        folders: folders.map((f, i) => ({ ...f, downloadUrl: urls[files.length + i]! })),
         refused,
       };
     });

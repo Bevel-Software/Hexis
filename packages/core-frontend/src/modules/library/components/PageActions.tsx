@@ -34,7 +34,7 @@ export interface PageActionsProps {
   /**
    * Opens Manage access. Omitted when there is no folder to manage — the
    * personal page is the live case: its items are the ones in NO plugin, so
-   * there is no `access.md` behind them and a Share button would promise an
+   * there is no folder behind them and a Share button would promise an
    * editor with nothing to edit.
    */
   onShare?: () => void;

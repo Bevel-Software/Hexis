@@ -1,3 +1,4 @@
+import { releasedPlacesOf } from '../../../__tests__/released-places.js';
 import type { Server } from 'node:http';
 import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -43,7 +44,7 @@ async function start(checker?: IAllowedToolsChecker): Promise<string> {
     req.userEmail = EMAIL;
     next();
   });
-  app.use('/api', createSkillsRoutes(skillService, testKbContext(), undefined, undefined, undefined, checker));
+  app.use('/api', createSkillsRoutes(skillService, releasedPlacesOf(testKbContext()), undefined, undefined, undefined, checker));
   server = await new Promise<Server>((resolve) => {
     const s = app.listen(0, () => resolve(s));
   });

@@ -1,3 +1,5 @@
+import { primaryBranch } from '../../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../../shared/git-branch-args.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -6,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { realDisk } from '../../../../__tests__/real-disk.js';
 import { NodeGitRunner } from '../node-git-runner.js';
-import { newWorkspaceService } from '../../../../__tests__/workspace-service.js';
+import { oneDefaultBranch, newWorkspaceService } from '../../../../__tests__/workspace-service.js';
 import { realGitService, realVersionControlHooks } from '../../../../__tests__/real-version-control.js';
 import { testKbContext } from '../../../../__tests__/kb-context.js';
 import { GitStoreObjects, type WorkspaceService } from '../../../workspace/index.js';
@@ -23,14 +25,14 @@ import type { MergeIntoBranchOutcome } from '@bevel-software/platform-shared';
 
 const execFileAsync = promisify(execFile);
 const KB_DIR = 'knowledge-base';
-const DRAFT = 'ann/draft';
+const DRAFT = primaryBranch('ann/draft');
 const WS = encodeURIComponent(DRAFT);
 const ANN = { id: 'u1', email: 'ann@x.io', name: 'Ann' };
 const allow = async (): Promise<void> => {};
 
 async function git(cwd: string, args: string[]): Promise<string> {
   const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' };
-  return (await execFileAsync('git', args, { cwd, env })).stdout.toString();
+  return (await execFileAsync('git', gitArgsWithBranchNames('primary', args), { cwd, env })).stdout.toString();
 }
 
 const savedEnv: Record<string, string | undefined> = {};
@@ -63,8 +65,8 @@ async function world(name: string, draft: Files, main: Files) {
   const upstream = path.join(root, 'upstream.git');
   const seed = path.join(root, 'seed');
   await fs.mkdir(seed, { recursive: true });
-  await git(root, ['init', '-q', '--bare', '-b', 'main', upstream]);
-  await git(seed, ['init', '-q', '-b', 'main']);
+  await git(root, ['init', '-q', '--bare', '-b', primaryBranch('main'), upstream]);
+  await git(seed, ['init', '-q', '-b', primaryBranch('main')]);
   await git(seed, ['remote', 'add', 'origin', upstream]);
   const commit = async (branch: string, files: Files) => {
     await git(seed, ['checkout', '-q', branch]);
@@ -87,14 +89,14 @@ async function world(name: string, draft: Files, main: Files) {
   await fs.writeFile(path.join(seed, 'other.md'), 'other\n');
   await git(seed, ['add', '-A']);
   await git(seed, ['commit', '-qm', 'base']);
-  await git(seed, ['push', '-q', 'origin', 'main']);
+  await git(seed, ['push', '-q', 'origin', primaryBranch('main')]);
   await git(seed, ['branch', DRAFT]);
   const ours = await commit(DRAFT, draft);
-  const theirs = Object.keys(main).length > 0 ? await commit('main', main) : (await git(seed, ['rev-parse', 'main'])).trim();
+  const theirs = Object.keys(main).length > 0 ? await commit(primaryBranch('main'), main) : (await git(seed, ['rev-parse', primaryBranch('main')])).trim();
 
   const workspacesRoot = path.join(root, 'workspaces');
-  const repository = path.join(`${workspacesRoot}.repository`, 'knowledge-base.git');
-  const ws: WorkspaceService = newWorkspaceService(workspacesRoot, upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, realDisk(), new NodeGitRunner());
+  const repository = path.join(`${workspacesRoot}.repository`, '.kb-repositories', 'primary', 'knowledge-base.git');
+  const ws: WorkspaceService = newWorkspaceService(workspacesRoot, upstream, { kbDirName: KB_DIR, ...oneDefaultBranch(primaryBranch('main')) }, realDisk(), new NodeGitRunner());
   ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(new NodeGitRunner(), repository));
   const hooks = realVersionControlHooks();
   const landed: string[][] = [];
@@ -150,14 +152,14 @@ describe('a merge into a draft with no checkout', () => {
     const onDisk = await world('disk', DRAFT_SIDE, MAIN_SIDE);
     await onDisk.ws.getOrCreateForBranch(DRAFT);
 
-    const inStore = await store.gitService.mergeIntoBranch(WS, DRAFT, 'main', ANN, { subject: 's', body: 'b' });
-    const inCheckout = await onDisk.gitService.mergeIntoBranch(WS, DRAFT, 'main', ANN, { subject: 's', body: 'b' });
+    const inStore = await store.gitService.mergeIntoBranch(WS, DRAFT, primaryBranch('main'), ANN, { subject: 's', body: 'b' });
+    const inCheckout = await onDisk.gitService.mergeIntoBranch(WS, DRAFT, primaryBranch('main'), ANN, { subject: 's', body: 'b' });
 
     expect(inStore.kind).toBe('conflicts');
     expect(shape(inStore)).toEqual(shape(inCheckout));
     if (inStore.kind !== 'conflicts') return;
-    expect(inStore).toMatchObject({ from: 'main', ours: store.ours, theirs: store.theirs });
-    expect(inStore.mergeBase).toBe((await git(store.seed, ['merge-base', DRAFT, 'main'])).trim());
+    expect(inStore).toMatchObject({ from: primaryBranch('main'), ours: store.ours, theirs: store.theirs });
+    expect(inStore.mergeBase).toBe((await git(store.seed, ['merge-base', DRAFT, primaryBranch('main')])).trim());
     const shared = inStore.files.find((f) => f.path === 'shared.md')!;
     expect(shared).toMatchObject({ base: 'line 1\nline 2\nline 3\n', ours: 'line 1\nline 2, by the draft\nline 3\n', theirs: 'line 1\nline 2, by main\nline 3\n' });
     expect(shared.merged).toBe(`line 1\n<<<<<<< HEAD\nline 2, by the draft\n=======\nline 2, by main\n>>>>>>> ${store.theirs}\nline 3\n`);
@@ -174,18 +176,18 @@ describe('a merge into a draft with no checkout', () => {
     await onDisk.ws.getOrCreateForBranch(DRAFT);
     const merge = { subject: 'Merge main into ann/draft', body: 'Brings the latest main.', resolutions: RESOLUTIONS, authorizeResolutions: allow };
 
-    const inStore = await store.gitService.mergeIntoBranch(WS, DRAFT, 'main', ANN, merge);
-    const inCheckout = await onDisk.gitService.mergeIntoBranch(WS, DRAFT, 'main', ANN, merge);
+    const inStore = await store.gitService.mergeIntoBranch(WS, DRAFT, primaryBranch('main'), ANN, merge);
+    const inCheckout = await onDisk.gitService.mergeIntoBranch(WS, DRAFT, primaryBranch('main'), ANN, merge);
 
     expect(inStore.kind).toBe('merged');
     if (inStore.kind !== 'merged' || inCheckout.kind !== 'merged') throw new Error('not merged');
     expect([...inStore.resolvedPaths].sort()).toEqual([...inCheckout.resolvedPaths].sort());
-    // The same tree, whichever place made it.
+    // The same tree, whichever world made it (a draft has no checkout: both are made in the repository).
     const treeOf = (dir: string, sha: string) => git(dir, ['rev-parse', `${sha}^{tree}`]).then((t) => t.trim());
-    expect(await treeOf(store.repository, inStore.sha)).toBe(await treeOf(onDisk.checkout, inCheckout.sha));
+    expect(await treeOf(store.repository, inStore.sha)).toBe(await treeOf(onDisk.repository, inCheckout.sha));
     // The commit: both parents, the person as author, the platform as committer, the words asked for.
     const said = (dir: string, sha: string) => git(dir, ['show', '-s', '--format=%an <%ae>|%cn|%s|%b', sha]).then((t) => t.trim());
-    expect(await said(store.repository, inStore.sha)).toBe(await said(onDisk.checkout, inCheckout.sha));
+    expect(await said(store.repository, inStore.sha)).toBe(await said(onDisk.repository, inCheckout.sha));
     expect((await git(store.repository, ['show', '-s', '--format=%P', inStore.sha])).trim()).toBe(`${store.ours} ${store.theirs}`);
     // Published by the merge itself, and read at once.
     expect(await store.remoteTip()).toBe(inStore.sha);
@@ -201,17 +203,17 @@ describe('a merge into a draft with no checkout', () => {
   it('merges two sides that do not meet, answers nothing-to-merge after it, and refuses a resolution with nothing to settle', async () => {
     const store = await world('store', { 'mine.md': 'only the draft\n' }, { 'other.md': 'other, changed on main\n' });
     await expect(
-      store.gitService.mergeIntoBranch(WS, DRAFT, 'main', ANN, { subject: 's', body: 'b', resolutions: [{ path: 'mine.md', choose: 'ours' }], authorizeResolutions: allow }),
+      store.gitService.mergeIntoBranch(WS, DRAFT, primaryBranch('main'), ANN, { subject: 's', body: 'b', resolutions: [{ path: 'mine.md', choose: 'ours' }], authorizeResolutions: allow }),
     ).rejects.toBeInstanceOf(VersionControlValidationError);
     expect(await store.remoteTip()).toBe(store.ours);
 
-    const merged = await store.gitService.mergeIntoBranch(WS, DRAFT, 'main', ANN, { subject: 's', body: 'b' });
-    expect(merged).toMatchObject({ kind: 'merged', from: 'main', resolvedPaths: [] });
+    const merged = await store.gitService.mergeIntoBranch(WS, DRAFT, primaryBranch('main'), ANN, { subject: 's', body: 'b' });
+    expect(merged).toMatchObject({ kind: 'merged', from: primaryBranch('main'), resolvedPaths: [] });
     expect(await store.published('other.md')).toBe('other, changed on main\n');
     expect(await store.published('mine.md')).toBe('only the draft\n');
 
-    const again = await store.gitService.mergeIntoBranch(WS, DRAFT, 'main', ANN, { subject: 's', body: 'b' });
-    expect(again).toEqual({ kind: 'nothing-to-merge', sha: await store.remoteTip(), from: 'main' });
+    const again = await store.gitService.mergeIntoBranch(WS, DRAFT, primaryBranch('main'), ANN, { subject: 's', body: 'b' });
+    expect(again).toEqual({ kind: 'nothing-to-merge', sha: await store.remoteTip(), from: primaryBranch('main') });
     expect(await store.hasCheckout()).toBe(false);
   }, 180_000);
 
@@ -219,7 +221,7 @@ describe('a merge into a draft with no checkout', () => {
     const store = await world('store', DRAFT_SIDE, MAIN_SIDE);
     const asked: unknown[] = [];
     await expect(
-      store.gitService.mergeIntoBranch(WS, DRAFT, 'main', ANN, {
+      store.gitService.mergeIntoBranch(WS, DRAFT, primaryBranch('main'), ANN, {
         subject: 's',
         body: 'b',
         resolutions: [...RESOLUTIONS, { path: 'mine.md', choose: 'ours' }],
@@ -229,7 +231,7 @@ describe('a merge into a draft with no checkout', () => {
     expect(asked).toEqual([{ ours: store.ours, theirs: store.theirs }]);
     // An authorizer that refuses, refuses the merge.
     await expect(
-      store.gitService.mergeIntoBranch(WS, DRAFT, 'main', ANN, { subject: 's', body: 'b', resolutions: RESOLUTIONS, authorizeResolutions: async () => { throw new Error('not yours to settle'); } }),
+      store.gitService.mergeIntoBranch(WS, DRAFT, primaryBranch('main'), ANN, { subject: 's', body: 'b', resolutions: RESOLUTIONS, authorizeResolutions: async () => { throw new Error('not yours to settle'); } }),
     ).rejects.toThrow('not yours to settle');
     expect(await store.remoteTip()).toBe(store.ours);
   }, 180_000);
@@ -237,7 +239,7 @@ describe('a merge into a draft with no checkout', () => {
   it('merges nothing when the draft moved while the merge was made, and says the draft is busy', async () => {
     const store = await world('store', DRAFT_SIDE, MAIN_SIDE);
     let moved = '';
-    const merge = store.gitService.mergeIntoBranch(WS, DRAFT, 'main', ANN, {
+    const merge = store.gitService.mergeIntoBranch(WS, DRAFT, primaryBranch('main'), ANN, {
       subject: 's',
       body: 'b',
       resolutions: RESOLUTIONS,
@@ -254,7 +256,7 @@ describe('a merge into a draft with no checkout', () => {
 
   it('has files put back as another commit holds them, by one commit of the person, published; and says when the draft moved', async () => {
     const store = await world('store', { 'shared.md': 'line 1\nline 2, by the draft\nline 3\n', 'fresh.md': 'added by the draft\n', 'mine.md': 'only the draft\n' }, {});
-    const base = (await git(store.seed, ['merge-base', DRAFT, 'main'])).trim();
+    const base = (await git(store.seed, ['merge-base', DRAFT, primaryBranch('main')])).trim();
     expect(await store.gitService.hasNoCheckout(WS)).toBe(true);
 
     // One changed file back to what the target holds, and one the target does not hold removed: one commit.
@@ -269,7 +271,7 @@ describe('a merge into a draft with no checkout', () => {
 
     // Files that go back to DIFFERENT commits still go in one commit.
     const split = await world('split', { 'shared.md': 'line 1\nline 2, by the draft\nline 3\n', 'other.md': 'other, by the draft\n' }, { 'other.md': 'other, changed on main\n' });
-    const splitBase = (await git(split.seed, ['merge-base', DRAFT, 'main'])).trim();
+    const splitBase = (await git(split.seed, ['merge-base', DRAFT, primaryBranch('main')])).trim();
     // Made as a bot here: the commit names the person behind the bot in its trailer, as a checkout's commit does.
     const asBot = { ...ANN, madeBy: { name: 'Dana', email: 'dana@x.io' } };
     const one = await split.gitService.restorePathsInStore(WS, (p) => (p === 'other.md' ? split.theirs : splitBase), ['shared.md', 'other.md'], asBot, 'Revert two files');
@@ -306,29 +308,24 @@ describe('a merge into a draft with no checkout', () => {
     await expect(declined).rejects.not.toMatchObject({ payload: { kind: 'branch-busy' } });
     expect(await guarded.remoteTip()).toBe(guarded.ours);
 
-    // A draft that has a checkout is changed there, never behind it.
-    const onDisk = await world('disk', { 'mine.md': 'only the draft\n' }, {});
-    await onDisk.ws.getOrCreateForBranch(DRAFT);
-    expect(await onDisk.gitService.hasNoCheckout(WS)).toBe(false);
-    await expect(onDisk.gitService.restorePathsInStore(WS, onDisk.theirs, ['mine.md'], ANN, 'x')).rejects.toThrow('has a checkout');
   }, 180_000);
 
   it('is asked whether it would conflict with nothing merged, and makes the auto-merge of an update for real', async () => {
     const store = await world('store', DRAFT_SIDE, MAIN_SIDE);
-    expect((await store.gitService.conflictsOfMergeInStore(WS, 'main')).sort()).toEqual(['bin.dat', 'fresh.md', 'gone.md', 'shared.md']);
+    expect((await store.gitService.conflictsOfMergeInStore(WS, primaryBranch('main'))).sort()).toEqual(['bin.dat', 'fresh.md', 'gone.md', 'shared.md']);
     expect(await store.remoteTip()).toBe(store.ours);
-    expect(await store.gitService.mergeFromOrigin(WS, DRAFT, 'main', ANN)).toEqual({ kind: 'conflicts', paths: ['shared.md', 'gone.md', 'fresh.md', 'bin.dat'].sort() });
+    expect(await store.gitService.mergeFromOrigin(WS, DRAFT, primaryBranch('main'), ANN)).toEqual({ kind: 'conflicts', paths: ['shared.md', 'gone.md', 'fresh.md', 'bin.dat'].sort() });
     expect(await store.remoteTip()).toBe(store.ours);
 
     const clean = await world('clean', { 'mine.md': 'only the draft\n' }, { 'other.md': 'other, changed on main\n' });
-    expect(await clean.gitService.conflictsOfMergeInStore(WS, 'main')).toEqual([]);
+    expect(await clean.gitService.conflictsOfMergeInStore(WS, primaryBranch('main'))).toEqual([]);
     expect(await clean.remoteTip()).toBe(clean.ours);
-    expect(await clean.gitService.mergeFromOrigin(WS, DRAFT, 'main', ANN)).toEqual({ kind: 'clean', alreadyUpToDate: false });
+    expect(await clean.gitService.mergeFromOrigin(WS, DRAFT, primaryBranch('main'), ANN)).toEqual({ kind: 'clean', alreadyUpToDate: false });
     expect(await clean.published('other.md')).toBe('other, changed on main\n');
-    expect((await git(clean.upstream, ['log', '-1', '--format=%s', DRAFT])).trim()).toBe(`Refresh ${DRAFT} from main`);
+    expect((await git(clean.upstream, ['log', '-1', '--format=%s', DRAFT])).trim()).toBe(`Refresh ${DRAFT.replace(/^~primary~/, '')} from main`);
     // Merged already: nothing to ask, nothing to make.
-    expect(await clean.gitService.conflictsOfMergeInStore(WS, 'main')).toEqual([]);
-    expect(await clean.gitService.mergeFromOrigin(WS, DRAFT, 'main', ANN)).toEqual({ kind: 'clean', alreadyUpToDate: true });
+    expect(await clean.gitService.conflictsOfMergeInStore(WS, primaryBranch('main'))).toEqual([]);
+    expect(await clean.gitService.mergeFromOrigin(WS, DRAFT, primaryBranch('main'), ANN)).toEqual({ kind: 'clean', alreadyUpToDate: true });
     expect(await clean.hasCheckout()).toBe(false);
     expect(await store.hasCheckout()).toBe(false);
   }, 180_000);

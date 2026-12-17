@@ -147,10 +147,9 @@ in. Write to **[ali.raza@bevel.software](mailto:ali.raza@bevel.software)**.
 ## Deploy it in 5 minutes (Docker)
 
 You need: [Docker](https://docs.docker.com/get-docker/) with Compose on a
-server (or your laptop; one extra line below), and an
-**empty git repository** on any host (GitHub, GitLab, Bitbucket, Azure DevOps,
-self-hosted) to hold your knowledge base. The app seeds it with a starter
-template on first run.
+server (or your laptop; one extra line below). A git repository is optional:
+you can connect one, on any host (GitHub, GitLab, Bitbucket, Azure DevOps,
+self-hosted), to each space you make in the app.
 
 Grab the two deployment files — no clone needed:
 
@@ -246,28 +245,28 @@ Then open **http://localhost:3001** (a different port:
 no proxy in front, trusting forwarded headers would let clients spoof their
 own address.
 
-### First sign-in: the setup screen
+### First sign-in: make a space
 
-The app asks for the things it could not guess, and **tests them against the
-real host before saving**:
+There is nothing to set up first. You land in the app with no content, and
+the first step is to **make a space**: a place for knowledge, or for skills
+and tools. For each space you choose where its content is kept:
 
-1. **Knowledge-base repo**: the https clone URL of that empty repository.
-2. **Git credential**: a token with read/write access to it (for GitHub: a
-   fine-grained personal access token with *Contents: read & write* on that one
-   repo is enough).
-3. **Branch model**: which branch is the default and which are protected
-   (changes to protected branches only land through approved change requests).
-   The repository's real branches are offered as suggestions; for an empty repo
-   the default (`main`) is fine.
+- **Kept by Hexis**: nothing to connect. Start here if you just want to try
+  it.
+- **Mirror a git repository**: a repository of yours, on any git host. Enter
+  its https address and a token with read and write access (for GitHub: a
+  fine-grained personal access token with *Contents: read & write* on that
+  one repository is enough), or pick it from your GitHub organisation once
+  an admin has connected GitHub.
 
-Since the repo is empty, the app initialises it from the bundled template and
-writes a `roles.yaml` whose first Admin is you. That's it: you're in the
-workspace. Head to **Skills & Tools** to make your first plugin and skill, and to
-**Connect** (in the app menu) to hook up an agent over MCP.
+Or choose a starter pack, which makes its spaces for you. Then head to
+**Skills & Tools** to make your first skill, and to **External agent access**
+(in the app menu) to hook up an agent over MCP.
 
-Going to production? [Configuration reference](docs/configuration.md) covers
-single sign-on, the state you need to back up, health checks, and configuring
-by environment instead of the setup screen.
+Going to production? [Where content is kept](docs/repository.md) covers
+repositories and the GitHub connection, and the
+[configuration reference](docs/configuration.md) covers single sign-on, the
+state you need to back up and health checks.
 
 ## Links and images in knowledge pages
 
@@ -277,6 +276,16 @@ it in the app:
 ```md
 See the [approval process](../Processes/Approval.md#steps).
 ```
+
+To link a page in another space, write the path from the root, starting with
+the space's name. **Copy path** in a file's menu gives exactly this:
+
+```md
+See the [price list](/knowledge-base/Sales/Pricing.md).
+```
+
+It opens the page on that space's default branch. Moving a page rewrites the
+links that point at it, in both forms.
 
 Images work the same way. Keep them in an `assets/` folder next to the pages
 that use them, and link them relatively:
@@ -328,7 +337,7 @@ dev or in production.
 | Path | What it is |
 | --- | --- |
 | `packages/shared` | `@bevel-software/platform-shared`: shared types + pure domain utilities |
-| `packages/core-backend` | `@bevel-software/platform-core-backend`: the core backend (ships `migrations/` + `kb-template/`) |
+| `packages/core-backend` | `@bevel-software/platform-core-backend`: the core backend (ships `migrations/`) |
 | `packages/core-frontend` | `@bevel-software/platform-core-frontend`: the core UI, published as raw TS/TSX source |
 | `apps/server` | standalone core backend shell |
 | `apps/web` | standalone core SPA shell (Vite) |
@@ -350,8 +359,8 @@ narrow the field, `get_skill` returns one skill at call time.
 
 Every MCP session starts with instructions: a fixed platform header that says
 what Hexis is and to search the knowledge base before answering from memory,
-followed by `mcp-description.md` from the root of your repository, where an
-admin describes what the knowledge base holds and when to consult it. Clients
+followed by your own description, where an admin says what the knowledge
+base holds and when to consult it. Clients
 that read the handshake (Claude Code, Claude Desktop, Cursor) put it in the
 system prompt; for the ones that do not, the first line is also shown on the
 four core tools. The External agent access page shows everyone exactly what agents get, under "What agents are told" at the foot of its Connect your agent card; an admin edits the description there.

@@ -6,20 +6,21 @@ import {
   PLUGIN_TOKEN_VERBS,
   pluginPrincipalKey,
   sourceVerbsFor,
-  type AccessFile,
+  type ParsedEntry,
   type PluginTokenVerb,
   type RolesIndex,
+  type Verb,
 } from './access-grammar.js';
 
 /**
- * Plugin principals — `plugin/<Name>/<verb>` — synthesised into the principal
- * index from each plugin folder's own `access.md`, so a grant naming one
+ * Plugin principals, `plugin/<Name>/<verb>`, put into the principal index
+ * from the rules that stand on each plugin's folder, so a grant naming one
  * resolves exactly like a group grant: the resolver sees a named principal
  * with member emails and needs no plugin awareness at all.
  *
- * WHAT A PLUGIN'S ROSTER IS: the folder-governing rules of
- * `Plugins/<Name>/access.md` — the file provisioning seeds and the join flow
- * edits. Three principals per plugin, folded by the resolver's own
+ * WHAT A PLUGIN'S ROSTER IS: the rules on the plugin's own folder, the ones
+ * provisioning writes and joining edits. Three principals per plugin, folded
+ * by the resolver's own
  * `sourceVerbsFor` table — the ONE place the nesting is written down, so a
  * roster can never drift from what resolution itself grants (`write` and
  * `download` each imply `read`; `owner` implies all three):
@@ -28,15 +29,11 @@ import {
  *   plugin/<slug>/write   everyone under write or owner
  *   plugin/<slug>/owner   everyone under owner
  *
- * The `<slug>` is the manifest slug of the folder (`pluginManifestName`), the
- * identity `parseAccessEntry` canonicalises a hand-written token to.
+ * The `<slug>` is the plugin's id.
  *
  * Deliberately NOT membership:
- *   - the file's frontmatter (`read: everyone` there is DISCOVERABILITY of
- *     the access.md itself, not membership) — `AccessFile.entries` already
- *     holds only the folder block;
- *   - rules inherited from above the plugin folder (the repo root's
- *     `write: Admin`) — admins reach the skill through those same rules
+ *   - rules that come from above the plugin folder (the top's
+ *     `write: Admin`): admins reach the skill through those same rules
  *     anyway, and the roster should be what the plugin's page shows;
  *   - `deny` entries — a denial subtracts nothing here; a plugin that wants
  *     someone out removes the grant;
@@ -53,27 +50,28 @@ import {
  */
 export function synthesizePluginPrincipals(
   index: RolesIndex,
-  accessFiles: ReadonlyMap<string, AccessFile>,
   /**
-   * The repo-relative folders that ARE plugins — the ones carrying a
-   * `plugin.json` — each with its IDENTITY (the manifest's name, or the
-   * folder folded into one), as the model loader read them. A plugin is a
-   * folder with a manifest, at any depth; its access.md is its roster.
-   * Nothing else's is.
+   * The folders that are plugins, each with its id, the space it is in and
+   * the rules that stand on the folder itself (absent when it has none).
    */
-  pluginDirs: ReadonlyMap<string, string>,
+  plugins: ReadonlyArray<{
+    readonly slug: string;
+    readonly dir: string;
+    readonly spaceId: string;
+    readonly entries: Record<Verb, ParsedEntry[]> | undefined;
+  }>,
 ): void {
   const claimed = new Set<string>();
-  // The same path order discovery walks in, so "first by path" is the same
-  // plugin in both places — see `comparePathComponents`.
-  for (const [dir, slug] of [...pluginDirs].sort(([a], [b]) => comparePathComponents(a, b))) {
-    // Two plugins with one name: discovery keeps the first by path, so do we —
-    // and the claim is made BEFORE looking for a roster, or a first plugin
-    // without rules would leave its slug to a later twin's roster.
+  // One order whatever order the plugins came in, so the same plugin wins a
+  // name twice claimed. See `comparePathComponents`.
+  const ordered = [...plugins].sort((a, b) => comparePathComponents(a.dir, b.dir) || a.spaceId.localeCompare(b.spaceId));
+  for (const { slug, dir, spaceId, entries } of ordered) {
+    // The claim is made before looking for a roster, or a first plugin
+    // without rules would leave its name to a later twin's roster.
     if (claimed.has(slug)) continue;
     claimed.add(slug);
-    const file = accessFiles.get(dir);
-    if (!file) continue; // a plugin without rules has no roster
+    if (!entries) continue; // a plugin without rules has no roster
+    const file = { entries };
     for (const verb of PLUGIN_TOKEN_VERBS) {
       const { emails, everyone, sourceKeys, namedEmails } = holdersOf(index, file, verb);
       const key = pluginPrincipalKey(slug, verb);
@@ -83,6 +81,7 @@ export function synthesizePluginPrincipals(
         kind: 'plugin',
         pluginName: slug,
         pluginDir: dir,
+        pluginSpaceId: spaceId,
         sourceKeys,
         namedEmails,
       });
@@ -104,7 +103,7 @@ export function synthesizePluginPrincipals(
 
 function holdersOf(
   index: RolesIndex,
-  file: AccessFile,
+  file: { readonly entries: Record<Verb, ParsedEntry[]> },
   verb: PluginTokenVerb,
 ): { emails: Set<string>; everyone: boolean; sourceKeys: Set<string>; namedEmails: Set<string> } {
   const emails = new Set<string>();

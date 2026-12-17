@@ -1,4 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -9,11 +11,13 @@ import { NodeFs } from '../../kb-fs/node-fs.js';
 import { WorkspaceService } from '../workspace.service.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
+import { NodeGitRunner } from '../../version-control/index.js';
+import { FloatingReads, GitStoreObjects } from '../index.js';
 
 const execFileAsync = promisify(execFile);
 
 async function runGit(cwd: string, args: string[]): Promise<void> {
-  await execFileAsync('git', args, {
+  await execFileAsync('git', gitArgsWithBranchNames('primary', args), {
     cwd,
     env: {
       ...process.env,
@@ -42,19 +46,19 @@ describe('WorkspaceService — a branch origin does not have', () => {
     await fs.mkdir(workspacesRoot, { recursive: true });
 
     upstream = path.join(root, 'upstream.git');
-    await runGit(root, ['init', '--bare', '-b', 'target-company-state', upstream]);
+    await runGit(root, ['init', '--bare', '-b', primaryBranch('target-company-state'), upstream]);
 
     const seed = path.join(root, '.seed');
     await fs.mkdir(seed);
-    await runGit(seed, ['init', '-b', 'target-company-state']);
+    await runGit(seed, ['init', '-b', primaryBranch('target-company-state')]);
     await runGit(seed, ['remote', 'add', 'origin', upstream]);
     await fs.writeFile(path.join(seed, 'marker.txt'), 'on-target', 'utf-8');
     await runGit(seed, ['add', '.']);
     await runGit(seed, ['commit', '-m', 'init target']);
-    await runGit(seed, ['checkout', '-b', 'alice/draft']);
+    await runGit(seed, ['checkout', '-b', primaryBranch('alice/draft')]);
     await fs.writeFile(path.join(seed, 'marker.txt'), 'on-draft', 'utf-8');
     await runGit(seed, ['commit', '-am', 'draft change']);
-    await runGit(seed, ['push', 'origin', 'target-company-state', 'alice/draft']);
+    await runGit(seed, ['push', 'origin', primaryBranch('target-company-state'), primaryBranch('alice/draft')]);
   });
 
   afterEach(async () => {
@@ -64,8 +68,14 @@ describe('WorkspaceService — a branch origin does not have', () => {
   /** Delete a branch on the git host, as a teammate or a merge would. */
   const deleteOnHost = (branch: string): Promise<void> => runGit(upstream, ['branch', '-D', branch]);
 
-  const service = (repoUrl = upstream): WorkspaceService =>
-    newWorkspaceService(workspacesRoot, repoUrl, testKbContext(), new NodeFs());
+  /** As the composition root builds it: a draft is read from the repository, never from a working copy. */
+  const service = (repoUrl = upstream): WorkspaceService => {
+    const svc = newWorkspaceService(workspacesRoot, repoUrl, testKbContext(), new NodeFs());
+    const repositoryDir = path.join(`${workspacesRoot}.repository`, '.kb-repositories', 'primary', 'knowledge-base.git');
+    svc.readCheckoutlessFromStore(new NodeFs(), new GitStoreObjects(new NodeGitRunner(), repositoryDir));
+    svc.readDraftsOverDefaultBranch(new FloatingReads(new NodeGitRunner(), repositoryDir));
+    return svc;
+  };
 
   it('a name nothing has ever cloned or listed is a 404 that names only the branch', async () => {
     const svc = service();
@@ -73,7 +83,7 @@ describe('WorkspaceService — a branch origin does not have', () => {
     await expect(svc.getOrCreateForBranch('nobody/never-made-this')).rejects.toMatchObject({
       name: 'BranchNotFoundError',
       status: 404,
-      message: 'There is no branch named nobody/never-made-this.',
+      message: `There is no branch named nobody/never-made-this. A branch belongs to the repository of a space: when several spaces could hold it, name the space (\`space\`) or a file in it.`,
       payload: { kind: 'branch-not-found', branch: 'nobody/never-made-this' },
     });
   });
@@ -102,7 +112,7 @@ describe('WorkspaceService — a branch origin does not have', () => {
     await expect(svc.getOrCreateForBranch('nobody/never-made-this')).rejects.toMatchObject({
       name: 'BranchNotFoundError',
       status: 404,
-      message: 'There is no branch named nobody/never-made-this.',
+      message: `There is no branch named nobody/never-made-this. A branch belongs to the repository of a space: when several spaces could hold it, name the space (\`space\`) or a file in it.`,
       payload: { kind: 'branch-not-found', branch: 'nobody/never-made-this' },
     });
     expect(await fs.readdir(workspacesRoot)).toEqual([]);
@@ -121,122 +131,54 @@ describe('WorkspaceService — a branch origin does not have', () => {
     });
   });
 
-  it('a name a listing showed us, and origin no longer has, stays a 410', async () => {
+  // A draft is read from the repository (4fa0b2562). A draft the host no longer has is no branch: 404
+  // `BranchNotFoundError`, whether a listing showed it, it was opened before, or the process restarted since.
+  // The 410 `RemoteBranchGoneError` was a working copy's answer, and the clone that remembered a branch is gone.
+  it('a draft a listing showed us, and origin no longer has, is a 404 that names only the branch', async () => {
     const svc = service();
-    // What the branch selector saw while the draft still existed.
-    svc.noteBranchesListed(['target-company-state', 'alice/draft']);
-    await deleteOnHost('alice/draft');
+    svc.noteBranchesListed([primaryBranch('target-company-state'), primaryBranch('alice/draft')]);
+    await deleteOnHost(primaryBranch('alice/draft'));
 
-    await expect(svc.getOrCreateForBranch('alice/draft')).rejects.toMatchObject({
-      name: 'RemoteBranchGoneError',
-      status: 410,
-      payload: { kind: 'remote-branch-gone', branch: 'alice/draft' },
-    });
-  });
-
-  it('a branch it had cloned, deleted on the host and swept off disk, is still a 410', async () => {
-    const svc = service();
-    // The whole life of a deleted draft: listed, opened (cloned), deleted on
-    // the host, its stale clone retired by the sync — and then someone opens
-    // an old link to it.
-    svc.noteBranchesListed(['target-company-state', 'alice/draft']);
-    await svc.getOrCreateForBranch('alice/draft');
-    await deleteOnHost('alice/draft');
-    await svc.deleteWorkspace(workspaceIdForBranch('alice/draft'));
-
-    await expect(svc.getOrCreateForBranch('alice/draft')).rejects.toMatchObject({
-      name: 'RemoteBranchGoneError',
-      status: 410,
-    });
-  });
-
-  it('a branch opened by link and never listed is still a 410 once its clone is swept', async () => {
-    const svc = service();
-    // No listing ever happened: someone followed a direct link, the branch
-    // cloned, the host deleted it, and the sweep retired the stale clone.
-    // The clone was the platform hearing of the name, and losing the clone
-    // must not lose that.
-    await svc.getOrCreateForBranch('alice/draft');
-    await deleteOnHost('alice/draft');
-    await svc.deleteWorkspace(workspaceIdForBranch('alice/draft'));
-
-    await expect(svc.getOrCreateForBranch('alice/draft')).rejects.toMatchObject({
-      name: 'RemoteBranchGoneError',
-      status: 410,
-    });
-  });
-
-  it('after a restart, a deleted branch with no clone left on disk reads as never known', async () => {
-    const svc = service();
-    svc.noteBranchesListed(['target-company-state', 'alice/draft']);
-    await svc.getOrCreateForBranch('alice/draft');
-    await deleteOnHost('alice/draft');
-    await svc.deleteWorkspace(workspaceIdForBranch('alice/draft'));
-
-    // The other half of the restart story: the clone is gone from disk and
-    // the listing memory died with the process, so nothing anywhere has ever
-    // shown this instance the name. 404 is then the honest answer — the
-    // platform is not claiming the branch never existed, only that it knows
-    // of no such branch.
-    await expect(service().getOrCreateForBranch('alice/draft')).rejects.toMatchObject({
+    await expect(svc.getOrCreateForBranch(primaryBranch('alice/draft'))).rejects.toMatchObject({
       name: 'BranchNotFoundError',
       status: 404,
-      message: 'There is no branch named alice/draft.',
+      payload: { kind: 'branch-not-found', branch: primaryBranch('alice/draft') },
     });
+    expect(await fs.readdir(workspacesRoot)).toEqual([]);
   });
 
-  it('a clone probe that cannot be read is our failure, not a branch that never existed', async () => {
+  it('a draft opened before, then deleted on the host, is a 404, on the same instance and after a restart', async () => {
     const svc = service();
-    await deleteOnHost('alice/draft');
+    svc.noteBranchesListed([primaryBranch('target-company-state'), primaryBranch('alice/draft')]);
+    await svc.getOrCreateForBranch(primaryBranch('alice/draft'));
+    await deleteOnHost(primaryBranch('alice/draft'));
+    // The repository learns it at its next fetch, which prunes (the sync's); until then it reads its last copy.
+    await runGit(path.join(`${workspacesRoot}.repository`, '.kb-repositories', 'primary', 'knowledge-base.git'), ['fetch', '--prune', '--quiet', 'origin']);
 
-    // The probe for a clone on disk hits a permission fault rather than an
-    // empty directory. "I could not look" is not "there is no such branch":
-    // answering 404 here would blame the user's link for our broken storage.
-    const realAccess = fs.access.bind(fs);
-    const probePath = path.join(workspacesRoot, workspaceIdForBranch('alice/draft'), 'knowledge-base', '.git');
-    vi.spyOn(fs, 'access').mockImplementation(async (p: Parameters<typeof fs.access>[0], mode?: number) => {
-      if (String(p) === probePath) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
-      return realAccess(p, mode);
-    });
-
-    try {
-      const err = await svc.getOrCreateForBranch('alice/draft').catch((e: unknown) => e);
-      expect((err as { name?: string }).name).not.toBe('BranchNotFoundError');
-      expect((err as { status?: number }).status).toBeUndefined();
-      expect((err as Error).message).toContain('Failed to clone process map');
-    } finally {
-      vi.restoreAllMocks();
+    for (const asked of [svc, service()]) {
+      await expect(asked.getOrCreateForBranch(primaryBranch('alice/draft'))).rejects.toMatchObject({
+        name: 'BranchNotFoundError',
+        status: 404,
+        message: 'There is no branch named alice/draft.',
+      });
     }
+    expect(await fs.readdir(workspacesRoot)).toEqual([]);
   });
 
-  it('a clone on disk answers for its branch with no listing in memory at all', async () => {
+  it('a draft that exists opens with no working copy and reads its own commit', async () => {
     const svc = service();
-    await svc.getOrCreateForBranch('alice/draft');
-    await deleteOnHost('alice/draft');
-
-    // A fresh instance stands in for a restarted process: nothing listed,
-    // nothing registered, only the clone left on disk. That clone is the
-    // record — the branch opens, and no 404 is anywhere near this path.
-    await expect(service().getOrCreateForBranch('alice/draft')).resolves.toMatchObject({
-      id: workspaceIdForBranch('alice/draft'),
-    });
+    const info = await svc.getOrCreateForBranch(primaryBranch('alice/draft'));
+    expect(info.id).toBe(workspaceIdForBranch(primaryBranch('alice/draft')));
+    expect(await svc.readFile(info.id, 'marker.txt')).toBe('on-draft');
+    expect(await fs.readdir(workspacesRoot)).toEqual([]);
   });
 
-  it('a branch that exists still bootstraps — neither error is on the happy path', async () => {
-    const svc = service();
-    const info = await svc.getOrCreateForBranch('alice/draft');
-    const repo = path.join(info.absolutePath, 'knowledge-base');
-    expect(await fs.readFile(path.join(repo, 'marker.txt'), 'utf-8')).toBe('on-draft');
-  });
-
-  it('an unreachable remote is neither 404 nor 410 — it is our failure, not the branch’s', async () => {
+  it('an unreachable remote is no 404 — it is our failure, not the branch’s', async () => {
     const svc = service(path.join(root, 'no-such-repo.git'));
 
-    const err = await svc.getOrCreateForBranch('alice/draft').catch((e: unknown) => e);
+    const err = await svc.getOrCreateForBranch(primaryBranch('alice/draft')).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(Error);
-    // No domain status at all: the routes answer 500 and the operator reads
-    // the log, rather than the user being told their branch does not exist.
+    // No domain status at all: the routes answer 500 and the operator reads the log.
     expect((err as { status?: number }).status).toBeUndefined();
-    expect((err as Error).message).toContain('Failed to clone process map');
   });
 });

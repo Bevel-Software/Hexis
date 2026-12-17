@@ -6,13 +6,15 @@ approval.
 
 - **Start a draft** with `create_branch`: `name` is the new draft and `branch`
   the branch it forks from, usually `{{defaultBranch}}`:
-  `create_branch({ body: { name: "paul-brandt/pricing-page", branch: "{{defaultBranch}}" } })`.
-  Name it `<you>/<topic>`, where `<you>` is the person's email before the
-  `@`, in lower case, with each run of other characters than letters and
-  digits as one `-`: `paul.brandt@` gives `paul-brandt/`. Only that prefix
-  makes the draft theirs, so they can delete it later. Ask for the email if
-  you do not know it. A draft is shared at once, and the file tools then take
-  it as `branch`. In the app, the person sees it through its change request
+  `create_branch({ body: { name: "paul-brandt/pricing-page", branch: "{{defaultBranch}}", space: "<Space>" } })`.
+  A draft holds changes to the spaces of one repository. A tool that takes
+  branches and no path takes `space` too: name a space the draft changes, so
+  its branches are read there. Name the draft `<you>/<topic>`, where `<you>`
+  is the person's email before the `@`, in lower case, with each run of other
+  characters than letters and digits as one `-`: `paul.brandt@` gives
+  `paul-brandt/`. Only that prefix makes the draft theirs, so they can delete
+  it later. Ask for the email if you do not know it. A draft is shared at
+  once, and the file tools then take it as `branch`. In the app, the person sees it through its change request
   once you open one; until then the app shows them `{{defaultBranch}}`.
 - **Saving shares.** Every write is saved as the person and read on the draft
   at once; its commit follows within minutes, and before anything that needs
@@ -54,7 +56,7 @@ approval.
   commits (`behindRemote`). `merge_branch` (`source` = the target, `target` =
   the draft) does the same without conflict handling.
 - **`merge_branch` into a protected branch** merges only what you could write
-  there directly, never a change to `roles.yaml`, and refuses a draft whose
+  there directly, and refuses a draft whose
   open request targets that branch: apply that request instead.
 - **Read history** with `list_file_changes` (a file's commits: who, when,
   subject), `read_file_at` (the file at a commit, given as the full sha, or on

@@ -1,7 +1,16 @@
-import { useEffect, useMemo, useRef } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { DEFAULT_BRANCH, PLUGINS_DIR, SKILLS_DIR, pathUnderRoot, type FileTreeEntry } from '@bevel-software/platform-shared';
-import { libraryUploadTarget, useWorkspace, checkoutRoot, kbFileUrl, KB_ROUTE_PREFIX, safeDecode, useMergedWorkspaceTree } from '../../workspace';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { PLUGINS_DIR, SKILLS_DIR, pathUnderRoot, type FileTreeEntry } from '@bevel-software/platform-shared';
+import {
+  fileHasAddress,
+  libraryUploadTarget,
+  useAddressedFile,
+  useWorkspace,
+  checkoutRoot,
+  findEntryByPath,
+  useMergedWorkspaceTree,
+} from '../../workspace';
+import { defaultBranchNear, useSpaceLocation } from '../../spaces';
 import { Puzzle } from 'lucide-react';
 import {
   EmptyTreeNotice,
@@ -11,8 +20,10 @@ import {
   type TreeMenuItem,
   type TreeNav,
 } from '../../workspace/components/FileExplorer';
-import { LIBRARY_ROOT } from '../routes/library-paths';
+import { LIBRARY_ROOT, urlForWorkspaceFile } from '../routes/library-paths';
 import { useLibraryReload } from '../state/library-context';
+import { kindOfEntry } from '../utils/row-kind';
+import { KindIcon } from './space-rows';
 
 /**
  * One of the Library's two reserved roots — `Skills/` or `Plugins/` — as a
@@ -53,9 +64,12 @@ export function RootFolderTree({
   dir,
   testId,
   menuItems,
+  row,
 }: {
   dir: string;
   testId: string;
+  /** The root row drawn as a space: under the space's name, with its mark and controls. */
+  row?: RootRow;
   /**
    * The surface's own context-menu items for an entry, injected into the
    * tree's menu after its create verbs — see `TreeNav.menuItems`. The tree
@@ -63,9 +77,10 @@ export function RootFolderTree({
    */
   menuItems?: (entry: FileTreeEntry) => TreeMenuItem[];
 }) {
-  const { kbDirName } = useWorkspace();
+  const { kbDirName, workspaceBranch } = useWorkspace();
+  // The branch this tree's rows are files of: the default branch of the repository on screen.
+  const treeBranch = defaultBranchNear(workspaceBranch);
   const { tree, suggestionOnlyPaths } = useMergedWorkspaceTree();
-  const location = useLocation();
   const navigate = useNavigate();
   const reloadLibrary = useLibraryReload();
 
@@ -77,8 +92,9 @@ export function RootFolderTree({
   const root = useMemo((): { entry: FileTreeEntry; absent: boolean } | null => {
     const kbRoot = checkoutRoot(tree, kbDirName);
     if (!kbRoot) return null;
-    const found = kbRoot.children?.find((c) => c.type === 'directory' && c.name === dir);
-    if (found) return { entry: found, absent: false };
+    // A space's folder may be the whole repository (`''`) or lie some folders deep.
+    const found = dir === '' ? kbRoot : findEntryByPath(kbRoot, `${kbRoot.relativePath}/${dir}`);
+    if (found && found.type === 'directory') return { entry: found, absent: false };
     // No folder yet (a knowledge base from before the root existed, or one
     // whose folder was removed): the row is drawn anyway, empty, at the
     // path the folder will have. Every write creates its parents, so the
@@ -88,12 +104,18 @@ export function RootFolderTree({
     // only this one draws a row. A checkout that is not there gets the empty
     // state, because there is no path a first write could even go to.
     return {
-      entry: { name: dir, relativePath: `${kbRoot.relativePath}/${dir}`, type: 'directory', children: [] },
+      entry: { name: dir.split('/').pop() ?? dir, relativePath: `${kbRoot.relativePath}/${dir}`, type: 'directory', children: [] },
       absent: true,
     };
   }, [tree, kbDirName, dir]);
 
-  const onScreen = activeWorkspacePath(location.pathname, kbDirName);
+  // The file the address names, as this tree's rows are named: a file of a
+  // space, on the default branch the tree draws. Any other address (the
+  // index, a lens, a plugin page, a draft) names no row, so none is current.
+  // The address may name the file by its id: the row is the file's path.
+  const here = useSpaceLocation();
+  const addressed = useAddressedFile();
+  const onScreen = here && addressed.path !== '' && treeBranch !== '' && here.branch === treeBranch ? addressed.path : null;
   // The item on screen now. A delete lands seconds after it was asked, so it
   // reads this, not the render's value; null once this tree is gone.
   const onScreenRef = useRef<string | null>(null);
@@ -103,10 +125,13 @@ export function RootFolderTree({
       onScreenRef.current = null;
     };
   }, [onScreen]);
+  const asSpace = row !== undefined;
   const nav = useMemo<TreeNav>(
     () => ({
       activePath: onScreen,
-      open: (path) => navigate(kbFileUrl(DEFAULT_BRANCH, path)),
+      open: (path) => navigate(urlForWorkspaceFile(path, treeBranch)),
+      // A file in no space has no address: its row would lead nowhere.
+      hasAddress: (path) => fileHasAddress(treeBranch, path),
       // The delete took the item on screen: Skills & Tools, replacing its
       // entry, with a catalog that no longer lists it.
       leave: (deleted) => {
@@ -116,8 +141,10 @@ export function RootFolderTree({
         navigate(LIBRARY_ROOT, { replace: true });
       },
       menuItems,
+      // Drawn as a space, each row says what it is. The two roots on their own keep their plain rows.
+      iconFor: asSpace ? (entry) => <KindIcon kind={kindOfEntry(entry)} size={13} /> : undefined,
     }),
-    [onScreen, navigate, menuItems, reloadLibrary],
+    [onScreen, navigate, menuItems, reloadLibrary, asSpace, treeBranch],
   );
 
   // No checkout: no root row to draw, and `EmptyTreeNotice` says why — the
@@ -144,7 +171,16 @@ export function RootFolderTree({
           own events before reaching here. */}
       <div data-testid={testId} onContextMenu={(e) => e.stopPropagation()}>
         <UploadNotices />
-        <FileTreeNode entry={root.entry} depth={0} reserved absent={root.absent} collapseChildren />
+        <FileTreeNode
+          entry={row?.label ? { ...root.entry, name: row.label } : root.entry}
+          depth={0}
+          reserved
+          absent={root.absent}
+          collapseChildren
+          mark={row?.mark}
+          actions={row?.actions}
+          current={row?.current}
+        />
         {/* The same listing as Knowledge's explorer, so the same answer when
             it shows nothing — judged on THIS root, with it as where a first
             one goes: an empty Skills tree is empty however full Knowledge is. */}
@@ -154,25 +190,45 @@ export function RootFolderTree({
   );
 }
 
+/**
+ * How a root's row is drawn when the root is a space: the space's name in
+ * place of the folder's, its mark before the name, its controls at the right.
+ */
+export interface RootRow {
+  label?: string;
+  mark?: ReactNode;
+  actions?: ReactNode;
+  /** The space's settings are on screen: its row is the current one. */
+  current?: boolean;
+}
+
 /** The shared `Skills/` root. */
-export function SkillsTree() {
-  return <RootFolderTree dir={SKILLS_DIR} testId="skills-tree" />;
+export function SkillsTree({ row }: { row?: RootRow } = {}) {
+  return <RootFolderTree dir={SKILLS_DIR} testId="skills-tree" row={row} />;
 }
 
 /**
- * The `Plugins/` root — every plugin folder as it is on disk. A GROUPING
- * folder's row (the root, or a folder no plugin owns) offers "New plugin"
- * when the caller wires it, and the plugin is made THERE: the verb carries
- * the folder's path below the plugins root. The one verb this root has that
- * Knowledge's folders do not, injected rather than built into the tree. An
- * intent: the layout owns the dialog.
+ * One top-level folder of the checkout as a tree whose GROUPING folders (the
+ * root, or a folder no plugin owns) offer "New plugin" when the caller wires
+ * it, and the plugin is made THERE: the verb carries the folder's path from
+ * the repository's root. The one verb this tree has that Knowledge's folders
+ * do not, injected rather than built into the tree. An intent: the layout
+ * owns the dialog.
  */
 export function PluginsTree({
+  dir = PLUGINS_DIR,
+  testId = 'plugins-tree',
   onCreatePlugin,
   isGroupingFolder = () => true,
+  row,
 }: {
-  /** Make a plugin in `parent` — a path below the plugins root, `''` for the root. */
-  onCreatePlugin?: (parent: string) => void;
+  /** The folder drawn, from the repository's root. */
+  dir?: string;
+  testId?: string;
+  /** See {@link RootRow}. */
+  row?: RootRow;
+  /** Make a plugin in a folder, given by its path from the repository's root. */
+  onCreatePlugin?: (repoRelFolder: string) => void;
   /**
    * Whether a repo-relative folder may HOLD a plugin: the root and folders no
    * plugin owns. A plugin's own folder, or anything beneath one, cannot — a
@@ -188,11 +244,10 @@ export function PluginsTree({
       if (entry.type !== 'directory') return [];
       const rel = repoRelative(entry.relativePath, kbDirName);
       if (rel === null || !isGroupingFolder(rel)) return [];
-      const parent = rel === PLUGINS_DIR ? '' : rel.slice(PLUGINS_DIR.length + 1);
-      return [{ id: 'new-plugin', label: 'New plugin', icon: <Puzzle size={14} />, onSelect: () => onCreatePlugin(parent) }];
+      return [{ id: 'new-plugin', label: 'New plugin', icon: <Puzzle size={14} />, onSelect: () => onCreatePlugin(rel) }];
     };
   }, [onCreatePlugin, isGroupingFolder, kbDirName]);
-  return <RootFolderTree dir={PLUGINS_DIR} testId="plugins-tree" menuItems={menuItems} />;
+  return <RootFolderTree dir={dir} testId={testId} menuItems={menuItems} row={row} />;
 }
 
 /**
@@ -202,21 +257,8 @@ export function PluginsTree({
  */
 function repoRelative(workspacePath: string, kbDirName: string | null): string | null {
   if (kbDirName === null) return null;
+  // The checkout root itself: the root of a space that is the whole repository.
+  if (workspacePath === kbDirName) return '';
   const prefix = `${kbDirName}/`;
   return workspacePath.startsWith(prefix) ? workspacePath.slice(prefix.length) : null;
-}
-
-/**
- * The workspace-relative path a Library URL names, or null. Library item
- * pages live at `/workspace/<default>/<kbDir>/...` — the inverse of
- * `kbFileUrl`, segment by segment. Any other URL (the index, a lens, a
- * plugin page) names no file, so no row is current.
- */
-function activeWorkspacePath(pathname: string, kbDirName: string | null): string | null {
-  const prefix = `${KB_ROUTE_PREFIX}/`;
-  if (!pathname.startsWith(prefix)) return null;
-  const [branch, ...rest] = pathname.slice(prefix.length).split('/').map(safeDecode);
-  if (branch !== DEFAULT_BRANCH || rest.length < 2) return null;
-  if (kbDirName !== null && rest[0] !== kbDirName) return null;
-  return rest.join('/');
 }

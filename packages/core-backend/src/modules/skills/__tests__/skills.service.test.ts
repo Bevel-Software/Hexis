@@ -1,9 +1,12 @@
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import { mkdtemp, rm, mkdir, writeFile, cp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH as DEFAULT_GIT_BRANCH } from '@bevel-software/platform-shared';
+const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
 import { SkillService, unmergedSkillNotice } from '../skills.service.js';
 import { BranchNotFoundError } from '../../../shared/domain-errors.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
@@ -15,6 +18,7 @@ import { promisify } from 'node:util';
 import { VersionControlHooks } from '../../version-control/version-control-hooks.js';
 import { GitService } from '../../version-control/git/git.service.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { releasedPlacesOf } from '../../../__tests__/released-places.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -63,8 +67,12 @@ describe('SkillService', () => {
       new Map(paths.map((p) => [p, true])),
   } as unknown as IAccessControl;
 
-  const svc = (access: IAccessControl = allowAll) =>
-    new SkillService(workspaceService, access, testKbContext({ kbDirName: KB_DIR }), new NodeFs());
+  const svc = (access: IAccessControl = allowAll) => {
+    const kb = testKbContext({ kbDirName: KB_DIR });
+    const made = new SkillService(workspaceService, access, kb, new NodeFs());
+    made.setSpaces(releasedPlacesOf(kb));
+    return made;
+  };
 
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'skills-'));
@@ -243,12 +251,18 @@ describe('SkillService', () => {
     });
   });
 
-  test('a skill that exists inline AND under the shared root resolves to the shared copy', async () => {
-    const shared = join(root, wsId, KB_DIR, 'Skills', 'Ops', 'rfi');
-    await mkdir(shared, { recursive: true });
-    await writeFile(join(shared, 'SKILL.md'), '---\ndescription: The canonical one.\n---\n');
-    const rfi = (await svc().listSkills()).find((s) => s.name === 'rfi');
-    expect(rfi?.path).toBe('Skills/Ops/rfi');
+  test('two shared skills of one name: the space first by name wins, then the path within it; no space is preferred', async () => {
+    const write = async (...segments: string[]) => {
+      const dir = join(root, wsId, KB_DIR, ...segments);
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, 'SKILL.md'), '---\ndescription: Another copy.\n---\n');
+    };
+    // Plugins sorts before Skills: Plugins/rfi keeps the name.
+    await write('Skills', 'Ops', 'rfi');
+    expect((await svc().listSkills()).filter((s) => s.name === 'rfi').map((s) => s.path)).toEqual(['Plugins/rfi']);
+    // Within the Plugins space, the first path wins.
+    await write('Plugins', 'Alpha', 'rfi');
+    expect((await svc().listSkills()).filter((s) => s.name === 'rfi').map((s) => s.path)).toEqual(['Plugins/Alpha/rfi']);
   });
 
   test('listSkills filters by canRead for a given user', async () => {
@@ -404,7 +418,7 @@ describe('SkillService', () => {
     let repo: string;
 
     const runGit = (args: string[]) =>
-      execFileAsync('git', args, {
+      execFileAsync('git', gitArgsWithBranchNames('primary', args), {
         cwd: repo,
         env: {
           ...process.env,
@@ -534,7 +548,8 @@ describe('SkillService', () => {
    * a branch with no skill changes on it is — and each test changes it.
    */
   describe('reading a branch', () => {
-    const DRAFT = 'juan/skill-deck';
+    const DRAFT_NAME = 'juan/skill-deck';
+    const DRAFT = primaryBranch(DRAFT_NAME);
     const draftWsId = workspaceIdForBranch(DRAFT);
     const user = 'user@x.eu';
     const draftKb = () => join(root, draftWsId, KB_DIR);
@@ -576,9 +591,9 @@ describe('SkillService', () => {
       expect(res.ok && res.kind === 'skill').toBe(true);
       if (!res.ok || res.kind !== 'skill') return;
       expect(res.skill.body.split('\n')[0]).toBe(
-        `This skill is read from the unmerged branch "${DRAFT}" and is not approved.`,
+        `This skill is read from the unmerged branch "${DRAFT_NAME}" and is not approved.`,
       );
-      expect(res.skill.body.split('\n')[0]).toBe(unmergedSkillNotice(DRAFT));
+      expect(res.skill.body.split('\n')[0]).toBe(unmergedSkillNotice(DRAFT_NAME));
       expect(res.skill.body).toContain('# Deck');
       expect(res.skill).toMatchObject({ unmerged: true, branch: DRAFT, path: 'Plugins/make-deck' });
       // Without the branch there is no such skill at all.
@@ -593,7 +608,7 @@ describe('SkillService', () => {
       const service = svc();
       const draft = await service.getSkill(user, 'rfi', undefined, { branch: DRAFT });
       expect(draft.ok && draft.kind === 'skill' && draft.skill.body).toContain('in three paragraphs');
-      expect(draft.ok && draft.kind === 'skill' && draft.skill.body.split('\n')[0]).toBe(unmergedSkillNotice(DRAFT));
+      expect(draft.ok && draft.kind === 'skill' && draft.skill.body.split('\n')[0]).toBe(unmergedSkillNotice(DRAFT_NAME));
       expect(draft.ok && draft.kind === 'skill' && draft.skill.unmerged).toBe(true);
       expect((await named(service))['rfi']).toMatchObject({ unmerged: true, branch: DRAFT });
 
@@ -680,7 +695,7 @@ describe('SkillService', () => {
         status: 404,
         kind: 'branch-not-found',
         branch: 'juan/typo',
-        message: 'There is no branch named juan/typo.',
+        message: `There is no branch named juan/typo. A branch belongs to the repository of a space: when several spaces could hold it, name the space (\`space\`) or a file in it.`,
       });
       await expect(service.getSkill(user, 'rfi', undefined, { branch: 'juan/typo' })).rejects.toMatchObject({
         status: 404,

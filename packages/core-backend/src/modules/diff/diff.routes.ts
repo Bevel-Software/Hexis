@@ -6,7 +6,7 @@ import type { IAccessControl } from '../access/index.js';
 import { canReadWorkspacePath, toKbRelative, resolveReadableMap } from '../access-model/index.js';
 import { VersionControlDomainError, VersionControlValidationError } from '../../shared/domain-errors.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
-import { LockingFilesystem, PathHeldError, type LockingFilesystemContext } from '../kb-fs/index.js';
+import { PathHeldError, type LockingFilesystem, type LockingFilesystemContext } from '../kb-fs/index.js';
 import { branchForWorkspaceId } from '../../shared/workspace-id.js';
 import '../auth/index.js';
 
@@ -48,11 +48,10 @@ export async function rejectPathsLocked(
   kbDirName: string,
   paths: string[],
   /**
-   * The lock-aware filesystem of a draft with no checkout, as the person
-   * (`CoreServices.draftWrites`): the revert is then that person's saves,
-   * and no checkout is made. Null, or absent, the checkout is written.
+   * The lock-aware filesystem of the draft, as the person
+   * (`CoreServices.draftWrites`): the revert is that person's saves.
    */
-  draftWriter?: (workspaceId: string, lock: LockingFilesystemContext) => Promise<LockingFilesystem | null>,
+  draftWriter: (workspaceId: string, lock: LockingFilesystemContext) => Promise<LockingFilesystem | null>,
 ): Promise<void> {
   if (paths.length === 0) return;
   const branch = branchForWorkspaceId(workspaceId);
@@ -60,7 +59,10 @@ export async function rejectPathsLocked(
   const total = plan.writes.length + plan.deletes.length;
   if (total === 0) return;
   const lock: LockingFilesystemContext = { versionControl: versionControlService, workspaceId, branch, user, kbDirName };
-  const lockingFs = (await draftWriter?.(workspaceId, lock)) ?? new LockingFilesystem({ basePath: plan.workspaceDir, contained: true }, lock);
+  const lockingFs = await draftWriter(workspaceId, lock);
+  // Only a draft has a plan, and a draft has a writer. With none nothing can
+  // be put back, and saying nothing would read as done.
+  if (!lockingFs) throw new VersionControlValidationError("Couldn't revert: this branch cannot be written here. No changes were made.");
   try {
     await lockingFs.writeFiles(
       plan.writes,
@@ -96,7 +98,7 @@ export function createDiffRoutes(
   accessControl: IAccessControl,
   kbDirName: string,
   /** See {@link rejectPathsLocked}. */
-  draftWriter?: (workspaceId: string, lock: LockingFilesystemContext) => Promise<LockingFilesystem | null>,
+  draftWriter: (workspaceId: string, lock: LockingFilesystemContext) => Promise<LockingFilesystem | null>,
 ): express.Router {
   const router = express.Router({ mergeParams: true });
 

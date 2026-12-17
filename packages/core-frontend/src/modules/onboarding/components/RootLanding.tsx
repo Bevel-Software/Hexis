@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
-import { KB_ROUTE_PREFIX } from '../../workspace';
+import { KNOWLEDGE_HOME } from '../../workspace';
 import { takePostLoginRedirect } from '../../auth';
 
 /**
@@ -34,5 +34,5 @@ export function RootLanding() {
   // after would put the wrong page in the history.
   if (stash === null) return null;
 
-  return <Navigate to={stash.returnTo ?? KB_ROUTE_PREFIX} replace />;
+  return <Navigate to={stash.returnTo ?? KNOWLEDGE_HOME} replace />;
 }

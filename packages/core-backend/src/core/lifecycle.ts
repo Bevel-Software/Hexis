@@ -4,7 +4,6 @@ import type { AdvisoryLease } from '../modules/database/advisory-lock.js';
 import { bootMaySurvive, type KbStartupRunner } from '../modules/workspace/startup/kb-startup-runner.js';
 import { noteBesideCheckout } from '../modules/workspace/startup/beside-checkout.js';
 import { unregisterBevelSecretsVariableLoader } from '../modules/secrets-vault/secrets-variable-loader.js';
-import type { PluginJoinRequestJobs } from '../modules/plugins/join-request-jobs.service.js';
 import type { ILease, ISignal, SignalTopic } from '../contracts/state/index.js';
 import { printable } from '../shared/printable.js';
 import { logger } from '../shared/logging.js';
@@ -484,7 +483,8 @@ export interface BootableCore {
   };
   kbDirName: string;
   kbStartupRunner: Pick<KbStartupRunner, 'runAll' | 'retryUntilMaintained'>;
-  pluginJoinRequestJobs: Pick<PluginJoinRequestJobs, 'startSweeping'>;
+  /** The spaces, made and read once the startup phase has ended. Optional: a harness's graph may have none. */
+  spaces?: { start(): Promise<void> };
   /**
    * The startup phase's retry, when the boot survived an unreachable remote
    * and is asking again on a timer; null otherwise. Set by {@link startCore},
@@ -522,8 +522,7 @@ function runStartupPhaseOncePerStart(core: BootableCore): Promise<void> {
 /**
  * Bring a built graph up: the distribution's boot hook, the note about what
  * sits beside a checkout, the knowledge-base startup phase with its
- * unreachable-remote fallback, the deleted-branch sweep and the join-request
- * jobs. `createCoreServer` runs this for a single-tenant deployment; a host
+ * unreachable-remote fallback and the deleted-branch sweep. `createCoreServer` runs this for a single-tenant deployment; a host
  * serving several knowledge bases runs it when a tenant is activated.
  *
  * Throws to stop the boot on every failure but the ones the host answered
@@ -596,24 +595,10 @@ export async function startCore<C extends BootableCore>(
   // the jobs started at the end of this function: after the startup phase,
   // as before, and not awaited, as before.)
 
-  // Recorded join requests that are still owed, resumed — now, and then on a
-  // timer. SEQUENCED AFTER the startup phase for the same reason as the sweep
-  // above: the work needs the default-branch clone the runner maintains and
-  // the plugin catalog read from it, and a sweep that ran first would refuse
-  // every row for a knowledge base that simply was not ready — telling people
-  // their request could not be sent when nothing had gone wrong with it.
-  //
-  // ON A TIMER rather than at boot alone, because boot cannot cover the
-  // redeploy: this process sweeps while the outgoing one still holds a
-  // record, skips it (correctly — two servers must not do git on one branch),
-  // and the outgoing process then exits mid-work. Nothing else would look at
-  // that row again. The requester cannot prompt it either: a pending record
-  // shows them the "Requested" card, not a button.
-  //
-  // Not awaited, and nothing to report here but the failure to read the table
-  // at all: a first request from a person is a full clone, nothing else at
-  // boot depends on it, and each row records its own outcome.
-  core.pluginJoinRequestJobs.startSweeping();
+  // The spaces: the first ones are made from the default branch the phase
+  // above maintains, so after it. It reports its own failures and never
+  // stops a boot.
+  await core.spaces?.start();
 
   // The jobs the modules declared: from here on each runs on its timer, the
   // ones marked `once` only on the server-worker that holds the lease. Among
@@ -632,18 +617,12 @@ export interface CoreStopDeps {
   /** The lease loop from {@link holdCommitWorkerLease}: its stop finishes the in-flight commit and releases the lease. */
   commitWorker: Pick<LeaseLoopHandle, 'stop'>;
   /**
-   * The plugin join-request jobs, whose sweep must be wound down before the
-   * pool goes. The timer is stopped first so nothing new is scheduled, then
-   * the jobs already running are awaited (within the budget) so the pool is
-   * not ended under a clone or a push that is still writing to it. Optional:
-   * a caller that has not built them yet passes nothing.
-   *
-   * Named as `CoreServices` names it, because the graph IS what is passed
-   * here (`stopCore(graph.core)`): under another name the slot stayed empty,
-   * the sweep outlived every stopped graph, and a multi-tenant host gained
-   * one more sweeper querying an ended pool, every minute, per eviction.
+   * The spaces, whose nodes are brought up to their repositories in the
+   * background through the pool: no further read is started and the one in
+   * flight is waited for, so the pool is not ended under it. Optional: a
+   * harness's graph may have none.
    */
-  pluginJoinRequestJobs?: { stopSweeping(): void; drain(): Promise<void> };
+  spaces?: { stop(): Promise<void> };
   /**
    * The grep pattern matcher, whose worker threads are this graph's own: ended
    * here so a graph a tenant host evicts leaves no worker behind. Optional: a
@@ -756,15 +735,6 @@ async function bounded(promise: Promise<unknown>, ms: number, label: string, log
  * sits where it does.
  */
 async function releaseCore(deps: CoreStopDeps, remaining: () => number, log: (m: string) => void): Promise<void> {
-  // First, and BEFORE the commit worker is stopped. Stopping that worker
-  // awaits an in-flight commit and can spend most of the remaining budget
-  // doing it; a sweep tick firing inside that window reads the still-open
-  // pool and starts fresh clone/commit/push work that the end of the
-  // sequence then kills mid-git. Nothing new can be recorded once the
-  // server is closed (or the tenant is no longer routed to), so this is the
-  // earliest point the interval is dead weight. Synchronous and unfailing
-  // — it just clears an interval — so it needs no budget of its own.
-  deps.pluginJoinRequestJobs?.stopSweeping();
   // A startup phase still asking for an unreachable remote stops asking:
   // synchronous, and nothing after it must be able to clone into a
   // workspaces folder that is about to belong to nobody.
@@ -772,22 +742,6 @@ async function releaseCore(deps: CoreStopDeps, remaining: () => number, log: (m:
   // The post-sweep tidy-up: no new round, and the one under way stops at its
   // next request or branch. Synchronous.
   deps.versionControlService?.stopTidying();
-  // Clearing the interval stops future ticks; it does nothing to a job a
-  // tick already started, which holds a claim it heartbeats through the
-  // pool and is mid-clone or mid-push. Awaited here, in the budget: a job
-  // that finishes releases or marks its row. One that cannot in time is
-  // NOT cancelled — the bounded wait only stops waiting — and what becomes
-  // of it depends on who is stopping: a process shutting down takes it
-  // along; a tenant host evicting one graph ends the pool under it, which
-  // cancels nothing already running — a clone or push in flight finishes
-  // on its own — but its next heartbeat or database write fails, so from
-  // there the job records nothing and stops. Either way its claim goes
-  // stale and the next sweep — the next boot's, or a live graph's — picks
-  // the row up and does the whole thing again, which is the recovery every
-  // crash already gets (and why each step is written to be redone).
-  if (deps.pluginJoinRequestJobs) {
-    await bounded(deps.pluginJoinRequestJobs.drain(), remaining(), 'finishing the join-request jobs', log);
-  }
   // The declared jobs (the sweeps of the workspaces' `tmp/` folders, of
   // uploads and of download links among them): none is scheduled again, and
   // each run in flight is told to stop (it removes nothing more) and waited
@@ -795,6 +749,9 @@ async function releaseCore(deps: CoreStopDeps, remaining: () => number, log: (m:
   // walking them. A run stuck inside one filesystem call can outlast the
   // wait; it still removes nothing once that call returns.
   if (deps.state) await bounded(deps.state.jobs.stop(), remaining(), 'stopping the jobs', log);
+  // The nodes following the repositories write through the pool: the read
+  // in flight is waited for and no other starts.
+  if (deps.spaces) await bounded(deps.spaces.stop(), remaining(), 'finishing the read of the repositories into the nodes', log);
   // The tidy-up in flight fetches and deletes branches through the pool and
   // the default branch's checkout: awaited, so the next graph for this
   // tenant cannot find a branch deletion still running under it.

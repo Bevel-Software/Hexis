@@ -255,11 +255,11 @@ describe('GitService reading an applied change from its merge commit', () => {
     ).rejects.toThrow(/is not a merge commit/);
   });
 
-  it('filters roles.yaml and the folder placeholder, as the branch-pair diff does', async () => {
+  it('filters the folder placeholder, as the branch-pair diff does, and lists a file of the old roles name like any other', async () => {
     await seedMerged();
-    // A request that touches roles.yaml and creates an empty folder: neither is
-    // content to review, and a merged request must not start listing them when an
-    // open one does not.
+    // A request that creates an empty folder: its placeholder is not content
+    // to review, and a merged request must not start listing it when an open
+    // one does not.
     await runGit(repo, ['checkout', '-b', 'juan/second']);
     await fs.writeFile(path.join(repo, 'roles.yaml'), 'Admin: [a@b.c]\n');
     await fs.mkdir(path.join(repo, 'Empty'), { recursive: true });
@@ -274,12 +274,11 @@ describe('GitService reading an applied change from its merge commit', () => {
     const sha = await gitOut(repo, ['rev-parse', 'HEAD']);
 
     const files = await git.changedFilesOfAppliedChange(workspaceId, ref(sha, 43), { patchCap: 0 });
-    expect(files.map((f) => f.path)).toEqual(['Real.md']);
+    expect(files.map((f) => f.path)).toEqual(['Real.md', 'roles.yaml']);
     // The paths view keeps the placeholder (a folder-only request must still
-    // reach the folder's owners) and drops roles.yaml, exactly as the
-    // branch-pair diff does.
+    // reach the folder's owners), exactly as the branch-pair diff does.
     const { paths, pairs } = await git.changedPathsAndPairsOfAppliedChange(workspaceId, ref(sha, 43));
-    expect(paths.sort()).toEqual(['Empty/.gitkeep', 'Real.md']);
-    expect(pairs.map((p) => p.path)).toEqual(['Real.md']);
+    expect(paths.sort()).toEqual(['Empty/.gitkeep', 'Real.md', 'roles.yaml']);
+    expect(pairs.map((p) => p.path)).toEqual(['Real.md', 'roles.yaml']);
   });
 });

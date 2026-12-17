@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 
 /**
  * `canReadAsEveryoneBatch`: what the org-wide `everyone` principal reads,
@@ -111,7 +111,7 @@ describe('canReadAsEveryoneBatch', () => {
       'Plugins/Handbook': true, // admits everyone
       'Plugins/Handbook/access.md': true,
       'Plugins/GTM': false, // a team's
-      'Plugins/GTM/access.md': true, // …but discoverable by all
+      'Plugins/GTM/access.md': false, // a file of the folder like any other: it has no rules of its own
       'Skills/Shared/welcome/SKILL.md': true, // through the public plugin's principal
       'Skills/Sales/deal/SKILL.md': false, // through a team plugin's only
       'Skills/Open/hello/SKILL.md': true, // read: everyone

@@ -8,48 +8,33 @@ import { printable } from '../../shared/printable.js';
 const grantLog = logger('access.grant');
 const revokeLog = logger('access.revoke');
 import type { AuthUser } from '@bevel-software/platform-shared';
-import { pluginManifestName } from '@bevel-software/platform-shared';
 import type {
   IAccessControl,
   GrantPrincipal,
   GrantSources,
 } from './access-control.interface.js';
-import type { WorkspaceService } from '../workspace/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
-import { isAbsence, type ITreeWalker } from '../../shared/fs.contract.js';
 import { branchForWorkspaceId } from '../../shared/workspace-id.js';
 import type { AuthService, IAccountSwitchGuard } from '../auth/index.js';
-import type { VersionControlService, VersionControlEventBus } from '../version-control/index.js';
+import type { VersionControlEventBus } from '../version-control/index.js';
 import { VersionControlDomainError } from '../../shared/domain-errors.js';
 import { AccessDeniedError } from '../access-model/index.js';
-import {
-  AccessMutationService,
-  AccessMutationError,
-  accessMdPathForFolder,
-  assertFileCarriesAccessRules,
-  fileCarriesAccessRules,
-  governingFolderOf,
-  type TargetKind,
-} from './access-mutation.service.js';
+import type { IAccessRules, RuleChangeBy } from '../access-index/index.js';
+import { AccessMutationError, type AccessMutationService, type TargetKind } from './access-mutation.service.js';
+import { assertGrantable, assertMayChangeRules, changeBy, discoverablePlugins, storedPrincipal, type ChangePrincipal } from './access-change.js';
 import {
   canonicalRoleName,
-  EVERYONE_CANONICAL,
-  isBuiltInPrincipal,
-  PLUGIN_TOKEN_PREFIX,
   PLUGIN_TOKEN_VERBS,
-  ROLE_TOKEN_PREFIX,
-  GROUP_TOKEN_PREFIX,
-  splitPrincipalToken,
   type PluginTokenVerb,
   type Principal,
   type Verb,
 } from '../access-model/index.js';
-import { listAccessDeclarationsUnder } from './access-declarations.js';
 import { emailsInView, holderPrincipals, labelAccountHolders, resolveAccessView } from './access-view.js';
 import type { AccessView, LabelledAccessView } from './access-view.js';
 import { toHttpError as sharedToHttpError, requireNonEmptyString as sharedRequireNonEmptyString } from './admin-route-helpers.js';
-import { RolesAdminService } from './roles-admin.service.js';
+import { RolesAdminError, RolesAdminService } from './roles-admin.service.js';
 import type { AppRole } from './capability-registry.js';
+import type { IRolesGroups } from '../roles-groups/index.js';
 import type { Database } from '../database/index.js';
 import { users } from '../database/index.js';
 import { canonicalEmail } from '../../shared/email-identity.js';
@@ -70,164 +55,50 @@ function requireNonEmptyString(value: unknown, field: string): string {
   return sharedRequireNonEmptyString(value, field);
 }
 
-/**
- * A path's bytes for the unchanged-after-failure test in `lockAndRun`: the
- * content, `null` when nothing is there, `undefined` when the read failed —
- * an unknown state, which {@link sameBytes} never calls unchanged, so an
- * unreadable path keeps the discarding release (the fail-closed side).
- */
-type Snapshot = Buffer | null | undefined;
-
-/** Whether two snapshots are known to be the same bytes (absent counts as a state). */
-function sameBytes(a: Snapshot, b: Snapshot): boolean {
-  if (a === undefined || b === undefined) return false;
-  if (a === null || b === null) return a === b;
-  return a.equals(b);
-}
-
 export function createAccessRoutes(
   accessControl: IAccessControl,
-  workspaceService: WorkspaceService,
+  /** The write side: grant, revoke, restrict. */
+  mutation: AccessMutationService,
+  /** The rules, for the record of changes and the counts on the roles page. */
+  rules: Pick<IAccessRules, 'changes' | 'ruleCounts' | 'snapshot' | 'write' | 'nodeById'>,
   authService: AuthService,
   /** Auth's switch-off coordination, for the invite's promotion (`ifActive`). */
   switchGuard: IAccountSwitchGuard,
-  versionControlService: VersionControlService,
   eventBus: VersionControlEventBus,
   db: Database,
-  kb: KbContext,
-  /** The composition root's walk, for the roles admin's reference scan. */
-  disk: ITreeWalker,
-  /** This deployment's configured admins — the break-glass recovery roster. */
-  recoveryAdmins: readonly string[] = [],
+  kb: Pick<KbContext, 'kbDirName'>,
+  /**
+   * The deployment's roles and groups, which the App roles routes
+   * (`/access/roles…`, `/access/admins`) read and change. Absent (a harness
+   * about the sharing routes), those routes are not mounted.
+   */
+  rolesGroups?: IRolesGroups,
+  /** This deployment's configured admins (`ADMIN_EMAIL`): fixed members of the Admin role. */
+  deploymentAdmins: readonly string[] = [],
   /** The roles the app built on core defines (`ServerExtensions.appRoles`). */
   appRoles: readonly AppRole[] = [],
 ): express.Router {
   const router = express.Router({ mergeParams: true });
   const { kbDirName } = kb;
-  const mutation = new AccessMutationService(workspaceService, accessControl, kbDirName);
-  const rolesAdmin = new RolesAdminService(
-    workspaceService,
-    versionControlService,
-    accessControl,
-    disk,
-    kbDirName,
-    () => kb.defaultBranch,
-    eventBus,
-    recoveryAdmins,
-    appRoles,
-  );
 
-  // Roles and groups are authoritative on the DEFAULT branch — the Roles
-  // admin screen only ever edits roles.yaml there, and the ACTIVE group
-  // source (IdP-synced or manual) lives there. Resolve both from the
-  // default-branch workspace's CACHED resolver model (one call, no per-
-  // keystroke file reads) so the share dialog suggests — and the grant route
-  // accepts — the same principals the admin screens manage, regardless of
-  // which branch the caller is viewing. People stay branch-local (the
-  // caller's own workspace).
-  const defaultBranchPrincipals = async (): Promise<{
-    roles: string[];
-    groups: string[];
-    plugins: { name: string; folder: string }[];
-  }> => {
-    await workspaceService.getOrCreateForBranch(kb.defaultBranch);
-    const { roles, groups, plugins } = await accessControl.kbPrincipals(kb.defaultWorkspaceId());
-    // `plugins` is defensive: an older resolver double may omit it.
-    return { roles, groups, plugins: plugins ?? [] };
-  };
+  // Roles and groups are the deployment's. Plugins are those of the
+  // repository the workspace is a branch of. The share dialog suggests, and
+  // the grant route accepts, the same principals.
+  const principalsOf = (workspaceId: string) => accessControl.kbPrincipals(workspaceId);
 
   /**
    * The groups `email` may be offered as a grantee, or name in a grant: the
    * resolver's ONE answer to who sees which group (`visibleGroups`: every
    * group for an admin, only their own for anyone else), the same the
-   * Library's Groups tab lists. Read on the default branch, where the active
-   * group source lives. The picker never names a group the caller has no
-   * part in, and the grant route refuses one with the same words as a group
-   * that does not exist.
+   * Library's Groups tab lists. The picker never names a group the caller
+   * has no part in, and the grant route refuses one with the same words as a
+   * group that does not exist.
    */
   const visibleGroups = (email: string, groups: string[]): Promise<string[]> =>
-    accessControl.visibleGroups(kb.defaultWorkspaceId(), email, groups);
+    accessControl.visibleGroups(email, groups);
 
-  /**
-   * The plugins `email` may DISCOVER — read the folder's access.md, the same
-   * verdict the plugin index lists on. Both the suggest list and the grant
-   * route go through this, so a plugin hidden from the picker cannot be
-   * named in a grant either, and an undiscoverable one answers exactly like
-   * one that does not exist.
-   */
-  const discoverablePlugins = async (
-    email: string,
-    plugins: { name: string; folder: string }[],
-  ): Promise<{ name: string; folder: string }[]> => {
-    if (plugins.length === 0) return [];
-    const verdicts = await accessControl.canReadBatch(
-      kb.defaultWorkspaceId(),
-      email,
-      plugins.map((p) => `${p.folder}/access.md`),
-    );
-    return plugins.filter((p) => verdicts.get(`${p.folder}/access.md`) === true);
-  };
-
-  /**
-   * What the mutation routes accept as a principal. `group` and `plugin`
-   * exist only at this boundary: in the access.md entry grammar a group grant
-   * is the `group/<Name>` token and a plugin grant is the
-   * `plugin/<Name>/<verb>` token, so both are spliced as role-shaped
-   * principals — the separate kinds buy validation against the right
-   * namespace and honest 404s.
-   */
-  type RoutePrincipal =
-    | Principal
-    | { kind: 'group'; group: string }
-    | { kind: 'plugin'; plugin: string; verb: PluginTokenVerb };
-
-  /**
-   * The role-shaped principal the splice layer actually writes/matches.
-   *   - group     → the explicit `group/<Name>` token. Never the bare name:
-   *                 a bare name is the ROLE whenever one of that name exists,
-   *                 so a bare group grant could silently mean someone else.
-   *   - role      → the explicit `role/<Name>` token. Bare spellings in
-   *                 existing files remain read-compatible. The built-in
-   *                 `everyone` stays bare: it is not a roles.yaml role and
-   *                 has no `role/` alias.
-   */
-  const asSplicePrincipal = (p: RoutePrincipal): Principal => {
-    if (p.kind === 'group') return { kind: 'role', role: `${GROUP_TOKEN_PREFIX}${groupName(p.group)}` };
-    // Written with the folder's own casing; `parseAccessEntry` canonicalises
-    // the name half to the manifest slug on the way back in.
-    if (p.kind === 'plugin') return { kind: 'role', role: `${PLUGIN_TOKEN_PREFIX}${p.plugin.trim()}/${p.verb}` };
-    if (p.kind === 'role') {
-      const canonical = canonicalRoleName(p.role);
-      const bare = canonical.startsWith(ROLE_TOKEN_PREFIX)
-        ? canonical.slice(ROLE_TOKEN_PREFIX.length)
-        : canonical;
-      // A built-in (`everyone`, `Agents`) has NO `role/` alias in the principal
-      // index (it is not a roles.yaml role), so `role/everyone` would be a
-      // DEAD token — granted but resolving to nothing. Normalize either
-      // spelling to the bare built-in (keeping the caller's casing, e.g.
-      // `Everyone`), on grant and revoke symmetrically.
-      if (isBuiltInPrincipal(bare)) {
-        const raw = p.role.trim();
-        return {
-          kind: 'role',
-          role: canonical.startsWith(ROLE_TOKEN_PREFIX)
-            ? raw.slice(ROLE_TOKEN_PREFIX.length).trim()
-            : raw,
-        };
-      }
-      if (canonical.startsWith(ROLE_TOKEN_PREFIX)) return p;
-      return { kind: 'role', role: `${ROLE_TOKEN_PREFIX}${p.role.trim()}` };
-    }
-    return p;
-  };
-
-  /** A group as the caller named it, without a `group/` prefix it may carry (casing kept). */
-  function groupName(group: string): string {
-    const raw = group.trim();
-    return splitPrincipalToken(canonicalRoleName(raw)).prefix === 'group'
-      ? raw.slice(GROUP_TOKEN_PREFIX.length).trim()
-      : raw;
-  }
+  /** What the mutation routes accept as a principal (see `access-change.ts`, the one policy they share with `set_access`). */
+  type RoutePrincipal = ChangePrincipal;
 
   // Authentication gate only. Per PLAN §3 the workspace `:id` is a branch
   // identifier — any authenticated user can read its access tree.
@@ -375,12 +246,7 @@ export function createAccessRoutes(
         return;
       }
 
-      const { overrides, truncated } = await listAccessDeclarationsUnder(
-        workspaceService,
-        req.params.id,
-        kbDirName,
-        folder,
-      );
+      const overrides = await accessControl.rulesUnder(req.params.id, folder);
 
       // Read-filter per ROW. Folder read does not imply read on everything
       // underneath — a `deny read` on one skill is precisely the kind of rule
@@ -393,7 +259,6 @@ export function createAccessRoutes(
 
       res.json({
         overrides: overrides.filter((o) => readable.get(o.governs) === true),
-        truncated,
       });
     } catch (err) {
       const { status, body } = toHttpError(err);
@@ -536,7 +401,7 @@ export function createAccessRoutes(
 
   /**
    * GET /api/workspace/:id/access/suggest?q=<query>
-   * Autocomplete for the share dialog. Returns matching roles (roles.yaml role
+   * Autocomplete for the share dialog. Returns matching roles (role
    * names — resolved from the DEFAULT branch, the authoritative source),
    * groups (the ACTIVE group source, same authority), and people (branch-local
    * to `:id`). Roles/groups come from the resolver's CACHED model — no fresh
@@ -544,7 +409,7 @@ export function createAccessRoutes(
    * show; GROUPS are the caller's own unless they are an admin (see
    * `visibleGroups`); PEOPLE are withheld until `q` is ≥ 2 chars, so an empty query
    * can't dump the whole directory (email-harvesting guard). People are the
-   * union of the KB-canonical set (roles.yaml + access.md grants) and the
+   * union of the KB-canonical set (role and group members + access.md grants) and the
    * `users` table (logged-in users). Results are capped. Each person carries
    * `hasAccount` — false for someone named only in the KB, who has never
    * signed in — so the dialog can label them; it withholds nobody.
@@ -568,8 +433,8 @@ export function createAccessRoutes(
       // principals (cached model), the branch-local KB people (cached model),
       // and the users table (only consulted once the query is long enough).
       const [{ roles, groups, plugins }, { people: kbPeople }, userRows] = await Promise.all([
-        defaultBranchPrincipals(),
-        accessControl.kbPrincipals(req.params.id),
+        principalsOf(req.params.id),
+        principalsOf(req.params.id),
         peopleWithheld ? Promise.resolve([]) : db.select().from(users),
       ]);
 
@@ -587,6 +452,8 @@ export function createAccessRoutes(
       // tokens are built client-side; the name is what a person searches for.
       const matchedPlugins = (
         await discoverablePlugins(
+          accessControl,
+          req.params.id,
           user.email,
           plugins.filter((p) => !q || p.name.toLowerCase().includes(q)),
         )
@@ -740,54 +607,16 @@ export function createAccessRoutes(
   }
 
   /**
-   * The access.md / node path the write lands on, and the path the write-gate
-   * keys on. For a folder both are the folder's access.md; for a file they are
-   * the node file itself.
-   *
-   * A file that cannot carry frontmatter has no path of its own to edit: this
-   * throws `folder-governs-access` (422) before any gate, lock or read, so the
-   * grant, default revoke and deny-here all refuse it identically.
+   * Who may change the rules of a target (`mayChangeRules`): whoever may
+   * write it, and an admin who may read it. Refused before anything is
+   * written. Someone who may not read the target is told only that, admin or
+   * not: who may write it would say that it is there.
    */
-  function gateAndEditPaths(kind: TargetKind, repoRelTarget: string): {
-    gatePath: string;
-    editPath: string;
-  } {
-    assertFileCarriesAccessRules(kind, repoRelTarget);
-    const editPath = kind === 'folder' ? accessMdPathForFolder(repoRelTarget) : repoRelTarget;
-    return { gatePath: editPath, editPath };
-  }
+  const assertCanMutate = (workspaceId: string, userEmail: string, repoRelTarget: string): Promise<void> =>
+    assertMayChangeRules(accessControl, workspaceId, userEmail, repoRelTarget);
 
-  /**
-   * Fail-closed authorization for a mutation. Mirrors the resolver's special
-   * casing but NEVER default-allows: the lock-acquire gate (assertCanWriteAtPath)
-   * default-ALLOWS when no config resolves at HEAD on a protected branch — a
-   * privilege hole at exactly the bootstrap state this feature first hits. Here
-   * we require an explicit, resolved write permission on the access-config path,
-   * and on a protected branch additionally require the caller to be writable
-   * per the resolver (admins via rescue, or an explicit grant). Absent/
-   * unparseable config → AccessConfigError surfaces (not silent allow).
-   */
-  async function assertCanMutate(
-    workspaceId: string,
-    branch: string,
-    userEmail: string,
-    gatePath: string,
-  ): Promise<void> {
-    const writable = await accessControl.canWrite(workspaceId, userEmail, gatePath);
-    if (!writable) {
-      const eligible = await accessControl.eligibleWriters(workspaceId, gatePath);
-      throw new AccessDeniedError({
-        path: gatePath,
-        eligibleRoles: eligible.roles,
-        eligibleUsers: eligible.users,
-      });
-    }
-    // On a protected branch, write is admin-only for access.md/roles.yaml. The
-    // canWrite check above already encodes that (admin-rescue), so a non-admin
-    // resolves to false and is rejected above. Nothing extra needed here — but
-    // keep the branch check explicit so the intent is legible.
-    void branch;
-  }
+  /** Who makes a change, for the record. */
+  const actorOf = (user: AuthUser): RuleChangeBy => changeBy(accessControl, user);
 
   /**
    * Which of `emails` have an ACCOUNT — a row in `users`, which exists only
@@ -849,127 +678,59 @@ export function createAccessRoutes(
       );
     }
 
-    // A file that cannot carry frontmatter has no rules of its own: name the
-    // folder whose rules govern it (repo-relative, `''` for the root), which
-    // is where the mutation routes point too.
-    // Content counts as much as the name: bytes that are not text (a binary
-    // saved as `.md`) are refused by the mutations too, so the view must say
-    // so — otherwise the dialog offers a field whose every write answers 422.
-    const governedByFolder =
-      kind === 'file' &&
-      (!fileCarriesAccessRules(repoRelTarget) || !(await mutation.targetHoldsText(workspaceId, repoRelTarget)))
-        ? governingFolderOf(repoRelTarget)
-        : undefined;
-
-    return { ...view, ...(governedByFolder !== undefined && { governedByFolder }) };
+    return view;
   }
+
+  /** Tell open clients that what a listing shows may have changed. */
+  const announce = (workspaceId: string, branch: string): void => {
+    eventBus.emit({ kind: 'fs-tree-changed', workspaceId, branch });
+  };
 
   /**
-   * Run a mutation under the edit-file lock: acquire → op (mutation writes
-   * under the lock) → release (enqueues the commit + push out of band). Mirrors
-   * the human-save `withLock` so protected-branch enforcement + commit-as-user
-   * are inherited. On op failure, release WITHOUT committing partial bytes.
-   *
-   * The whole sequence takes the path's TURN first, exactly as `PUT /file`
-   * does (turn outside, lock inside — the same order, so the two can never
-   * wait on each other). The mutation re-reads the file under the lock and
-   * refuses binary content; without the turn an upload landing between that
-   * read and the write would be overwritten by frontmatter, or would arrive
-   * just after the read and turn a refusal into a discard of the upload. The
-   * write inside takes the same turn re-entrantly.
+   * GET /api/access/changes?node=<node id>&limit=<n>
+   * The record of changes to the rules, newest first: of one node, or of
+   * every node. Admin only.
    */
-  async function withEditLock(
-    workspaceId: string,
-    branch: string,
-    editPath: string,
-    user: AuthUser,
-    op: () => Promise<void>,
-  ): Promise<void> {
-    const wsEditPath = `${kbDirName}/${editPath}`;
-    return workspaceService.withPathTurn(workspaceId, wsEditPath, () =>
-      lockAndRun(workspaceId, branch, wsEditPath, editPath, user, op),
-    );
-  }
-
-  /** See {@link Snapshot}: the bytes at `wsPath`, `null` when absent, `undefined` when unreadable. */
-  async function snapshotOf(workspaceId: string, wsPath: string): Promise<Snapshot> {
+  router.get('/access/changes', async (req, res) => {
+    const user = await requireUser(req, res);
+    if (!user) return;
     try {
-      return await workspaceService.readFileBinary(workspaceId, wsPath);
-    } catch (err) {
-      return isAbsence(err) ? null : undefined;
-    }
-  }
-
-  /** The acquire → op → release half of {@link withEditLock}, inside the turn. */
-  async function lockAndRun(
-    workspaceId: string,
-    branch: string,
-    wsEditPath: string,
-    editPath: string,
-    user: AuthUser,
-    op: () => Promise<void>,
-  ): Promise<void> {
-    const existing = await versionControlService.getLock(workspaceId, branch, wsEditPath);
-    // The edit is the person's: on a draft with no checkout, their save.
-    const asUser = () => workspaceService.writingAs(user, op);
-    if (existing && existing.holderUserId === user.id) {
-      // Caller already holds the lock (mid-edit) — write without touching it.
-      await asUser();
-      eventBus.emit({
-        kind: 'file-changed',
-        workspaceId,
-        branch,
-        path: wsEditPath,
-        newSha: null,
-        byUserId: user.id,
-        byUserName: user.name,
-      });
-      eventBus.emit({ kind: 'fs-tree-changed', workspaceId, branch });
-      return;
-    }
-    const acquired = await versionControlService.acquireLock(workspaceId, branch, wsEditPath, user);
-    if (!acquired.acquired) {
-      const holder = acquired.lock.holderName || 'another user';
-      const err: Error & { status?: number } = new Error(
-        `"${editPath}" is being edited by ${holder}. Try again in a moment.`,
-      );
-      err.status = 409;
-      throw err;
-    }
-    // The path's bytes as the op finds them, read under the lock and the turn
-    // so no other writer moves them in between: they may hold an earlier
-    // change whose commit is still queued (a grant, an upload).
-    const before = await snapshotOf(workspaceId, wsEditPath);
-    try {
-      await asUser();
-    } catch (err) {
-      try {
-        // `releaseLockNoCommit` resets the PATH to HEAD, not "this op's
-        // bytes", so it would also destroy that queued change. A failed op
-        // that left the bytes exactly as it found them — every refusal does —
-        // releases without touching disk or queue. Anything else (partial
-        // bytes, or bytes that cannot be re-read) keeps the discarding release
-        // so partial state never commits under the user's name.
-        if (sameBytes(before, await snapshotOf(workspaceId, wsEditPath))) {
-          await versionControlService.releaseLockUntouched(workspaceId, branch, wsEditPath, user);
-        } else {
-          await versionControlService.releaseLockNoCommit(workspaceId, branch, wsEditPath, user);
-        }
-      } catch {
-        /* best-effort */
+      if (!(await accessControl.isAdmin(user.email))) {
+        res.status(403).json({ error: 'Only an Admin can see the record of access changes.', kind: 'admin-required' });
+        return;
       }
-      throw err;
+      const node = typeof req.query.node === 'string' && req.query.node ? req.query.node : undefined;
+      const asked = Number(req.query.limit);
+      const limit = Number.isInteger(asked) && asked > 0 ? Math.min(asked, 500) : 100;
+      // Only of nodes this admin may read: a change inside a personal folder is not theirs to see.
+      // A change that names no node (a person erased) is shown. One whose node is gone is not.
+      const readable = new Map<string, boolean>();
+      const mayRead = async (nodeId: string): Promise<boolean> => {
+        let known = readable.get(nodeId);
+        if (known === undefined) {
+          const at = await rules.nodeById(nodeId);
+          known = at !== null && (await accessControl.canReadNode(user.email, at));
+          readable.set(nodeId, known);
+        }
+        return known;
+      };
+      const changes = [];
+      for (const change of await rules.changes({ nodeId: node, limit })) {
+        if (change.nodeId === null || (await mayRead(change.nodeId))) changes.push(change);
+      }
+      res.json({ changes });
+    } catch (err) {
+      const { status, body } = toHttpError(err);
+      res.status(status).json(body);
     }
-    await versionControlService.releaseLock(workspaceId, branch, wsEditPath, user);
-    eventBus.emit({ kind: 'fs-tree-changed', workspaceId, branch });
-  }
+  });
 
   /**
    * POST /api/workspace/:id/access/grant
    * Body: `{ path, kind: 'folder'|'file', verb: 'read'|'write'|'download'|'owner', principal }`.
-   * Grants the principal the verb on the target (folder → its access.md, file →
-   * its own frontmatter). Gated on write to the access config (fail-closed on
-   * protected branches). Returns the fresh resolved access for the target.
+   * Grants the principal the verb on the target. The caller must be able to
+   * write the target, or be an admin. Returns the fresh resolved access for
+   * the target.
    */
   router.post('/workspace/:id/access/grant', async (req, res) => {
     const user = await requireUser(req, res);
@@ -984,88 +745,11 @@ export function createAccessRoutes(
         );
       }
       const { repoRelTarget, kind, principal } = parseMutationBody(req.body);
-
-      // For a role grant, the role must exist in roles.yaml. Reject loudly
-      // otherwise. Validate against the DEFAULT-branch roles (same
-      // authoritative source the suggest autocomplete uses) so a
-      // default-branch role can't be suggested then rejected here on a
-      // feature branch whose roles.yaml has diverged. No collision refusals:
-      // a name shared with a group is fine — the grant is WRITTEN as the
-      // explicit `role/<Name>` token, which precedence always resolves to the
-      // role.
-      if (principal.kind === 'role') {
-        const { roles } = await defaultBranchPrincipals();
-        const bare = canonicalRoleName(principal.role).startsWith(ROLE_TOKEN_PREFIX)
-          ? canonicalRoleName(principal.role).slice(ROLE_TOKEN_PREFIX.length)
-          : canonicalRoleName(principal.role);
-        const known = roles.some((g) => canonicalRoleName(g) === bare);
-        if (!known) {
-          throw new AccessMutationError(
-            `No role named "${principal.role}". Pick an existing role.`,
-            404,
-            { kind: 'unknown-role', role: principal.role },
-          );
-        }
-        // The built-in `everyone` role is grantable from the share UI for READ
-        // only (public read). Write/owner/download to everyone would make the
-        // node world-writable from a casual dialog, so those stay a direct
-        // access.md edit.
-        if (bare === EVERYONE_CANONICAL && verb !== 'read') {
-          throw new AccessMutationError(
-            '"Everyone" can only be granted read access (public). Grant other access levels to specific people or roles.',
-          );
-        }
-      } else if (principal.kind === 'group') {
-        // A group grant must name a group in the ACTIVE source (IdP-synced or
-        // manual) on the default branch — same authority the suggest list
-        // uses — and one the caller may see (`visibleGroups`): a group hidden
-        // from the picker is refused here with the same words as one that
-        // does not exist, so the grant route is no oracle for group names.
-        // No role-collision refusal: the grant is written `group/<Name>`,
-        // which always resolves to the group.
-        const groups = await visibleGroups(user.email, (await defaultBranchPrincipals()).groups);
-        const canonical = canonicalRoleName(groupName(principal.group));
-        if (!groups.some((g) => canonicalRoleName(g) === canonical)) {
-          throw new AccessMutationError(
-            `No group named "${principal.group}". Pick an existing group.`,
-            404,
-            { kind: 'unknown-group', group: principal.group },
-          );
-        }
-      } else if (principal.kind === 'plugin') {
-        // A plugin grant must name a plugin the caller can DISCOVER on the
-        // default branch — the same set the suggest list offers, so a plugin
-        // hidden from the picker is refused here with the same words as one
-        // that does not exist. Matched on the manifest slug, the identity the
-        // token canonicalises to.
-        const { plugins } = await defaultBranchPrincipals();
-        const slug = pluginManifestName(principal.plugin);
-        const visible = await discoverablePlugins(user.email, plugins);
-        if (!visible.some((p) => pluginManifestName(p.name) === slug)) {
-          throw new AccessMutationError(
-            `No plugin named "${principal.plugin}". Pick an existing plugin.`,
-            404,
-            { kind: 'unknown-plugin', plugin: principal.plugin },
-          );
-        }
-      }
-      // Splice shape: group → explicit `group/<Name>` token; role → explicit
-      // `role/<Name>` token (see asSplicePrincipal).
-      const splicePrincipal = asSplicePrincipal(principal);
-
-      const { gatePath } = gateAndEditPaths(kind, repoRelTarget);
-      // Ensure the branch workspace exists before locking (a draft with no
-      // checkout is read, and its edits saved, where its files are: none is made).
-      await workspaceService.openForReading(branch);
-      // Fail-closed gate (BEFORE acquiring the lock).
-      await assertCanMutate(workspaceId, branch, user.email, gatePath);
-      // Binary content refuses BEFORE the lock (see assertTargetHoldsText).
-      await mutation.assertTargetHoldsText(workspaceId, kind, repoRelTarget);
-
-      const editPath = gatePath; // grant edits the same path it gates on
-      await withEditLock(workspaceId, branch, editPath, user, async () => {
-        await mutation.grant(workspaceId, kind, repoRelTarget, verb as Verb, splicePrincipal);
-      });
+      await assertGrantable(accessControl, workspaceId, user.email, principal, verb as Verb);
+      const splicePrincipal = storedPrincipal(principal);
+      await assertCanMutate(workspaceId, user.email, repoRelTarget);
+      const done = await mutation.grant(workspaceId, kind, repoRelTarget, verb as Verb, splicePrincipal, actorOf(user));
+      if (done.changed) announce(workspaceId, branch);
 
       grantLog.info(
         `ws=${workspaceId} branch=${branch} byUserId=${user.id} ` +
@@ -1120,7 +804,7 @@ export function createAccessRoutes(
       // keep working). Which spellings a revoke strips is the mutation
       // service's call: `group/<Name>` never matches `role/<Name>`, and the
       // bare name only when no role of that name owns it.
-      const principal = asSplicePrincipal(routePrincipal);
+      const principal = storedPrincipal(routePrincipal);
       // Optional `verb` scopes ALL three paths to a single verb: a default revoke
       // strips just that verb; remove-from-parent removes just that verb on the
       // ancestor; deny-here denies just that verb at the target. Absent ⇒ the
@@ -1134,8 +818,6 @@ export function createAccessRoutes(
         }
         verb = rawVerb as Verb;
       }
-      await workspaceService.openForReading(branch);
-
       // ---- mode: remove-from-parent (cascade up the ancestor) --------------
       if (mode === 'remove-from-parent') {
         const rawAncestor = (req.body as { ancestor?: unknown }).ancestor;
@@ -1152,37 +834,27 @@ export function createAccessRoutes(
         // from a defensively prefixed folder path.
         const ancestorDir = toRepoRelative(rawAncestor);
         assertRepoRelativeTarget(ancestorDir, 'folder');
-        const { gatePath: ancestorGate } = gateAndEditPaths('folder', ancestorDir);
-        // Gate on the ANCESTOR's access.md, not the target.
-        await assertCanMutate(workspaceId, branch, user.email, ancestorGate);
-
-        await withEditLock(workspaceId, branch, ancestorGate, user, async () => {
-          // Re-validate UNDER the lock: the principal must STILL be inherited
-          // from this exact ancestor (the chain may have changed since the 409).
-          const sources = await accessControl.grantSources(
-            workspaceId,
-            kind,
-            repoRelTarget,
-            toGrantPrincipal(principal),
+        // Gated on the ancestor, not the target.
+        await assertCanMutate(workspaceId, user.email, ancestorDir);
+        // The principal must still be inherited from this exact ancestor (the
+        // rules may have changed since the 409).
+        const sources = await accessControl.grantSources(workspaceId, kind, repoRelTarget, toGrantPrincipal(principal));
+        // Only the verb the user acted on (if any): an inherited grant of
+        // another verb must not keep a verb-scoped revoke alive here.
+        const listsToCheck = verb ? [sources[verb]] : Object.values(sources);
+        const inheritedHere = listsToCheck.some((list) =>
+          (list ?? []).some((s) => s.kind === 'ancestor' && s.path === ancestorDir),
+        );
+        if (!inheritedHere) {
+          throw new AccessMutationError(
+            'This person is no longer inherited from that folder. Refresh and try again.',
+            409,
+            { kind: 'stale-ancestor' },
           );
-          const ancestorMd = accessMdPathForFolder(ancestorDir);
-          // Scope the recheck to the verb the user acted on (if any): an
-          // inherited grant of a DIFFERENT verb must not keep a verb-scoped
-          // revoke alive on this ancestor.
-          const listsToCheck = verb ? [sources[verb]] : Object.values(sources);
-          const inheritedHere = listsToCheck.some((list) =>
-            (list ?? []).some((s) => s.kind === 'ancestor' && s.path === ancestorMd),
-          );
-          if (!inheritedHere) {
-            throw new AccessMutationError(
-              'This person is no longer inherited from that folder — refresh and try again.',
-              409,
-              { kind: 'stale-ancestor' },
-            );
-          }
-          // Scope the ancestor revoke to the same verb the user acted on (if any).
-          await mutation.revoke(workspaceId, 'folder', ancestorDir, principal, user.email, verb);
-        });
+        }
+        if ((await mutation.revoke(workspaceId, 'folder', ancestorDir, principal, actorOf(user), verb)).changed) {
+          announce(workspaceId, branch);
+        }
 
         logger('access.revoke.remove-from-parent').info(
           `ws=${workspaceId} branch=${branch} ` +
@@ -1194,13 +866,10 @@ export function createAccessRoutes(
 
       // ---- mode: deny-here (per-item override) -----------------------------
       if (mode === 'deny-here') {
-        const { gatePath } = gateAndEditPaths(kind, repoRelTarget);
-        await assertCanMutate(workspaceId, branch, user.email, gatePath);
-        await mutation.assertTargetHoldsText(workspaceId, kind, repoRelTarget);
-        await withEditLock(workspaceId, branch, gatePath, user, async () => {
-          // Scope the deny to the same verb the user acted on (if any).
-          await mutation.denyHere(workspaceId, kind, repoRelTarget, principal, verb);
-        });
+        await assertCanMutate(workspaceId, user.email, repoRelTarget);
+        if ((await mutation.denyHere(workspaceId, kind, repoRelTarget, principal, actorOf(user), verb)).changed) {
+          announce(workspaceId, branch);
+        }
         logger('access.revoke.deny-here').info(
           `ws=${workspaceId} branch=${branch} ` +
             `byUserId=${user.id} target=${repoRelTarget} verb=${verb ?? 'all'} -> ok`,
@@ -1210,27 +879,14 @@ export function createAccessRoutes(
       }
 
       // ---- default: revoke on the target, classified -----------------------
-      const { gatePath } = gateAndEditPaths(kind, repoRelTarget);
-      await assertCanMutate(workspaceId, branch, user.email, gatePath);
-      await mutation.assertTargetHoldsText(workspaceId, kind, repoRelTarget);
+      await assertCanMutate(workspaceId, user.email, repoRelTarget);
+      const { changed } = await mutation.revoke(workspaceId, kind, repoRelTarget, principal, actorOf(user), verb);
+      if (changed) announce(workspaceId, branch);
 
-      const editPath = gatePath;
-      let changed = false;
-      await withEditLock(workspaceId, branch, editPath, user, async () => {
-        const r = await mutation.revoke(workspaceId, kind, repoRelTarget, principal, user.email, verb);
-        changed = r.changed;
-      });
-
-      // The target splice changed nothing. `grantSources` is MECE (direct |
-      // ancestor); a no-op splice means no `direct` entry existed to remove, so
-      // any source left is an `ancestor`. Distinguish "inherited" (still named in
-      // an ancestor access.md — offer cascade/deny) from "no removable source
-      // here" (nothing named in any file we can edit — a genuine no-op). A
-      // principal who only RESOLVES via a group/role / everyone / admin-rescue has no
-      // source at all (it's not their own file entry) and so is correctly a 200
-      // no-op: there is nothing to remove here and no Remove was ever offered for
-      // them in the dialog. NEVER a silent unchanged-success when there IS a
-      // removable inherited entry.
+      // Nothing on the target named the principal. A source left is then a
+      // folder above: say so, and offer to remove it there or restrict here.
+      // A principal who only holds access through a group, a role or
+      // `everyone` has no source of their own, and this is a 200 no-op.
       if (!changed) {
         const sources = await accessControl.grantSources(
           workspaceId,
@@ -1284,24 +940,31 @@ export function createAccessRoutes(
   });
 
   // -------------------------------------------------------------------------
-  // App roles (admin) — MEMBERSHIP editing on the DEFAULT-branch
-  // roles.yaml. Roles are app-defined capabilities: there is deliberately NO
+  // App roles (admin) — MEMBERSHIP editing of the deployment's roles.
+  // Roles are app-defined capabilities: there is deliberately NO
   // create/rename/delete route — the admin surface cannot mint, rebrand, or
   // retire a role (legacy people-set roles migrate out via convert-to-group).
-  // Routes are GLOBAL (no `:id`): the handler resolves the default-branch
-  // workspace internally, because that is the file admin status derives from.
-  // Mutating routes are admin-gated by `assertRolesAdmin` (the same admin-only
-  // `canWrite('roles.yaml')` check the rest of the app uses); the service's
-  // lock acquisition re-enforces it at HEAD. Path prefix is `/access/roles`,
-  // NOT `/admin/roles` — the access router owns roles.yaml mutation (the
-  // `/admin/*` namespace belongs to the admin router + its requireAdmin
+  // Routes are GLOBAL (no `:id`): roles are the deployment's, not a
+  // branch's. Every route but `/access/admins` is admin-gated by
+  // `assertRolesAdmin`. Path prefix is `/access/roles`, NOT `/admin/roles`
+  // (the `/admin/*` namespace belongs to the admin router + its requireAdmin
   // middleware, which we deliberately do not borrow here).
   // -------------------------------------------------------------------------
 
-  /** Fail-fast admin gate for the roles routes. Throws AccessDeniedError. */
+  // The last routes of this router, and only where there are roles to serve.
+  if (!rolesGroups) return router;
+  const rolesAdmin = new RolesAdminService(
+    rolesGroups,
+    accessControl,
+    rules,
+    deploymentAdmins,
+    appRoles,
+  );
+
+  /** The admin gate of the roles routes: the access model's one answer to "is this person an admin". */
   async function assertRolesAdmin(userEmail: string): Promise<void> {
-    await workspaceService.getOrCreateForBranch(kb.defaultBranch);
-    await assertCanMutate(kb.defaultWorkspaceId(), kb.defaultBranch, userEmail, 'roles.yaml');
+    if (await accessControl.isAdmin(userEmail)) return;
+    throw new RolesAdminError('Only an Admin can see and change app roles. Ask an Admin.', 403, { kind: 'admin-required' });
   }
 
   router.get('/access/roles', async (req, res) => {
@@ -1312,7 +975,7 @@ export function createAccessRoutes(
       // surface). The frontend hides the page, but the API must gate too — the
       // roster exposes every role + member email.
       await assertRolesAdmin(user.email);
-      res.json({ roles: await rolesAdmin.getRoster(user.email) });
+      res.json({ roles: await rolesAdmin.getRoster() });
     } catch (err) {
       const { status, body } = toHttpError(err);
       res.status(status).json(body);
@@ -1364,9 +1027,8 @@ export function createAccessRoutes(
       const canonical = canonicalRoleName(req.params.canonical);
       const email = requireNonEmptyString((req.body ?? {}).email, 'email');
       // `ifActive`: the invite's promotion, which leaves a switched-off
-      // account unchanged. Inside the roles file's lock, auth reads the
-      // account under the address's switch lock and keeps that transaction
-      // open until roles.yaml is written and committed
+      // account unchanged. Auth reads the account under the address's switch
+      // lock and keeps that transaction open until the role is saved
       // (`IAccountSwitchGuard.whileSwitchedOn`). So a switch-off either committed
       // before the read (the promotion is refused) or waits until the
       // promotion is written (it lands after, as for any Admin switched off
@@ -1388,9 +1050,9 @@ export function createAccessRoutes(
 
   // Assign / unassign a GROUP to a role (capability-follows-membership). Any
   // roster role accepts group references, Admin included — Admin's safety net
-  // is the parse-time invariant that it always keeps at least one DIRECT
-  // email member (a group-only Admin is rejected as hard as an adminless
-  // roles.yaml), so a broken or hostile directory can never leave the
+  // is the invariant, checked at every save, that it always keeps at least
+  // one DIRECT email member (a group-only Admin is refused as hard as no
+  // Admin at all), so a broken or hostile directory can never leave the
   // deployment adminless.
   router.post('/access/roles/:canonical/groups', async (req, res) => {
     const user = await requireUser(req, res);
@@ -1428,43 +1090,6 @@ export function createAccessRoutes(
       await assertRolesAdmin(user.email);
       const canonical = canonicalRoleName(req.params.canonical);
       res.json({ roles: await rolesAdmin.convertRoleToGroup(user, canonical) });
-    } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
-    }
-  });
-
-  /**
-   * GET /access/roles/health
-   * Auth-only (NOT admin-gated): a corrupted roles.yaml resolves nobody as
-   * admin, so an admin gate could never report the state this exists to detect.
-   * Returns `{ ok, errors }` for the default-branch roles.yaml; drives the
-   * "roles file corrupted" banner.
-   */
-  router.get('/access/roles/health', async (req, res) => {
-    const user = await requireUser(req, res);
-    if (!user) return;
-    try {
-      res.json(await rolesAdmin.getHealth());
-    } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
-    }
-  });
-
-  /**
-   * POST /access/roles/recover — the "Bevel Recovery" button.
-   * Auth-only by design: see `RolesAdminService.recover`. It self-gates on the
-   * file actually being corrupted (409 if it parses), backs the corrupted bytes
-   * up to old-roles.yaml, and restores the known-good default.
-   */
-  router.post('/access/roles/recover', async (req, res) => {
-    const user = await requireUser(req, res);
-    if (!user) return;
-    try {
-      const roles = await rolesAdmin.recover(user);
-      logger('access.roles.recover').warn(`roles.yaml recovered byUserId=${user.id}`);
-      res.json({ roles });
     } catch (err) {
       const { status, body } = toHttpError(err);
       res.status(status).json(body);

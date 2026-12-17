@@ -2,17 +2,13 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import type { FileTreeEntry } from '@bevel-software/platform-shared';
 
 import type { IAccessControl } from '../access-control.interface.js';
-import type { WorkspaceService } from '../../workspace/index.js';
 import type { AuthService } from '../../auth/index.js';
-import type { VersionControlService } from '../../version-control/index.js';
 import type { VersionControlEventBus } from '../../version-control/index.js';
 import { createAccessRoutes } from '../access.routes.js';
 import { usersDbDouble } from './users-db-double.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
-import { realDisk } from '../../../__tests__/real-disk.js';
 
 /**
  * HTTP contract for `GET /access/overrides`. The scan itself is covered in
@@ -25,28 +21,15 @@ const USER = { id: 'u-1', email: 'alice@bevel.software', name: 'Alice' };
 const WS = 'main';
 const KB = 'knowledge-base';
 
-function buildTree(paths: string[]): FileTreeEntry {
-  const root: FileTreeEntry = { name: '', relativePath: '', type: 'directory', children: [] };
-  for (const wsPath of paths) {
-    const segments = wsPath.split('/');
-    let node = root;
-    segments.forEach((segment, i) => {
-      const isLeaf = i === segments.length - 1;
-      let child = node.children?.find((c) => c.name === segment);
-      if (!child) {
-        child = {
-          name: segment,
-          relativePath: segments.slice(0, i + 1).join('/'),
-          type: isLeaf ? 'file' : 'directory',
-          ...(isLeaf ? {} : { children: [] }),
-        };
-        node.children?.push(child);
-      }
-      node = child;
-    });
-  }
-  return root;
-}
+/** The rules below the folder, as the access service answers them. */
+const ROWS = [
+  { governs: 'Plugins/GTM/battlecards', source: 'folder', entries: [{ verb: 'read', deny: true, principal: { kind: 'everyone' } }] },
+  {
+    governs: 'Plugins/GTM/slack.tool',
+    source: 'file',
+    entries: [{ verb: 'owner', deny: false, principal: { kind: 'user', email: 'ali@bevel.software', name: 'Ali' } }],
+  },
+];
 
 interface Harness {
   server: Server;
@@ -62,7 +45,6 @@ async function makeHarness(opts: {
   /** Per-row read verdict on `governs`. Defaults to readable. */
   rowReadable?: (repoRelPath: string) => boolean;
 }): Promise<Harness> {
-  const files = opts.files ?? {};
 
   const canRead = vi.fn(async (_w: string, _e: string, p: string) =>
     opts.canRead ? opts.canRead(p) : true,
@@ -73,27 +55,9 @@ async function makeHarness(opts: {
     return m;
   });
 
-  const accessControl = { canRead, canReadBatch } as unknown as IAccessControl;
-
-  const workspaceService = {
-    // The entry at the path, as the service's own folder listing answers it.
-    listFilesUnder: vi.fn(async (_id: string, wsPath: string) =>
-      wsPath
-        .split('/')
-        .filter(Boolean)
-        .reduce<FileTreeEntry | null>((node, segment) => node?.children?.find((c) => c.name === segment) ?? null, buildTree(Object.keys(files))),
-    ),
-    readFile: vi.fn(async (_id: string, wsRel: string) => {
-      const text = files[wsRel];
-      if (text === undefined) throw new Error(`ENOENT ${wsRel}`);
-      return text;
-    }),
-    withPathTurn: async (_id: string, _p: string, op: () => Promise<unknown>) => op(),
-    getOrCreateForBranch: vi.fn(async () => ({ id: WS, name: WS, kbDirName: KB })),
-  } as unknown as WorkspaceService;
+  const accessControl = { canRead, canReadBatch, rulesUnder: async () => ROWS } as unknown as IAccessControl;
 
   const authService = { getUserById: vi.fn(async () => USER) } as unknown as AuthService;
-  const versionControlService = {} as unknown as VersionControlService;
   const eventBus = { emit: vi.fn() } as unknown as VersionControlEventBus;
   const db = usersDbDouble();
 
@@ -105,7 +69,7 @@ async function makeHarness(opts: {
   });
   app.use(
     '/api',
-    createAccessRoutes(accessControl, workspaceService, authService, authService, versionControlService, eventBus, db, testKbContext({ kbDirName: KB }), realDisk()),
+    createAccessRoutes(accessControl, {} as never, {} as never, authService, authService, eventBus, db, testKbContext({ kbDirName: KB })),
   );
 
   const server = await new Promise<Server>((resolve) => {
@@ -144,29 +108,7 @@ describe('GET /access/overrides', () => {
 
     const res = await get('Plugins/GTM');
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
-      truncated: false,
-      overrides: [
-        {
-          path: 'Plugins/GTM/battlecards/access.md',
-          governs: 'Plugins/GTM/battlecards',
-          source: 'access-md',
-          entries: [{ verb: 'read', deny: true, principal: { kind: 'everyone' } }],
-        },
-        {
-          path: 'Plugins/GTM/slack.tool',
-          governs: 'Plugins/GTM/slack.tool',
-          source: 'frontmatter',
-          entries: [
-            {
-              verb: 'owner',
-              deny: false,
-              principal: { kind: 'user', email: 'ali@bevel.software', name: 'Ali' },
-            },
-          ],
-        },
-      ],
-    });
+    expect(await res.json()).toEqual({ overrides: ROWS });
   });
 
   it('403s a caller who cannot read the folder', async () => {
@@ -184,8 +126,8 @@ describe('GET /access/overrides', () => {
     });
 
     const res = await get('Plugins/GTM');
-    const body = (await res.json()) as { overrides: { path: string }[] };
-    expect(body.overrides.map((o) => o.path)).toEqual(['Plugins/GTM/slack.tool']);
+    const body = (await res.json()) as { overrides: { governs: string }[] };
+    expect(body.overrides.map((o) => o.governs)).toEqual(['Plugins/GTM/slack.tool']);
   });
 
   it('accepts a workspace-relative path exactly like a repo-relative one', async () => {
@@ -202,14 +144,6 @@ describe('GET /access/overrides', () => {
 
     expect((await get(`${KB}/../tmp`)).status).toBe(400);
     expect((await get('/etc/passwd')).status).toBe(400);
-  });
-
-  it('400s a target that is a file, not a folder', async () => {
-    h = await makeHarness({ files: FILES });
-
-    const res = await get('Plugins/GTM/slack.tool');
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'path must be a folder' });
   });
 
   it('400s a missing path parameter', async () => {

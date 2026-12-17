@@ -16,7 +16,7 @@ const log = logger('tools');
  * Keyed by the ROUTE the tool is hosted at (its `toolDef` `path`), so the
  * handler finds the schema from the request path alone, without every module
  * having to hand it over a second time — and a tool whose route does not end
- * in its name (`my_plugin` is `POST /api/plugins/personal`) is found all
+ * in its name (`my_plugin` is `POST /api/plugins/personal-space`) is found all
  * the same. Also readable by tool name, for the tests.
  */
 export interface RouteToolSchemas {

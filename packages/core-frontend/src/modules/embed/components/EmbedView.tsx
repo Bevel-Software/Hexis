@@ -4,9 +4,8 @@ import { Button } from '../../../shared/components';
 import { useAppRegistry } from '../../../core/registry';
 import {
   CanDownloadContext,
+  FILE_PAGE_QUERY,
   isViewOnlyFile,
-  kbFilePageUrl,
-  kbFileUrl,
   pickFileRenderer,
   RendererSurfaceContext,
   RendererWorkspaceContext,
@@ -23,7 +22,7 @@ import {
   saveEmbed,
   type EmbedFileView,
 } from '../services/embed.api';
-import { EMBED_EXPIRED, EMBED_HEIGHT_MESSAGE, hostOrigin, openThroughHost } from '../embed-host';
+import { EMBED_EXPIRED, EMBED_HEIGHT_MESSAGE, embedAppPath, hostOrigin, openThroughHost } from '../embed-host';
 import {
   embedApiBase,
   embedBaseUrl,
@@ -420,12 +419,17 @@ export function EmbedView() {
       openLink: open,
       // A path from a tree, verbatim — never through the link grammar, which
       // would read a `#` in a file name as an anchor.
-      openWorkspacePath: (path) => openThroughHost(absolute(kbFileUrl(view.branch, path)), '', null),
-      openFilePage: (path) => openThroughHost(absolute(kbFilePageUrl(view.branch, path)), '', null),
-      // A node id is handed to the host as the app's own copy-link address;
-      // the app resolves it with the reader's session, which is the only
-      // place that resolution can be done.
-      openNodeId: (idOrLink) => open(`/workspace/${encodeURIComponent(view.branch)}/${idOrLink}`, ''),
+      // All three by branch and path: the embed cannot name a space (see `embedAppPath`).
+      openWorkspacePath: (path) => openThroughHost(absolute(embedAppPath(view.branch, path)), '', null),
+      openFilePage: (path) => openThroughHost(absolute(`${embedAppPath(view.branch, path)}?${FILE_PAGE_QUERY}`), '', null),
+      // A node id is handed to the host as an address of the app: resolving
+      // it needs the reader's session, which only the app has. The app reads
+      // this form and goes on to the node's id address (see `embedAppPath`).
+      openNodeId: (idOrLink) => {
+        const [id = '', ...heading] = idOrLink.split('#');
+        const hash = heading.length > 0 ? `#${heading.join('#')}` : '';
+        openThroughHost(absolute(`${embedAppPath(view.branch, id)}${hash}`), '', null);
+      },
       // The page's address without the heading the view opened at: a heading
       // link appends its own fragment, and two fragments is no address.
       canonicalUrlFor: () => absolute(view.appUrl).split('#', 1)[0],

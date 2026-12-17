@@ -7,6 +7,7 @@ import type { HostedRead, ToolHandlerFactory } from '../tool-helpers/index.js';
 import type { ISkillService, SkillScope } from './skills.contract.js';
 import { EXTERNAL_KB_MANUAL_NAME } from '../tool-manuals/index.js';
 import type { IAllowedToolsChecker } from './allowed-tools-check.js';
+import type { CataloguePlaces } from '../spaces/index.js';
 
 /**
  * The optional `branch` both skill tools declare. Optional on purpose, unlike
@@ -85,49 +86,22 @@ export function registerSkillsTools(
    * sends the agent to a change request rather than a direct write.
    */
   writeVerdicts?: DefaultBranchWriteDeps,
+  /** Where each skill is kept and judged. Absent: no verdict is asked, and each is `false`. */
+  places?: Pick<CataloguePlaces, 'judge'>,
 ): SkillReads {
   /**
-   * Whether the caller may commit each repo-relative path directly on the
-   * default branch — one batch per call, whichever branch was read (see
-   * `defaultBranchWriteVerdicts`).
+   * Whether the caller may commit each catalogue path directly on the
+   * default branch of the repository that holds it: one batch per repository
+   * and call, whichever branch was read (see `defaultBranchWriteVerdicts`).
    */
-  const verdictsFor = (ctx: ToolContext, paths: string[], at?: string): Promise<Map<string, boolean>> =>
-    writeVerdicts
-      ? defaultBranchWriteVerdicts(writeVerdicts, ctx, paths, { ref: at })
-      : Promise.resolve(new Map(paths.map((p) => [p, false])));
-
-  /**
-   * Every repo-relative file `get_skill`'s `canWrite` covers: the skill's
-   * folder as COMMITTED on the default branch (`HEAD` of its clone), which is
-   * what a direct write is judged against — never the working tree, where a
-   * bundled file deleted but not yet committed would drop out of the verdict
-   * while `HEAD` still forbids changing it. A skill is committed there when
-   * its `SKILL.md` is — a folder of that name holding other tracked files is
-   * not the skill, and its files are not the skill's. A skill not committed
-   * there exists only on the branch read, and is judged by its files there,
-   * where they would land. The files are listed at ONE commit — the one
-   * `HEAD` names when asked, answered beside them — and the verdict is judged
-   * at that same commit, so a commit landing between the two cannot pair one
-   * snapshot's files with another's rules. Null — judged `false` — when
-   * `HEAD` names no commit or the listing fails (fail closed), and without
-   * one when the verdict cannot be anything but `false`.
-   */
-  const skillFilesOnDefault = async (
-    ctx: ToolContext,
-    loaded: { path: string; files: string[] },
-  ): Promise<{ paths: string[]; at: string } | null> => {
-    if (!writeVerdicts?.committedFiles || ctx.scope !== 'write') return null;
-    const workspaceId = writeVerdicts.defaultWorkspaceId();
-    let at: string | null;
-    let committed: string[];
-    try {
-      at = await writeVerdicts.committedFiles.commitAtRef(workspaceId, 'HEAD');
-      if (!at) return null;
-      committed = await writeVerdicts.committedFiles.listFilesAtRef(workspaceId, at, loaded.path);
-    } catch {
-      return null;
-    }
-    return { paths: committed.includes(skillMdOf(loaded)) ? committed : [skillMdOf(loaded), ...loaded.files], at };
+  const verdictsFor = async (ctx: ToolContext, paths: string[]): Promise<Map<string, boolean>> => {
+    const verdicts = new Map(paths.map((p) => [p, false]));
+    if (!writeVerdicts || !places) return verdicts;
+    const judged = await places.judge(paths, (workspaceId, repositoryPaths) =>
+      defaultBranchWriteVerdicts({ ...writeVerdicts, defaultWorkspaceId: () => workspaceId }, ctx, repositoryPaths),
+    );
+    for (const [p, verdict] of judged) verdicts.set(p, verdict);
+    return verdicts;
   };
 
   registry.registerExternalTool((ctx) =>
@@ -164,6 +138,20 @@ export function registerSkillsTools(
     },
   };
 
+  /**
+   * The files of the released skill `name`, by catalogue path: none when it
+   * is not released, null when they cannot be known.
+   */
+  const releasedFilesOf = async (email: string, name: string, within: SkillScope | undefined): Promise<string[] | null> => {
+    try {
+      const released = await skillService.getSkill(email, name, undefined, within ? { within } : {});
+      if (released.ok) return released.kind === 'skill' ? [skillMdOf(released.skill), ...released.skill.files] : null;
+      return released.error === 'not_found' ? [] : null;
+    } catch {
+      return null;
+    }
+  };
+
   const getSkill: HostedRead = {
     name: 'get_skill',
     options: { discovery: true },
@@ -196,17 +184,13 @@ export function registerSkillsTools(
         const verdicts = await verdictsFor(ctx, [result.file.path]);
         return { ...result, file: { ...result.file, canWrite: verdicts.get(result.file.path) === true } };
       }
-      // The whole skill: true only when every one of its files may be written —
-      // the files the skill has COMMITTED on the default branch, so a draft, an
-      // older version, or a deletion not yet committed that drops a
-      // write-denied bundled file does not turn the verdict true. A skill only
-      // on the draft is judged by its draft files, where they would land.
-      const committed = await skillFilesOnDefault(ctx, result.skill);
-      const verdicts = committed === null ? new Map<string, boolean>() : await verdictsFor(ctx, committed.paths, committed.at);
-      const skill = {
-        ...result.skill,
-        canWrite: committed !== null && committed.paths.every((p) => verdicts.get(p) === true),
-      };
+      // The whole skill: true only when every one of its files may be written,
+      // as the default branch has them too. A draft that dropped a file it may
+      // not write would otherwise read as writable. Not knowing them is a no.
+      const released = branch !== undefined || versioned ? await releasedFilesOf(ctx.user.email, name, within) : [];
+      const files = [...new Set([skillMdOf(result.skill), ...result.skill.files, ...(released ?? [])])];
+      const verdicts = await verdictsFor(ctx, files);
+      const skill = { ...result.skill, canWrite: released !== null && files.every((p) => verdicts.get(p) === true) };
       if (!allowedTools) return { ...result, skill };
       return { ...result, skill, warnings: await allowedTools.check(ctx.user.email, result.skill.allowedTools) };
     },

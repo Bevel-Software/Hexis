@@ -2,7 +2,6 @@ import type express from 'express';
 import { AdminAccessService } from '../modules/admin/admin-access.service.js';
 import { createAccountRoutes } from '../modules/auth/account.routes.js';
 import type { IAccessControl } from '../modules/access/index.js';
-import type { WorkspaceService } from '../modules/workspace/index.js';
 
 /**
  * The deployment admin check and the account admin routes, composed the way
@@ -13,13 +12,8 @@ import type { WorkspaceService } from '../modules/workspace/index.js';
  * and the classes and routers behind them are the root's to wire — as
  * `real-disk.ts` stands in for the root for the filesystem.
  */
-export function realAdminAccess(
-  access: IAccessControl,
-  workspace: WorkspaceService,
-  defaultBranch: string,
-  owners: string[],
-): AdminAccessService {
-  return new AdminAccessService(access, workspace, defaultBranch, owners);
+export function realAdminAccess(access: IAccessControl, owners: string[]): AdminAccessService {
+  return new AdminAccessService(access, owners);
 }
 
 export function realAccountRoutes(...args: Parameters<typeof createAccountRoutes>): express.Router {

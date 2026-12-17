@@ -64,13 +64,11 @@ export interface CommitAttribution {
   /**
    * Set when the commit changed the content of ONE file that was already
    * there, and added, removed and renamed nothing: the listing of the branch
-   * holds the same paths after it as before. `frontmatterChanged` says
-   * whether the file's leading `---` block differs from the one it replaced
-   * (also `true` when that could not be told). Absent on every other commit,
+   * holds the same paths after it as before. Absent on every other commit,
    * and on a commit whose kind could not be told: a reader treats absence as
    * "anything may have changed".
    */
-  contentEdit?: { frontmatterChanged: boolean };
+  contentEdit?: true;
 }
 
 export interface ShareChangesRequest {
@@ -284,7 +282,7 @@ export interface IGitService {
    *
    * Authorisation: the branch's author OR an admin can delete it. Authorship
    * is inferred from the `<email-localpart>/...` naming convention — see
-   * `isBranchAuthoredBy`. Admins (per the workspace's `roles.yaml`) can
+   * `isBranchAuthoredBy`. Admins (holders of the Admin role) can
    * additionally remove unprefixed CLI-created branches that have no
    * recognisable author.
    *

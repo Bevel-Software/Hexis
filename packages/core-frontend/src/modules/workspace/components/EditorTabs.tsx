@@ -28,6 +28,7 @@ export function EditorTabs() {
     closeTab,
     reorderTab,
     kbDirName,
+    workspaceBranch,
     workspaceId,
   } = useWorkspace();
   const { openFile: navigateToFile, closeFile: navigateToBranchRoot } = useFileNav();
@@ -151,7 +152,7 @@ export function EditorTabs() {
             if (dirty.length > 0) {
               const { confirmed } = await confirm({
                 title: 'Unsaved changes',
-                message: UNSAVED_TABS_BULK_WARNING(dirty.map((t) => displayFileName(t.path, kbDirName))),
+                message: UNSAVED_TABS_BULK_WARNING(dirty.map((t) => displayFileName(t.path, kbDirName, workspaceBranch))),
                 confirmLabel: 'Close anyway',
                 destructive: true,
               });
@@ -202,7 +203,7 @@ export function EditorTabs() {
               console.error('[EditorTabs] Failed to close tabs', failures);
               window.alert(
                 `Failed to close ${failures.length} tab(s): ${failures
-                  .map((f) => displayFileName(f.path, kbDirName))
+                  .map((f) => displayFileName(f.path, kbDirName, workspaceBranch))
                   .join(', ')}`,
               );
             }
@@ -246,8 +247,8 @@ function TabPill(props: TabPillProps) {
     onDragEnd,
   } = props;
 
-  const { kbDirName } = useWorkspace();
-  const filename = displayFileName(tab.path, kbDirName);
+  const { kbDirName, workspaceBranch } = useWorkspace();
+  const filename = displayFileName(tab.path, kbDirName, workspaceBranch);
   const hasPending = tab.pendingFileContent !== null;
   const hasChangeRequest = useOpenChangeRequests().paths.has(tab.path);
   const ref = useRef<HTMLDivElement>(null);

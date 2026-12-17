@@ -20,7 +20,7 @@
  * the statement runs on turns it into the index, under that handle's key.
  */
 import { sql } from 'drizzle-orm';
-import { boolean, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, bigserial, boolean, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 import { blindIndexText, encryptedText } from '../../shared/column-crypto.js';
 
 export const users = pgTable('users', {
@@ -208,15 +208,6 @@ export const changeRequests = pgTable('change_requests', {
    * start on it moves them out (`moveLegacyRequestBodies` in `migrate.ts`).
    */
   body: encryptedText('body').notNull().default(''),
-  /**
-   * Set on a request the access-request flow opened: the level the person
-   * asked for. Null on every other request. Read back by that flow to say
-   * "Requested: Owner" from the request itself, whose row is always readable,
-   * rather than from a branch a stale clone may not see yet.
-   */
-  accessRequestLevel: text('access_request_level'),
-  /** The requester's note, when they wrote one. Encrypted: a person's own words. */
-  accessRequestNote: encryptedText('access_request_note'),
   authorEmail: encryptedText('author_email').notNull(), // lowercased at insert
   /** Blind index of `author_email` — GDPR-erasure lookup. */
   authorEmailBidx: blindIndexText('author_email_bidx').notNull(),
@@ -267,6 +258,12 @@ export const changeRequests = pgTable('change_requests', {
    * the record of what people asked for.
    */
   closedReason: text('closed_reason'),
+  /**
+   * The repository whose branches the request pairs. Null means the
+   * deployment's first repository, which every request made before a
+   * deployment could hold several belongs to.
+   */
+  repositoryId: uuid('repository_id').references(() => repositories.id),
 }, (t) => ({
   numberUnq: uniqueIndex('change_requests_number_unq').on(t.number),
   // Enforce the "A→B blocks A→B while open" uniqueness rule at the DB level —
@@ -279,10 +276,6 @@ export const changeRequests = pgTable('change_requests', {
   stateCheck: check(
     'change_requests_state_check',
     sql`${t.state} IN ('open', 'merged', 'closed')`,
-  ),
-  accessRequestLevelCheck: check(
-    'change_requests_access_request_level_check',
-    sql`${t.accessRequestLevel} IS NULL OR ${t.accessRequestLevel} IN ('write', 'owner')`,
   ),
 }));
 
@@ -379,14 +372,6 @@ export const fileLocks = pgTable('file_locks', {
   path: text('path').notNull(),
   holderUserId: uuid('holder_user_id').notNull().references(() => users.id),
   holderName: encryptedText('holder_name').notNull(),
-  // How the lock was acquired. 'edit' (the default) is a normal write hold —
-  // the holder is editing and the release publishes their bytes.
-  // 'coordination' is a pure-mutex hold (see IVersionControlService.acquireLock)
-  // that grants NO write authority. Persisted on the row — not inferred at
-  // release time — so the write/checkpoint/commit-enqueue paths can refuse
-  // to treat a coordination hold as write possession for as long as the row
-  // lives, across process restarts included.
-  mode: text('mode').notNull().default('edit'),
   acquiredAt: timestamp('acquired_at').defaultNow().notNull(),
   lastHeartbeatAt: timestamp('last_heartbeat_at').defaultNow().notNull(),
   expiresAt: timestamp('expires_at').notNull(),
@@ -396,88 +381,8 @@ export const fileLocks = pgTable('file_locks', {
   // table scan once the lock count grows.
   byExpiry: index('file_locks_by_expiry').on(t.expiresAt),
   byHolder: index('file_locks_by_holder').on(t.holderUserId),
-  modeCheck: check('file_locks_mode', sql`${t.mode} IN ('edit', 'coordination')`),
 }));
 
-/**
- * Background commit queue. Every successful lock release enqueues a row
- * here; the queue worker drains it by running `commitFile` + `pushBranch`
- * (with the existing `pushWithRecovery` cooperative pull-rebase).
- *
- * Why a table and not an in-memory queue: the prior in-line lock-release
- * commit path stranded files on disk whenever the process died (or git
- * blipped) between disk-write and commit. A persistent queue means a
- * process crash leaves the work resumable — the next worker pass picks
- * it up. Schema choices follow from that:
- *
- *   - `id` UUID PK so the worker can `UPDATE ... WHERE id = ...` atomically
- *     without locking the queue. Read order is `(workspace_id, queued_at)`
- *     so per-workspace work stays FIFO.
- *   - `(workspace_id, branch, path)` is NOT unique. Two consecutive saves
- *     of the same file produce two rows; the worker collapses them by
- *     committing once and deleting both (commitFile is a no-op on a
- *     clean path, so the duplicate becomes a free deletion).
- *   - Author identity is denormalised (email + name) at enqueue time, like
- *     `file_locks.holder_name`. We don't FK into `users` because the
- *     startup sweep enqueues orphans with synthetic `system-recovery`
- *     attribution and there's no row for that user.
- *   - `attempts` + `last_error` drive the worker's transient-retry budget
- *     (1s/5s/30s backoff before handing off to the recovery agent) and
- *     the agent's own retry ceiling (3 runs before `status = needs_attention`).
- *   - `status` is a small enum (`pending` | `running` | `needs_attention`).
- *     Workers claim a row by flipping `pending → running` in a single
- *     UPDATE; terminal failure flips to `needs_attention` and the row
- *     stays for admin / feedback review.
- *   - `last_attempted_at` gates backoff scheduling so the worker doesn't
- *     re-pop a row that just failed.
- */
-export const pendingCommits = pgTable('pending_commits', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  workspaceId: text('workspace_id').notNull(),
-  branch: text('branch').notNull(),
-  path: text('path').notNull(),
-  // Author attribution captured at enqueue. The denormalised name/email pair
-  // lands on the eventual `git commit --author=` so the commit history shows
-  // the human who triggered the save, not the worker.
-  authorEmail: encryptedText('author_email').notNull(),  // lowercased at insert
-  /** Blind index of `author_email` — GDPR-erasure lookup. */
-  authorEmailBidx: blindIndexText('author_email_bidx').notNull(),
-  authorName: encryptedText('author_name').notNull(),
-  /**
-   * The person who made the connection, when the author above is a BOT acting
-   * through it (`modules/bots`): every action of a bot names both. Null for a
-   * person's own action. Erased with the person's account, like the author.
-   */
-  madeByEmail: encryptedText('made_by_email'),
-  /** Blind index of `made_by_email` — GDPR-erasure lookup. */
-  madeByEmailBidx: blindIndexText('made_by_email_bidx'),
-  madeByName: encryptedText('made_by_name'),
-  queuedAt: timestamp('queued_at').defaultNow().notNull(),
-  // `running` is set while the worker is mid-commit so a second worker
-  // (e.g. after a restart with another instance still draining) doesn't
-  // double-process the row. Set back to `pending` on transient failure;
-  // set to `needs_attention` after the recovery-agent retry ceiling.
-  status: text('status').notNull().default('pending'),
-  attempts: integer('attempts').notNull().default(0),
-  // Tracks how many full recovery-agent runs have fired for this row.
-  // Bounded so a genuinely-broken commit eventually escalates to
-  // `needs_attention` + feedback notice instead of looping forever.
-  recoveryAgentRuns: integer('recovery_agent_runs').notNull().default(0),
-  lastAttemptedAt: timestamp('last_attempted_at'),
-  // Encrypted: git/agent failure output can quote author identities and paths.
-  lastError: encryptedText('last_error'),
-}, (t) => ({
-  // Primary read pattern: drain in queued order, scoped to a workspace.
-  byWorkspaceQueued: index('pending_commits_by_workspace_queued').on(t.workspaceId, t.queuedAt),
-  // Sweep: find rows ready to retry (status='pending' AND last_attempted_at < now() - backoff).
-  byStatus: index('pending_commits_by_status').on(t.status, t.lastAttemptedAt),
-  // Admin surface: enumerate everything stuck in needs_attention.
-  byStatusOnly: index('pending_commits_by_status_only').on(t.status),
-  statusCheck: check(
-    'pending_commits_status',
-    sql`${t.status} IN ('pending', 'running', 'needs_attention')`,
-  ),
-}));
 
 /**
  * The review ledger of a draft with no checkout: one row per file an agent
@@ -501,74 +406,11 @@ export const draftReviewBaselines = pgTable('draft_review_baselines', {
   pk: primaryKey({ columns: [t.workspaceId, t.path] }),
 }));
 
-/**
- * The saves of a draft with no checkout that are not in a commit yet: one row
- * per file, holding what the file now is. The content itself is in the
- * shared repository (`DraftStore.putContent`); the row names it. A later save
- * of the same file replaces the row. Reads of the draft see these rows first.
- * A bundle makes each person's rows of a draft into one commit of theirs and
- * then removes exactly the rows it committed (`save_id`), so a save that
- * lands while the bundle is made stays for the next one.
- *
- * `pending_commits` is the queue of a draft WITH a checkout, whose saves are
- * on its disk; this table is for a draft without one.
+/*
+ * A draft's saves that are not in a commit yet had a table of their own
+ * here (`draft_saves`). They are entries of the one change queue now
+ * (`change_queue`, plan D35): see `DraftSavesService`.
  */
-export const draftSaves = pgTable('draft_saves', {
-  workspaceId: text('workspace_id').notNull(),
-  branch: text('branch').notNull(),
-  /** The file's path from the repository root. */
-  path: text('path').notNull(),
-  /** The content's object id in the shared repository; null when the save removed the file. */
-  blobId: text('blob_id'),
-  /** The file's git mode (`100644`, `100755`, `120000` for a link); null when the save removed it. */
-  mode: text('mode'),
-  /**
-   * What the file held when it was saved, as a content id: the version the
-   * person, or the agent, was looking at. Null when no file was there. Kept
-   * from the FIRST save of the row through later ones (each of those was
-   * made over the save before it), so it is what the draft read before any
-   * of them. The bundler reads it to tell an edit made over the default
-   * branch's newer version of the file from one made before the default
-   * branch changed it: the first is committed after the default branch is
-   * merged in, the second on the draft as it is, where the two then meet as
-   * a conflict rather than one silently replacing the other.
-   */
-  baseBlobId: text('base_blob_id'),
-  /** Who saved it, for the commit's author. Encrypted, as `pending_commits`' author. */
-  authorEmail: encryptedText('author_email').notNull(),
-  /** Blind index of `author_email` — GDPR-erasure lookup. */
-  authorEmailBidx: blindIndexText('author_email_bidx').notNull(),
-  authorName: encryptedText('author_name').notNull(),
-  /**
-   * The person who made the connection, when the author above is a BOT acting
-   * through it (`modules/bots`), for the commit's `Made-by:` trailer. Null for
-   * a person's own save. Erased with the person's account, like the author.
-   */
-  madeByEmail: encryptedText('made_by_email'),
-  /** Blind index of `made_by_email` — GDPR-erasure lookup. */
-  madeByEmailBidx: blindIndexText('made_by_email_bidx'),
-  madeByName: encryptedText('made_by_name'),
-  savedAt: timestamp('saved_at').defaultNow().notNull(),
-  /** New with every save of the row, so a bundle removes only the saves it made a commit of. */
-  saveId: uuid('save_id').defaultRandom().notNull(),
-  /**
-   * Whether the save changed the access rules: a rules file (`access.md`,
-   * `roles.yaml`, a groups file, a plugin manifest), or a file whose own
-   * frontmatter carries rules before or after the save. While a draft holds
-   * one, its access is read from its files with the saves, never from its
-   * commit alone.
-   */
-  touchesAccess: boolean('touches_access').notNull().default(false),
-}, (t) => ({
-  pk: primaryKey({ columns: [t.workspaceId, t.path] }),
-  // The bundler's question: which drafts have saves older than the window.
-  bySavedAt: index('draft_saves_by_saved_at').on(t.savedAt),
-  // A removal has no content and no mode; a file has both, and a mode git knows.
-  contentCheck: check(
-    'draft_saves_content',
-    sql`(${t.blobId} IS NULL AND ${t.mode} IS NULL) OR (${t.blobId} IS NOT NULL AND ${t.mode} IS NOT NULL AND ${t.mode} IN ('100644', '100755', '120000'))`,
-  ),
-}));
 
 /**
  * Secrets Vault — the per-user store of credentials that back UTCP tool
@@ -952,106 +794,6 @@ export const githubFacadeCodes = pgTable('github_facade_codes', {
 });
 
 /**
- * Join requests as the platform RECORDS them, distinct from the change
- * request that eventually carries one.
- *
- * A join request used to be nothing but a change request: the endpoint did
- * the branch, the clone, the grant commit, the push and the change request
- * before it answered, so the row and the answer were the same event. The
- * first request from a person is a full clone, which is many seconds on a
- * real repository, and the click looked like a freeze. The record is what
- * lets the click be answered first: the route writes a row and returns, and
- * the git work runs after, against the row.
- *
- * Which makes the row the durable statement "this person asked", and the
- * only one — the change request is a CONSEQUENCE of it, recorded back here
- * as `change_request_number` once it exists. That is the whole reason this
- * is a table and not a queue in memory: a process that dies between the
- * answer and the push must leave the ask behind, and the boot sweep re-runs
- * every row still `pending`.
- *
- *   pending   asked, and the git work has not finished (or has not started)
- *   opened    the change request exists; its number is here
- *   failed    the git work refused, and `failure_reason` says what it said
- *
- * `(requester_email, plugin_key)` is UNIQUE, which is what makes two tabs and
- * two clicks one request: the second ask upserts the same row. A `failed` row
- * is revived to `pending` by the next ask rather than replaced, so a retry
- * continues the recorded request instead of opening a second one.
- *
- * `plugin_key` is the plugin's primary FOLDER below the plugins root — the
- * same key the join BRANCH is cut from, so a record and its branch cannot
- * drift, and renaming the plugin's identity (which moves no folder) orphans
- * no record.
- */
-export const pluginJoinRequests = pgTable('plugin_join_requests', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  requesterEmail: encryptedText('requester_email').notNull(), // lowercased at insert
-  /** Blind index of `requester_email` — the uniqueness key, the by-requester read and the erasure delete. */
-  requesterEmailBidx: blindIndexText('requester_email_bidx').notNull(),
-  /** Denormalised for the commit/change-request authorship, like `file_locks.holder_name`. */
-  requesterName: encryptedText('requester_name').notNull(),
-  pluginKey: text('plugin_key').notNull(),
-  status: text('status').notNull().default('pending'),
-  /** What the git work said when it refused — shown to the requester verbatim. Encrypted: git quotes identities. */
-  failureReason: encryptedText('failure_reason'),
-  changeRequestNumber: integer('change_request_number'),
-  /**
-   * When a process took this row's git work, and the whole of the mutual
-   * exclusion over it.
-   *
-   * A redeploy runs two processes for as long as the changeover takes, and
-   * both sweep. Their single-flight maps are per-process, so without this
-   * they would clone, commit and push the same branch against the same shared
-   * workspace at the same time. Claiming is one conditional UPDATE — the row
-   * is taken only if nobody holds it — so the loser simply does not run.
-   *
-   * A CLAIM EXPIRES, because a process can die holding one and the request
-   * would otherwise be owed forever. The window has to exceed the longest
-   * honest attempt, which is a first-ever request's full clone; past it, the
-   * next sweep or click takes the row over. A row that was never claimed at
-   * all — recorded a moment before the process died — is claimable at once,
-   * which is the common restart case.
-   */
-  claimedAt: timestamp('claimed_at'),
-  /**
-   * WHICH claim `claimed_at` is the liveness of — a fencing token, fresh on
-   * every claim.
-   *
-   * A timestamp alone says a row is held; it cannot say by whom. So a worker
-   * that misses the stale window — a long GC pause, a host that froze, a
-   * network partition that outlived three beats — carries on believing it
-   * holds the row that somebody else has since taken, and its `markOpened`
-   * or `markFailed`, addressed by id alone, lands on the NEW attempt: the
-   * second worker's run is settled by the first worker's outcome, or a row
-   * mid-flight is stamped `failed` under it. Two change requests for one
-   * request is the same race a step earlier.
-   *
-   * Every write that decides or holds the row therefore names the token it
-   * believes it holds, and matches nothing if the token has moved on. A
-   * superseded worker's writes become no-ops rather than corruption, and it
-   * learns it was superseded from its next beat returning false — which is
-   * also how it learns the row was DELETED out from under it, the shape
-   * account erasure takes.
-   */
-  claimToken: uuid('claim_token'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull(),
-}, (t) => ({
-  // One request per person per plugin — the DB's rule, not a caller's. Also
-  // the index the plugin listing's by-requester read is served from.
-  // Via the blind index, because the encrypted email is randomized.
-  requesterPluginUnq: uniqueIndex('plugin_join_requests_requester_bidx_plugin_unq')
-    .on(t.requesterEmailBidx, t.pluginKey),
-  // The boot sweep: every row still `pending`, without a full scan.
-  byStatus: index('plugin_join_requests_by_status').on(t.status),
-  statusCheck: check(
-    'plugin_join_requests_status',
-    sql`${t.status} IN ('pending', 'opened', 'failed')`,
-  ),
-}));
-
-/**
  * Links an account from an outside system — today an Atlassian (Forge)
  * account id — to a Hexis user, so an embed minted for that account resolves
  * to a person whose read and write access the view obeys.
@@ -1102,28 +844,6 @@ export const dataMigrations = pgTable('data_migrations', {
 });
 
 /**
- * Where the access service's head maps start from after a restart: the last
- * commit a map was made of, and the files of that commit that declare access
- * of their own, each with the id of the file version that declares it. With
- * it a start reads those few versions and what changed since, where it would
- * otherwise read every file version of the knowledge base once.
- *
- * It holds paths and object ids, and no rule: the rules are read from git
- * again. One row per deployment (`key` is fixed). `version` is written as
- * the saving build's reading of the files and git sha (`DbHeadSeedStore`);
- * a row whose `version` is not this build's is not read, because which
- * versions declare something is the saving build's reading of them.
- */
-export const accessHeadSeeds = pgTable('access_head_seeds', {
-  key: text('key').primaryKey(),
-  version: text('version').notNull(),
-  commit: text('commit').notNull(),
-  /** `[path, object id]` for every file of `commit` that declares access of its own. */
-  declaring: jsonb('declaring').notNull().$type<Array<[string, string]>>(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull(),
-});
-
-/**
  * The shared stores of the state contracts (`contracts/state`): small records
  * one request leaves for a later one, which may land on another
  * server-worker. One table for every store; `store` names which. `value` is
@@ -1142,3 +862,459 @@ export const sharedState = pgTable(
   },
   (t) => [primaryKey({ columns: [t.store, t.key] }), index('shared_state_expires_at_idx').on(t.expiresAt)],
 );
+
+/**
+ * The git repositories of one deployment. A deployment had one; it can now
+ * hold several, and a space names the one its files live in.
+ *
+ *   primary   the repository the deployment had first. Its row has the key
+ *             `primary`; its address and credential stay in the deployment
+ *             settings, so `url` and `credential_sealed` are null.
+ *   managed   a bare repository Hexis keeps itself, with no remote.
+ *   external  a repository at `url`, reached with the token in
+ *             `credential_sealed`.
+ *
+ * `key` is the short name a workspace id carries (`~<key>~<branch>`), so it
+ * is lowercase letters, digits and hyphens and never changes.
+ * `credential_sealed` is the access token, encrypted with the deployment's
+ * `SECRETS_ENC_KEY` (`TokenCrypto`). In this row and not in the secrets
+ * vault: a vault entry is read by any tool that declares a variable of its
+ * name. The `last_sync_*` columns say how the last exchange with the remote
+ * went.
+ */
+export const repositories = pgTable('repositories', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  key: text('key').notNull(),
+  source: text('source').notNull(),
+  url: text('url'),
+  credentialSealed: text('credential_sealed'),
+  /**
+   * The name git presents with the token, when the host needs a particular
+   * one. Null: the name the host's address implies (`gitUsernameForUrl`).
+   */
+  username: text('username'),
+  defaultBranch: text('default_branch').notNull(),
+  /** `hexis`: changes are made in Hexis and pushed. `both`: commits made on the host are taken in too. */
+  syncDirection: text('sync_direction').notNull().default('hexis'),
+  /** The host whose pull requests mirror this repository's change requests; null when none do. */
+  crMirror: text('cr_mirror'),
+  lastSyncCommit: text('last_sync_commit'),
+  lastSyncAt: timestamp('last_sync_at'),
+  lastSyncError: text('last_sync_error'),
+  // Why the last exchange failed, as a word the interface can act on
+  // (`credentials`: ask for a new token). Null with no error.
+  lastSyncErrorKind: text('last_sync_error_kind'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+}, (t) => ({
+  keyUnq: uniqueIndex('repositories_key_unq').on(t.key),
+  sourceCheck: check('repositories_source', sql`${t.source} IN ('managed', 'external')`),
+  syncDirectionCheck: check('repositories_sync_direction', sql`${t.syncDirection} IN ('hexis', 'both')`),
+  crMirrorCheck: check(
+    'repositories_cr_mirror',
+    sql`${t.crMirror} IS NULL OR ${t.crMirror} IN ('github', 'gitlab', 'azure-devops')`,
+  ),
+}));
+
+/**
+ * Which pull request on a git host mirrors which change request
+ * (`modules/change-request-mirror`). One row per mirrored change request, made
+ * at the first attempt to open its pull request.
+ *
+ * `host_id` is the host's own name for the pull request (GitHub's number,
+ * GitLab's iid, Azure DevOps' id); null until the host has opened it.
+ * `host_state` is the state the host last answered. `sent_hash` is a hash of
+ * the title and description last sent, so an edit is told from no change
+ * without keeping the text a second time. `last_error` is what the last
+ * failed call said, cleared by the next one that works.
+ */
+export const changeRequestMirrors = pgTable('change_request_mirrors', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  changeRequestNumber: integer('change_request_number').notNull().references(() => changeRequests.number, { onDelete: 'cascade' }),
+  // A repository that is removed takes the record of its pull requests with it.
+  repositoryId: uuid('repository_id').notNull().references(() => repositories.id, { onDelete: 'cascade' }),
+  host: text('host').notNull(),
+  hostId: text('host_id'),
+  url: text('url'),
+  hostState: text('host_state'),
+  mergeCommit: text('merge_commit'),
+  sentHash: text('sent_hash'),
+  // Encrypted: a host's refusal can quote a branch name or a title.
+  lastError: encryptedText('last_error'),
+  lastErrorAt: timestamp('last_error_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+}, (t) => ({
+  numberUnq: uniqueIndex('change_request_mirrors_number_unq').on(t.changeRequestNumber),
+  byRepository: index('change_request_mirrors_by_repository').on(t.repositoryId),
+  hostCheck: check('change_request_mirrors_host', sql`${t.host} IN ('github', 'gitlab', 'azure-devops')`),
+  hostStateCheck: check(
+    'change_request_mirrors_host_state',
+    sql`${t.hostState} IS NULL OR ${t.hostState} IN ('open', 'merged', 'closed')`,
+  ),
+}));
+
+/**
+ * Every piece of content of the default branch: one row per file of every
+ * space, one per space, and one per node that lives in no space. Text is in
+ * `content`; a binary file has its bytes in git or object storage
+ * (`blob_id`, `storage_url`) and what could be read out of it in
+ * `extracted_text`.
+ *
+ * `id` is the internal key and never leaves the database. `public_id` is the
+ * id a page declares for itself, when it declares one. `path` is the path
+ * inside the space, with no leading slash; a node outside any space has
+ * neither a space nor a path.
+ *
+ * A removed node keeps its row with `deleted_at` set, so it can be restored
+ * and its history stays readable. The unique indexes cover live rows only,
+ * so a new file can take the path of a removed one. `version` goes up with
+ * every change of the row.
+ */
+export const nodes = pgTable('nodes', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  publicId: text('public_id'),
+  kind: text('kind').notNull(),
+  name: text('name').notNull(),
+  spaceId: uuid('space_id').references((): AnyPgColumn => spaces.id, { onDelete: 'restrict' }),
+  path: text('path'),
+  content: text('content'),
+  /** The content's object id in the space's repository; null for a node with no repository. */
+  blobId: text('blob_id'),
+  /** The file's git mode (`100644`, `100755`, `120000`); null for a node that is not a file. */
+  mode: text('mode'),
+  storageUrl: text('storage_url'),
+  extractedText: text('extracted_text'),
+  meta: jsonb('meta').notNull().default({}).$type<Record<string, unknown>>(),
+  sizeBytes: integer('size_bytes'),
+  version: integer('version').notNull().default(1),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  updatedBy: uuid('updated_by').references(() => users.id, { onDelete: 'set null' }),
+  deletedAt: timestamp('deleted_at'),
+}, (t) => ({
+  // One live node per path of a space.
+  spacePathUnq: uniqueIndex('nodes_space_path_unq')
+    .on(t.spaceId, t.path)
+    .where(sql`${t.deletedAt} IS NULL AND ${t.path} IS NOT NULL`),
+  // One live node per declared id.
+  publicIdUnq: uniqueIndex('nodes_public_id_unq')
+    .on(t.publicId)
+    .where(sql`${t.deletedAt} IS NULL AND ${t.publicId} IS NOT NULL`),
+  // Listing a folder is a prefix match on the path, which needs this operator class.
+  bySpacePath: index('nodes_by_space_path').on(t.spaceId, t.path.op('text_pattern_ops')),
+  byKind: index('nodes_by_kind').on(t.kind),
+  // An earlier id keeps resolving (D85): asked whenever no node has an id now.
+  byFormerId: index('nodes_by_former_id').using('gin', sql`(${t.meta} -> 'formerIds')`),
+  pathNeedsSpace: check('nodes_path_needs_space', sql`${t.path} IS NULL OR ${t.spaceId} IS NOT NULL`),
+}));
+
+/**
+ * A space: a named collection of content in one of the two apps. A space is
+ * itself a node of kind `space` (its `id` is that node's, and that node has
+ * no space of its own), so access rules and links can name it like any other
+ * node.
+ *
+ * A space with a repository is the folder `folder` of it (`''` is the whole
+ * repository). A space with none keeps its content in the database only. A
+ * personal space belongs to one person. A renamed space keeps its earlier
+ * names in `former_names`, so old paths still find it.
+ */
+export const spaces = pgTable('spaces', {
+  id: uuid('id').primaryKey().references((): AnyPgColumn => nodes.id),
+  app: text('app').notNull(),
+  name: text('name').notNull(),
+  // One line on what the space is for, shown on its card and in its settings.
+  description: text('description').notNull().default(''),
+  kind: text('kind').notNull().default('space'),
+  // No action on delete: erasing an account deletes its spaces first (`personalSpaceErasure`), and one missed stops it.
+  ownerUserId: uuid('owner_user_id').references(() => users.id),
+  repositoryId: uuid('repository_id').references(() => repositories.id, { onDelete: 'restrict' }),
+  folder: text('folder').notNull().default(''),
+  formerNames: jsonb('former_names').notNull().default([]).$type<string[]>(),
+  // The commit of the repository's default branch the space's nodes were
+  // last made equal to. Null: never, so the next projection reads the whole folder.
+  nodesCommit: text('nodes_commit'),
+  // When the rules files the space's repository held were brought in as
+  // rows. Null: never, so the import runs once the space's nodes are there.
+  accessImportedAt: timestamp('access_imported_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+  deletedAt: timestamp('deleted_at'),
+}, (t) => ({
+  // Names are compared without case: a space is the first part of a path.
+  nameUnq: uniqueIndex('spaces_name_unq').on(sql`lower(${t.name})`).where(sql`${t.deletedAt} IS NULL`),
+  // A person has one personal space per app (D119).
+  personalUnq: uniqueIndex('spaces_personal_unq')
+    .on(t.ownerUserId, t.app)
+    .where(sql`${t.kind} = 'personal' AND ${t.deletedAt} IS NULL`),
+  appCheck: check('spaces_app', sql`${t.app} IN ('knowledge', 'skills')`),
+  kindCheck: check('spaces_kind', sql`${t.kind} IN ('space', 'personal')`),
+  personalHasOwner: check('spaces_personal_has_owner', sql`${t.kind} <> 'personal' OR ${t.ownerUserId} IS NOT NULL`),
+}));
+
+/**
+ * A typed link from one node to another: `kind` says what the link means.
+ * One row per (from, to, kind). A link goes with either of its nodes.
+ */
+export const edges = pgTable('edges', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  fromNode: uuid('from_node').notNull().references(() => nodes.id, { onDelete: 'cascade' }),
+  toNode: uuid('to_node').notNull().references(() => nodes.id, { onDelete: 'cascade' }),
+  kind: text('kind').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (t) => ({
+  // Also serves "what does this node link to".
+  unq: uniqueIndex('edges_from_to_kind_unq').on(t.fromNode, t.toNode, t.kind),
+  // "What links to this node".
+  byTarget: index('edges_by_target').on(t.toNode, t.kind),
+}));
+
+/**
+ * The earlier versions of a node whose history is not in git: one row per
+ * version, holding what the node was. `deleted` marks the version at which
+ * it was removed. Old rows are pruned by `saved_at`.
+ */
+export const nodeVersions = pgTable('node_versions', {
+  nodeId: uuid('node_id').notNull().references(() => nodes.id, { onDelete: 'cascade' }),
+  version: integer('version').notNull(),
+  name: text('name').notNull(),
+  content: text('content'),
+  meta: jsonb('meta').notNull().default({}).$type<Record<string, unknown>>(),
+  deleted: boolean('deleted').notNull().default(false),
+  savedBy: uuid('saved_by').references(() => users.id, { onDelete: 'set null' }),
+  savedAt: timestamp('saved_at').defaultNow().notNull(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.nodeId, t.version] }),
+  // The retention sweep: everything saved before a date.
+  bySavedAt: index('node_versions_by_saved_at').on(t.savedAt),
+}));
+
+/**
+ * The queue of changes waiting to be applied, one queue per workspace. An
+ * entry is one unit of change (a save of several files, a merge, a commit
+ * that arrived from the host) and its files are in `change_queue_items`.
+ * Entries of one workspace are applied strictly in the order of `id`.
+ *
+ * `workspace_id` is the repository-qualified workspace the entry belongs to.
+ * For a space with no repository it is `space:<space id>`.
+ *
+ *   waiting    not applied yet
+ *   applying   a runner has taken it
+ *   applied    done; `commit_sha` names the commit when there is one
+ *   conflict   it could not be applied over what is there; a person decides
+ *   failed     an attempt broke; `last_error` says how, `attempts` how often
+ *
+ * The author columns are kept as `pending_commits` keeps them: sealed, with
+ * a blind index for account erasure, and the person behind a bot beside it.
+ */
+export const changeQueue = pgTable('change_queue', {
+  id: bigserial('id', { mode: 'number' }).primaryKey(),
+  workspaceId: text('workspace_id').notNull(),
+  repositoryId: uuid('repository_id').references(() => repositories.id),
+  branch: text('branch').notNull().default(''),
+  kind: text('kind').notNull(),
+  crNumber: integer('cr_number'),
+  /** For a merge or an incoming entry: the commits it brings, as the runner needs them. */
+  commits: text('commits'),
+  message: text('message'),
+  authorEmail: encryptedText('author_email').notNull(), // lowercased at insert
+  /** Blind index of `author_email`, for the erasure lookup. */
+  authorEmailBidx: blindIndexText('author_email_bidx').notNull(),
+  authorName: encryptedText('author_name').notNull(),
+  /**
+   * The person who made the connection, when the author above is a BOT acting
+   * through it (`modules/bots`). Null for a person's own change.
+   */
+  madeByEmail: encryptedText('made_by_email'),
+  /** Blind index of `made_by_email`, for the erasure lookup. */
+  madeByEmailBidx: blindIndexText('made_by_email_bidx'),
+  madeByName: encryptedText('made_by_name'),
+  status: text('status').notNull().default('waiting'),
+  attempts: integer('attempts').notNull().default(0),
+  // Encrypted: git failure output can quote author identities and paths.
+  lastError: encryptedText('last_error'),
+  commitSha: text('commit_sha'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+  appliedAt: timestamp('applied_at'),
+  /**
+   * When a runner took the entry (`applying`). The claim is that moment: a
+   * runner settles only the claim it took, and an entry is taken from a
+   * runner only once its claim is old (the runner's process is gone).
+   */
+  claimedAt: timestamp('claimed_at'),
+}, (t) => ({
+  // The runner's read: the entries of one workspace, in order.
+  byWorkspace: index('change_queue_by_workspace').on(t.workspaceId, t.id),
+  byStatus: index('change_queue_by_status').on(t.status),
+  kindCheck: check('change_queue_kind', sql`${t.kind} IN ('save', 'merge', 'incoming')`),
+  statusCheck: check(
+    'change_queue_status',
+    sql`${t.status} IN ('waiting', 'applying', 'applied', 'conflict', 'failed')`,
+  ),
+}));
+
+/**
+ * The files of one queue entry, in the order they are applied (`seq`).
+ * `path` is a repository path, or a space path for a space with no
+ * repository. A move names where the file goes in `new_path`. Small text
+ * rides in `content`; anything else is already in the repository as
+ * `blob_id`.
+ */
+export const changeQueueItems = pgTable('change_queue_items', {
+  queueId: bigint('queue_id', { mode: 'number' }).notNull().references(() => changeQueue.id, { onDelete: 'cascade' }),
+  seq: integer('seq').notNull(),
+  operation: text('operation').notNull(),
+  path: text('path').notNull(),
+  newPath: text('new_path'),
+  nodeId: uuid('node_id').references(() => nodes.id, { onDelete: 'set null' }),
+  content: text('content'),
+  blobId: text('blob_id'),
+  mode: text('mode'),
+  /**
+   * For a change to a draft: what the file held when it was changed, as a
+   * content id (the version the person, or the agent, was looking at). Null
+   * when no file was there, and for a change to a default branch. What tells
+   * an edit made over the default branch's newer version of a file from one
+   * made before the default branch changed it.
+   */
+  baseBlobId: text('base_blob_id'),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.queueId, t.seq] }),
+  operationCheck: check('change_queue_items_operation', sql`${t.operation} IN ('write', 'delete', 'move')`),
+}));
+
+/**
+ * Everyone and everything an access rule can name: a person (by address), a
+ * group, a role, an agent, one of a plugin's three permission groups, and
+ * the two words `everyone` and `agents`.
+ *
+ * A person is keyed by the blind index of their address, as every table that
+ * keys by an address is, and may carry the name they were granted under.
+ * Everything else is keyed by (kind, name). A plugin's permission group is
+ * named `<plugin id>/<read|write|owner>`.
+ *
+ * `node_id` is the node a principal stands for: the role's or the group's
+ * node, or the plugin's folder. It is how the principal is found, so a
+ * rename changes `name` and keeps the row, its members and the rules that
+ * name it. `user_id` links a person to their account once they have one.
+ */
+export const principals = pgTable('principals', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  kind: text('kind').notNull(),
+  name: text('name'),
+  email: encryptedText('email'), // lowercased at insert
+  /** Blind index of `email`: the uniqueness key, the lookup and the erasure delete. */
+  emailBidx: blindIndexText('email_bidx'),
+  /** The name a person was granted under, shown beside the address. */
+  displayName: encryptedText('display_name'),
+  userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+  nodeId: uuid('node_id').references(() => nodes.id, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (t) => ({
+  kindNameUnq: uniqueIndex('principals_kind_name_unq').on(t.kind, t.name).where(sql`${t.name} IS NOT NULL`),
+  // Via the blind index, because the encrypted email is randomized.
+  personUnq: uniqueIndex('principals_person_bidx_unq').on(t.emailBidx).where(sql`${t.kind} = 'person'`),
+  byNode: index('principals_by_node').on(t.nodeId),
+  kindCheck: check(
+    'principals_kind',
+    sql`${t.kind} IN ('person', 'group', 'role', 'agent', 'plugin', 'everyone', 'agents')`,
+  ),
+  identityCheck: check(
+    'principals_identity',
+    sql`(${t.kind} = 'person' AND ${t.emailBidx} IS NOT NULL) OR (${t.kind} <> 'person' AND ${t.name} IS NOT NULL)`,
+  ),
+}));
+
+/**
+ * The access rules: one row says a principal may, or with `deny` may not, do
+ * `verb` on a node. The node is a folder, a file, a space's own node (the
+ * rules of the space's root) or the node of a kind (`Nodes/<Kind>`). These
+ * rows are the truth: a rule applies at once, on every branch.
+ */
+export const accessGrants = pgTable('access_grants', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  nodeId: uuid('node_id').notNull().references(() => nodes.id, { onDelete: 'cascade' }),
+  principalId: uuid('principal_id').notNull().references(() => principals.id, { onDelete: 'cascade' }),
+  verb: text('verb').notNull(),
+  deny: boolean('deny').notNull().default(false),
+}, (t) => ({
+  unq: uniqueIndex('access_grants_unq').on(t.nodeId, t.principalId, t.verb, t.deny),
+  byPrincipal: index('access_grants_by_principal').on(t.principalId),
+  verbCheck: check('access_grants_verb', sql`${t.verb} IN ('read', 'write', 'download', 'owner')`),
+}));
+
+/**
+ * The record of every change to the access rules: who changed what, and the
+ * node's rules for that principal before and after. Written in the
+ * transaction that changes the rows. A record outlives its node and its
+ * principal, so it names them by value and references neither.
+ *
+ * `before` and `after` are the rules as words: `read`, `deny write`.
+ */
+export const accessChanges = pgTable('access_changes', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  at: timestamp('at').defaultNow().notNull(),
+  actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+  /** The bot that acted, when the change was made as one. Encrypted: it is an address. */
+  actorBot: encryptedText('actor_bot'),
+  /** Null for a change that is about a principal and no one node: a rename, an erasure. */
+  nodeId: uuid('node_id'),
+  /** Where the node was when the change was made, for a reader of the record. */
+  nodeLabel: text('node_label'),
+  principalId: uuid('principal_id'),
+  principalKind: text('principal_kind').notNull(),
+  principalName: text('principal_name'),
+  principalEmail: encryptedText('principal_email'),
+  /** Blind index of `principal_email`: the erasure lookup. */
+  principalEmailBidx: blindIndexText('principal_email_bidx'),
+  action: text('action').notNull(),
+  verb: text('verb'),
+  before: jsonb('before').notNull().$type<string[]>(),
+  after: jsonb('after').notNull().$type<string[]>(),
+}, (t) => ({
+  byNode: index('access_changes_by_node').on(t.nodeId, t.at),
+  byAt: index('access_changes_by_at').on(t.at),
+}));
+
+/**
+ * A request for access: a person asks for a verb on a node. Whoever may
+ * change the node's rules answers it, and approving writes the rule. One
+ * pending request per person, node and verb.
+ */
+export const accessRequests = pgTable('access_requests', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  requesterEmail: encryptedText('requester_email').notNull(), // lowercased at insert
+  /** Blind index of `requester_email`: the uniqueness key, the by-requester read and the erasure delete. */
+  requesterEmailBidx: blindIndexText('requester_email_bidx').notNull(),
+  requesterName: encryptedText('requester_name').notNull(),
+  nodeId: uuid('node_id').notNull().references(() => nodes.id, { onDelete: 'cascade' }),
+  verb: text('verb').notNull(),
+  /** What the requester wrote to whoever answers. */
+  note: encryptedText('note'),
+  status: text('status').notNull().default('pending'),
+  decidedBy: uuid('decided_by').references(() => users.id, { onDelete: 'set null' }),
+  decidedAt: timestamp('decided_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (t) => ({
+  // Via the blind index, because the encrypted email is randomized.
+  pendingUnq: uniqueIndex('access_requests_pending_unq')
+    .on(t.requesterEmailBidx, t.nodeId, t.verb)
+    .where(sql`${t.status} = 'pending'`),
+  byNode: index('access_requests_by_node').on(t.nodeId, t.status),
+  verbCheck: check('access_requests_verb', sql`${t.verb} IN ('read', 'write', 'download', 'owner')`),
+  statusCheck: check('access_requests_status', sql`${t.status} IN ('pending', 'approved', 'declined')`),
+}));
+
+/**
+ * Who is in which group, for the access index: `member_id` is a member of
+ * `group_id`. A member can itself be a group.
+ */
+export const principalMembers = pgTable('principal_members', {
+  groupId: uuid('group_id').notNull().references(() => principals.id, { onDelete: 'cascade' }),
+  memberId: uuid('member_id').notNull().references(() => principals.id, { onDelete: 'cascade' }),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.groupId, t.memberId] }),
+  // "Which groups is this principal in".
+  byMember: index('principal_members_by_member').on(t.memberId),
+}));

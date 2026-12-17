@@ -5,7 +5,7 @@ import os from 'node:os';
 
 import { realDisk } from '../../../__tests__/real-disk.js';
 import type { WorkspaceService } from '../../workspace/index.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 
 /**
  * `prospectiveHolderChanges`: who loses and who gains opening or editing a

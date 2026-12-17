@@ -26,24 +26,28 @@ const PUBLIC_META = {
 
 /** Fake drizzle chain (same shape as external-api-key.service.test.ts), capturing
  * `values`/`set` payloads so encrypted blobs can be decrypted and asserted. */
-function makeFakeDb(queue: any[]) {
-  const captured: { values: any[]; set: any[] } = { values: [], set: [] };
+/** A row a statement was given, by column: each column as the service wrote it, read by the assertions as that. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- a column holds whatever the service wrote; the assertions pass it on as the type they expect.
+type Row = Record<string, any>;
+
+function makeFakeDb(queue: unknown[]) {
+  const captured: { values: Row[]; set: Row[] } = { values: [], set: [] };
   function nextChain() {
     const result = queue.shift();
-    const chain: any = {};
-    const passthrough = (recorder?: (args: any[]) => void) =>
-      vi.fn((...args: any[]) => {
+    const chain: Record<string, unknown> = {};
+    const passthrough = (recorder?: (args: unknown[]) => void) =>
+      vi.fn((...args: unknown[]) => {
         recorder?.(args);
         return chain;
       });
-    chain.values = passthrough((a) => captured.values.push(a[0]));
-    chain.set = passthrough((a) => captured.set.push(a[0]));
+    chain.values = passthrough((a) => captured.values.push(a[0] as Row));
+    chain.set = passthrough((a) => captured.set.push(a[0] as Row));
     chain.where = passthrough();
     chain.limit = passthrough();
     chain.from = passthrough();
     chain.returning = passthrough();
     chain.onConflictDoUpdate = passthrough();
-    chain.then = (onF: any, onR: any) => Promise.resolve(result).then(onF, onR);
+    chain.then = (onF?: (value: unknown) => unknown, onR?: (reason: unknown) => unknown) => Promise.resolve(result).then(onF, onR);
     return chain;
   }
   const db = {

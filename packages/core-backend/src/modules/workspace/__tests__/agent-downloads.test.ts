@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import type { Server as HttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createHash } from 'node:crypto';
@@ -45,7 +46,8 @@ import { agentTransferErasure } from '../agent-transfer-erasure.js';
  */
 
 const KB = 'knowledge-base';
-const BRANCH = 'draft';
+// The default branch: the one branch with a working copy (a draft is read from the repository, 4fa0b2562).
+const BRANCH = primaryBranch('target-company-state');
 const PUBLIC_BASE = 'https://kb.example.com';
 /** Every id names an account: for the suites that are not about an account going away. */
 const everyAccount = async (): Promise<boolean> => true;
@@ -194,7 +196,6 @@ async function start(options: StartOptions = {}): Promise<Started> {
     undefined,
     undefined,
     undefined,
-    undefined,
     store,
   );
   // The identifier the composition root wires, over REAL signed sessions and
@@ -268,7 +269,8 @@ describe('request_file_download: every file judged on its own', () => {
     const { status, body } = await request(h.base, [`${KB}/Shared`]);
 
     expect(status).toBe(200);
-    expect(body.files.map((f) => f.path).sort()).toEqual([`${KB}/Shared/Open.md`, `${KB}/Shared/access.md`]);
+    // A folder's own access.md is no file of it to hand out: the platform ignores it wherever ignore rules are honoured (6a13f07e6).
+    expect(body.files.map((f) => f.path).sort()).toEqual([`${KB}/Shared/Open.md`]);
     // A readable file the caller may not download is named: the explorer
     // shows it. The files they may not read are not — their names are what
     // the read model hides, and a folder answer must not list them.
@@ -301,7 +303,7 @@ describe('request_file_download: every file judged on its own', () => {
     expect(body.folders).toHaveLength(1);
     const folder = body.folders[0]!;
     expect(folder.path).toBe(`${KB}/Shared`);
-    expect([...folder.files].sort()).toEqual([`${KB}/Shared/Open.md`, `${KB}/Shared/access.md`]);
+    expect([...folder.files].sort()).toEqual([`${KB}/Shared/Open.md`]);
     const res = await fetchLink(h.base, folder.downloadUrl);
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('application/zip');
@@ -309,7 +311,7 @@ describe('request_file_download: every file judged on its own', () => {
     expect(res.headers.get('cache-control')).toBe('no-store');
     const zip = new AdmZip(Buffer.from(await res.arrayBuffer()));
     const entries = zip.getEntries().map((e) => e.entryName).sort();
-    expect(entries).toEqual(['Shared/Open.md', 'Shared/access.md']);
+    expect(entries).toEqual(['Shared/Open.md']);
     // Every entry hashes as the manifest says.
     for (const f of body.files) {
       expect(sha(zip.getEntry(f.path.slice(KB.length + 1))!.getData())).toBe(f.sha256);
@@ -1269,7 +1271,8 @@ describe('credentials, deployments and the read hook', () => {
 
   it('takes every included file to the read hook once, and lists a path the hook refuses', async () => {
     const h = await start({ hookRefuses: (p) => p.endsWith('/access.md') });
-    const { status, body } = await request(h.base, [`${KB}/Shared`, `${KB}/Shared/Open.md`]);
+    // access.md named on its own: a folder's walk leaves it out (6a13f07e6).
+    const { status, body } = await request(h.base, [`${KB}/Shared`, `${KB}/Shared/Open.md`, `${KB}/Shared/access.md`]);
 
     expect(status).toBe(200);
     // Only what passed the access rules reaches the hook, each path once.
@@ -1305,7 +1308,6 @@ describe('what agents are told', () => {
       { recoveryBotEmail: 'r@x', hooks: new VersionControlHooks(), notes: new ToolDescriptionNotes() },
       new RoutineWritePolicyService(),
       {} as never,
-      undefined,
       undefined,
       undefined,
       undefined,

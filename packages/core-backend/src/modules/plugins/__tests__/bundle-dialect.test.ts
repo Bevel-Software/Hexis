@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { NodeFs } from '../../kb-fs/node-fs.js';
 import { expandProfile, parseRegistry } from '../discovery/bundle-dialect/registry.js';
 import { readBundlePlugin } from '../discovery/bundle-dialect/bundle.source.js';
 
@@ -148,7 +149,7 @@ describe('bundle: what it says about itself survives', () => {
         }),
       );
       const warnings: string[] = [];
-      const plugin = await readBundlePlugin(dir, 'plugins/ado', 'ado', null, warnings, [], DEFAULT_KB_LAYOUT);
+      const plugin = await readBundlePlugin(new NodeFs(), dir, 'plugins/ado', 'ado', null, warnings, [], DEFAULT_KB_LAYOUT);
       expect(plugin?.manifest).toEqual({
         name: 'ado',
         version: '1.3.5',

@@ -80,6 +80,7 @@ vi.mock('pdfjs-dist', () => ({
 }));
 
 import { ChangeRequestDialog } from '../components/ChangeRequestDialog';
+import { configureSpaces, spaceFixture } from '../../../__tests__/space-addresses';
 
 const CR_BRANCH = 'ali.raza/the-brief';
 const TARGET = 'main';
@@ -133,10 +134,19 @@ function detailWith(files: { path: string; status: PrFileStatus; previousPath?: 
   };
 }
 
-/** Every raw-file fetch the viewers made, in order. */
-const rawUrls = () => apiMock.authFetch.mock.calls.map((c) => String(c[0]));
+/**
+ * Every raw-file fetch the viewers made, in order. The dialog's own read of
+ * the change request (for its host mirror link) is not a file's bytes.
+ */
+const rawUrls = () =>
+  apiMock.authFetch.mock.calls
+    .map((c) => String(c[0]))
+    .filter((u) => !/^\/api\/workflow\/change-requests\/\d+$/.test(u));
 
 beforeEach(() => {
+  // The files under review lie in a space of their own, read on the target
+  // branch: a file has an address, and so a "current version" link, only in a space.
+  configureSpaces([spaceFixture({ id: 'sp-docs', name: 'Docs', defaultBranch: TARGET })]);
   detailMock.fetchPrDetail.mockReset();
   apiMock.authFetch.mockReset();
   apiMock.authFetch.mockResolvedValue({
@@ -194,7 +204,7 @@ describe('ChangeRequestDialog: a proposed document', () => {
 
     expect(screen.getByText('Proposed version')).toBeInTheDocument();
     const link = screen.getByRole('link', { name: /Open the current version/ });
-    expect(link).toHaveAttribute('href', `/workspace/${TARGET}/${KB}/Docs/logo.png`);
+    expect(link).toHaveAttribute('href', '/knowledge/Docs/logo.png');
     // A new tab: leaving the dialog mid-review would lose the review context.
     expect(link).toHaveAttribute('target', '_blank');
   });
@@ -334,8 +344,20 @@ describe('ChangeRequestDialog: a proposed document', () => {
     expect(screen.getByText('Proposed version')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Open the current version/ })).toHaveAttribute(
       'href',
-      `/workspace/${TARGET}/${KB}/Docs/logo.png`,
+      '/knowledge/Docs/logo.png',
     );
+  });
+
+  it('offers no current-version link for a file that lies in no space: it has no address', async () => {
+    configureSpaces([]);
+    detailMock.fetchPrDetail.mockResolvedValue(
+      detailWith([{ path: 'Docs/logo.png', status: 'modified' }]),
+    );
+    render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
+
+    await screen.findByRole('img', { name: `${KB}/Docs/logo.png` });
+    expect(screen.getByText('Proposed version')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Open the current version/ })).toBeNull();
   });
 
   /** A rename with no `previousPath` has no current version to point at. */

@@ -1,15 +1,19 @@
 import { and, eq, inArray, like, or, sql } from 'drizzle-orm';
 import type { Database } from '../database/index.js';
 import { draftReviewBaselines } from '../database/index.js';
-import { canonicalWorkspaceId } from '../../shared/workspace-id.js';
+import { canonicalWorkspaceId, repositoryKeyOfWorkspaceId } from '../../shared/workspace-id.js';
 import { isDiffable } from './diff.config.js';
 
-/** The repository's content, as the ledger keeps and reads what a file was before. */
+/**
+ * The repository's content, as the ledger keeps and reads what a file was
+ * before. Each call names the draft it is for: a deployment can hold several
+ * repositories, and a draft's content is kept in its own.
+ */
 export interface ReviewContent {
-  /** Put `bytes` in the repository; answers their content id. */
-  put(bytes: Buffer): Promise<string>;
-  /** The bytes of a content id. */
-  get(id: string): Promise<Buffer>;
+  /** Put `bytes` in the repository of the draft `workspaceId`; answers their content id. */
+  put(bytes: Buffer, workspaceId: string): Promise<string>;
+  /** The bytes of a content id, read from the repository of the draft `workspaceId`. */
+  get(id: string, workspaceId: string): Promise<Buffer>;
 }
 
 /** A moment on the database's clock (`DraftReviewLedger.clock`), kept as the database wrote it. */
@@ -63,7 +67,7 @@ export class DraftReviewLedger {
     for (const row of held) shown.delete(row.path);
     if (shown.size === 0) return [];
     const rows: Array<{ workspaceId: string; path: string; blobId: string | null }> = [];
-    for (const [path, before] of shown) rows.push({ workspaceId: ws, path, blobId: before === null ? null : await this.content.put(before) });
+    for (const [path, before] of shown) rows.push({ workspaceId: ws, path, blobId: before === null ? null : await this.content.put(before, ws) });
     // Another change of the same file noted it first: its row stands.
     const made = await this.db.insert(draftReviewBaselines).values(rows).onConflictDoNothing().returning({ path: draftReviewBaselines.path });
     return made.map((r) => r.path);
@@ -130,18 +134,22 @@ export class DraftReviewLedger {
       .from(draftReviewBaselines)
       .where(and(eq(draftReviewBaselines.workspaceId, canonicalWorkspaceId(workspaceId)), eq(draftReviewBaselines.path, path)));
     if (!row) return undefined;
-    return { before: row.blobId === null ? null : await this.content.get(row.blobId) };
+    return { before: row.blobId === null ? null : await this.content.get(row.blobId, canonicalWorkspaceId(workspaceId)) };
   }
 
   /** The content id of every row, of every draft: what the repository must keep (`keepThroughCollection`). */
-  async contentIds(): Promise<string[]> {
-    const rows = await this.db.selectDistinct({ blobId: draftReviewBaselines.blobId }).from(draftReviewBaselines);
-    return rows.map((r) => r.blobId).filter((id): id is string => id !== null);
+  async contentIds(repositoryKey?: string): Promise<string[]> {
+    const rows = await this.db
+      .selectDistinct({ workspaceId: draftReviewBaselines.workspaceId, blobId: draftReviewBaselines.blobId })
+      .from(draftReviewBaselines);
+    // A draft's content is in its own repository: asked for one repository, only its drafts' ids are answered.
+    const own = repositoryKey === undefined ? rows : rows.filter((r) => repositoryKeyOfWorkspaceId(r.workspaceId) === repositoryKey);
+    return [...new Set(own.map((r) => r.blobId).filter((id): id is string => id !== null))];
   }
 
-  /** The bytes of a content id a row names. */
-  bytesOf(blobId: string): Promise<Buffer> {
-    return this.content.get(blobId);
+  /** The bytes of a content id a row of the draft `workspaceId` names. */
+  bytesOf(blobId: string, workspaceId: string): Promise<Buffer> {
+    return this.content.get(blobId, canonicalWorkspaceId(workspaceId));
   }
 
   /** Forget the draft: it was deleted, or it has a checkout now and its ledger is the checkout's. */

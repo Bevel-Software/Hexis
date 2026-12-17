@@ -1,4 +1,5 @@
-import { kbFileUrl, resolveKbHref } from '../workspace';
+import { resolveKbHref } from '../workspace';
+import { SPACE_APP_ROOT } from '../spaces';
 import { isOpenableExternalHref, normalizeHref } from '../../shared/markdown/hrefs';
 import { embedBaseUrl, embedOpenLink } from './embed-config';
 
@@ -81,9 +82,26 @@ export function openThroughHost(
 }
 
 /**
+ * The path the embed hands its host for a file, or a node id, on a branch.
+ *
+ * NOT a file's address as the app shows it. That address names the file's
+ * space, and the embed cannot know the spaces: it has no session, only a
+ * token minted for one file, and `GET /api/embed/load` answers a branch and
+ * a path. So the embed names a file by branch and workspace path, the form
+ * of an address from before spaces, and the app sends whoever opens it on to
+ * the file's address (the shell's `oldFileLink` route). That route
+ * knows the spaces: it finds the space that holds the path on that branch's
+ * repository, or the node an id names, wherever it lies.
+ */
+export function embedAppPath(branch: string, pathOrId: string): string {
+  return `/workspace/${encodeURIComponent(branch)}/${pathOrId.split('/').map(encodeURIComponent).join('/')}`;
+}
+
+/**
  * `href` as an absolute address a host can open: a knowledge-base link
- * becomes this deployment's `/workspace/<branch>/<path>` URL, an external one
- * is passed through, and anything the link grammar refuses is null.
+ * becomes an address of this deployment (see {@link embedAppPath}), an
+ * external one is passed through, and anything the link grammar refuses is
+ * null.
  *
  * Exported for direct testing — the resolution is the part with rules, and
  * `postMessage` is not testable without a host.
@@ -104,6 +122,12 @@ export function resolveToAppUrl(
     // so; the embed never builds one, so it is refused rather than relayed.
     return !url.startsWith('//') && isOpenableExternalHref(url) ? url : null;
   }
+  // A file's own address, written out in the page (`/knowledge/<Space>/…`):
+  // already what the app reads, and the embed has no spaces to read it with.
+  const written = normalizeHref(href);
+  if (Object.values(SPACE_APP_ROOT).some((root) => written === root || written.startsWith(`${root}/`))) {
+    return `${embedBaseUrl()}${written}`;
+  }
   const target = resolveKbHref(href, { basePath, kbDirName: kb.kbDirName });
   if (target === null) return null;
   /**
@@ -122,8 +146,6 @@ export function resolveToAppUrl(
     return isOpenableExternalHref(href) ? normalizeHref(href) : null;
   }
   if (target.kind !== 'workspace') return null;
-  // A link that named its own branch keeps it; everything else opens on the
-  // branch the embed rendered, which is the default branch.
-  const branch = target.branch ?? kb.branch;
-  return `${embedBaseUrl()}${kbFileUrl(branch, target.path)}${target.hash}`;
+  // On the branch the embed rendered, which is the default branch.
+  return `${embedBaseUrl()}${embedAppPath(kb.branch, target.path)}${target.hash}`;
 }

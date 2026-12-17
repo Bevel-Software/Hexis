@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import { LibraryCard, type LibraryCardProps } from '../components/LibraryCard';
 import { NAME_MIN_WIDTH } from '../components/NameWithBadges';
-import { displayFirstName, personalPluginName } from '../utils/personal-plugin';
+import { displayFirstName } from '../utils/display-first-name';
 
 /**
  * What a card says when it has nothing to report, and what it says when it has.
@@ -221,12 +221,6 @@ describe('LibraryCard', () => {
     card({ owned: true, pending: { authorName: 'Ali', mine: true } });
     expect(screen.queryByText('Owner')).not.toBeInTheDocument();
     expect(screen.getByText('In review')).toBeInTheDocument();
-  });
-});
-
-describe('personalPluginName', () => {
-  it('is one name for everyone — the page is always the reader\'s own', () => {
-    expect(personalPluginName()).toBe('Personal plugin');
   });
 });
 

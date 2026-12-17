@@ -25,10 +25,11 @@ import {
   holdsLiteralGoogleServiceAccountKey,
 } from '@bevel-software/platform-mcp-core';
 import { descriptorsFromMcpJson } from './mcp-json-discovery.js';
-import type { PluginSource } from '../plugins/index.js';
+import { discoverInSpaces, type DiscoveredPlugin, type PluginSource } from '../plugins/index.js';
+import type { ReleasedPlaces, SkillsSpace, StoreTreeFiles } from '../spaces/index.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
-import { workspaceIdForBranch } from '../../shared/workspace-id.js';
+import { repositoryKeyOfBranch, workspaceIdForBranch } from '../../shared/workspace-id.js';
 import type { IAccessControl } from '../access/index.js';
 import { assertSafeFetchUrl } from '../../shared/ssrf.js';
 import { redactSecret } from '../../shared/redact-secret.js';
@@ -36,6 +37,7 @@ import { printable } from '../../shared/printable.js';
 import { RESERVED_VARIABLE_NAMES, findReservedVariableRef } from '../../shared/variable-refs.js';
 import { extractFrontmatter, resolveDeclaredId, isValidId, dedupeById } from '../../shared/frontmatter-id.js';
 import type { ITreeWalker } from '../../shared/fs.contract.js';
+import type { PersonalToolFile, PersonalTools } from './personal-tools.js';
 import { TtlCache } from '../../shared/ttl-cache.js';
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import type { ISignal } from '../../contracts/state/index.js';
@@ -69,7 +71,7 @@ import {
   type LiveDeclaration,
   type ToolManualHistorySource,
 } from './tool-manuals.contract.js';
-import { formerPersonalPluginPaths, personalPluginFolderOf } from '@bevel-software/platform-shared';
+import { formerPersonalPluginPaths, personalPluginFolderOf, type KbLayout } from '@bevel-software/platform-shared';
 
 const CACHE_TTL_MS = 60_000;
 
@@ -199,6 +201,8 @@ interface ScanResult {
    * where the slug alone would otherwise find nothing.
    */
   refused: RefusedManual[];
+  /** A space kept in another repository could not be read: its manuals are missing from this scan. */
+  incomplete?: true;
 }
 
 interface RefusedManual {
@@ -327,6 +331,23 @@ export class ToolManualService implements IToolManualService {
   /** Tells the other server-workers when this one drops the catalog. */
   private readonly dropped: InvalidationRelay<null>;
 
+  /** Where a manual's path is kept and judged, and which spaces hold tools. Until told: none. */
+  private places: Pick<ReleasedPlaces, 'of' | 'judge' | 'skillsSpaces'> = {
+    of: () => {
+      throw new Error('the spaces are not known yet');
+    },
+    judge: async () => new Map(),
+    skillsSpaces: () => [],
+  };
+
+  /**
+   * Say where the Skills & Tools spaces are. The spaces are built after this
+   * service, so the composition root hands them over here.
+   */
+  setSpaces(places: Pick<ReleasedPlaces, 'of' | 'judge' | 'skillsSpaces'>): void {
+    this.places = places;
+  }
+
   private get kbDirName(): string {
     return this.kb.kbDirName;
   }
@@ -347,6 +368,19 @@ export class ToolManualService implements IToolManualService {
 
   setHistory(history: ToolManualHistorySource): void {
     this.history = history;
+  }
+
+  /** The `.tool` files of the personal Skills & Tools spaces. Until told: there are none. */
+  private personal: PersonalTools | null = null;
+
+  /** Attach the reader of the personal spaces' `.tool` files, which no repository holds. */
+  setPersonal(personal: PersonalTools): void {
+    this.personal = personal;
+  }
+
+  /** Whose a manual is, by its catalogue path: a personal plugin's owner, a personal space's, or nobody's (shared). */
+  private ownerOf(m: { path: string }): string | null {
+    return personalPluginFolderOf(m.path, this.kb.layout) ?? this.personal?.ownerOf(m.path) ?? null;
   }
 
   /** Drop the catalog, on this server-worker and on every other. For the code that made it stale. */
@@ -392,8 +426,8 @@ export class ToolManualService implements IToolManualService {
     // asked only when there is something to show, so the healthy case (every
     // tool of every server) costs no ACL round-trip.
     const hidden = this.hiddenTools?.hiddenFor(found.name) ?? [];
-    const mayManage =
-      hidden.length > 0 && (await this.accessControl.canWrite(this.kb.defaultWorkspaceId(), userEmail, found.path));
+    const at = this.places.of(found.path);
+    const mayManage = hidden.length > 0 && (await this.accessControl.canWrite(at.wsId, userEmail, at.path));
     return {
       ...toSummary(found),
       description: found.description ?? null,
@@ -416,14 +450,18 @@ export class ToolManualService implements IToolManualService {
     // second place for those rules to drift. A workspace that cannot be opened
     // is an error here, never an empty answer: "no sign-in declared" would be
     // the wrong diagnosis for a server that could not read its files.
-    const { manuals, refused } = await this.readableBy(await this.scanDisk(undefined, 'throw'), userEmail);
+    const scanned = await this.scanDisk(undefined, 'throw');
+    const { manuals, refused } = await this.readableBy(scanned, userEmail);
     const m = manuals.find((x) => x.slug === slug);
     if (!m) {
       // The file is there and says it is this manual, but the parse refused
       // it — e.g. its sign-in names an http:// or private token endpoint. That
       // reason is the answer; "not found" would hide the one thing to fix.
       const r = refused.find((x) => x.slug === slug);
-      return r ? { refused: r.reason } : null;
+      if (r) return { refused: r.reason };
+      // A space that could not be read may be the one that declares it.
+      if (scanned.incomplete) throw new Error('The tool files of a space could not be read, so this sign-in cannot be looked up. Try again.');
+      return null;
     }
     const variable = (m.variables ?? []).find((v) => v.name === varName);
     // Completed by the catalog's own decoration, on this one fresh descriptor.
@@ -444,13 +482,9 @@ export class ToolManualService implements IToolManualService {
     branch: string,
     within?: ConnectorScope,
   ): Promise<{ name: string; path: string; type: ToolManualType }[]> {
-    if (!branch || branch === this.kb.defaultBranch) return [];
-    // Only a draft this process already holds a clone of — the one the caller
-    // wrote the declaration on. `scanDisk` would otherwise BOOTSTRAP any branch
-    // name a caller sends, before the read gate below has had a say: a clone
-    // and a fetch per guessed, private or nonexistent branch. A declaration on
-    // a branch nobody has checked out here is nothing this answer can report.
-    if (!(await this.workspaceService.hasBootstrappedWorkspace(workspaceIdForBranch(branch)))) return [];
+    if (!branch || this.kb.isDefaultBranch(branch)) return [];
+    // A draft is read from the repository, with no working copy made for the
+    // asking; a branch that does not exist answers nothing.
     // Names and paths only — `scanDisk` never probes a server, so asking about
     // a draft costs no network and registers no OAuth client for a declaration
     // that may never be merged.
@@ -592,8 +626,16 @@ export class ToolManualService implements IToolManualService {
   ): Promise<UtcpManualDict | null> {
     const found = (await this.scan()).manuals.find((m) => m.slug === slug);
     if (!found || found.type !== 'inline') return null;
-    const wsId = this.kb.defaultWorkspaceId();
-    if (!(await this.accessControl.canRead(wsId, userEmail, found.path))) return null;
+    // Judged where the manual is kept: its own repository, at its path there.
+    const at = this.places.of(found.path);
+    let mayRead: boolean;
+    try {
+      mayRead = await this.accessControl.canRead(at.wsId, userEmail, at.path);
+    } catch {
+      // A repository that cannot be asked denies, as in the listing (`ReleasedPlaces.judge`).
+      mayRead = false;
+    }
+    if (!mayRead) return null;
     // After the read gate, as every narrowing is: a connection's scope can only take away.
     if (opts?.within && !opts.within(found.path)) return null;
     // Validated once per scanned manual, not once per reader: the manual is a
@@ -745,10 +787,12 @@ export class ToolManualService implements IToolManualService {
   private async readableBy(scan: ScanResult, userEmail: string, within?: ConnectorScope): Promise<ScanResult> {
     const { manuals, invalid, refused } = scan;
     if (manuals.length === 0 && invalid.length === 0 && refused.length === 0) return emptyScan();
-    const wsId = this.kb.defaultWorkspaceId();
-    const allowed = await this.accessControl.canReadBatch(wsId, userEmail, [
-      ...new Set([...manuals.map((m) => m.path), ...invalid.map((i) => i.path), ...refused.map((r) => r.path)]),
-    ]);
+    // Each path is judged in the repository that holds it: the first, or the
+    // one a space of its own is kept in.
+    const allowed = await this.places.judge(
+      [...manuals.map((m) => m.path), ...invalid.map((i) => i.path), ...refused.map((r) => r.path)],
+      (wsId, paths) => this.accessControl.canReadBatch(wsId, userEmail, paths),
+    );
     // Fail closed: keep an entry only on an explicit `true` verdict (a missing
     // entry is treated as denied, matching the KB's default-deny read model).
     // A REFUSED file is gated the same way a listed one is: its path is a fact
@@ -789,7 +833,8 @@ export class ToolManualService implements IToolManualService {
     // AFTER the oauth decoration, so an injected `${MCP_OAUTH}` header ref is
     // already declared and isn't re-surfaced as a bare admin key.
     for (const m of manuals) this.surfaceReferencedVariables(m);
-    this.cache.set(scanned, token);
+    // A scan that missed a space is served, not kept: the next one tries the space again.
+    if (!scanned.incomplete) this.cache.set(scanned, token);
     return scanned;
   }
 
@@ -1040,7 +1085,7 @@ export class ToolManualService implements IToolManualService {
    * very next scan.
    */
   private async scanDisk(
-    branch: string = this.kb.defaultBranch,
+    branch: string = '',
     /**
      * What a workspace that cannot be opened means. For the catalog, an empty
      * scan: a listing surface answers "nothing released" and the next scan
@@ -1050,21 +1095,162 @@ export class ToolManualService implements IToolManualService {
      */
     workspaceFailure: 'empty' | 'throw' = 'empty',
   ): Promise<ScanResult> {
+    // No branch, or the default branch of any repository: what is released, in every space.
+    const released = branch === '' || this.kb.isDefaultBranch(branch);
+    // What is released is read space by space, each in its own repository:
+    // no one workspace is opened for it. A draft is one branch of one.
     let wsId: string;
-    try {
-      wsId = (await this.workspaceService.getOrCreateForBranch(branch)).id;
-    } catch (err) {
-      if (workspaceFailure === 'throw') throw err;
-      return emptyScan();
+    if (released) {
+      wsId = this.kb.defaultWorkspaceId();
+    } else {
+      try {
+        wsId = (await this.workspaceService.getOrCreateForBranch(branch)).id;
+      } catch (err) {
+        if (workspaceFailure === 'throw') throw err;
+        return emptyScan();
+      }
     }
-    const kbRoot = path.join(await this.workspaceService.getWorkspacePath(wsId), this.kbDirName);
 
-    // A `.tool` sits under `Plugins/`, beside the skills that use it.
-    const files: { abs: string; rel: string }[] = [];
+    const parsed: ToolManualDescriptor[] = [];
+    const refused: RefusedManual[] = [];
+    const invalid: InvalidToolManual[] = [];
     const layout = this.kb.layout;
-    const root = path.join(kbRoot, layout.pluginsDir);
-    for (const rel of await this.disk.walkFiles(root, (n) => n.toLowerCase().endsWith('.tool'))) {
-      files.push({ abs: path.join(root, rel), rel: `${layout.pluginsDir}/${rel}` });
+    // Every Skills & Tools space, by space name: on a namespace clash the
+    // first keeps its secrets. A space has no fixed structure, so its whole
+    // folder is walked for the two file shapes. The released catalog reads
+    // each space on the default branch of its own repository; a draft holds
+    // changes to one repository, so its catalog is the spaces kept in it.
+    let incomplete = false;
+    const read = async (space: SkillsSpace, repoDir: string, store: StoreTreeFiles | null, plugins: DiscoveredPlugin[]) => {
+      const listed = space.outward(space.space.folder);
+      await this.readManualsOf(
+        {
+          dir: path.join(repoDir, ...space.space.folder.split('/')),
+          listed,
+          walker: store ?? this.disk,
+          read: (abs) => (store ? store.readTextFile(abs) : fs.readFile(abs, 'utf-8')),
+          plugins,
+          // A plugin's path in the catalogue is the space's name and its folder below the space.
+          layout: { ...layout, pluginsDir: listed },
+        },
+        { parsed, refused, invalid },
+      );
+    };
+    if (released) {
+      const spaces = await discoverInSpaces({ source: this.source, workspace: this.workspaceService, places: this.places });
+      incomplete = !spaces.complete;
+      for (const { space, tree, discovery } of spaces.found) await read(space, tree.repoDir, tree.store, discovery.plugins);
+      await this.readPersonalManuals({ parsed, refused, invalid }, layout);
+    } else {
+      // A draft has no working copy: its files are the repository's, with its saves.
+      let place: Awaited<ReturnType<WorkspaceService['readPlaceOf']>>;
+      try {
+        place = await this.workspaceService.readPlaceOf(wsId);
+      } catch (err) {
+        if (workspaceFailure === 'throw') throw err;
+        return emptyScan();
+      }
+      const store = place.store?.files ?? null;
+      for (const space of this.places.skillsSpaces(repositoryKeyOfBranch(branch))) {
+        const discovery = await this.source.discover(place.repoDir, { folder: space.space.folder, ...(store ? { files: store } : {}) });
+        await read(space, place.repoDir, store, discovery.plugins);
+      }
+    }
+    // The manual name (= its id) is the UTCP variable namespace secrets bind to, so
+    // it must be unique. A collision is REFUSED — not auto-suffixed, which would
+    // silently rebind a configured secret to a different file. The winner is
+    // deterministic (see `inClaimOrder`); the shared `dedupeById` is the one
+    // dedup rule across tools and skills.
+    // Deduped by NAMESPACE, not by name. The comment below has always said the
+    // id is the secret-variable namespace and must be unique — but the check
+    // compared raw names, and the two are not the same function. Namespacing
+    // maps every non-word character to `_` and then doubles it, so `a-b` and
+    // `a_b` are different names with the SAME namespace `a__b_`. A `.tool` id
+    // cannot contain a hyphen, but an mcp.json server name can, so the pair is
+    // reachable — and the consequence is that two manuals share one set of
+    // vault keys, with either able to resolve the other's secrets.
+    const manuals = dedupeById(await this.inClaimOrder(wsId, parsed, refused, invalid), (m) => utcpNamespacePrefix(m.name), (m) =>
+      // A collision drops a manual from every surface just as surely as a parse
+      // error does, so it is reported the same way rather than only reaching a
+      // log that nobody browsing the catalog can see.
+      invalid.push({ path: m.path, reason: NAMESPACE_TAKEN }),
+    );
+    // Sorted so the refused set is a stable VALUE: the change-detecting log
+    // below compares one scan against the last, and two orderings of the same
+    // three faults are not a change worth repeating.
+    invalid.sort((a, b) => a.path.localeCompare(b.path));
+    // Only the CATALOG's scan talks. `listDeclaredOnlyOnBranch` re-scans a
+    // draft workspace, and a draft's half-written `.tool` is not news about the
+    // served catalog — it would also flap the log every time an agent saves.
+    if (released) this.logInvalidOnChange(invalid);
+    return { manuals, invalid, refused, ...(incomplete ? { incomplete: true as const } : {}) };
+  }
+
+  /**
+   * The `.tool` files of the personal spaces, parsed into `into` after the
+   * repositories' own: the same parse, with the files handed over as text. A
+   * read of them that fails leaves them out of this scan and is said in the
+   * log; the shared catalogue is still served.
+   */
+  private async readPersonalManuals(
+    into: { parsed: ToolManualDescriptor[]; refused: RefusedManual[]; invalid: InvalidToolManual[] },
+    layout: KbLayout,
+  ): Promise<void> {
+    if (!this.personal) return;
+    let files: PersonalToolFile[];
+    try {
+      files = await this.personal.files();
+    } catch (err) {
+      log.warn(`the tools of the personal spaces could not be read and are left out: ${printable((err as Error)?.message ?? String(err))}`);
+      return;
+    }
+    const bySpace = new Map<string, PersonalToolFile[]>();
+    for (const file of files) bySpace.set(file.space.name, [...(bySpace.get(file.space.name) ?? []), file]);
+    for (const [name, own] of bySpace) {
+      const text = new Map(own.map((file) => [file.inside, file.content]));
+      // `readManualsOf` asks for the files of a folder and reads each by its
+      // place below it: here the folder is the space, and a place is a key.
+      const inside = (abs: string): string => abs.split(path.sep).join('/');
+      await this.readManualsOf(
+        {
+          dir: '',
+          listed: name,
+          walker: { walkFiles: async () => [...text.keys()] } as unknown as ITreeWalker,
+          read: async (abs) => {
+            const content = text.get(inside(abs));
+            if (content === undefined) throw new Error('the file is not there');
+            return content;
+          },
+          plugins: [],
+          layout,
+        },
+        into,
+      );
+    }
+  }
+
+  /**
+   * Parse the declarations of one tree into `into`: the MCP servers of its
+   * plugins, then its `.tool` files. Paths are catalogue paths.
+   */
+  private async readManualsOf(
+    from: {
+      /** The folder walked for `.tool` files, and that folder's catalogue path. */
+      dir: string;
+      listed: string;
+      walker: ITreeWalker;
+      read(abs: string): Promise<string>;
+      plugins: DiscoveredPlugin[];
+      /** The layout whose plugins root, with a plugin's `relFolder`, is that plugin's catalogue path. */
+      layout: KbLayout;
+    },
+    into: { parsed: ToolManualDescriptor[]; refused: RefusedManual[]; invalid: InvalidToolManual[] },
+  ): Promise<void> {
+    const { parsed, refused, invalid } = into;
+    const { layout } = from;
+    const files: { abs: string; rel: string }[] = [];
+    for (const rel of await from.walker.walkFiles(from.dir, (n) => n.toLowerCase().endsWith('.tool'))) {
+      files.push({ abs: path.join(from.dir, rel), rel: `${from.listed}/${rel}` });
     }
 
     // MCP servers come from each plugin's mcp.json — the AUTHORITATIVE source
@@ -1074,29 +1260,25 @@ export class ToolManualService implements IToolManualService {
     // the first occurrence, and the authoritative source must be the one kept.
     // The plugins (and their mcp.json text) come from the configured source, so
     // a dialect that expands servers from a registry lands here unchanged.
-    const parsed: ToolManualDescriptor[] = [];
-    const refused: RefusedManual[] = [];
-    const discovered = await this.source.discover(kbRoot);
-    for (const plugin of discovered.plugins) {
+    for (const plugin of from.plugins) {
       if (plugin.mcpJsonText === null) continue; // no servers is the common case, not an error
       // One stamp for every server the file declares: the two texts together
       // are the whole source of these descriptors, so any edit to either
       // (a URL, a header, an added or dropped server, a `local: true` flip)
       // moves every server's digest — which is correct, if slightly generous.
-      const from = sourceDigest(plugin.mcpJsonText + '\u0000' + (plugin.manifestText ?? ''));
+      const stamp = sourceDigest(plugin.mcpJsonText + '\u0000' + (plugin.manifestText ?? ''));
       const onRefused = (slug: string, reason: string, path: string) =>
         refused.push({ slug, path, reason: describeManualFault(reason) });
       for (const d of descriptorsFromMcpJson(plugin.relFolder, plugin.mcpJsonText, plugin.manifestText, layout, onRefused)) {
-        d.sourceRevision = from;
+        d.sourceRevision = stamp;
         parsed.push(d);
       }
     }
 
-    const invalid: InvalidToolManual[] = [];
     for (const f of files) {
       let content: string;
       try {
-        content = await fs.readFile(f.abs, 'utf-8');
+        content = await from.read(f.abs);
       } catch (err) {
         // Not a malformed manual — a file the walk saw and the read could not
         // open (deleted under us, a permission fault). Reported like one anyway:
@@ -1136,34 +1318,6 @@ export class ToolManualService implements IToolManualService {
       descriptor.sourceRevision = sourceDigest(content);
       parsed.push(descriptor);
     }
-    // The manual name (= its id) is the UTCP variable namespace secrets bind to, so
-    // it must be unique. A collision is REFUSED — not auto-suffixed, which would
-    // silently rebind a configured secret to a different file. The winner is
-    // deterministic (see `inClaimOrder`); the shared `dedupeById` is the one
-    // dedup rule across tools and skills.
-    // Deduped by NAMESPACE, not by name. The comment below has always said the
-    // id is the secret-variable namespace and must be unique — but the check
-    // compared raw names, and the two are not the same function. Namespacing
-    // maps every non-word character to `_` and then doubles it, so `a-b` and
-    // `a_b` are different names with the SAME namespace `a__b_`. A `.tool` id
-    // cannot contain a hyphen, but an mcp.json server name can, so the pair is
-    // reachable — and the consequence is that two manuals share one set of
-    // vault keys, with either able to resolve the other's secrets.
-    const manuals = dedupeById(await this.inClaimOrder(wsId, parsed, refused, invalid), (m) => utcpNamespacePrefix(m.name), (m) =>
-      // A collision drops a manual from every surface just as surely as a parse
-      // error does, so it is reported the same way rather than only reaching a
-      // log that nobody browsing the catalog can see.
-      invalid.push({ path: m.path, reason: NAMESPACE_TAKEN }),
-    );
-    // Sorted so the refused set is a stable VALUE: the change-detecting log
-    // below compares one scan against the last, and two orderings of the same
-    // three faults are not a change worth repeating.
-    invalid.sort((a, b) => a.path.localeCompare(b.path));
-    // Only the CATALOG's scan talks. `listDeclaredOnlyOnBranch` re-scans a
-    // draft workspace, and a draft's half-written `.tool` is not news about the
-    // served catalog — it would also flap the log every time an agent saves.
-    if (branch === this.kb.defaultBranch) this.logInvalidOnChange(invalid);
-    return { manuals, invalid, refused };
   }
 
   /**
@@ -1204,7 +1358,7 @@ export class ToolManualService implements IToolManualService {
     refused: RefusedManual[],
     invalid: InvalidToolManual[],
   ): Promise<ToolManualDescriptor[]> {
-    const ownerOf = (m: { path: string }) => personalPluginFolderOf(m.path, this.kb.layout);
+    const ownerOf = (m: { path: string }) => this.ownerOf(m);
     const heldByRefusedShared = new Set(
       refused.filter((r) => ownerOf(r) === null).map((r) => utcpNamespacePrefix(r.slug)),
     );
@@ -1235,18 +1389,25 @@ export class ToolManualService implements IToolManualService {
       let landed: (number | null)[];
       try {
         const history = this.history;
-        if (!history) throw new Error('no history source is wired');
         landed = await Promise.all(
-          members.map((m) =>
-            history.heldSince(
+          members.map((m) => {
+            const holds = (content: string) => namespacesDeclaredBy(m.path, content).includes(namespace);
+            // A manual of a personal space is dated from the versions the
+            // space keeps of its file: a time. One of a repository is dated
+            // by its place in that repository's history: a small number,
+            // which sorts before any time, so a personal plugin that is still
+            // in a repository keeps a name against a personal space.
+            if (this.personal?.ownerOf(m.path)) return this.personal.heldSince(m.path, holds);
+            if (!history) throw new Error('no history source is wired');
+            return history.heldSince(
               wsId,
               m.path,
-              (content) => namespacesDeclaredBy(m.path, content).includes(namespace),
+              holds,
               // The start-up move of personal plugins to their folder of today
               // changes a path, not who declared the namespace first.
               formerPersonalPluginPaths(m.path, this.kb.layout),
-            ),
-          ),
+            );
+          }),
         );
       } catch (err) {
         log.warn(`a personal tool namespace clash could not be settled: ${printable((err as Error)?.message ?? String(err))}`);

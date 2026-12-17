@@ -2,16 +2,15 @@ import { AccessDeniedError } from './access-errors.js';
 import type { ChangeTargetKind, IChangeReadGate } from './change-gate.js';
 
 /**
- * The refusal of a write that the write rule refused at `HEAD`, one answer
- * for the two places that give it: the lock's gate
+ * The refusal of a write that the write rule refused, one answer for the
+ * two places that give it: the lock's gate
  * (`VersionControlService.acquireLock`) and the write tools' preflight, which
  * refuses before any lock is asked for.
  *
  * Read first: a caller who may not read `wsPath` gets the read-before-write
  * gate's refusal, and not who may write the path, because the writers a
- * file's own entries name would say the file is there. Otherwise the refusal
- * names who may write `repoRelative` at `HEAD`, the path the caller asked the
- * write rule about. Null names no one.
+ * file's own rules name would say the file is there. Otherwise the refusal
+ * names who may write `repoRelative`. Null names no one.
  *
  * `kind` is what `wsPath` is. It is the question put to the read gate and the
  * `targetKind` the refusal carries. The lock passes `'file'`, because a lock
@@ -26,11 +25,7 @@ import type { ChangeTargetKind, IChangeReadGate } from './change-gate.js';
 export async function unwritableRefusal(
   gates: {
     accessControl: {
-      eligibleWritersAtRef(
-        workspaceId: string,
-        ref: string,
-        relativePath: string,
-      ): Promise<{ roles: string[]; users: { name: string; email: string }[] } | null>;
+      eligibleWriters(workspaceId: string, relativePath: string): Promise<{ roles: string[]; users: { name: string; email: string }[] }>;
     };
     changeGate?: IChangeReadGate;
   },
@@ -52,7 +47,7 @@ export async function unwritableRefusal(
     }
   }
   const eligible =
-    repoRelative === null ? null : await gates.accessControl.eligibleWritersAtRef(workspaceId, 'HEAD', repoRelative);
+    repoRelative === null ? null : await gates.accessControl.eligibleWriters(workspaceId, repoRelative);
   return new AccessDeniedError({
     path: wsPath,
     eligibleRoles: eligible?.roles ?? [],

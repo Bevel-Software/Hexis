@@ -1,6 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
@@ -10,8 +10,9 @@ import AdmZip from 'adm-zip';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { createCoreServices, createCoreServer, stopCore, defaultKbTemplateDir, defaultStarterPacksDir, type TenantConfig } from '../../index.js';
+import { createCoreServices, createCoreServer, stopCore, defaultStarterPacksDir, type TenantConfig } from '../../index.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, scratchDatabaseUrl, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
+import { seedNewDeployment } from '../../__tests__/existing-deployment.js';
 
 /**
  * The extraction of a document a tool fetched from another service is not
@@ -88,11 +89,13 @@ async function startPlatform() {
   const storeUrl = `http://127.0.0.1:${(store.address() as AddressInfo).port}`;
 
   const repository = join(root, 'repository');
-  await cp(defaultKbTemplateDir(), repository, { recursive: true });
+  await seedNewDeployment(repository);
   await writeFile(join(repository, 'roles.yaml'), 'roles:\n  Admin:\n    - admin@example.com\n');
   await mkdir(join(repository, 'Plugins', 'Files'), { recursive: true });
   await writeFile(join(repository, 'Plugins', 'Files', 'files.tool'), filesTool(storeUrl));
-  await writeFile(join(repository, 'Kept.docx'), docx(KB_TEXT));
+  // In a space: every file is in one.
+  await mkdir(join(repository, 'KnowledgeBase'), { recursive: true });
+  await writeFile(join(repository, 'KnowledgeBase', 'Kept.docx'), docx(KB_TEXT));
   const git = (args: string[]) => promisify(execFile)('git', args, { cwd: repository });
   await git(['init', '-q', '-b', 'main']);
   await git(['add', '.']);
@@ -116,16 +119,19 @@ async function startPlatform() {
     jwtSecret: 'tool-document-secret', adminEmail: 'admin@example.com', adminPassword: 'test-password',
     oidcIssuerUrl: '', oidcClientId: '', oidcClientSecret: '', oidcScopes: 'openid', oidcProviderLabel: 'SSO',
     kbRepoUrl: repository, kbDirName: 'knowledge-base', gitUsername: '', gitToken: '',
-    kbTemplateDir: defaultKbTemplateDir(), starterPacksDir: defaultStarterPacksDir(),
+    starterPacksDir: defaultStarterPacksDir(),
     updateCheckEnabled: false, loginPasswordEnabled: true, allowedEmailDomains: [],
     secretsEncKey: randomBytes(32).toString('base64'), internalTokenSecret: 'tool-document-internal',
     embedSharedSecret: '', trustProxy: '', gitTimeoutMs: 30_000,
     publicBackendUrl: baseUrl, publicFrontendUrl: baseUrl, configuredPublicFrontendUrl: baseUrl,
-    settingsEnv: { KB_REPO_URL: repository, DEFAULT_BRANCH: 'main', PROTECTED_BRANCHES: 'main' },
+    settingsEnv: { KB_REPO_URL: repository, DEFAULT_BRANCH: 'main' },
   };
   const core = await createCoreServices(config, { mirrorSharedBindings: false });
   stops.push(() => stopCore(core));
   server.on('request', await createCoreServer(core, {}, { boot: false }));
+  await core.workspaceService.getOrCreateForBranch('~primary~main');
+  await core.spaces.service.seedFirstSpaces();
+  for (const space of await core.spaces.service.list()) await core.spaces.sync.syncSpace(space.id);
   const login = await fetch(`${baseUrl}/api/auth/login`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email: config.adminEmail, password: config.adminPassword }),
@@ -183,7 +189,7 @@ describe.skipIf(!PG_ADMIN_URL)('the extraction of a document a tool fetched is n
     'still keeps the extraction of a knowledge-base file that read_file reads',
     async () => {
       const { client, extracts } = platform;
-      const read = textOf(await client.callTool({ name: 'read_file', arguments: { body: { branch: 'main', path: 'Kept.docx' } } }));
+      const read = textOf(await client.callTool({ name: 'read_file', arguments: { body: { branch: 'main', path: 'KnowledgeBase/Kept.docx' } } }));
       expect(read).toContain(KB_TEXT);
       expect((await filesUnder(extracts)).length).toBe(1);
     },

@@ -12,32 +12,23 @@ import { PluginBreadcrumb } from './plugin-page-parts';
 /**
  * A plugin you cannot read, as a place you can still stand in.
  *
- * Reaching this view means the caller could read the plugin's `access.md`
- * file (the `read: everyone` discovery grant in its frontmatter) but not the
- * folder — the same tier the backend used to include the summary at all. It
+ * Reaching this view means the plugin is not private, so it is listed by
+ * name for everyone signed in, but the caller cannot read its folder. It
  * states four facts and offers one action: the plugin exists, who runs it,
  * how much is in it, and how to ask. Item names and descriptions stay
- * members-only; asking opens a plain change request that the plugin's
- * writers approve by merging.
+ * members-only; asking records a request that the plugin's managers approve
+ * or decline.
  *
  * It is the SAME frame as the member view — breadcrumb, h1, run-by lede — so
  * the two never read as different products. Only the middle changes.
  *
- * ASKING HAS THREE STATES, and the button carries two of them. It reads
- * "Requesting…" and refuses further clicks from the moment it is pressed
- * until the server answers; the "Requested" card replaces it on that answer,
- * which the server gives as soon as it has RECORDED the request rather than
- * once the change request exists. If the git work that follows the answer
- * fails, the next load has `requestFailure` set and no request standing, so
- * the button is back with a sentence above it naming what went wrong —
- * pressing it again continues the recorded request rather than opening a
- * second one.
+ * The button reads "Requesting…" and refuses further clicks from the moment
+ * it is pressed until the server answers; the "Requested" card replaces it on
+ * that answer and stays while the request is pending (`hasRequested`). Once
+ * the request is answered the button is back, and the person may ask again.
  *
- * `Manage access` is the escape hatch for a locked-out platform Admin. Admin
- * rescue applies to WRITING `access.md`, not to reading the folder, so an Admin
- * can genuinely be locked out of a plugin they are nevertheless the right person
- * to unlock. `canWrite` is exactly that verdict, which is why the button hangs
- * off it and not off any role check.
+ * `Manage access` hangs off `canWrite`, the server's verdict on who may
+ * change the plugin's access, and not off any role check.
  */
 
 export interface LockedPluginViewProps {
@@ -61,10 +52,6 @@ export function LockedPluginView({ plugin, onRequested, onUnlocked, onManage }: 
   const adminsText = ownersTextOf(plugin);
   const primaryFolder = primaryFolderOf(plugin);
   const pending = plugin.hasRequested || requested;
-  // The server could not finish the last request. It says so only while there
-  // is no request standing — `hasRequested` and this are never both true —
-  // so the sentence always sits above a button the person can press again.
-  const failure = pending ? null : (plugin.requestFailure ?? null);
 
   async function request() {
     setRequesting(true);
@@ -144,21 +131,14 @@ export function LockedPluginView({ plugin, onRequested, onUnlocked, onManage }: 
             </p>
           </Surface>
         ) : (
-          <>
-            {failure && (
-              <p className="mb-2.5 max-w-lg text-body text-ink-muted">
-                {`Your request to join ${plugin.displayName || plugin.name} could not be sent: ${failure}. Try again.`}
-              </p>
-            )}
-            {/* The label is the acknowledgement. Nothing else on the page can
-                say "we heard you" in the render that follows the click — the
-                server's answer is a round-trip away, and the whole reason the
-                click used to look like a freeze is that this button greyed out
-                and kept its word. */}
-            <Button variant="primary" disabled={requesting} onClick={() => void request()}>
-              {requesting ? 'Requesting…' : 'Subscribe to this plugin'}
-            </Button>
-          </>
+          // The label is the acknowledgement. Nothing else on the page can
+          // say "we heard you" in the render that follows the click — the
+          // server's answer is a round-trip away, and the whole reason the
+          // click used to look like a freeze is that this button greyed out
+          // and kept its word.
+          <Button variant="primary" disabled={requesting} onClick={() => void request()}>
+            {requesting ? 'Requesting…' : 'Subscribe to this plugin'}
+          </Button>
         )}
       </div>
 

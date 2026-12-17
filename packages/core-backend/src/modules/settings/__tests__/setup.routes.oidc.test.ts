@@ -10,7 +10,6 @@ import type { IssuerCheck, OidcCheck, OidcConfiguration } from '../oidc-check.js
 import type { AuthService } from '../../auth/index.js';
 import type { Database } from '../../database/index.js';
 import type { IAdminAccessService } from '../../admin/index.js';
-import { testKbContext } from '../../../__tests__/kb-context.js';
 import { realOidcProvider } from '../../../__tests__/real-oidc.js';
 
 const ENC_KEY = 'kToAi8FXWDpDn3A6yQ/60O39bv05N7XzVOIu/0CJrFc=';
@@ -137,13 +136,7 @@ function listen(opts: {
     createSetupRoutes(
       settings,
       { isAdmin: async () => opts.isAdmin ?? true } as IAdminAccessService,
-      { runAll: async () => {} },
-      testKbContext(),
-      undefined,
-      // No repository in these suites, so the connection check is never reached.
-      async () => {
-        throw new Error('the repository connection must not be probed');
-      },
+      {},
       undefined,
       REDIRECT,
       opts.checkOidc,

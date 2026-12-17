@@ -37,10 +37,14 @@ describe('resolveToAppUrl', () => {
     expect(resolveToAppUrl(href, basePath, KB)).toBe(expected);
   });
 
-  it('keeps the branch an absolute app link named, rather than the embed own', () => {
-    expect(resolveToAppUrl('/workspace/a-draft/knowledge-base/Data/X.md', BASE, KB)).toBe(
-      `${ORIGIN}/workspace/a-draft/knowledge-base/Data/X.md`,
-    );
+  // A file's own address, written out in the page: the embed has no list of
+  // spaces to read it with, and it is already what the app reads.
+  it.each([
+    '/knowledge/Team%20Handbook/access.md?draft=ali%2Ffix#who',
+    '/skills-and-tools/Plugins/sales/mcp.json?server=crm',
+  ])('hands over the address %s as it was written', (address) => {
+    expect(resolveToAppUrl(address, BASE, KB)).toBe(`${ORIGIN}${address}`);
+    expect(resolveToAppUrl(`  ${address}\n`, BASE, KB)).toBe(`${ORIGIN}${address}`);
   });
 
   /** External links leave the same way — a new tab, through the host. */

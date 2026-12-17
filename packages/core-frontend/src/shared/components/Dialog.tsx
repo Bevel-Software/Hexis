@@ -2,6 +2,7 @@ import {
   type ReactNode,
   useEffect,
   useId,
+  useMemo,
   useRef,
 } from 'react';
 import { X } from 'lucide-react';
@@ -90,6 +91,10 @@ export function Dialog({
 }: DialogProps) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
+  // What had the focus when the dialog opened, to give it back on close. Read
+  // while rendering: a field's `autoFocus` takes the focus as the dialog is
+  // committed, before any effect runs, and would be read as the opener there.
+  const opener = useMemo(() => (open ? (document.activeElement as HTMLElement | null) : null), [open]);
 
   // Callers pass a fresh `onClose` arrow each render; mirror it into a ref so
   // the trap effect below doesn't re-fire (and re-snapshot focus) every render.
@@ -121,7 +126,7 @@ export function Dialog({
   // + restore focus on close.
   useEffect(() => {
     if (!open) return;
-    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const previouslyFocused = opener;
 
     // Pull focus into the dialog so keyboard users can't tab straight into the
     // background behind the modal. Prefer the first focusable control; fall back
@@ -130,7 +135,11 @@ export function Dialog({
     const firstFocusable = panel?.querySelector<HTMLElement>(
       'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
     );
-    (firstFocusable ?? panel)?.focus?.();
+    // A field that asked for the focus (`autoFocus`) already has it when this
+    // runs, and keeps it: the first control is the header's Close, and Enter
+    // there would shut a dialog the person was typing a name into.
+    const alreadyInside = panel !== null && document.activeElement !== panel && panel.contains(document.activeElement);
+    if (!alreadyInside) (firstFocusable ?? panel)?.focus?.();
 
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
@@ -165,7 +174,7 @@ export function Dialog({
       previouslyFocused?.focus?.();
     };
     // The refs are stable for the component's life; listed for the linter.
-  }, [open, isTopLayer, onCloseRef, busyRef]);
+  }, [open, opener, isTopLayer, onCloseRef, busyRef]);
 
   if (!open) return null;
 

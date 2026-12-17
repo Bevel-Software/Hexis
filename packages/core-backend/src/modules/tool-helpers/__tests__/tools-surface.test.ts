@@ -40,7 +40,7 @@ const internalToken = new InternalTokenService({ secret: 'test-secret' });
 async function start(): Promise<string> {
   const registry = new ToolRegistry();
   const toolAuth = createToolAuthMiddleware(externalApiKeyService, internalToken);
-  const resolve = createToolContextResolver({ authService, workspaceService, versionControlService, events, kbDirName: 'knowledge-base', creatorAccess: { planForCreate: async () => null, grantInExtractedFile: async () => null, noteAccessFileWritten: () => {} } });
+  const resolve = createToolContextResolver({ authService, workspaceService, versionControlService, events, kbDirName: 'knowledge-base', creatorAccess: { grantForCreate: async () => {} } });
   const toolHandler = createToolHandlerFactory(resolve);
 
   registry.registerExternalTool(

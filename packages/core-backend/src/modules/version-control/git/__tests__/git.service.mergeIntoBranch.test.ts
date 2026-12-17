@@ -1,9 +1,9 @@
+import { primaryBranch } from '../../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { testKbContext } from '../../../../__tests__/kb-context.js';
-import type { IAccessControl } from '../../../access/index.js';
 import { GitService } from '../git.service.js';
 import { NodeGitRunner } from '../node-git-runner.js';
 import { GitRunError, type IGitRunner } from '../../../../shared/git.contract.js';
@@ -18,8 +18,8 @@ import { runGit, gitOut, stubVersionControlHooks, stubWorkspaceService } from '.
  * parents. Pushed only when `publish` is asked for.
  */
 
-const TARGET = 'target-company-state';
-const DRAFT = 'ada/draft';
+const TARGET = primaryBranch('target-company-state');
+const DRAFT = primaryBranch('ada/draft');
 const USER = { id: 'u1', email: 'ada@x.io', name: 'Ada Lovelace' };
 /** The authorizer a resolution needs; here every resolution is the caller's to make. */
 const allow = async (): Promise<void> => {};
@@ -178,17 +178,13 @@ describe('GitService.mergeIntoBranch', () => {
     const { repo, pusher } = await seed(root);
     const theirs = await pushOn(pusher, TARGET, { 'shared.md': 'line 1\nline 2 from target\nline 3\n' }, 'target edits line 2');
     const ours = await commitLocally(repo, { 'shared.md': 'line 1\nline 2 from draft\nline 3\n' }, 'draft edits line 2');
-    const dropped: string[] = [];
-    const accessControl = { invalidate: (ws: string) => dropped.push(ws) } as unknown as IAccessControl;
-    const svc = new GitService(stubWorkspaceService({ [workspaceId]: path.join(root, workspaceId) }), stubVersionControlHooks(), testKbContext(), undefined, accessControl);
+    const svc = new GitService(stubWorkspaceService({ [workspaceId]: path.join(root, workspaceId) }), stubVersionControlHooks(), testKbContext());
     const outcome = await svc.mergeIntoBranch(workspaceId, DRAFT, TARGET, USER, { subject: 's', body: 'b' });
     // The target's commit is known to the workspace only once the merge fetched it.
     const base = (await gitOut(repo, ['merge-base', ours, theirs])).trim();
 
     expect(outcome.kind).toBe('conflicts');
     if (outcome.kind !== 'conflicts') return;
-    // The merge's bytes were on disk and came off it unreported: the branch's access model is dropped.
-    expect(dropped).toEqual([workspaceId]);
     expect(outcome).toMatchObject({ from: TARGET, mergeBase: base, ours, theirs, unresolved: ['shared.md'] });
     expect(outcome.files).toHaveLength(1);
     const [file] = outcome.files;

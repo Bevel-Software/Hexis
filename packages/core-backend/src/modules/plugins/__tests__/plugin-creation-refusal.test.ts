@@ -13,7 +13,7 @@ import { createPluginCreationRoutes } from '../plugins.routes.js';
 const REFUSED = 'The person who made this connection is no longer available, so it loads nothing.';
 
 describe('the plugin creation doors, for a caller that may not act', () => {
-  const provision = { createPlugin: vi.fn(), ensurePersonalPlugin: vi.fn() };
+  const provision = { createPlugin: vi.fn() };
   let server: HttpServer;
   let base = '';
 
@@ -43,14 +43,11 @@ describe('the plugin creation doors, for a caller that may not act', () => {
       body: JSON.stringify({ name: 'GTM' }),
     });
 
-  it('answers the refusal sentence on both doors and provisions nothing', async () => {
-    for (const path of ['/plugins', '/plugins/personal']) {
-      const res = await post(path, 'refused');
-      expect(res.status).toBe(401);
-      expect(await res.json()).toEqual({ error: REFUSED });
-    }
+  it('answers the refusal sentence on the creation door and provisions nothing', async () => {
+    const res = await post('/plugins', 'refused');
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: REFUSED });
     expect(provision.createPlugin).not.toHaveBeenCalled();
-    expect(provision.ensurePersonalPlugin).not.toHaveBeenCalled();
   });
 
   it('answers "Unauthenticated" when there is no identity at all', async () => {

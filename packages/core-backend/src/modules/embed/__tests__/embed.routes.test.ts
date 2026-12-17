@@ -2,13 +2,14 @@ import { createHmac } from 'node:crypto';
 import type { Server } from 'node:http';
 import jwt from 'jsonwebtoken';
 import { realFileReaders } from '../../../__tests__/real-readers.js';
-import { testKbContext, TEST_BRANCH_MODEL } from '../../../__tests__/kb-context.js';
+import { testKbContext } from '../../../__tests__/kb-context.js';
 import { EmbedService, createEmbedSealCrypto } from '../embed.service.js';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import cors from 'cors';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createEmbedLinkRoutes, createEmbedRoutes, TOKEN_REQUIRED } from '../embed.routes.js';
+import { embedPlaces } from './embed-places.js';
 import {
   EmbedAccessError,
   EmbedLockedError,
@@ -382,7 +383,7 @@ describe('a viewer who may not read the embedded page, through the routes', () =
   function realService(opts: { linked: boolean; canRead: boolean }) {
     return new EmbedService(
       { jwtSecret: 'test-jwt-secret', embedSharedSecret: 'shh', publicFrontendUrl: 'https://hexis.example', kbDirName: KB },
-      testKbContext({ kbDirName: KB }),
+      embedPlaces(testKbContext({ kbDirName: KB })),
       {
         getOrCreateForBranch: async (branch: string) => ({ id: encodeURIComponent(branch) }),
         isFile: async (_id: string, wsPath: string) => files[wsPath] !== undefined,
@@ -400,7 +401,6 @@ describe('a viewer who may not read the embedded page, through the routes', () =
       {} as never,
       { getUserId: async () => (opts.linked ? 'u-1' : null) } as never,
       realFileReaders(),
-      async () => undefined,
       createEmbedSealCrypto('test-jwt-secret'),
     );
   }
@@ -422,7 +422,8 @@ describe('a viewer who may not read the embedded page, through the routes', () =
       linkUrl: 'https://hexis.example/embed/link',
       appUrl: 'https://hexis.example/',
       kbDirName: KB,
-      branch: TEST_BRANCH_MODEL.defaultBranch,
+      // Nothing about the page, its repository's branch included.
+      branch: '',
       content: '',
     });
   });

@@ -5,7 +5,7 @@ import os from 'node:os';
 
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 import { sourceVerbsFor } from '../../access-model/access-grammar.js';
 
 /**
@@ -262,8 +262,8 @@ describe('download implies read', () => {
         'Knowledge/Deal.md',
         { kind: 'user', email: 'ana@x.io' },
       );
-      expect(sources.download).toEqual([{ kind: 'ancestor', path: 'access.md' }]);
-      expect(sources.read).toEqual([{ kind: 'ancestor', path: 'access.md' }]);
+      expect(sources.download).toEqual([{ kind: 'ancestor', path: '' }]);
+      expect(sources.read).toEqual([{ kind: 'ancestor', path: '' }]);
       expect(sources.write).toBeUndefined();
     });
   });

@@ -1,3 +1,4 @@
+import { releasedPlacesOf } from '../../../__tests__/released-places.js';
 import { readFileSync } from 'node:fs';
 import express from 'express';
 import { describe, expect, it } from 'vitest';
@@ -108,7 +109,7 @@ const MODULES: ReadonlyArray<{ name: string; register: (registry: ToolRegistry) 
   {
     name: 'registerToolManualsTools',
     register: (registry) =>
-      registerToolManualsTools(registry, express.Router(), pass, handler, nothing, {
+      registerToolManualsTools(registry, express.Router(), pass, handler, nothing, {places: releasedPlacesOf(testKbContext()),plugins: { catalog: async () => [] },
         publicFrontendUrl: 'https://kb.example',
         accessControl: nothing,
         variableStatus: nothing,

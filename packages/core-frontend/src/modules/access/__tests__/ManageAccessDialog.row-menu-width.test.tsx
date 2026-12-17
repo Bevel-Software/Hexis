@@ -99,7 +99,7 @@ function writeRestrictedHere(parent: string): AccessResponse {
 }
 
 /** A folder name long enough that "Can edit · from <it>" measures between the floor and the cap. */
-const MID_PARENT = 'Regional-Sales-Operations/access.md';
+const MID_PARENT = 'Regional-Sales-Operations';
 
 /** The width the stub gives a panel: its widest item's text, 8px a character. */
 function widestItemPx(panel: HTMLElement): number {
@@ -171,7 +171,7 @@ describe('ManageAccessDialog row menu: width follows the items', () => {
 
   it('a very long folder name stops at the cap, and the note is what truncates, with its full text on hover', async () => {
     const user = userEvent.setup();
-    const longParent = 'Very-Long-Department-Name-For-Testing-Purposes/access.md';
+    const longParent = 'Very-Long-Department-Name-For-Testing-Purposes';
     api.fetchFileAccess.mockResolvedValue(editFrom(longParent));
     render(<ManageAccessDialog entry={FOLDER} onClose={() => {}} />);
     await user.click(
@@ -191,7 +191,7 @@ describe('ManageAccessDialog row menu: width follows the items', () => {
     const user = userEvent.setup();
     // Short notes to start with ("from Sales"): the widest item is under the
     // floor, so the menu opens at the minimum.
-    api.fetchFileAccess.mockResolvedValue(editFrom('Sales/access.md'));
+    api.fetchFileAccess.mockResolvedValue(editFrom('Sales'));
     // The fresh view after the write names a longer folder for the read that
     // remains, so the widest item now clears the floor.
     api.revokeAccess.mockResolvedValue(writeRestrictedHere(MID_PARENT));

@@ -6,9 +6,10 @@ import type { ToolHandlerFactory } from '../../tool-helpers/index.js';
 import { requireInternalSource } from '../../tool-auth/index.js';
 import type { IAccessControl } from '../../access/index.js';
 import { assertAgentWriteAllowed, notifyAgentRead, SESSION_ID_INPUT, type AgentAccessGate } from '../../workspace/index.js';
-import { readablePathsAt, readableAtCommits, assertReadableAtCommits } from '../read-on-branch.js';
+import { readablePaths, assertReadableOnBranch, workspaceInRepositoryOf } from '../read-on-branch.js';
 import type { KbContext } from '../../../shared/kb-context.js';
-import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import { branchForWorkspaceId, gitBranchOf, isBranchRef, repositoryKeyOfBranch, siblingBranchRef, workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import { ANSWERED_PATH_KEYS, toWorkspaceArgs, withBranchesInSpace, withChangedFilesBySpace, withOutwardPaths, type ISpaceDirectory } from '../../spaces/index.js';
 import { assertInsideRepo, normalizePathArgs } from '../../kb-fs/index.js';
 import {
   CHANGE_REQUEST_INCLUDES,
@@ -19,6 +20,22 @@ import { CHANGE_REQUEST_PATH_LIMIT } from '../change-request-ownership.js';
 import { APPLY_FAILURE_REASON_WITHHELD, fileIsReadable, pathsOf } from './change-request-read-shape.js';
 import { VersionControlDomainError } from '../../../shared/domain-errors.js';
 
+/**
+ * The answer keys under which these tools name a path from the repository's
+ * root, with no repository folder in front. Never `from` or `to`, which a
+ * history answer uses for branches and commits.
+ */
+const HISTORY_PATH_KEYS: ReadonlySet<string> = new Set(['path', 'paths', 'previousPath', 'changedPaths', 'uncommittedPaths', 'unownedPaths']);
+/** The other answer keys that name a workspace path, always with the repository folder in front. Apart from the above, so no path is turned twice. */
+const OTHER_PATH_KEYS: ReadonlySet<string> = new Set([...ANSWERED_PATH_KEYS].filter((k) => !HISTORY_PATH_KEYS.has(k)));
+
+/** The `space` input of a tool that takes a branch and no path (D112). */
+const SPACE_INPUT: JsonSchema = {
+  type: 'string',
+  minLength: 1,
+  description: 'The space whose repository the branches are in.',
+};
+
 /** `knowledge-base/KnowledgeBase/x.md` → `KnowledgeBase/x.md`; anything else unchanged. */
 function stripKbDir(path: string, kbDirName: string): string {
   return path.startsWith(`${kbDirName}/`) ? path.slice(kbDirName.length + 1) : path;
@@ -27,7 +44,8 @@ function stripKbDir(path: string, kbDirName: string): string {
 // Read at call time, not captured: the branch model is applied during boot,
 // and a value taken at registration would be the empty set that exists before it.
 const protectedInline = (kb: Pick<KbContext, 'protectedBranches'>) =>
-  [...kb.protectedBranches].map((b) => `\`${b}\``).join(' / ');
+  // By name, each once: two repositories whose default branch is `main` protect one name.
+  [...new Set([...kb.protectedBranches].map((b) => gitBranchOf(b)))].map((name) => `\`${name}\``).join(' / ');
 
 // Output sub-schemas for the git-aliased version-control payloads (Branch, Change,
 // ChangeRequest, …). Defined once and referenced by the individual tool
@@ -87,20 +105,6 @@ const changeRequestUrlSchema: JsonSchema = {
     'Link a person can open: absolute (`https://<public address>/change-requests/<number>`) when the deployment ' +
     'has a public address configured, else the relative in-app path (with `urlNote`).',
 };
-/** `merge_branch` and `update_branch` answer the same `pending-commits` refusal, so they describe it once. */
-const STUCK_OUTPUT: JsonSchema = {
-  type: 'object',
-  description:
-    'Present only with `needsAttention`: the files of the failed saves the shared repository is not known to hold. ' +
-    'Saving such a file again lands it; then retry. `files`: at most ten you may read; `more`: how many others ' +
-    '(past ten, or not yours to read: ask a person who can read them).',
-  properties: {
-    files: { type: 'array', items: { type: 'string' }, maxItems: 10 },
-    more: { type: 'integer', minimum: 0 },
-  },
-  required: ['files', 'more'],
-};
-
 const changeRequestUrlNoteSchema: JsonSchema = { type: 'string', description: 'Present only when `url` is relative — how to get absolute links.' };
 
 /** `{ number, url, urlNote? }` of a change request summary or detail. */
@@ -178,7 +182,7 @@ export function registerVersionControlTools(
   toolAuth: RequestHandler,
   toolHandler: ToolHandlerFactory,
   /** The clone folder at the workspace root (`save_file` refuses a path outside it) and the branch model. */
-  kb: Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'defaultWorkspaceId' | 'protectedBranches'>,
+  kb: Pick<KbContext, 'kbDirName' | 'defaultBranchName' | 'defaultWorkspaceId' | 'protectedBranches' | 'defaultBranches' | 'defaultBranchOf' | 'isProtectedBranch'>,
   /**
    * Whether the caller may see change request `number` — `get_change_request`'s
    * own gate (`changeRequestScope(...).maySee`). `delete_branch` neither names
@@ -189,19 +193,18 @@ export function registerVersionControlTools(
   maySeeChangeRequest: (ctx: ToolContext, number: number) => Promise<boolean>,
   /**
    * The per-file read gate the history tools apply: a file's past is the
-   * file, so a history read takes the read the file itself takes — on the
-   * workspace for its own branch's history (`canRead`), at the commit
-   * another branch's content was served from (`canReadAtRef`, through
-   * `readableAtCommits`, the compare route's own rule), and in batches for
-   * the path lists `branch_status` shows.
+   * file, so a history read takes the read the file itself takes, and in
+   * batches for the path lists `branch_status` shows.
    */
-  accessControl: Pick<IAccessControl, 'canRead' | 'canReadAtRef' | 'canReadBatch' | 'canReadBatchAtRef'>,
+  accessControl: Pick<IAccessControl, 'canRead' | 'canReadBatch'>,
   /**
    * The deployment's blocking read hook, told of every file content a history
    * tool serves, as `read_file` tells it — a hook that refuses the read
    * refuses the history too.
    */
   agentAccessGate: AgentAccessGate,
+  /** The spaces: where the branches a call names, and its paths, are. Absent: taken as they come. */
+  spaces?: Pick<ISpaceDirectory, 'resolve' | 'spacePathOf'>,
 ): void {
   const { kbDirName } = kb;
   const mount = (spec: {
@@ -227,6 +230,13 @@ export function registerVersionControlTools(
     handler: ToolHandler;
   }): void => {
     const path = `/api/agent/tools/${spec.name}`;
+    // A tool that names a branch and no path takes the space its branches are in (D112).
+    const props = (spec.inputs.properties ?? {}) as Record<string, JsonSchema>;
+    const namesBranch = !spec.skipBranch || ['branch', 'sourceBranch', 'targetBranch', 'base', 'source', 'target'].some((k) => k in props);
+    const inputs: JsonSchema =
+      namesBranch && !('path' in props) && !('space' in props)
+        ? { ...spec.inputs, properties: { ...props, space: SPACE_INPUT } }
+        : spec.inputs;
     // Every version-control tool that takes a branch REQUIRES it — the injected input
     // and a hand-declared one (the fork base, the draft to switch to) alike.
     // A hand-declared one is required by its own schema, which `toolDef`
@@ -235,7 +245,7 @@ export function registerVersionControlTools(
       name: spec.name,
       description: spec.description,
       path,
-      inputs: spec.inputs,
+      inputs,
       branch: spec.skipBranch ? undefined : 'required',
       write: spec.write,
       outputs: spec.outputs,
@@ -264,7 +274,29 @@ export function registerVersionControlTools(
         // workspace literally named "undefined".
         // The normaliser also refuses a tmp ref (`__tmp__/…`) in every path
         // input: none of these tools takes one (see `kb-fs/tmp-ref.ts`).
-        (args, ctx) => spec.handler(normalizePathArgs(args, kbDirName, { tool: spec.name }), ctx),
+        async (args, ctx) => {
+          const normalized = normalizePathArgs(args, kbDirName, { tool: spec.name });
+          if (!spaces) return spec.handler(normalized, ctx);
+          // The position, as the file tools take it: the branches in the
+          // space the call names, and each path in the repository of its space.
+          const placed = toWorkspaceArgs(spaces, kbDirName, withBranchesInSpace(spaces, normalized), { bareNames: true });
+          const answer = await Promise.resolve(spec.handler(placed.args, ctx)).catch((err: unknown) => {
+            throw placed.refusal(err);
+          });
+          // Always turned, also when no input path changed: a call that names
+          // only a branch and its space still answers paths of that repository.
+          if (placed.branch === null) {
+            // A change request names its branches as `sourceBranch` and
+            // `targetBranch`: its files are named by their space all the same.
+            const of = [placed.args.targetBranch, placed.args.sourceBranch].find((b): b is string => typeof b === 'string' && isBranchRef(b));
+            return of === undefined ? answer : withChangedFilesBySpace(spaces, of, answer, HISTORY_PATH_KEYS);
+          }
+          // These tools answer paths with or without the repository folder in
+          // front; either is turned back into the space path the caller passes.
+          const outward = (p: string): string =>
+            p.startsWith(`${kbDirName}/`) ? placed.outward(p) : stripKbDir(placed.outward(`${kbDirName}/${p}`), kbDirName);
+          return withOutwardPaths(withOutwardPaths(answer, OTHER_PATH_KEYS, placed.outward), HISTORY_PATH_KEYS, outward);
+        },
         { write: spec.write },
       ),
     );
@@ -276,8 +308,23 @@ export function registerVersionControlTools(
   // cloning a branch (or failing when the default branch isn't on the remote)
   // just to run a global op. Falls back to the default branch on a cold start
   // with no workspaces yet.
-  const repoGlobalWorkspaceId = async (ctx: ToolContext): Promise<string> =>
-    (await ctx.workspaceService.findAnyWorkspaceId()) ?? kb.defaultWorkspaceId();
+  // "The repository" is the one `ofBranch` is in, the first when none is named:
+  // a working copy of another repository tracks another origin.
+  const repoGlobalWorkspaceId = async (ctx: ToolContext, ofBranch?: string): Promise<string> => {
+    const any = await ctx.workspaceService.findAnyWorkspaceId(ofBranch);
+    if (any !== null) return any;
+    const own = ofBranch === undefined ? '' : kb.defaultBranchOf(ofBranch);
+    return own ? workspaceIdForBranch(own) : kb.defaultWorkspaceId();
+  };
+
+  /** The branches of every repository the deployment has. None when it has no repository. */
+  const branchesOfEveryRepository = async (ctx: ToolContext) => {
+    const listed: Awaited<ReturnType<ToolContext['versionControlService']['listBranches']>> = [];
+    for (const ofRepository of kb.defaultBranches()) {
+      listed.push(...(await ctx.versionControlService.listBranches(await repoGlobalWorkspaceId(ctx, ofRepository))));
+    }
+    return listed;
+  };
 
   mount({
     name: 'list_branches',
@@ -285,20 +332,23 @@ export function registerVersionControlTools(
       'List every draft known to the repository (protected versions + unprotected drafts, ' +
       'local and on the shared remote). Returns `{ branches: [{ name, isProtected, hasRemote }] }`; ' +
       'how far one branch is ahead or behind is `branch_status`\'s answer. ' +
-      'Takes no arguments — branch listing is repo-global, not scoped to any one draft.',
+      'With `space`, only the branches of that space\'s repository; without, every repository\'s.',
     // Repo-global: the branch set is the same from any clone, so don't require
     // (and risk cloning) a model-named branch — resolve any existing workspace.
     skipBranch: true,
-    inputs: { type: 'object', properties: {}, additionalProperties: false },
+    inputs: { type: 'object', properties: { space: SPACE_INPUT }, additionalProperties: false },
     outputs: {
       type: 'object',
       properties: { branches: { type: 'array', items: branchSchema, description: 'Every draft known to the repository, protected and unprotected.' } },
       required: ['branches'],
     },
     write: false,
-    handler: async (_args, ctx: ToolContext) => ({
-      branches: await ctx.versionControlService.listBranches(await repoGlobalWorkspaceId(ctx)),
-    }),
+    handler: async (args, ctx: ToolContext) => {
+      if (typeof args.space !== 'string' || !spaces) return { branches: await branchesOfEveryRepository(ctx) };
+      // The space's repository: its default branch names it.
+      const { branch } = withBranchesInSpace(spaces, { space: args.space, branch: kb.defaultBranchName }) as { branch: string };
+      return { branches: await ctx.versionControlService.listBranches(await repoGlobalWorkspaceId(ctx, branch)) };
+    },
   });
 
   mount({
@@ -418,7 +468,7 @@ export function registerVersionControlTools(
     inputs: {
       type: 'object',
       properties: {
-        name: { type: 'string', minLength: 1, description: 'Name of the draft to create (`<you>/<kebab-slug>` for user drafts, as the description says). Must not exist yet.' },
+        name: { type: 'string', minLength: 1, description: 'Name of the draft to create (`<you>/<kebab-slug>` for user drafts, as the description says). Must not exist yet, in any space.' },
         branch: { type: 'string', minLength: 1, description: 'Existing branch to fork the new draft from — usually the branch you are currently on.' },
       },
       required: ['name', 'branch'],
@@ -462,6 +512,16 @@ export function registerVersionControlTools(
       // draft as created.
       const workspaceId = workspaceIdForBranch(base);
       const draft = await ctx.versionControlService.draftNameFor(workspaceId, name, ctx.user);
+      // A draft is named by its plain name everywhere outside the storage
+      // layer, so that name may be taken in one repository only.
+      const elsewhere = (await ctx.workspaceService.branchesNamed(gitBranchOf(draft))).filter(
+        (ref) => repositoryKeyOfBranch(ref) !== repositoryKeyOfBranch(base),
+      );
+      if (elsewhere.length > 0) {
+        throw new ToolError(`A draft named '${gitBranchOf(draft)}' already exists in another space. Choose another name.`, 409, {
+          kind: 'branch-name-taken',
+        });
+      }
       return {
         branch: await ctx.versionControlService.createBranch(workspaceId, draft),
       };
@@ -486,7 +546,7 @@ export function registerVersionControlTools(
       type: 'object',
       properties: {
         sourceBranch: { type: 'string', minLength: 1, description: 'The draft branch carrying the changes.' },
-        targetBranch: { type: 'string', minLength: 1, description: `The branch to apply to (e.g. '${kb.defaultBranch}').` },
+        targetBranch: { type: 'string', minLength: 1, description: `The branch to apply to (e.g. '${kb.defaultBranchName}').` },
         title: { type: 'string', minLength: 1, maxLength: 256, description: 'Short imperative title (≤256 chars).' },
         description: { type: 'string', maxLength: 64_000, description: 'Optional markdown body shown verbatim to reviewers (≤64,000 chars).' },
         include: {
@@ -588,15 +648,12 @@ export function registerVersionControlTools(
       'Merge branch `source` into branch `target` as you, and publish `target`. This never lands a change ' +
       'request: it refuses while one from `source` into `target` is open (naming it), and ' +
       '`merge_change_request` applies that one, under its approvals. It refuses ' +
-      'when `target` is a protected branch unless you could commit every changed file directly to it (never ' +
-      'for a change to `roles.yaml`). ' +
+      'when `target` is a protected branch unless you could commit every changed file directly to it. ' +
       'SYNC: merging the target into your draft (`source` = the change request\'s target, `target` = your draft) ' +
       'is always allowed, even with the draft\'s request open. ' +
-      'Writes are committed asynchronously; it waits up to 20s for those on `source`. ' +
+      'What was written to `source` and is not committed yet is committed first. ' +
       'Returns `merged` with the merge commit; `nothing-to-merge` with `target`\'s tip when it already holds ' +
-      'all of `source`; `pending-commits` (nothing merged) while writes commit (retry shortly) or one failed ' +
-      '(`needsAttention`: tell the user; `stuck` names the files to save again); or ' +
-      '`conflicts-need-resolution` with the conflicting paths (nothing written; resolve on `source`, merge again).',
+      'all of `source`; or `conflicts-need-resolution` with the conflicting paths (nothing written; resolve on `source`, merge again).',
     // Names both branches itself; the merge runs in `target`'s workspace.
     skipBranch: true,
     inputs: {
@@ -614,11 +671,9 @@ export function registerVersionControlTools(
         outcome: {
           type: 'object',
           description:
-            'A completed merge, a merge with nothing to do, writes on `source` not committed yet ' +
-            '(writes are committed asynchronously and the merge waits up to 20 seconds for them), ' +
-            'or a signal that conflicts must be resolved first.',
+            'A completed merge, a merge with nothing to do, or a signal that conflicts must be resolved first.',
           properties: {
-            kind: { type: 'string', enum: ['merged', 'nothing-to-merge', 'pending-commits', 'conflicts-need-resolution'] },
+            kind: { type: 'string', enum: ['merged', 'nothing-to-merge', 'conflicts-need-resolution'] },
             sha: {
               type: 'string',
               description:
@@ -626,16 +681,6 @@ export function registerVersionControlTools(
                 '(the unchanged tip of `target`, which already held everything on `source`).',
             },
             conflictedPaths: { type: 'array', items: { type: 'string' }, description: 'Present when `kind` is `conflicts-need-resolution`.' },
-            branch: { type: 'string', description: 'Present when `kind` is `pending-commits` — the branch whose writes are not committed yet.' },
-            pending: { type: 'integer', description: 'Present when `kind` is `pending-commits` — how many commits on that branch are still queued, plus those that failed when `needsAttention` is present.' },
-            needsAttention: {
-              type: 'string',
-              description:
-                'Present when `kind` is `pending-commits` and a queued commit failed: the worker\'s message. ' +
-                'Waiting will not help; tell the user.',
-            },
-            stuck: STUCK_OUTPUT,
-            message: { type: 'string', description: 'Present when `kind` is `pending-commits` — what to do next.' },
           },
           required: ['kind'],
         },
@@ -751,8 +796,8 @@ export function registerVersionControlTools(
       'user the `url` for its approvers. The refusal says what it waits on only when you may read every file of ' +
       'the request, and lists as `approved` the files this call approved. ' +
       'Returns `merged` with the merge commit, or `conflicts-need-resolution` with the conflicting paths (nothing ' +
-      'is merged: sync the draft with `update_branch`, resolve, and merge again). A change to `roles.yaml` is ' +
-      'never carried across. A request you may not see answers 404, as `get_change_request` does.',
+      'is merged: sync the draft with `update_branch`, resolve, and merge again). ' +
+      'A request you may not see answers 404, as `get_change_request` does.',
     // Keyed by change-request number; the merge runs in the target's workspace.
     skipBranch: true,
     inputs: {
@@ -802,7 +847,7 @@ export function registerVersionControlTools(
       if (!(await maySeeChangeRequest(ctx, number))) {
         throw new ToolError(`Change request #${number} not found.`, 404);
       }
-      const workspaceId = await repoGlobalWorkspaceId(ctx);
+      let workspaceId = await repoGlobalWorkspaceId(ctx);
       // Fresh, because an approval pins to the current head and the gate reads
       // the approvals handed to it: neither may come from a cached detail.
       const load = async () => {
@@ -825,13 +870,9 @@ export function registerVersionControlTools(
       // reading included.
       const read = async () => {
         const detail = await load();
-        const readable = await readablePathsAt(
-          accessControl,
-          workspaceId,
-          ctx.user.email,
-          detail.base,
-          detail.files.flatMap(pathsOf),
-        );
+        // Judged, approved and applied in the request's own repository.
+        workspaceId = await workspaceInRepositoryOf(ctx.workspaceService, workspaceId, detail.base);
+        const readable = await readablePaths(accessControl, workspaceId, ctx.user.email, detail.files.flatMap(pathsOf));
         const mayRead = (path: string) => readable.has(path);
         const readsEveryFile = detail.files.length > 0 && detail.files.every((f) => fileIsReadable(f, mayRead));
         return { detail, mayRead, readsEveryFile };
@@ -950,7 +991,7 @@ export function registerVersionControlTools(
       // Validate the target exists by listing from any existing clone (every
       // clone tracks all remote refs) — there is no "current" workspace here,
       // and the default branch may not even be on the remote.
-      const branches = await ctx.versionControlService.listBranches(await repoGlobalWorkspaceId(ctx));
+      const branches = await ctx.versionControlService.listBranches(await repoGlobalWorkspaceId(ctx, target));
       if (!branches.find((b) => b.name === target)) {
         const known = branches.map((b) => b.name).slice(0, 25).join(', ');
         throw new ToolError(`No draft named "${target}" on this workspace. Known: ${known || '(none)'}.`, 404);
@@ -1002,19 +1043,16 @@ export function registerVersionControlTools(
   };
 
   /**
-   * The per-file read gate for content served from ANOTHER branch — the
-   * compare route's rule: at every commit the branch resolves to (the one
-   * the service serves it from, and its other tip when the local head and
-   * the published tip differ), all of which must grant, asked by the
-   * service inside its reservation before anything is said about the path
-   * there.
+   * The per-file read gate for content served from another branch: the
+   * compare route's rule, asked by the service before anything is said
+   * about the path there.
    */
-  const requireReadAtCommits = (ctx: ToolContext, workspaceId: string, rel: string, commits: readonly string[], branch: string): Promise<void> =>
-    assertReadableAtCommits(accessControl, workspaceId, ctx.user.email, rel, commits, branch);
+  const requireReadAtCommits = (ctx: ToolContext, workspaceId: string, rel: string, _commits: readonly string[], branch: string): Promise<void> =>
+    assertReadableOnBranch(accessControl, workspaceId, ctx.user.email, rel, branch);
 
-  /** Which of `paths` the caller may read at `origin/<base>` — the change-request reads' rule, `readablePathsAt`. */
-  const readableAt = (ctx: ToolContext, workspaceId: string, base: string, paths: string[]): Promise<Set<string>> =>
-    readablePathsAt(accessControl, workspaceId, ctx.user.email, base, paths);
+  /** Which of `paths` the caller may read: the change-request reads' rule. */
+  const readableAt = async (ctx: ToolContext, workspaceId: string, base: string, paths: string[]): Promise<Set<string>> =>
+    readablePaths(accessControl, await workspaceInRepositoryOf(ctx.workspaceService, workspaceId, base), ctx.user.email, paths);
 
 
   mount({
@@ -1037,7 +1075,7 @@ export function registerVersionControlTools(
     outputs: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'The file, repository-relative.' },
+        path: { type: 'string', description: 'The file, by its space.' },
         changes: { type: 'array', items: commitSchema, description: 'Newest first.' },
       },
       required: ['path', 'changes'],
@@ -1076,7 +1114,7 @@ export function registerVersionControlTools(
     outputs: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'The file, repository-relative.' },
+        path: { type: 'string', description: 'The file, by its space.' },
         at: { type: 'string', description: 'What was asked for.' },
         kind: { type: 'string', enum: ['commit', 'branch'] },
         sha: { type: 'string', description: 'The commit the content was read at.' },
@@ -1130,7 +1168,7 @@ export function registerVersionControlTools(
     outputs: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'The file, repository-relative.' },
+        path: { type: 'string', description: 'The file, by its space.' },
         diff: { type: 'string', description: 'A unified diff; empty when the two sides are identical.' },
       },
       required: ['path', 'diff'],
@@ -1149,11 +1187,15 @@ export function registerVersionControlTools(
         if (!isCommitSha(args.at)) throw new ToolError('`at` must be a full commit sha.', 400);
         return { path: rel, diff: await ctx.versionControlService.showFileAtChange(workspaceId, path, args.at) };
       }
-      const from = args.from;
-      const to = args.to;
-      if (typeof from !== 'string' || from.length === 0 || typeof to !== 'string' || to.length === 0) {
+      if (typeof args.from !== 'string' || args.from.length === 0 || typeof args.to !== 'string' || args.to.length === 0) {
         throw new ToolError('Give `from` and `to` (two branches), or `at` (one commit).', 400);
       }
+      // A branch named plainly is one of the repository the file is in: the
+      // one the workspace is a branch of, however `branch` itself was named.
+      const within = branchForWorkspaceId(workspaceId);
+      const inRepository = (name: string): string => (isBranchRef(name) || !isBranchRef(within) ? name : siblingBranchRef(within, name));
+      const from = inRepository(args.from);
+      const to = inRepository(args.to);
       const compared = await ctx.versionControlService.compareFile(workspaceId, path, from, to, async (sides) => {
         await requireReadAtCommits(ctx, workspaceId, rel, sides.from, from);
         await requireReadAtCommits(ctx, workspaceId, rel, sides.to, to);
@@ -1190,7 +1232,7 @@ export function registerVersionControlTools(
         uncommittedPaths: { type: 'array', items: { type: 'string' }, description: 'Written but not committed yet (saves still landing).' },
         forkBase: { type: ['string', 'null'], description: 'The protected branch this one was forked from; null when none can be reached.' },
         base: { type: ['string', 'null'], description: 'What `changedPaths` is against.' },
-        changedPaths: { type: 'array', items: { type: 'string' }, description: 'Repository-relative; rename-aware; only the paths you may read. Empty when `base` is null.' },
+        changedPaths: { type: 'array', items: { type: 'string' }, description: 'Each as you would pass it, its space first; rename-aware; only the paths you may read. Empty when `base` is null.' },
         withheldPaths: { type: 'integer', description: 'How many changed or uncommitted paths were left out because you may not read them.' },
       },
       required: ['branch', 'isProtected', 'hasRemote', 'ahead', 'behind', 'behindRemote', 'uncommittedPaths', 'forkBase', 'base', 'changedPaths', 'withheldPaths'],
@@ -1228,7 +1270,7 @@ export function registerVersionControlTools(
       const uncommittedPaths = pendingRel.filter((p) => pendingVerdicts.get(p) === true);
       return {
         branch,
-        isProtected: info?.isProtected ?? kb.protectedBranches.has(branch),
+        isProtected: info?.isProtected ?? kb.isProtectedBranch(branch),
         hasRemote: info?.hasRemote ?? status.hasUpstream,
         ahead: counts.ahead,
         behind: counts.behind,
@@ -1254,8 +1296,7 @@ export function registerVersionControlTools(
       '`list_file_changes` shows intent), then call again with `resolutions`, one per conflicted path: ' +
       '`content` (the resolved text) or `choose` (`ours`, `theirs`, `delete`). Only conflicted paths are ' +
       'written here; other edits go through the file tools. Answers `merged`, `nothing-to-merge`, ' +
-      '`conflicts` again (something changed meanwhile), or `pending-commits` (writes still landing: retry; or one ' +
-      'failed: `stuck` names the files to save again).',
+      'or `conflicts` again (something changed meanwhile).',
     inputs: {
       type: 'object',
       properties: {
@@ -1281,7 +1322,7 @@ export function registerVersionControlTools(
     outputs: {
       type: 'object',
       properties: {
-        kind: { type: 'string', enum: ['merged', 'nothing-to-merge', 'conflicts', 'pending-commits'] },
+        kind: { type: 'string', enum: ['merged', 'nothing-to-merge', 'conflicts'] },
         from: { type: 'string', description: 'The branch brought in.' },
         sha: { type: 'string', description: '`merged`: the merge commit, now the tip of `branch`, published; `nothing-to-merge`: the unchanged tip.' },
         resolvedPaths: { type: 'array', items: { type: 'string' }, description: '`merged`: the conflicts the resolutions settled.' },
@@ -1315,11 +1356,6 @@ export function registerVersionControlTools(
             '`conflicts`: how many conflicted files were left out because you may not read them on one of the two branches. ' +
             'They are not yours to settle: ask a person who can read them to update the draft in the app.',
         },
-        branch: { type: 'string', description: '`pending-commits`: the branch whose writes are not committed yet.' },
-        pending: { type: 'integer', description: '`pending-commits`: how many.' },
-        needsAttention: { type: 'string', description: '`pending-commits`: a queued commit failed; the worker\'s message. Tell the user.' },
-        stuck: STUCK_OUTPUT,
-        message: { type: 'string', description: '`pending-commits`: what to do next.' },
       },
       required: ['kind'],
     },
@@ -1355,15 +1391,13 @@ export function registerVersionControlTools(
       // Opened to be read: a draft with no checkout is merged into in the repository, with none made.
       const workspaceId = await workspaceToRead(ctx, branch);
       /**
-       * Whether the caller may read `rel` on both sides of this merge — at
-       * the two COMMITS the answer says the merge was of, which is what its
-       * bytes are from, never at a branch ref that may have moved since the
-       * reservation was released — with the deployment's read hook told of
-       * the read, as every history read tells it: a hook that refuses makes
-       * the file one the caller may not read; a hook that fails is not an
-       * answer and propagates.
+       * Whether the caller may read `rel`, by the live rules, which are the
+       * same on both sides of this merge. The deployment's read hook is told
+       * of the read, as every history read tells it: a hook that refuses
+       * makes the file one the caller may not read; a hook that fails is not
+       * an answer and propagates.
        */
-      const mayReadBothSides = async (rel: string, at: { ours: string; theirs: string }): Promise<boolean> => {
+      const mayReadBothSides = async (rel: string): Promise<boolean> => {
         try {
           await notifyAgentRead(agentAccessGate, ctx, branch, `${kbDirName}/${rel}`);
         } catch (err) {
@@ -1371,7 +1405,7 @@ export function registerVersionControlTools(
           if (hasHttpStatus(err)) return false;
           throw err;
         }
-        return readableAtCommits(accessControl, workspaceId, ctx.user.email, rel, [at.ours, at.theirs]);
+        return accessControl.canRead(workspaceId, ctx.user.email, rel);
       };
       // A resolution reads a file on both branches and writes it on the
       // draft, so the deployment's hooks are asked as they are for any read
@@ -1395,24 +1429,16 @@ export function registerVersionControlTools(
         }
         await assertAgentWriteAllowed(agentAccessGate, ctx, branch, wsPath);
       }
-      // A resolution's content lands on the draft by the merge, not by the
-      // file tools' filesystem: it takes the same pre-disk gate that
-      // filesystem runs (`roles.yaml` must parse, no new role, no unknown
-      // group), handed to the service to ask before the merge.
-      const outcome =
-        resolutions !== undefined
-          ? await ctx.versionControlService.updateBranch(workspaceId, ctx.user, {
-              ...(from !== undefined ? { from } : {}),
-              resolutions,
-              validateWrite: await ctx.getWriteValidator(branch),
-            })
-          : await ctx.versionControlService.updateBranch(workspaceId, ctx.user, from !== undefined ? { from } : {});
+      const outcome = await ctx.versionControlService.updateBranch(workspaceId, ctx.user, {
+        ...(from !== undefined ? { from } : {}),
+        ...(resolutions !== undefined ? { resolutions } : {}),
+      });
       if (outcome.kind !== 'conflicts') return outcome;
       // A conflict answer carries the file on both branches, and a path's
       // name is information too: a file the caller may not read on both is
       // left out of `files` and `unresolved` alike and only counted.
       const files = [];
-      for (const f of outcome.files) if (await mayReadBothSides(f.path, outcome)) files.push(f);
+      for (const f of outcome.files) if (await mayReadBothSides(f.path)) files.push(f);
       const shown = new Set(files.map((f) => f.path));
       return {
         ...outcome,

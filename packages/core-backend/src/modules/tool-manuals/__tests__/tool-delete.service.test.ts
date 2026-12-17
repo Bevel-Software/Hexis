@@ -1,8 +1,10 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { DEFAULT_BRANCH, type AuthUser } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH as DEFAULT_GIT_BRANCH, type AuthUser } from '@bevel-software/platform-shared';
+const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
@@ -13,6 +15,8 @@ import type { PluginSource, Discovery } from '../../plugins/discovery/plugin-sou
 import type { IToolManualService, ToolManualSummary } from '../tool-manuals.contract.js';
 import { ToolDeleteError, ToolDeleteService } from '../tool-delete.service.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { withRecordedChanges, type RecordedChanges } from '../../../__tests__/recorded-changes.js';
+import { withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';
 
 /**
  * Deleting one tool, over a real temp KB: the two shapes a tool comes in (a
@@ -26,7 +30,8 @@ const USER: AuthUser = { id: 'u-1', email: 'owner@x.com', name: 'Ola' } as AuthU
 let root: string;
 let repo: string;
 let svc: ToolDeleteService;
-let commits: { runPendingCommit: ReturnType<typeof vi.fn>; hasUnpushedCommits: ReturnType<typeof vi.fn> };
+/** The changes made to the nodes by the service last built: each the one commit the queue makes of it. */
+let recorded: RecordedChanges;
 let vault: {
   countNamespace: ReturnType<typeof vi.fn>;
   removeNamespace: ReturnType<typeof vi.fn>;
@@ -57,8 +62,13 @@ const catalog: PluginCatalogEntry[] = [
     readers: { people: [], roles: [] } as unknown as PluginCatalogEntry['readers'],
     isPrivate: false,
     warnings: [],
+    linkedRoots: [],
   },
 ];
+// Sales and Secret link a skill whose id the catalogue resolves to a folder inside GTM's.
+for (const name of ['sales', 'secret']) {
+  catalog.push({ ...catalog[0], name, displayName: name, folders: [`Plugins/${name}`], linkedRoots: ['Plugins/GTM'] });
+}
 
 async function write(rel: string, content: unknown): Promise<void> {
   const abs = path.join(repo, rel);
@@ -115,10 +125,15 @@ function build(
   opts: { source?: PluginSource; skills?: ISkillService; accessible?: ToolManualSummary[] } = {},
 ): ToolDeleteService {
   const wsDir = path.join(root, workspaceIdForBranch(DEFAULT_BRANCH));
-  const workspaceService = {
-    getOrCreateForBranch: vi.fn(async () => ({ id: workspaceIdForBranch(DEFAULT_BRANCH) })),
-    getWorkspacePath: vi.fn(async () => wsDir),
-  } as unknown as WorkspaceService;
+  const made = withRecordedChanges(
+    {
+      getOrCreateForBranch: vi.fn(async () => ({ id: workspaceIdForBranch(DEFAULT_BRANCH) })),
+      getWorkspacePath: vi.fn(async () => wsDir),
+    },
+    root,
+  );
+  recorded = made.recorded;
+  const workspaceService = made.workspace as unknown as WorkspaceService;
   const accessControl = {
     canOwner: vi.fn(async (_ws: string, email: string, folder: string) =>
       owners.includes(email) && folder === 'Plugins/GTM',
@@ -139,17 +154,20 @@ function build(
       invalidatedPlugins += 1;
     }),
   } as unknown as IPluginIndexService;
-  return new ToolDeleteService(
-    workspaceService,
-    commits,
-    accessControl,
-    toolManuals,
-    opts.skills ?? skillsWith({}),
-    pluginIndex,
-    opts.source ?? discovery([]),
-    vault as never,
-    testKbContext({ kbDirName: KB }),
-    new NodeFs(),
+  const kb = testKbContext({ kbDirName: KB });
+  return withSpaces(
+    new ToolDeleteService(
+      withWorkingCopyReads(workspaceService, KB),
+      accessControl,
+      toolManuals,
+      opts.skills ?? skillsWith({}),
+      pluginIndex,
+      opts.source ?? discovery([]),
+      vault as never,
+      kb,
+      new NodeFs(),
+    ),
+    kb,
   );
 }
 
@@ -160,10 +178,6 @@ beforeEach(async () => {
   unreadableFolders = [];
   invalidatedTools = 0;
   invalidatedPlugins = 0;
-  commits = {
-    runPendingCommit: vi.fn(async () => undefined),
-    hasUnpushedCommits: vi.fn(async () => false),
-  };
   vault = {
     countNamespace: vi.fn(async () => ({ keys: 2, signIns: 3 })),
     removeNamespace: vi.fn(async () => ({ keys: 2, signIns: 3 })),
@@ -201,7 +215,7 @@ describe('the owner gate', () => {
     await expect(svc.deleteTool(USER, 'weather')).rejects.toMatchObject({ status: 403 });
     await expect(svc.dependents(USER.email, 'weather')).rejects.toBeInstanceOf(ToolDeleteError);
     // Nothing was touched.
-    expect(commits.runPendingCommit).not.toHaveBeenCalled();
+    expect(recorded.changes).toEqual([]);
     expect(vault.removeNamespace).not.toHaveBeenCalled();
     await expect(fs.stat(path.join(repo, 'Plugins/GTM/weather.tool'))).resolves.toBeTruthy();
   });
@@ -236,48 +250,34 @@ describe('the owner gate', () => {
 });
 
 describe('deleting a `.tool` manual', () => {
-  it('removes the file, commits it, wipes the secrets and drops the catalogs', async () => {
+  it('removes the file as one change by the person, wipes the secrets and drops the catalogs', async () => {
     const result = await svc.deleteTool(USER, 'weather');
     expect(result).toEqual({ plugin: 'gtm' });
     await expect(fs.stat(path.join(repo, 'Plugins/GTM/weather.tool'))).rejects.toThrow();
-    expect(commits.runPendingCommit).toHaveBeenCalledWith(
-      workspaceIdForBranch(DEFAULT_BRANCH),
-      DEFAULT_BRANCH,
-      `${KB}/Plugins/GTM/weather.tool`,
-      USER,
-      { systemAuthorized: true },
-    );
+    expect(recorded.changes).toEqual([
+      { author: USER.email, message: null, items: [{ op: 'delete', path: `${KB}/Plugins/GTM/weather.tool` }] },
+    ]);
     // Every user's secrets under the tool's namespace, declared vars included.
     expect(vault.removeNamespace).toHaveBeenCalledWith('weather_');
     expect(invalidatedTools).toBe(1);
     expect(invalidatedPlugins).toBe(1);
-    // No leftover parked file beside it.
+    // Never a parked file beside it.
     const left = await fs.readdir(path.join(repo, 'Plugins/GTM'));
     expect(left.filter((n) => n.startsWith('.deleting-'))).toEqual([]);
   });
 
-  it('puts the file back and keeps the secrets when NOTHING was committed', async () => {
-    commits.runPendingCommit.mockRejectedValueOnce(new Error('push refused'));
-    await expect(svc.deleteTool(USER, 'weather')).rejects.toThrow('push refused');
+  it('keeps the file and the secrets when the change is refused, and parks nothing', async () => {
+    recorded.failUnder = 'weather.tool';
+    await expect(svc.deleteTool(USER, 'weather')).rejects.toThrow('the change was refused');
     await expect(fs.stat(path.join(repo, 'Plugins/GTM/weather.tool'))).resolves.toBeTruthy();
     expect(vault.removeNamespace).not.toHaveBeenCalled();
-  });
-
-  it('leaves the file parked when the commit LANDED and only the push failed', async () => {
-    // Restoring here would put back a file HEAD already deleted — a working
-    // tree dirty against its own commit, which the next commit would re-add.
-    commits.runPendingCommit.mockRejectedValueOnce(new Error('push refused'));
-    commits.hasUnpushedCommits.mockResolvedValue(true);
-    await expect(svc.deleteTool(USER, 'weather')).rejects.toThrow('push refused');
-    await expect(fs.stat(path.join(repo, 'Plugins/GTM/weather.tool'))).rejects.toThrow();
     const left = await fs.readdir(path.join(repo, 'Plugins/GTM'));
-    expect(left.filter((n) => n.startsWith('.deleting-')).length).toBe(1);
-    expect(vault.removeNamespace).not.toHaveBeenCalled();
+    expect(left.filter((n) => n.startsWith('.deleting-'))).toEqual([]);
   });
 });
 
 describe('deleting an MCP server entry', () => {
-  it('removes it from both files, leaves its siblings, and commits the folder once', async () => {
+  it('removes it from both files as one change by the person, and leaves its siblings', async () => {
     const result = await svc.deleteTool(USER, 'vendor');
     expect(result).toEqual({ plugin: 'gtm' });
     const mcp = await readJson('Plugins/GTM/mcp.json');
@@ -287,13 +287,16 @@ describe('deleting an MCP server entry', () => {
       'software.bevel.hexis'
     ]!;
     expect(Object.keys(ext.mcpServers as Record<string, unknown>)).toEqual(['other']);
-    expect(commits.runPendingCommit).toHaveBeenCalledWith(
-      workspaceIdForBranch(DEFAULT_BRANCH),
-      DEFAULT_BRANCH,
-      `${KB}/Plugins/GTM`,
-      USER,
-      { systemAuthorized: true },
-    );
+    expect(recorded.changes).toEqual([
+      {
+        author: USER.email,
+        message: 'Remove vendor from Plugins/GTM/mcp.json',
+        items: [
+          { op: 'write', path: `${KB}/Plugins/GTM/mcp.json` },
+          { op: 'write', path: `${KB}/Plugins/GTM/plugin.json` },
+        ],
+      },
+    ]);
     expect(vault.removeNamespace).toHaveBeenCalledWith('vendor_');
   });
 

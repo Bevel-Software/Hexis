@@ -42,7 +42,7 @@ async function listen(options?: Partial<AuthRoutesOptions>): Promise<string> {
     }),
   );
   await new Promise<void>((resolve) => {
-    server = app.listen(0, resolve);
+    server = app.listen(0, () => resolve());
   });
   const address = server.address();
   if (typeof address === 'string' || !address) throw new Error('no port');

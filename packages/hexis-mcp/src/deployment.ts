@@ -298,7 +298,7 @@ function mcpUrlFromConfig(config: HexisMcpConfig, body: { mcpUrl?: unknown }): s
 
 /**
  * What every connected agent is told at session start, as the deployment
- * composes it: the platform header plus the admin's `mcp-description.md`.
+ * composes it: the platform header plus the admin's own description.
  * Passed verbatim as this server's own `instructions`, so a client connected
  * here receives exactly what one connected to the hosted endpoint receives.
  *
@@ -381,8 +381,8 @@ export interface LocalManualInfo {
    * `.tool` file but not necessarily for every source.
    */
   slug: string;
-  /** The manual's declaring file in the knowledge base, e.g. `Plugins/<folder>/mcp.json`. */
-  path: string;
+  /** The id of the plugin the manual is in, which the archive is fetched by; null when it is in none. */
+  plugin: string | null;
 }
 
 /**
@@ -419,24 +419,23 @@ export async function fetchLocalOnlyManuals(config: HexisMcpConfig): Promise<Map
     );
   }
   const tools = body.tools;
-  // UTCP name → { slug, path }. The path locates the PLUGIN a stdio server
-  // belongs to (`Plugins/<folder>/mcp.json`), which is what gets materialized
-  // locally before the server can spawn; the slug addresses the manual when
-  // asking the deployment to resolve the variables it declares.
+  // UTCP name → { slug, plugin }. The plugin is what gets materialized
+  // locally before a stdio server can spawn; the slug addresses the manual
+  // when asking the deployment to resolve the variables it declares.
   const manuals = new Map<string, LocalManualInfo>();
   for (const t of tools) {
     const name = (t as { name?: unknown })?.name;
+    const plugin = (t as { plugin?: unknown })?.plugin;
+    const given = (t as { slug?: unknown })?.slug;
+    if (typeof name !== 'string' || name.length === 0) continue;
+    // An older deployment sends no slug: the manual is named by the tool's
+    // name. It sends no `plugin` field either, but the manual's path
+    // (`Plugins/<folder>/…`), whose folder its archive route takes. A
+    // current one says `plugin: null` for a tool in no plugin.
+    const slug = typeof given === 'string' && given.length > 0 ? given : name;
     const path = (t as { path?: unknown })?.path;
-    const slug = (t as { slug?: unknown })?.slug;
-    if (typeof name === 'string' && name.length > 0) {
-      manuals.set(name, {
-        // An older deployment predates `slug` on this listing; for a `.tool`
-        // the two are equal, so falling back to the name keeps this server
-        // working against one rather than silently resolving nothing.
-        slug: typeof slug === 'string' && slug.length > 0 ? slug : name,
-        path: typeof path === 'string' ? path : '',
-      });
-    }
+    const olderFolder = !('plugin' in (t as object)) && typeof path === 'string' && path.split('/').length > 2 ? path.split('/')[1]! : null;
+    manuals.set(name, { slug, plugin: typeof plugin === 'string' && plugin.length > 0 ? plugin : olderFolder });
   }
   return manuals;
 }

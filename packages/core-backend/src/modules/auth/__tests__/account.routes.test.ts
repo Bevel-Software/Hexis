@@ -68,7 +68,7 @@ afterEach(() => {
 
 async function listen(app: express.Express): Promise<string> {
   await new Promise<void>((resolve) => {
-    server = app.listen(0, resolve);
+    server = app.listen(0, () => resolve());
   });
   const address = server.address();
   if (typeof address === 'string' || !address) throw new Error('no port');
@@ -392,7 +392,7 @@ describe('account routes — removing the erased address from access files', () 
         unwritable: ['Sales/Plan.md'],
       })),
       assertRemovable: vi.fn(async () => {}),
-      remove: vi.fn(async () => ({ removedFrom: ['roles.yaml'], stillNamedIn: [] as string[] | null })),
+      remove: vi.fn(async (): Promise<{ removedFrom: string[]; stillNamedIn: string[] | null; principalsFailed?: boolean }> => ({ removedFrom: ['roles.yaml'], stillNamedIn: [] })),
       filesNaming: vi.fn(async (): Promise<string[]> => ['Sales/access.md', 'roles.yaml']),
     };
     const app = express();
@@ -412,9 +412,8 @@ describe('account routes — removing the erased address from access files', () 
     expect(res.status).toBe(200);
     const text = await res.text();
     expect(JSON.parse(text)).toMatchObject({ total: 5, roles: 1, groups: 1, accessRules: 2, fileGrants: 1 });
-    // The TARGET's address is counted; the ACTING admin's decides what they
-    // can write, so the dialog can warn before the delete.
-    expect(accessRemoval.report).toHaveBeenCalledWith('lee@example.com', 'caller@example.com');
+    // The TARGET's address is counted.
+    expect(accessRemoval.report).toHaveBeenCalledWith('lee@example.com');
     expect(JSON.parse(text).unwritable).toEqual(['Sales/Plan.md']);
     expect(text).not.toContain('lee@example.com');
     expect((await fetch(`${base}/api/admin/accounts/ghost/references`)).status).toBe(404);
@@ -472,6 +471,22 @@ describe('account routes — removing the erased address from access files', () 
     expect(body.accessRemoval.stillNamedIn).toEqual(['Sales/access.md', 'roles.yaml']);
     expect(text).not.toContain('/srv/kb');
     expect(text).not.toContain('lee@example.com');
+  });
+
+  it('rules removed but roles and groups not: answers that it is not done, with what was', async () => {
+    const { app, accessRemoval } = makeRemovalApp();
+    accessRemoval.remove.mockResolvedValueOnce({ removedFrom: ['Sales'], stillNamedIn: ['Nodes/role/admin'], principalsFailed: true });
+    const base = await listen(app);
+    const res = await fetch(`${base}/api/admin/accounts/u2?removeFromAccess=1`, { method: 'DELETE' });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { erased: boolean; accessRemoval: Record<string, unknown> };
+    expect(body.erased).toBe(true);
+    expect(body.accessRemoval).toEqual({
+      ok: false,
+      error: expect.stringContaining('roles and groups') as string,
+      removedFrom: ['Sales'],
+      stillNamedIn: ['Nodes/role/admin'],
+    });
   });
 
   it('commit failure with an unreadable re-scan reports the files as unknown, not as none', async () => {

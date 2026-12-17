@@ -2,18 +2,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Check, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { PageShell } from '../../../shared/components/PageShell';
-import { Banner } from '../../../shared/components/Banner';
 import { Badge } from '../../../shared/components/Badge';
 import { Dialog } from '../../../shared/components/Dialog';
 import { useAdmin } from '../state/admin.context';
 import { useAppRegistry } from '../../../core/registry';
+import { useEventBusSubscription } from '../../version-control';
 import { useExclusiveRunner, type ExclusiveRunner } from '../hooks/useExclusiveRunner';
 import {
   addGroupMember,
   createGroup,
   deleteGroup,
   getGroupsRoster,
-  GroupsApiError,
   removeGroupMember,
   renameGroup,
   type GroupRosterEntry,
@@ -53,20 +52,11 @@ export function DirectoryGroupsPage() {
   const { groupsDirectoryPanel: DirectoryPanel } = useAppRegistry();
   const [roster, setRoster] = useState<GroupsRoster | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // The broken-MANUAL-groups.yaml state: the roster answers 422
-  // (`kind: 'broken-groups'`) with the parse message instead of a group list.
-  // Held separately from `error` so the page can render the same loud
-  // repair banner the in-roster `groupsHealth` marker gets — a broken groups
-  // file means groups are NOT applying, which is worse than a failed fetch.
-  const [brokenGroups, setBrokenGroups] = useState<{ file?: string; reason: string } | null>(null);
   const [working, setWorking] = useState(false);
   // Group pending delete confirmation (manual mode).
   const [deleteTarget, setDeleteTarget] = useState<GroupRosterEntry | null>(null);
-  // Only rules in files the admin can read: the roster leaves the rest out
-  // entirely (Admin status does not grant read, not even a count). So the
-  // copy below always says "you can read" and never claims there are no
-  // other rules — it reads the same whether or not unreadable ones exist.
-  const deleteRuleCount = deleteTarget?.referencedBy.length ?? 0;
+  // How many access rules name the group, as the roster counts them.
+  const deleteRuleCount = deleteTarget?.ruleCount ?? 0;
   // The overlay panel's "a directory connection exists" signal — true between
   // connecting and the first push, when the roster still reads 'manual' but
   // manual edits would go dormant. See GroupsDirectoryPanelProps.
@@ -85,22 +75,8 @@ export function DirectoryGroupsPage() {
       .then((r) => {
         setRoster(r);
         setError(null);
-        setBrokenGroups(null);
       })
       .catch((err) => {
-        if (err instanceof GroupsApiError && err.kind === 'broken-groups') {
-          // Manual groups.yaml is unreadable: surface the repair banner with
-          // the parse message. Not a generic error — groups are not applying.
-          setBrokenGroups({ file: err.file, reason: err.reason ?? err.message });
-          setError(null);
-          // A roster rendered from an EARLIER healthy load no longer describes
-          // the file: clear the stale rows (and any pending delete confirm) so
-          // no CRUD control can operate on a file that can't be parsed. The
-          // banner above is the whole page until the file is repaired.
-          setRoster(null);
-          setDeleteTarget(null);
-          return;
-        }
         setError(errMessage(err, "Couldn't load groups."));
         // Keep whatever was already on screen — a failed reload is a banner,
         // not an empty page.
@@ -110,6 +86,11 @@ export function DirectoryGroupsPage() {
   useEffect(() => {
     if (isAdmin) refresh();
   }, [isAdmin, refresh]);
+  // Somebody changed a group or a role, here or in another session.
+  const onRolesGroupsChanged = useCallback(() => {
+    if (isAdmin) refresh();
+  }, [isAdmin, refresh]);
+  useEventBusSubscription('roles-groups-changed', onRolesGroupsChanged);
 
   // Any mutation on the groups roster returns the authoritative roster — set
   // it directly rather than refetching. No requestId bump needed: mutations
@@ -120,7 +101,6 @@ export function DirectoryGroupsPage() {
     // A stale banner from an earlier failed reload no longer describes what's
     // on screen.
     setError(null);
-    setBrokenGroups(null);
   }, []);
 
   async function handleDeleteGroup() {
@@ -149,66 +129,10 @@ export function DirectoryGroupsPage() {
 
   const idpMode = roster?.mode === 'idp';
 
-  // The broken-source banner has TWO triggers describing the same fact — the
-  // groups file cannot be read, so groups are NOT being applied:
-  //   - a 200 roster whose `groupsHealth` marker is not ok (broken IdP-synced
-  //     file: mode stays 'idp', roster is empty, resolution degrades), and
-  //   - the roster 422 `broken-groups` (broken MANUAL file: no roster at all).
-  const health = roster?.groupsHealth;
-  const broken =
-    brokenGroups ?? (health && !health.ok ? { file: health.file, reason: health.reason } : null);
-  // Groups that share a role's name, with the rules that spell them bare —
-  // those rules grant the ROLE, so an Admin must rewrite them if the group
-  // was meant.
-  const bareCollisions = (roster?.groups ?? []).filter(
-    (g) => (g.bareNameResolvesToRole?.length ?? 0) > 0,
-  );
-
   return (
     <>
       <PageShell title="Groups & Members">
         <div className="space-y-4">
-          {broken && (
-            <div
-              className="text-xs text-danger bg-danger-soft border border-danger/30 rounded-sm px-2 py-1.5 space-y-0.5"
-              role="alert"
-            >
-              <div className="font-semibold">
-                The groups file{broken.file ? ` (${broken.file})` : ''} is broken — groups are
-                not being applied.
-              </div>
-              <div>
-                No one gets access through groups until the file is repaired.
-                {broken.reason ? <> Reason: {broken.reason}</> : null}
-              </div>
-            </div>
-          )}
-
-          {bareCollisions.length > 0 && (
-            <Banner tone="wait" role="status" className="text-xs">
-              <div className="font-semibold">
-                Some access rules name a group the way a role is named.
-              </div>
-              <div>
-                A bare name in an access rule means the role when one of that name exists. These
-                rules resolve to the role, not the group — if the group was meant, write it as{' '}
-                <code>group/&lt;Name&gt;</code> (a denial as <code>deny group/&lt;Name&gt;</code>):
-              </div>
-              {/* A row is a verb and a file: whether the rule there grants or denies is
-                  not in the roster, so the spelling is given for both. */}
-              <ul className="mt-1 list-disc pl-4">
-                {bareCollisions.flatMap((g) =>
-                  g.bareNameResolvesToRole!.map((ref, index) => (
-                    <li key={`${g.canonical}:${ref.path}:${ref.verb}:${index}`}>
-                      <code>{ref.path}</code> — {ref.verb}: {g.displayName} (write{' '}
-                      <code>group/{g.displayName}</code>, or <code>deny group/{g.displayName}</code> for a denial)
-                    </li>
-                  )),
-                )}
-              </ul>
-            </Banner>
-          )}
-
           {error && (
             <div
               className="text-xs text-danger bg-danger-soft border border-danger/30 rounded-sm px-2 py-1.5"
@@ -219,7 +143,7 @@ export function DirectoryGroupsPage() {
           )}
 
           {roster === null ? (
-            error || broken ? null : <div className="text-xs text-ink-muted">Loading…</div>
+            error ? null : <div className="text-xs text-ink-muted">Loading…</div>
           ) : idpMode ? (
             <IdpModeView roster={roster} targetGroup={targetGroup} />
           ) : directoryConnected ? (
@@ -241,11 +165,8 @@ export function DirectoryGroupsPage() {
           )}
 
           {roster !== null &&
-            // Not while connected-but-unsynced (no roster to search yet), nor
-            // while the groups file is broken (its roster is empty by design —
-            // the banner above already says why).
+            // Not while connected-but-unsynced (no roster to search yet).
             (idpMode || !directoryConnected) &&
-            !broken &&
             targetGroup &&
             !roster.groups.some((g) => isNamedGroup(g, targetGroup)) && (
               // A shared link can outlive its group — say so rather than open
@@ -298,25 +219,13 @@ export function DirectoryGroupsPage() {
         {deleteTarget && (
           <div className="space-y-2">
             {deleteRuleCount > 0 ? (
-              <>
-                <p className="text-xs text-ink leading-snug">
-                  {deleteRuleCount} access rule
-                  {deleteRuleCount === 1 ? '' : 's'} you can read reference
-                  {deleteRuleCount === 1 ? 's' : ''} this group and will stop
-                  matching anyone after deletion:
-                </p>
-                <ul className="max-h-40 overflow-auto text-xs text-ink-muted space-y-0.5">
-                  {deleteTarget.referencedBy.map((ref, i) => (
-                    <li key={`${ref.path}:${ref.verb}:${i}`} className="truncate">
-                      {ref.verb} · {ref.path}
-                    </li>
-                  ))}
-                </ul>
-              </>
-            ) : (deleteTarget.assignedToRoles?.length ?? 0) === 0 ? (
               <p className="text-xs text-ink leading-snug">
-                No access rule you can read references this group.
+                {deleteRuleCount === 1
+                  ? '1 access rule names this group and will stop matching anyone after deletion.'
+                  : `${deleteRuleCount} access rules name this group and will stop matching anyone after deletion.`}
               </p>
+            ) : (deleteTarget.assignedToRoles?.length ?? 0) === 0 ? (
+              <p className="text-xs text-ink leading-snug">No access rule names this group.</p>
             ) : null}
             {/* Role assignments are unassigned atomically with the delete —
                 each named role loses the members it inherits through this

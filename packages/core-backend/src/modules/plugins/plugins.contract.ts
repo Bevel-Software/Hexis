@@ -4,33 +4,25 @@
  * boundary, one place, derived from the path exactly the way `pluginOfPath`
  * derives it.
  *
- * A plugin EXISTS exactly when its folder carries an `access.md` — the file
- * the provisioning endpoint seeds. A bare directory under `Plugins/` is not a
- * plugin (git cannot record an empty folder, so deleted plugins leave ghost
- * directories on live checkouts).
+ * A plugin is a folder that carries a manifest. A bare directory under
+ * `Plugins/` is not a plugin (git cannot record an empty folder, so deleted
+ * plugins leave empty directories on live checkouts).
  *
- * Enumeration then follows the KB's read model with NO special cases: an
- * existing plugin appears for a caller exactly when the access resolution says
- * something about it —
+ * Who is shown a plugin follows the access rules on its folder:
  *
- *   - MEMBER: the caller can read the folder itself (`canRead`).
- *   - MANAGER: the caller can write the folder's `access.md` (`canWrite`,
- *     admin-rescued).
- *   - DISCOVERABLE: the caller can read the `access.md` FILE — which, in the
- *     new body-governed format, is granted by the file's own
- *     `read: everyone` frontmatter (see `accessMdSelfEntries`). The plugin
- *     shows locked, and the caller may ask to join.
+ *   - Member: the caller can read the folder (`canRead`).
+ *   - Manager: the caller can write the folder, or is an Admin who can read
+ *     it (`canWrite`). A manager changes who has access.
+ *   - Anyone else sees the plugin locked, and may ask to join, unless the
+ *     plugin is private.
  *
- * A plugin where all three verdicts are false is ABSENT from the response —
- * name, counts and principals never leave the backend. Making a plugin secret
- * is therefore an ordinary access edit: drop the `everyone` grant from its
- * access.md frontmatter.
+ * A private plugin is one whose folder denies read to everyone and names
+ * only people. It is absent from the response for everyone who cannot read
+ * it, an Admin included: its name, counts and principals never leave the
+ * backend. A personal plugin is private.
  *
- * Requesting access is a CHANGE REQUEST, not a bespoke system: the join
- * route commits "add me to the body's `read:` list" on a draft branch and
- * opens a CR that the folder's writers approve by merging (or by granting
- * via Manage access, which makes the CR moot). To agents these are plain
- * change requests; only the UI dresses them up.
+ * A request to join is a row. Whoever manages the plugin approves or
+ * declines it on the plugin's page. An approval gives read at once.
  */
 
 export type { PluginMembership } from '../skills/index.js';
@@ -68,22 +60,22 @@ export interface PluginSummary {
   /** Whether this platform writes the plugin's links — see `PluginCatalogEntry`. */
   linksAreManaged: boolean;
   /**
-   * Per-caller: the caller can read the FOLDER (membership). Every returned
-   * plugin has at least one of `canRead` / `canWrite` / discoverability; a
-   * plugin with none is not returned at all.
+   * Per caller: the caller can read the folder (membership). A plugin the
+   * caller cannot read is returned locked, unless it is private: then it is
+   * not returned at all.
    */
   canRead: boolean;
   /**
-   * Per-caller; true ⇒ may manage access. Resolved as write on the folder's
-   * `access.md`, which admin-rescues — so a platform Admin locked OUT of
-   * reading still sees the plugin and gets the self-service way back in.
+   * Per caller: may change who has access. True for whoever can write the
+   * folder, and for an Admin who can read it. An Admin shut out of a private
+   * plugin does not manage it.
    */
   canWrite: boolean;
   /**
-   * Per-caller: the caller holds the `owner` verb on the FOLDER — resolved
-   * from the `owner:` lists alone, no admin rescue. Deleting the plugin is the
-   * owner's verb (the DELETE route enforces the same verdict); managers who
-   * merely write the access.md do not get it.
+   * Per caller: the caller holds the `owner` verb on the folder. Only a
+   * grant of `owner` gives it: the Admin floor does not. Deleting the plugin
+   * is the owner's verb (the DELETE route asks the same verdict). Someone
+   * who only writes the folder does not get it.
    */
   isOwner: boolean;
   /** Caller-INDEPENDENT total (the plugin's whole content, not the caller's slice). */
@@ -103,29 +95,18 @@ export interface PluginSummary {
   owners: ResolvedPrincipals;
   writers: ResolvedPrincipals;
   readers: ResolvedReaders;
-  /** The plugin's access.md says of itself that it is private — see `PluginCatalogEntry.isPrivate`. */
+  /** The plugin's own rules keep it private. See `PluginCatalogEntry.isPrivate`. */
   isPrivate: boolean;
   /** What discovery left out of this plugin and why — see `PluginCatalogEntry.warnings`. */
   warnings: string[];
   /**
    * The caller has asked to join this plugin and the ask still stands: a
-   * recorded request that is pending, one whose change request is still
-   * open, or an open join change request on their deterministic join branch.
-   * The RECORD is what makes this true the moment the subscribe call is
-   * answered — the change request may still be seconds away. False again
-   * once that change request is declined or settled: the ask is over, and
+   * pending request. False again once it is answered: the ask is over, and
    * the person may make it again. Always false for a member.
    */
   hasRequested: boolean;
-  /** The join CR's number once it exists (deep-links the UI); null before that. */
-  requestNumber: number | null;
-  /**
-   * Why the last recorded request could not be sent, in the words the git
-   * work used — set only when `hasRequested` is false because the record
-   * failed, which is when the page owes the person the button back and a
-   * reason. Null in every other case, including on a server without records.
-   */
-  requestFailure?: string | null;
+  /** The pending request's id; null when there is none. */
+  requestId: string | null;
 }
 
 /**
@@ -155,11 +136,11 @@ export interface PluginCatalogEntry {
   writers: ResolvedPrincipals;
   readers: ResolvedReaders;
   /**
-   * The folder's access.md FRONTMATTER denies `everyone` read and names
-   * nobody but people (`isPrivateAccessMd`) — the shape a personal space is
-   * seeded with, and what a person writes to keep a plugin to a few named
-   * colleagues. The Library marks such a plugin "Private". A statement the
-   * file makes about itself, not a verdict: `readers` says who can use it.
+   * The rules on the plugin's folder deny read to everyone and name nobody
+   * but people (`IAccessControl.ownFolderRules`). A personal plugin starts
+   * so, and a person sets it to keep a plugin to a few named colleagues.
+   * The Library marks such a plugin "Private", and it is listed only for
+   * those who can read it. `readers` says who can use it.
    */
   isPrivate: boolean;
   /**

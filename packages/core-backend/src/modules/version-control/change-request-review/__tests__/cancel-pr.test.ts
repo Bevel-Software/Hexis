@@ -46,16 +46,14 @@ function makeAccessControl(adminEmails: string[] = []): IAccessControl {
     eligibleOwnerEmails: async () => new Map(),
     grantSources: async () => ({}),
     invalidate: () => {},
-    canWriteAtRef: async (_ws, _ref, email) => {
-      return set.has(email.trim().toLowerCase());
-    },
+    canWriteAtRef: async () => null,
+    isAdmin: async (email: string) => set.has(email.trim().toLowerCase()),
     canWriteBatchAtRef: async () => null,
     eligibleWritersAtRef: async () => null,
     eligibleWritersForPathsAtRef: async () => null,
     findEmailByHash: async () => null,
     kbPrincipals: async () => ({ plugins: [], people: [] }),
-    validateRolesYaml: () => ({ ok: true }),
-  };
+  } as unknown as IAccessControl;
 }
 
 function makeService(accessControl: IAccessControl): ChangeRequestReviewService {
@@ -160,11 +158,11 @@ describe('ChangeRequestReviewService.cancelPr', () => {
   });
 
   it('skips the admin lookup when the author check matches', async () => {
-    // canWriteAtRef would throw — if the service calls it for a matching author,
+    // isAdmin would throw — if the service calls it for a matching author,
     // the test fails. Guards against an authz-check ordering regression.
     const throwingAccess: IAccessControl = {
       ...makeAccessControl([]),
-      canWriteAtRef: async () => {
+      isAdmin: async () => {
         throw new Error('admin check should not run for matching author');
       },
     };

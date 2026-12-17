@@ -1,13 +1,19 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { isPersonalPluginFolder } from '@bevel-software/platform-shared';
 import { cn } from '../../../lib/utils';
 import { DOCUMENT_COLUMN, documentGutters } from '../../../shared/theme/measure';
 import { HEADER_COLUMN_TOP } from '../../../shared/theme/header';
 import { useAdmin } from '../../admin';
-import { attentionOf, useLibrary, workspaceHasNoPlugins } from '../state/library-data';
-import { personalPluginName } from '../utils/personal-plugin';
-import { CONNECT_TOOLS_PATH, libraryFilterForPath, pathForLibraryFilter } from '../routes/library-paths';
+import { useWorkspace } from '../../workspace';
+import { attentionOf, useLibrary } from '../state/library-data';
+import {
+  CONNECT_TOOLS_PATH,
+  LIBRARY_ROOT,
+  libraryFilterForPath,
+  pathForLibraryFilter,
+  pathForSpace,
+} from '../routes/library-paths';
 import { EVERYONE_TEAM, filterLibraryItems, pluginsOfItem, type LibraryFilter } from '../utils/status';
 import { pathForGroupMembers } from '../../admin/components/group-members-path';
 import { ownedLensOf, pluginEntriesFor } from '../utils/plugin-entries';
@@ -19,7 +25,21 @@ import { ConnectAgentPill } from '../../onboarding/components/ConnectAgentPill';
 import { PullRequestsForMe } from '../../git/components/PullRequestsForMe';
 import { IntegrationsSetupReminder } from './IntegrationsSetupReminder';
 import { PluginsSidebar, type SidebarContextTarget } from './PluginsSidebar';
-import { PluginsTree, SkillsTree } from './SkillsTree';
+import { PluginsTree, SkillsTree, type RootRow } from './SkillsTree';
+import {
+  inSameRepository,
+  isReachable,
+  personalSpaceAddress,
+  spacesOfApp,
+  useSpaceLocation,
+  useSpaceSettingsLink,
+  useSpaces,
+  type ReachableSpace,
+} from '../../spaces';
+import { SpaceList, type SpaceRowParts } from '../../spaces/components/SpaceList';
+import { NewSpaceDialog } from '../../spaces/components/NewSpaceDialog';
+import { SpaceSettingsRoute } from '../../spaces/components/SpaceSettingsRoute';
+import { SpaceFilesTree } from './SpaceFilesTree';
 import { PluginsSidebarMenu } from './PluginsSidebarMenu';
 import { NewPluginDialog } from './NewPluginDialog';
 
@@ -34,7 +54,7 @@ import { NewPluginDialog } from './NewPluginDialog';
  *
  * The nav lists LENSES and PLACES, never individual plugins: Everything and
  * Owned by me, then the groups (Everyone first), then the two roots as file
- * trees. A plugin — the caller's own space included — is reached through the
+ * trees. A plugin is reached through the
  * page it is on: its row on Everything or a team's page, its folder in the
  * Plugins tree. So the
  * plugin verbs (add to, manage access, delete) live on the plugin page and
@@ -49,17 +69,16 @@ export function LibraryLayout() {
   const { isAdmin } = useAdmin();
   const toast = useLibraryToast();
   /**
-   * The New plugin dialog, with WHERE the plugin goes: `''` is the plugins
-   * root (the nav's own verbs), a path below it is the grouping folder a
-   * person right-clicked in the Plugins tree.
+   * The New plugin dialog, with WHERE the plugin goes: a space or a folder of
+   * one, as the catalogue names it (the folder a person right-clicked in a
+   * space's tree). Absent from the nav's own verbs: the dialog asks.
    */
-  const [newPlugin, setNewPlugin] = useState<{ parent: string } | null>(null);
+  const [newPlugin, setNewPlugin] = useState<{ where?: string } | null>(null);
   const [menu, setMenu] = useState<SidebarContextTarget | null>(null);
   const menuRow = useRef<HTMLElement | null>(null);
   const { collapsed } = useSidebar();
 
   const filter = libraryFilterForPath(location.pathname);
-  const personalLabel = personalPluginName();
 
   /**
    * One row per team: how much of the catalog the team can use, and — in
@@ -71,19 +90,16 @@ export function LibraryLayout() {
     () =>
       teams.map((team) => {
         const teamFilter: LibraryFilter = { kind: 'team', group: team.name };
-        const plugins = pluginEntriesFor(items, pluginSummaries, teamFilter, teams, '', personalLabel);
+        const plugins = pluginEntriesFor(items, pluginSummaries, teamFilter, teams, '');
         const cards = filterLibraryItems(items, teamFilter, '', teams);
-        const urgent = plugins.reduce(
-          (n, p) => n + (p.name === null ? 0 : attentionOf(items, p.name, pluginSummaries).brokenLinks),
-          0,
-        );
+        const urgent = plugins.reduce((n, p) => n + attentionOf(items, p.name, pluginSummaries).brokenLinks, 0);
         return { name: team.name, count: plugins.length + cards.length, urgent };
       }),
-    [teams, items, pluginSummaries, personalLabel],
+    [teams, items, pluginSummaries],
   );
   const { count: ownedCount, attention: ownedAttention } = useMemo(
-    () => ownedLensOf(items, pluginSummaries, teams, personalLabel),
-    [items, pluginSummaries, teams, personalLabel],
+    () => ownedLensOf(items, pluginSummaries, teams),
+    [items, pluginSummaries, teams],
   );
   const attentionCount = useMemo(
     () => items.filter((i) => i.kind === 'integration' && i.status.state !== 'ok').length,
@@ -98,6 +114,57 @@ export function LibraryLayout() {
     menuRow.current = target.row;
     setMenu(target);
   }, []);
+
+  // The spaces of Skills & Tools. With none (the list is empty, or could not
+  // be read) the nav keeps its Groups / Advanced switch, as before spaces.
+  const { spaces: allSpaces, personal: personalSpaces, mayManage: mayManageSpaces, known: spacesKnown } = useSpaces();
+  const skillSpaces = useMemo(() => spacesOfApp(allSpaces, 'skills'), [allSpaces]);
+  const spaceSettings = useSpaceSettingsLink();
+  const [makingSpace, setMakingSpace] = useState(false);
+  // The open space is the one the address names: its own page, or the page of an item that lies in it.
+  const openSpaceId = useSpaceLocation()?.space.id ?? null;
+  // The editable tree draws the workspace on screen, so the workspace goes
+  // where the open space is kept: its repository's default branch. As in
+  // Knowledge, never while a tab holds text that is not saved yet: a move
+  // to another workspace would drop it.
+  const { workspaceBranch, setPersistenceBranch, hasUnsavedFileChanges } = useWorkspace();
+  const openSpaceBranch = skillSpaces.find((space) => space.id === openSpaceId)?.defaultBranch ?? null;
+  const workspaceIsElsewhere = (branch: string) => workspaceBranch === null || !inSameRepository(branch, workspaceBranch);
+  const moveWorkspace = openSpaceBranch !== null && workspaceIsElsewhere(openSpaceBranch) && !hasUnsavedFileChanges;
+  useEffect(() => {
+    if (moveWorkspace) setPersistenceBranch(openSpaceBranch);
+  }, [moveWorkspace, openSpaceBranch, setPersistenceBranch]);
+  /** The open space's tree. */
+  const spaceTree = (space: ReachableSpace, parts: SpaceRowParts) => {
+    // Until the workspace is there (it is on its way, or unsaved text holds
+    // it back), the space is read on its own branch, and only read.
+    if (workspaceIsElsewhere(space.defaultBranch)) {
+      return <SpaceFilesTree key={space.id} space={space} parts={parts} />;
+    }
+    const row: RootRow = { label: space.name, mark: parts.mark, actions: parts.actions, current: parts.current };
+    // A folder of the repository, as the catalogue names it: `<Space>/<path in the space>`.
+    const inSpace = (rel: string) => (space.folder === '' ? rel : rel.slice(space.folder.length + 1));
+    const catalogue = (rel: string) => [space.name, inSpace(rel)].filter(Boolean).join('/');
+    return (
+      <PluginsTree
+        dir={space.folder}
+        testId={`space-tree-${space.id}`}
+        row={row}
+        onCreatePlugin={(rel) => setNewPlugin({ where: catalogue(rel) })}
+        // A plugin cannot hold another: the verb is offered on grouping
+        // folders only — the root and folders no listed plugin owns.
+        // Closed until the plugin list has loaded: an unknown list is
+        // not an empty one. Personal folders are refused by the endpoint,
+        // so the tree never offers one.
+        isGroupingFolder={(rel) => {
+          if (lib.pluginsLoading || lib.pluginsError) return false;
+          if (rel.split('/').some(isPersonalPluginFolder)) return false;
+          const at = catalogue(rel);
+          return !pluginSummaries.some((s) => s.folders.some((f) => at === f || at.startsWith(`${f}/`)));
+        }}
+      />
+    );
+  };
 
   const copyLink = useCallback(
     async (target: LibraryFilter) => {
@@ -146,27 +213,27 @@ export function LibraryLayout() {
           ownedCount={ownedCount}
           ownedAttention={ownedAttention}
           teams={teamRows}
-          onCreatePlugin={() => setNewPlugin({ parent: '' })}
-          canCreatePlugin={isAdmin && workspaceHasNoPlugins(lib)}
           onContextMenu={openContextMenu}
           skillsTree={<SkillsTree />}
-          pluginsTree={
-            <PluginsTree
-              onCreatePlugin={(parent) => setNewPlugin({ parent })}
-              // A plugin cannot hold another: the verb is offered on grouping
-              // folders only — the root and folders no listed plugin owns.
-              // Closed until the plugin list has loaded: an unknown list is
-              // not an empty one. Personal spaces are named by the same rule
-              // the endpoint refuses them by — the first segment below the
-              // root carries the personal prefix — so the tree never offers a
-              // parent the endpoint will not take.
-              isGroupingFolder={(rel) => {
-                if (lib.pluginsLoading || lib.pluginsError) return false;
-                const below = rel.split('/');
-                if (below.length >= 2 && isPersonalPluginFolder(below[1]!)) return false;
-                return !pluginSummaries.some((s) => s.folders.some((f) => rel === f || rel.startsWith(`${f}/`)));
-              }}
-            />
+          pluginsTree={<PluginsTree />}
+          spaces={
+            // Also with none yet (D114): the list is where the first one is made.
+            skillSpaces.length > 0 || spacesKnown ? (
+              <SpaceList
+                spaces={skillSpaces}
+                openId={openSpaceId}
+                settingsId={spaceSettings.openId}
+                mayManage={mayManageSpaces}
+                onEnter={(space) => navigate(pathForSpace(space))}
+                onSettings={(space) => spaceSettings.open(space.id)}
+                onNew={() => setMakingSpace(true)}
+                renderOpen={spaceTree}
+                personal={{
+                  to: personalSpaceAddress('skills'),
+                  name: personalSpaces.find((space) => space.app === 'skills')?.name ?? null,
+                }}
+              />
+            ) : undefined
           }
         />
       </SidebarFrame>
@@ -180,7 +247,7 @@ export function LibraryLayout() {
           y={menu.y}
           label={menu.label}
           onClose={() => setMenu(null)}
-          onCreatePlugin={() => setNewPlugin({ parent: '' })}
+          onCreatePlugin={() => setNewPlugin({})}
           onCopyLink={menu.filter ? () => void copyLink(menu.filter!) : undefined}
           // A group's roster is an administrator's to edit, on the Groups &
           // Members page. Everyone is not a group — it has no roster to open.
@@ -195,11 +262,21 @@ export function LibraryLayout() {
       {newPlugin && (
         <NewPluginDialog
           existing={existingPlugins}
-          parent={newPlugin.parent}
+          where={newPlugin.where}
           onClose={() => setNewPlugin(null)}
           onCreated={() => {
             reload();
             reloadPlugins();
+          }}
+        />
+      )}
+      {makingSpace && (
+        <NewSpaceDialog
+          app="skills"
+          onClose={() => setMakingSpace(false)}
+          // A space with no repository yet cannot be opened: the list shows it once it can.
+          onCreated={(space) => {
+            if (isReachable(space)) navigate(pathForSpace(space));
           }}
         />
       )}
@@ -218,7 +295,8 @@ export function LibraryLayout() {
           first rows are. */}
       <main className="min-w-0 flex-1 overflow-y-auto">
         <div className={cn(DOCUMENT_COLUMN, documentGutters(collapsed), HEADER_COLUMN_TOP)}>
-          <Outlet />
+          {/* A space's settings take the page's place while the address asks for them. */}
+          {spaceSettings.openId !== null ? <SpaceSettingsRoute home={LIBRARY_ROOT} /> : <Outlet />}
         </div>
       </main>
     </div>

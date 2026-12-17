@@ -19,11 +19,16 @@ export { OCTET_STREAM, rawExtensionOf, rawMimeFor } from './file-readers/raw-mim
  */
 export {
   KbRepository,
+  formerRepositoryDirFor,
   repositoryDirFor,
   workingCopyShape,
   type WorkingCopyShape,
 } from './kb-repository.js';
 export type { AddWorktreeOptions, FetchOptions, IKbRepository } from './kb-repository.contract.js';
+// Every repository of the deployment, by the branch that is in it.
+export { KbRepositories, onlyRepository, type IKbRepositories, type KbRepositoriesOptions } from './kb-repositories.js';
+// What is built over one repository's folder, for every repository: asked with a branch reference.
+export { perRepository, resolverOf, type PerBranch, type PerRepository } from './per-repository.js';
 // The agent-access gate: what a module's agent tools take to tell the
 // deployment's hooks of a read or a write, and the session input they declare.
 export {
@@ -72,7 +77,7 @@ export { dispositionFilename } from './content-disposition.js';
 export { sliceContent } from './content-slice.js';
 export { isUntouchedStarterPage, knowledgeFolderIsNew } from './first-run.js';
 export type { FirstRunStarter, FirstRunStarterSource, MayRead } from './first-run.js';
-export type { DraftSaveRows, StoreReadFiles, WorkspaceReadPlace, WorkspaceService } from './workspace.service.js';
+export type { DraftSaveRows, DraftWriteDepsPerBranch, StoreReadFiles, WorkspaceReadPlace, WorkspaceService } from './workspace.service.js';
 // The repository's objects a branch with no checkout is read through, built by the composition root (and suites standing in for it).
 export { GitStoreObjects, type StoreObjects } from './startup/store-tree.js';
 export { GitDraftStore, type DraftStore } from './draft-store.js';

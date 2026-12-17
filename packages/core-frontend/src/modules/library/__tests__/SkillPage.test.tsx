@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
 import { useContext } from 'react';
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
@@ -52,8 +53,8 @@ vi.mock('../services/library.api', () => ({
   // The write-access request surface: nothing pending, nothing asked — unless
   // a test puts a request on it.
   listSkillAccessRequests: apiMock.listSkillAccessRequests,
-  reconcileSkillAccessRequest: vi.fn(async () => false),
-  requestSkillAccess: vi.fn(async () => ({ number: 1 })),
+  answerSkillAccessRequest: vi.fn(async () => undefined),
+  requestSkillAccess: vi.fn(async () => ({ id: 'req-1' })),
   // Real behaviour, not a stub: the page resolves the caller's own request by
   // this branch name, so a `vi.fn()` returning undefined would quietly disable
   // the very lookup these tests are checking.
@@ -226,7 +227,7 @@ import { PAGE_HEADER_TESTID } from '../../../shared/theme/header';
 import { expectTitleKeepsItsInk } from '../../../__tests__/title-ink-room';
 
 const workspace = {
-  workspaceId: 'target-company-state',
+  workspaceId: encodeURIComponent(primaryBranch("target-company-state")),
   kbDirName: 'knowledge-base',
 } as unknown as WorkspaceContextValue;
 
@@ -242,7 +243,7 @@ const auth = {
 // this context; the id-link tests need only that branch, so a minimal stub is
 // all the provider needs to be.
 const git = {
-  status: { branch: 'main', hasUpstream: true, unmergedFromUpstream: false },
+  status: { branch: primaryBranch('main'), hasUpstream: true, unmergedFromUpstream: false },
   branches: [],
   availability: 'ready',
   lastError: null,
@@ -298,8 +299,8 @@ const foreignCr = {
   title: 'Changes from Olga. Newsletter',
   author: { login: 'bevel-bot', name: 'Bevel Bot' },
   appAuthor: { name: 'Olga Martin' },
-  branch: 'suggestions/olga/newsletter',
-  base: 'main',
+  branch: primaryBranch('suggestions/olga/newsletter'),
+  base: primaryBranch('main'),
   state: 'open',
   createdAt: new Date().toISOString(),
   touchedNodePaths: ['Skills/newsletter/SKILL.md'],
@@ -385,7 +386,7 @@ function renderPage(
   routerState?: Record<string, unknown>,
   /** Catalog-state overrides — e.g. `{ loading: true }` for the early case. */
   library?: Partial<LibraryContextValue>,
-  /** Props the canonical /workspace mount passes; the legacy route passes none. */
+  /** Props the mount at the skill file's own address passes; the by-name mount passes none. */
   pageProps?: { provisional?: boolean },
   /** Git state — overridden to test what the page does when there is no log. */
   gitValue: GitContextValue = git,
@@ -467,7 +468,7 @@ function harness(
                   path="/skills-and-tools/skills/:name"
                   element={<SkillPage {...(pageProps ?? {})} />}
                 />
-                <Route path="/workspace/*" element={<NavigatedTo />} />
+                <Route path="/skills-and-tools/Skills/*" element={<NavigatedTo />} />
                 <Route path="/skills-and-tools/connect" element={<NavigatedTo />} />
                 <Route path="/skills-and-tools" element={<NavigatedTo />} />
               </Routes>
@@ -506,12 +507,10 @@ const serverMock = vi.hoisted(() => ({
  * that workspace can be answered from the branch.
  */
 function workspaceIdOf(branch: string): string {
-  return branch === DEFAULT_BRANCH ? 'target-company-state' : `branch-${encodeURIComponent(branch)}`;
+  return encodeURIComponent(branch);
 }
 function branchOfWorkspace(workspaceId: string): string {
-  return workspaceId.startsWith('branch-')
-    ? decodeURIComponent(workspaceId.slice('branch-'.length))
-    : DEFAULT_BRANCH;
+  return decodeURIComponent(workspaceId);
 }
 
 /**
@@ -571,7 +570,7 @@ beforeEach(() => {
   serverMock.fileOnBranch
     .mockReset()
     .mockImplementation((branch: string) =>
-      Promise.resolve(branch.startsWith('suggestions/') ? RAW_BRANCH : RAW_MAIN),
+      Promise.resolve(branch.replace(/^~primary~/, '').startsWith('suggestions/') ? RAW_BRANCH : RAW_MAIN),
     );
   apiMock.getOrCreateWorkspace.mockReset().mockImplementation(async (branch: string) => ({
     workspace: { id: workspaceIdOf(branch), kbDirName: 'knowledge-base' },
@@ -628,7 +627,7 @@ describe('SkillPage', () => {
       // again, since a new tab carries no router state.
       expect(open).toHaveBeenCalledTimes(1);
       expect(open).toHaveBeenCalledWith(
-        `/workspace/${encodeURIComponent(DEFAULT_BRANCH)}/knowledge-base/Skills/newsletter/SKILL.md?as=file`,
+        '/skills-and-tools/Skills/newsletter/SKILL.md?as=file',
         '_blank',
       );
       // And this tab stayed on the skill page.
@@ -877,7 +876,7 @@ describe('SkillPage', () => {
     expect(screen.queryByRole('button', { name: 'Propose changes' })).toBeNull();
     // Resolved against the file on the DEFAULT branch, kbDirName stripped.
     expect(accessMock.fetchFileAccess).toHaveBeenCalledWith(
-      'target-company-state',
+      primaryBranch('target-company-state'),
       'Skills/newsletter/SKILL.md',
       'file',
     );
@@ -893,7 +892,7 @@ describe('SkillPage', () => {
       owners: { roles: [], users: [] },
     };
     apiMock.getOrCreateWorkspace.mockResolvedValue({
-      workspace: { id: 'target-company-state', kbDirName: 'knowledge-base' },
+      workspace: { id: encodeURIComponent(primaryBranch('target-company-state')), kbDirName: 'knowledge-base' },
     });
     apiMock.writeFile.mockResolvedValue(undefined);
     renderPage(true);
@@ -910,7 +909,7 @@ describe('SkillPage', () => {
     );
     await waitFor(() =>
       expect(apiMock.writeFile).toHaveBeenCalledWith(
-        'target-company-state',
+        primaryBranch('target-company-state'),
         'knowledge-base/Skills/newsletter/SKILL.md',
         'rewritten body',
       ),
@@ -927,7 +926,7 @@ describe('SkillPage', () => {
       owners: { roles: [], users: [] },
     };
     apiMock.getOrCreateWorkspace.mockResolvedValue({
-      workspace: { id: 'target-company-state', kbDirName: 'knowledge-base' },
+      workspace: { id: encodeURIComponent(primaryBranch('target-company-state')), kbDirName: 'knowledge-base' },
     });
     apiMock.writeFile.mockResolvedValue({
       warnings: [
@@ -977,7 +976,7 @@ describe('SkillPage', () => {
       owners: { roles: [], users: [] },
     };
     apiMock.getOrCreateWorkspace.mockResolvedValue({
-      workspace: { id: 'target-company-state', kbDirName: 'knowledge-base' },
+      workspace: { id: encodeURIComponent(primaryBranch('target-company-state')), kbDirName: 'knowledge-base' },
     });
     apiMock.writeFile.mockResolvedValue({});
     apiMock.getSkill.mockResolvedValue({
@@ -1164,7 +1163,7 @@ describe('SkillPage: proposing a change', () => {
   it("writes back in the file's own line endings", async () => {
     const crlfMain = RAW_MAIN.replace(/\n/g, '\r\n');
     serverMock.fileOnBranch.mockImplementation((branch: string) =>
-      Promise.resolve(branch.startsWith('suggestions/') ? RAW_BRANCH : crlfMain),
+      Promise.resolve(branch.replace(/^~primary~/, '').startsWith('suggestions/') ? RAW_BRANCH : crlfMain),
     );
     renderPage(false);
     fireEvent.click(await screen.findByRole('button', { name: 'Propose changes' }));
@@ -1209,7 +1208,7 @@ describe('SkillPage: proposing a change', () => {
   it('still refuses an untouched CRLF file, which the textarea hands back as LF', async () => {
     const crlfMain = RAW_MAIN.replace(/\n/g, '\r\n');
     serverMock.fileOnBranch.mockImplementation((branch: string) =>
-      Promise.resolve(branch.startsWith('suggestions/') ? RAW_BRANCH : crlfMain),
+      Promise.resolve(branch.replace(/^~primary~/, '').startsWith('suggestions/') ? RAW_BRANCH : crlfMain),
     );
     renderPage(false);
     fireEvent.click(await screen.findByRole('button', { name: 'Propose changes' }));
@@ -1516,7 +1515,7 @@ describe('SkillPage: deciding on a change', () => {
       releaseMain = res;
     });
     serverMock.fileOnBranch.mockImplementation((branch: string) =>
-      branch.startsWith('suggestions/') ? Promise.resolve(RAW_BRANCH) : mainPending,
+      branch.replace(/^~primary~/, '').startsWith('suggestions/') ? Promise.resolve(RAW_BRANCH) : mainPending,
     );
 
     renderPage(true, [foreignCr]);
@@ -1563,7 +1562,7 @@ describe('SkillPage: deciding on a change', () => {
     const uncomputed = {
       ...foreignCr,
       appAuthor: { name: 'Razvan' },
-      branch: 'suggestions/razvan/newsletter',
+      branch: primaryBranch('suggestions/razvan/newsletter'),
       touchedNodePaths: [],
     } as unknown as PullRequestSummary;
 
@@ -1753,7 +1752,11 @@ describe('SkillPage: deciding on a change', () => {
  * is under test is what the PAGE hands the view.
  */
 describe('SkillPage: links and images in the file', () => {
-  const SOME_FILE_URL = `/workspace/${encodeURIComponent(DEFAULT_BRANCH)}/knowledge-base/Skills/newsletter/Some%20File.md`;
+  const SOME_FILE_URL = '/skills-and-tools/Skills/newsletter/Some%20File.md';
+  // An id is opened on a space of the repository the file was read from. The
+  // page is mounted here at its by-name address, which names no space, so
+  // that is the first space of the repository.
+  const PLAN_NODE_URL = '/knowledge/KnowledgeBase/plan-node#goal';
 
   it('opens a link to another file in a new tab, as the file it names, on the default branch', async () => {
     // Decoded: the page used to resolve the href undecoded, so a link written
@@ -1766,7 +1769,7 @@ describe('SkillPage: links and images in the file', () => {
     try {
       renderPage(false, [], [], makeFakeBus(), undefined, undefined, undefined, {
         ...git,
-        status: { ...git.status!, branch: 'alice/draft' },
+        status: { ...git.status!, branch: primaryBranch('alice/draft') },
       });
       await settled();
       fireEvent.click(screen.getByRole('button', { name: 'link-probe' }));
@@ -1841,7 +1844,7 @@ describe('SkillPage: links and images in the file', () => {
       expect(screen.queryByTestId('navigated-to')).toBeNull();
       // Another node is still a new tab.
       fireEvent.click(screen.getByRole('button', { name: 'other-id-probe' }));
-      expect(open).toHaveBeenCalledWith(`/workspace/${encodeURIComponent(DEFAULT_BRANCH)}/plan-node#goal`, '_blank');
+      expect(open).toHaveBeenCalledWith(PLAN_NODE_URL, '_blank');
       expect(screen.getByRole('heading', { name: 'newsletter' })).toBeInTheDocument();
     } finally {
       open.mockRestore();
@@ -1857,14 +1860,14 @@ describe('SkillPage: links and images in the file', () => {
     try {
       renderPage(false, [], [], makeFakeBus(), undefined, undefined, undefined, {
         ...git,
-        status: { ...git.status!, branch: 'alice/draft' },
+        status: { ...git.status!, branch: primaryBranch('alice/draft') },
       });
       await settled();
       fireEvent.click(screen.getByRole('button', { name: 'other-id-probe' }));
       expect(open).toHaveBeenCalledTimes(1);
-      expect(open).toHaveBeenCalledWith(`/workspace/${encodeURIComponent(DEFAULT_BRANCH)}/plan-node#goal`, '_blank');
+      expect(open).toHaveBeenCalledWith(PLAN_NODE_URL, '_blank');
       expect(JSON.parse(screen.getByTestId('other-id-target-probe').textContent ?? 'null')).toEqual({
-        href: `/workspace/${encodeURIComponent(DEFAULT_BRANCH)}/plan-node#goal`,
+        href: PLAN_NODE_URL,
         newTab: true,
       });
       expect(screen.queryByTestId('navigated-to')).toBeNull();
@@ -1895,7 +1898,7 @@ describe('SkillPage: links and images in the file', () => {
   it("names the file's real home for an HTML page's links: its workspace path, on the default branch", async () => {
     renderPage(false, [], [], makeFakeBus(), undefined, undefined, undefined, {
       ...git,
-      status: { ...git.status!, branch: 'alice/draft' },
+      status: { ...git.status!, branch: primaryBranch('alice/draft') },
     });
     await settled();
     expect(paneProps.last?.linkHome).toEqual({
@@ -1915,7 +1918,7 @@ describe('SkillPage: links and images in the file', () => {
 
   it('hands the view no resolver before the workspace has named its KB dir', async () => {
     renderPage(false, [], [], makeFakeBus(), undefined, undefined, undefined, git, {
-      workspaceId: 'target-company-state',
+      workspaceId: encodeURIComponent(primaryBranch("target-company-state")),
       kbDirName: null,
     } as unknown as WorkspaceContextValue);
     await settled();
@@ -2023,18 +2026,11 @@ describe('SkillPage: Share', () => {
   it("the access-requests banner's Manage access still opens the same, single dialog", async () => {
     apiMock.listSkillAccessRequests.mockResolvedValue([
       {
-        number: 3,
-        branch: 'access/olga/newsletter',
+        id: 'req-3',
         requesterName: 'Olga Martin',
+        requesterEmail: 'olga@x.com',
+        level: 'write',
         createdAt: new Date().toISOString(),
-        proposals: [
-          {
-            verb: 'write',
-            id: 'olga@x.com',
-            principal: { kind: 'user', email: 'olga@x.com', displayName: 'Olga Martin' },
-            label: 'Olga Martin',
-          },
-        ],
       },
     ]);
     renderPage(true);
@@ -2057,7 +2053,7 @@ describe('SkillPage: Share', () => {
 
   it('offers no Share before the KB dir is known. There is no folder path to hand over yet', async () => {
     renderPage(false, [], [], makeFakeBus(), undefined, undefined, undefined, git, {
-      workspaceId: 'target-company-state',
+      workspaceId: encodeURIComponent(primaryBranch("target-company-state")),
       kbDirName: null,
     } as unknown as WorkspaceContextValue);
     await settled();
@@ -2077,8 +2073,8 @@ describe('SkillPage: deleted elsewhere', () => {
     id: 1,
     ts: '',
     kind: 'file-changed',
-    workspaceId: 'target-company-state',
-    branch: 'target-company-state',
+    workspaceId: encodeURIComponent(primaryBranch("target-company-state")),
+    branch: primaryBranch('target-company-state'),
     path,
     newSha: 'abc',
     byUserId,

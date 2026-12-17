@@ -1,3 +1,5 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
+import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -8,7 +10,7 @@ import { realDisk } from '../../../__tests__/real-disk.js';
 import { WorkspaceMutex } from '../../kb-fs/index.js';
 import { NodeGitRunner } from '../../version-control/index.js';
 import { DraftWriter, FloatingReads, GitDraftStore, GitStoreObjects, type DraftReviewSink, type DraftSaveRecord } from '../../workspace/index.js';
-import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
+import { oneDefaultBranch, newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import { DiffService, type DraftReviewRows } from '../diff.service.js';
 import { isDiffable } from '../diff.config.js';
 
@@ -22,14 +24,14 @@ import { isDiffable } from '../diff.config.js';
 
 const execFileAsync = promisify(execFile);
 const KB_DIR = 'knowledge-base';
-const DRAFT = 'ann/draft';
+const DRAFT = primaryBranch('ann/draft');
 const WS = encodeURIComponent(DRAFT);
 const ANN = { email: 'ann@example.com', name: 'Ann' };
 const K = `${KB_DIR}/KnowledgeBase`;
 
 async function git(cwd: string, args: string[]): Promise<string> {
   const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' };
-  return (await execFileAsync('git', args, { cwd, env })).stdout.toString();
+  return (await execFileAsync('git', gitArgsWithBranchNames('primary', args), { cwd, env })).stdout.toString();
 }
 
 let root: string;
@@ -86,7 +88,7 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
-const repositoryDir = () => path.join(root, 'workspaces.repository', 'knowledge-base.git');
+const repositoryDir = () => path.join(root, 'workspaces.repository', '.kb-repositories', 'primary', 'knowledge-base.git');
 const exists = (p: string) => fs.access(p).then(() => true, () => false);
 
 /** What outlives a process: the saves and the review rows, with their tables' rules. */
@@ -121,7 +123,7 @@ function tables() {
       return made;
     },
     // Only the rows no agent changed again since `asOf`, as the table's `confirm` removes them.
-    confirm: async (ws, paths, asOf) => {
+    confirm: async (ws, paths, asOf?: { readonly at: string }) => {
       own(ws);
       for (const p of paths) if (asOf === undefined || (rows.get(p)?.stamp ?? 0) <= Number(asOf.at)) rows.delete(p);
     },
@@ -153,13 +155,12 @@ function tables() {
 function services(kept: ReturnType<typeof tables>) {
   const runner = new NodeGitRunner();
   const workspacesRoot = path.join(root, 'workspaces');
-  const ws = newWorkspaceService(workspacesRoot, upstream, { kbDirName: KB_DIR, defaultBranch: 'main' }, realDisk(), runner);
+  const ws = newWorkspaceService(workspacesRoot, upstream, { kbDirName: KB_DIR, ...oneDefaultBranch(primaryBranch('main')) }, realDisk(), runner);
   ws.readCheckoutlessFromStore(realDisk(), new GitStoreObjects(runner, repositoryDir()), kept.saves);
   const deps = { store: new GitDraftStore(runner, repositoryDir()), saves: kept.saves, pluginsDir: 'Plugins', review: kept.review };
   ws.writeDraftsToStoreWith(deps);
   ws.readDraftsOverDefaultBranch(new FloatingReads(runner, repositoryDir()));
-  const diff = new DiffService(ws, new WorkspaceMutex(), workspacesRoot, path.join(root, 'backups'), KB_DIR, realDisk());
-  diff.readCheckoutlessFromStore();
+  const diff = new DiffService(ws, new WorkspaceMutex(), KB_DIR);
   diff.reviewDraftsWith(kept.review);
   /** An agent's change of files of the draft (null removes one), as its filesystem records it. */
   const agent = async (files: Record<string, string | null>) => {
@@ -195,7 +196,7 @@ describe('the review of a draft with no checkout', () => {
     });
     expect(await pending()).toEqual([`modified ${K}/Guide.md`, `added ${K}/New.md`, `deleted ${K}/Old.md`]);
     // A row of a file the review does not show (from a rule since changed) is not listed either.
-    kept.rows.set('KnowledgeBase/data.csv', { blobId: null, notedAt: new Date() });
+    kept.rows.set('KnowledgeBase/data.csv', { blobId: null, notedAt: new Date(), stamp: 0 });
     expect(await pending()).toHaveLength(3);
     kept.rows.delete('KnowledgeBase/data.csv');
     expect(await diff.fileDiff(WS, `${K}/Guide.md`)).toEqual({
@@ -276,14 +277,11 @@ describe('the review of a draft with no checkout', () => {
     expect(await nothingOnDisk()).toBe(true);
   }, 120_000);
 
-  it('removes copies left from when the draft had a checkout, and forgets a draft that is deleted', async () => {
+  // The review no longer keeps or removes copies under the backups folder (3758ff149).
+  it('forgets a draft that is deleted', async () => {
     const kept = tables();
     const { diff, agent, pending } = services(kept);
-    const stale = path.join(root, 'backups', WS, KB_DIR, 'KnowledgeBase');
-    await fs.mkdir(stale, { recursive: true });
-    await fs.writeFile(path.join(stale, 'Guide.md'), 'a copy from long ago\n');
     expect(await pending()).toEqual([]);
-    expect(await exists(path.join(root, 'backups', WS))).toBe(false);
 
     await agent({ 'KnowledgeBase/Guide.md': 'by the agent\n' });
     expect(kept.rows.size).toBe(1);

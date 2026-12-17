@@ -14,6 +14,9 @@ import { isAbsence, type IgnoreRules, type ITreeWalker } from '../../shared/fs.c
 import { TtlCache } from '../../shared/ttl-cache.js';
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import type { ISignal } from '../../contracts/state/index.js';
+import { branchForWorkspaceId, gitBranchOf, repositoryKeyOfBranch, PRIMARY_REPOSITORY_KEY } from '../../shared/workspace-id.js';
+import { openTree, type ReleasedPlaces, type SkillsSpace } from '../spaces/index.js';
+import type { PersonalSkill, PersonalSkills } from './personal-skills.js';
 import type {
   GetSkillOptions,
   ISkillService,
@@ -43,20 +46,39 @@ const CACHE_TTL_MS = 60_000;
 const VERSION_HISTORY_LIMIT = 200;
 
 interface ParsedSkill {
+  /** `path` is the catalogue path: what an agent passes to the file tools. */
   summary: SkillSummary;
   body: string;
   allowedTools?: string[];
+  /** Catalogue paths of the bundled files. */
   files: string[];
+  /** Where the skill was read from. Every later question about it is asked there. */
+  home: SkillHome;
 }
 
 /**
- * One branch's skills and where they were read from. The workspace rides along
- * because every later question — may this caller read the skill, what does its
- * folder contain, what is in its history — has to be asked of the SAME clone
- * the skills were scanned out of, never of whichever branch happens to be the
- * default.
+ * The tree one skill was scanned out of. A catalog can hold skills of
+ * several repositories, one per Skills & Tools space, so the workspace
+ * rides on the skill, not on the catalog.
  */
-/** How a catalog's files are read: walked, and a file's bytes. */
+interface SkillHome {
+  wsId: string;
+  /** The repository folder of that workspace. */
+  kbRoot: string;
+  files: CatalogFiles;
+  /** The skill's folder from the repository's root; `''` when the repository itself is the skill. */
+  folder: string;
+  /** The name of the space it is in. */
+  space: string;
+}
+
+/** One tree to scan: a workspace, and how its files are read. */
+type ScanTree = Pick<SkillHome, 'wsId' | 'kbRoot' | 'files'>;
+
+/** `rel` below `folder`, where `''` is the root. */
+const below = (folder: string, rel: string): string => (folder === '' ? rel : rel === '' ? folder : `${folder}/${rel}`);
+
+/** How a tree's files are read: walked, and a file's bytes. */
 interface CatalogFiles {
   walker: ITreeWalker;
   read(abs: string): Promise<Buffer>;
@@ -69,10 +91,14 @@ interface CatalogFiles {
   readPinned?(abs: string): Promise<string>;
 }
 
+/**
+ * One catalog's skills. Each carries where it was read from (`home`), because
+ * every later question — may this caller read the skill, what does its
+ * folder contain, what is in its history — has to be asked of the SAME tree
+ * the skill was scanned out of, never of whichever branch happens to be the
+ * default.
+ */
 interface Catalog {
-  wsId: string;
-  /** Absolute path of that workspace's KB clone; empty when there was none to read. */
-  kbRoot: string;
   skills: ParsedSkill[];
   /**
    * Folder digests computed out of THIS catalog's clone, by skill folder —
@@ -82,8 +108,6 @@ interface Catalog {
    * it is one call.
    */
   digests: Map<string, Promise<string | null>>;
-  /** How this catalog's files are read: from the clone, or for a branch with no checkout from the repository. */
-  files: CatalogFiles;
 }
 
 /**
@@ -130,6 +154,20 @@ export class SkillService implements ISkillService {
   /** Tells the other server-workers when this one drops the catalog. */
   private readonly dropped: InvalidationRelay<null>;
 
+  /** Reads a person's own skills. Until told: nobody has any. */
+  private personal: Pick<PersonalSkills, 'of'> | null = null;
+
+  /** Which spaces hold skills. Until told: none. */
+  private places: Pick<ReleasedPlaces, 'skillsSpaces'> = { skillsSpaces: () => [] };
+
+  /**
+   * Say where the Skills & Tools spaces are. The spaces are built after this
+   * service, so the composition root hands them over here.
+   */
+  setSpaces(places: Pick<ReleasedPlaces, 'skillsSpaces'>): void {
+    this.places = places;
+  }
+
   private get kbDirName(): string {
     return this.kb.kbDirName;
   }
@@ -150,12 +188,38 @@ export class SkillService implements ISkillService {
     this.cache.invalidate();
   }
 
+  /** Attach the reader of a person's own skills, in their personal space. */
+  setPersonal(personal: Pick<PersonalSkills, 'of'>): void {
+    this.personal = personal;
+  }
+
+  /**
+   * The caller's own skills, from their personal Skills & Tools space,
+   * inside the connection's skills. They are on no branch, so a read of a
+   * draft has none. A reader that fails answers none: the shared catalogue
+   * is still served.
+   */
+  private async ownSkills(userEmail: string | undefined, options: { branch?: string; within?: (path: string) => boolean }): Promise<PersonalSkill[]> {
+    if (!this.personal || !userEmail || options.branch?.trim()) return [];
+    const mine = await this.personal.of(userEmail).catch((err: unknown) => {
+      log.warn('the personal skills could not be read and are left out:', { err });
+      return [];
+    });
+    const within = options.within;
+    return within ? mine.filter((skill) => within(skill.summary.path)) : mine;
+  }
+
   async listSkills(userEmail?: string, options: ListSkillsOptions = {}): Promise<SkillSummary[]> {
     const { catalog, branch } = await this.catalogFor(options.branch);
     const readable = userEmail ? await this.readableSkills(catalog, userEmail) : catalog.skills;
     const within = options.within;
     const visible = within ? readable.filter((s) => within(s.summary.path)) : readable;
-    if (branch === undefined) return visible.map((s) => s.summary);
+    if (branch === undefined) {
+      // A shared skill takes the name from a personal one, as it always has.
+      const shared = new Set(visible.map((s) => s.summary.name));
+      const own = (await this.ownSkills(userEmail, options)).filter((skill) => !shared.has(skill.summary.name));
+      return [...visible.map((s) => s.summary), ...own.map((skill) => skill.summary)];
+    }
     // Marking reads both copies of a folder, so it happens only here, on a
     // branch read that asked for it — the released catalog every other surface
     // takes never pays for it. The released catalog is resolved ONCE for the
@@ -177,15 +241,16 @@ export class SkillService implements ISkillService {
   ): Promise<GetSkillResult> {
     if (!isSafeSkillName(name)) return { ok: false, error: 'not_found' };
     const { catalog, branch } = await this.catalogFor(options.branch);
-    // Every skill of that name — one per owner at most (see `scanTree`) —
+    // Every skill of that name — one per owner at most (see `inCatalogOrder`) —
     // inside the connection's skills; outside them is not there, for this
     // connection.
     const named = catalog.skills.filter(
       (s) => s.summary.name === name && (!options.within || options.within(s.summary.path)),
     );
     // A skill the branch deleted is not a skill as far as this answer goes:
-    // the same `not_found` a name nobody ever used gets.
-    if (named.length === 0) return { ok: false, error: 'not_found' };
+    // the same `not_found` a name nobody ever used gets. On the released
+    // catalogue the caller's own skill of that name answers.
+    if (named.length === 0) return (await this.serveOwn(userEmail, name, file, options)) ?? { ok: false, error: 'not_found' };
 
     // Through `readable`, not a bare `canRead`: the two gates must never
     // disagree. `canRead` reads a file's own frontmatter rules off disk on
@@ -213,7 +278,10 @@ export class SkillService implements ISkillService {
       // being written on a branch the caller cannot read there is one they
       // must not learn exists either, and the listing already hides it — a
       // load that answered `forbidden` would confirm it by the back door.
-      return { ok: false, error: branch === undefined ? 'forbidden' : 'not_found' };
+      //
+      // A shared skill the caller may not read does not take the name from
+      // their own: theirs answers.
+      return (await this.serveOwn(userEmail, name, file, options)) ?? { ok: false, error: branch === undefined ? 'forbidden' : 'not_found' };
     }
 
     const result = await this.serve(catalog, found, name, file, options.version);
@@ -224,6 +292,28 @@ export class SkillService implements ISkillService {
     // bytes — and claiming otherwise would teach agents to ignore the warning.
     if (!(await this.differs(await this.defaultCatalog(), catalog, found))) return result;
     return asUnmerged(result, branch);
+  }
+
+  /**
+   * The caller's own skill of this name, from their personal space: the
+   * skill, or one of its files. Null when they have none of that name. A
+   * personal space keeps versions of each file, not of a skill: a `version`
+   * other than the one the skill declares now is answered as not found.
+   */
+  private async serveOwn(userEmail: string, name: string, file: string | undefined, options: GetSkillOptions): Promise<GetSkillResult | null> {
+    const found = (await this.ownSkills(userEmail, options)).find((skill) => skill.summary.name === name);
+    if (!found) return null;
+    const wanted = options.version?.trim();
+    if (wanted !== undefined && wanted.length > 0 && wanted !== found.summary.version) {
+      return { ok: false, error: 'version_not_found', versions: found.summary.version ? [found.summary.version] : [] };
+    }
+    if (file === undefined) {
+      return { ok: true, kind: 'skill', skill: { ...found.summary, body: found.body, allowedTools: found.allowedTools, files: [...found.files] } };
+    }
+    if (!isSafeRelFile(file)) return { ok: false, error: 'invalid_file' };
+    const content = found.read(file);
+    if (content === null) return { ok: false, error: 'not_found' };
+    return { ok: true, kind: 'file', file: { name, file, path: `${found.summary.path}/${file}`, content } };
   }
 
   /**
@@ -244,27 +334,30 @@ export class SkillService implements ISkillService {
     // so asking for it by name answers from disk like asking for nothing.
     const wanted = version?.trim();
     if (wanted !== undefined && wanted.length > 0 && wanted !== found.summary.version) {
-      return this.getSkillAtVersion(catalog.wsId, found, name, wanted, file);
+      return this.getSkillAtVersion(found, name, wanted, file);
     }
 
     if (file !== undefined) {
       if (!isSafeRelFile(file)) return { ok: false, error: 'invalid_file' };
-      const repoPath = `${found.summary.path}/${file}`;
+      const listedPath = `${found.summary.path}/${file}`;
       // Only a file the catalog LISTS is served: the listing already applied
       // the ignore rules, so a path that is not in it is one they hid.
-      if (!found.files.includes(repoPath)) return { ok: false, error: 'not_found' };
+      if (!found.files.includes(listedPath)) return { ok: false, error: 'not_found' };
+      // Read where the skill lives: its own repository, at the path from its root.
+      const { home } = found;
+      const repoPath = below(home.folder, file);
       try {
         // A catalog read from the repository serves its files from the same
         // commit as the skill it listed, never from a newer tip.
-        const content = catalog.files.readPinned
-          ? await catalog.files.readPinned(path.join(catalog.kbRoot, ...repoPath.split('/')))
-          : await this.workspaceService.readFile(catalog.wsId, `${this.kbDirName}/${repoPath}`);
-        return { ok: true, kind: 'file', file: { name, file, path: repoPath, content } };
+        const content = home.files.readPinned
+          ? await home.files.readPinned(path.join(home.kbRoot, ...repoPath.split('/')))
+          : await this.workspaceService.readFile(home.wsId, `${this.kbDirName}/${repoPath}`);
+        return { ok: true, kind: 'file', file: { name, file, path: listedPath, content } };
       } catch (err) {
         // From the repository, only a file that is not there or a path through
         // a link is not found: a git or object failure is said, never taken for
         // a missing file. (The checkout's read answers as it always has.)
-        if (catalog.files.readPinned && !isAbsence(err) && !(err instanceof LinkNotRead)) throw err;
+        if (home.files.readPinned && !isAbsence(err) && !(err instanceof LinkNotRead)) throw err;
         return { ok: false, error: 'not_found' };
       }
     }
@@ -293,7 +386,6 @@ export class SkillService implements ISkillService {
    * tree that was different then); `SKILL.md` itself is left out as always.
    */
   private async getSkillAtVersion(
-    wsId: string,
     found: ParsedSkill,
     name: string,
     wanted: string,
@@ -302,8 +394,10 @@ export class SkillService implements ISkillService {
     if (file !== undefined && !isSafeRelFile(file)) return { ok: false, error: 'invalid_file' };
     const history = this.history;
     if (!history) return { ok: false, error: 'version_not_found', versions: [] };
-    const folder = found.summary.path;
-    const skillMd = `${folder}/SKILL.md`;
+    // History is the repository's: asked with paths from its root, answered with catalogue paths.
+    const { wsId, folder } = found.home;
+    const skillMd = below(folder, 'SKILL.md');
+    const listed = (repoPath: string) => below(found.summary.path, folder === '' ? repoPath : repoPath.slice(folder.length + 1));
     const versions: string[] = [];
     const seen = new Set<string>();
     const shas = await history.pathHistory(wsId, 'HEAD', skillMd, VERSION_HISTORY_LIMIT);
@@ -318,15 +412,15 @@ export class SkillService implements ISkillService {
       }
       if (fm.version !== wanted) continue;
 
-      const files = (await history.listFilesAtRef(wsId, sha, folder))
+      const files = (await history.listFilesAtRef(wsId, sha, folder || '.'))
         .filter((p) => p !== skillMd)
         .sort();
       if (file !== undefined) {
-        const repoPath = `${folder}/${file}`;
+        const repoPath = below(folder, file);
         if (!files.includes(repoPath)) return { ok: false, error: 'not_found' };
         const content = await history.readFileAtRef(wsId, sha, repoPath);
         if (content === null) return { ok: false, error: 'not_found' };
-        return { ok: true, kind: 'file', file: { name, file, path: repoPath, content } };
+        return { ok: true, kind: 'file', file: { name, file, path: listed(repoPath), content } };
       }
       const skill: Skill = {
         ...found.summary,
@@ -334,7 +428,7 @@ export class SkillService implements ISkillService {
         version: fm.version,
         body: fm.body,
         allowedTools: fm.allowedTools,
-        files,
+        files: files.map(listed),
       };
       return { ok: true, kind: 'skill', skill };
     }
@@ -346,18 +440,46 @@ export class SkillService implements ISkillService {
    * `SKILL.md`. Shared so `listSkills` and `getSkill` can only ever give the
    * same verdict about the same skill — see the note at the `getSkill` call.
    *
-   * `wsId` is the workspace the skills were READ from, so a branch's answer is
-   * judged by the `roles.yaml`, groups and `access.md` tree that branch has —
-   * which is the point: a draft may be where a skill's access rules are being
-   * changed, and judging it by the default branch's rules would answer about a
-   * tree the caller is not reading.
+   * Each skill is judged in the workspace it was READ from, at its path
+   * there, so a branch's answer is judged by the
+   * `access.md` tree that branch has — which is the point: a draft may be
+   * where a skill's access rules are being changed, and judging it by the
+   * default branch's rules would answer about a tree the caller is not
+   * reading. For the same reason a skill of a space kept in another
+   * repository is judged in that repository, never in the first.
+   *
+   * One batch per workspace. A repository other than the first that cannot be
+   * asked denies its own skills and nobody else's.
    */
-  private async readable(
-    wsId: string,
-    userEmail: string,
-    skillFolders: string[],
-  ): Promise<Map<string, boolean>> {
-    return this.accessControl.canReadBatch(wsId, userEmail, skillFolders.map((p) => `${p}/SKILL.md`));
+  private async readable(userEmail: string, skills: ParsedSkill[]): Promise<Set<ParsedSkill>> {
+    const byWorkspace = new Map<string, ParsedSkill[]>();
+    for (const skill of skills) byWorkspace.set(skill.home.wsId, [...(byWorkspace.get(skill.home.wsId) ?? []), skill]);
+    const allowed = new Set<ParsedSkill>();
+    // The released content of another repository: the part of a catalog that may be missing.
+    const ofAnotherRepository = (wsId: string) => {
+      const branch = branchForWorkspaceId(wsId);
+      return repositoryKeyOfBranch(branch) !== PRIMARY_REPOSITORY_KEY && this.kb.isDefaultBranch(branch);
+    };
+    await Promise.all(
+      [...byWorkspace].map(async ([wsId, mine]) => {
+        const md = (s: ParsedSkill) => below(s.home.folder, 'SKILL.md');
+        let verdicts: Map<string, boolean>;
+        try {
+          verdicts = await this.accessControl.canReadBatch(wsId, userEmail, mine.map(md));
+        } catch (err) {
+          // Any other workspace answers or the read fails, as it always has.
+          if (!ofAnotherRepository(wsId)) throw err;
+          log.warn(`the skills of ${wsId} could not be judged and are left out:`, { err });
+          return;
+        }
+        // Fail closed: keep a skill only on an explicit `true` verdict — a missing
+        // entry counts as denied, matching the KB's default-deny read model (and the
+        // tool-manuals catalog). `!== false` would silently EXPOSE a skill any time
+        // the checker skips a path.
+        for (const s of mine) if (verdicts.get(md(s)) === true) allowed.add(s);
+      }),
+    );
+    return allowed;
   }
 
   /**
@@ -372,13 +494,8 @@ export class SkillService implements ISkillService {
     userEmail: string,
     skills: ParsedSkill[] = catalog.skills,
   ): Promise<ParsedSkill[]> {
-    const allowed = await this.readable(catalog.wsId, userEmail, skills.map((s) => s.summary.path));
-    // Fail closed: keep a skill only on an explicit `true` verdict — a missing
-    // entry counts as denied, matching the KB's default-deny read model (and the
-    // tool-manuals catalog). `!== false` would silently EXPOSE a skill any time
-    // the checker skips a path.
-    const mine = skills.filter((s) => allowed.get(`${s.summary.path}/SKILL.md`) === true);
-    return dedupeById(mine, (s) => s.summary.name);
+    const allowed = await this.readable(userEmail, skills);
+    return dedupeById(skills.filter((s) => allowed.has(s)), (s) => s.summary.name);
   }
 
   /**
@@ -394,7 +511,8 @@ export class SkillService implements ISkillService {
     // that is REAL but unknown is not reinterpreted that way — it is the 404
     // `readBranch` lets through. Naming the default branch is the same answer
     // as naming nothing, mark included: there is nothing unmerged about it.
-    if (!named || named === this.kb.defaultBranch) return { catalog: await this.defaultCatalog() };
+    // That holds for the default branch of every repository.
+    if (!named || this.kb.isDefaultBranch(named)) return { catalog: await this.defaultCatalog() };
     return { catalog: await this.readBranch(named), branch: named };
   }
 
@@ -405,25 +523,32 @@ export class SkillService implements ISkillService {
     // reading the pre-merge tree, and storing that read afterwards would undo
     // the drop for a full TTL.
     const token = this.cache.begin();
-    const catalog = await this.readDefault();
-    this.cache.set(catalog, token);
+    const { catalog, complete } = await this.readDefault();
+    // A space that could not be read is tried again by the next caller, not
+    // left out for a whole TTL: a repository made a moment ago is opened on
+    // this server shortly after its space is listed.
+    if (complete) this.cache.set(catalog, token);
     return catalog;
   }
 
   /**
-   * The default branch's catalog. A workspace that cannot be resolved degrades
-   * to an empty one — the manual/tools must never break because skills can't
-   * be read. A NAMED branch does not degrade: see `readBranch`.
+   * The released catalog: every Skills & Tools space, on the default branch
+   * of its repository. A space that cannot be read is left out, because the
+   * manual/tools must never break when skills can't be read. A NAMED branch
+   * does not degrade: see `readBranch`.
    */
-  private async readDefault(): Promise<Catalog> {
-    let wsId: string;
-    try {
-      wsId = (await this.workspaceService.getOrCreateForBranch(this.kb.defaultBranch)).id;
-    } catch {
-      return { wsId: this.kb.defaultWorkspaceId(), kbRoot: '', skills: [], digests: new Map(), files: this.diskFiles };
+  private async readDefault(): Promise<{ catalog: Catalog; complete: boolean }> {
+    const found: ParsedSkill[] = [];
+    let complete = true;
+    for (const space of this.places.skillsSpaces()) {
+      try {
+        found.push(...(await this.scanSpace(await this.open(space.branch), space)));
+      } catch (err) {
+        complete = false;
+        log.warn(`the skills of the space "${space.space.name}" could not be read and are left out:`, { err });
+      }
     }
-    const kbRoot = path.join(await this.workspaceService.getWorkspacePath(wsId), this.kbDirName);
-    return { wsId, kbRoot, skills: await this.scanTree(kbRoot, this.diskFiles), digests: new Map(), files: this.diskFiles };
+    return { catalog: { skills: this.inCatalogOrder(found), digests: new Map() }, complete };
   }
 
   /**
@@ -438,29 +563,41 @@ export class SkillService implements ISkillService {
    *
    * Resolving the workspace clones the branch on first use, so a call naming a
    * branch for the first time waits for a clone.
+   *
+   * A draft holds changes to ONE repository, so its catalog is that
+   * repository's part: the Skills & Tools spaces kept in it.
    */
   private async readBranch(branch: string): Promise<Catalog> {
+    const tree = await this.open(branch);
+    const found: ParsedSkill[] = [];
+    for (const space of this.places.skillsSpaces(repositoryKeyOfBranch(branch))) found.push(...(await this.scanSpace(tree, space)));
+    return { skills: this.inCatalogOrder(found), digests: new Map() };
+  }
+
+  /**
+   * One branch, opened to be scanned. With reads from the repository on, a
+   * branch with no checkout is read there, with none made. This is how the
+   * default branch of another repository is usually held.
+   */
+  private async open(branch: string): Promise<ScanTree> {
     if (this.readsFromStore) {
-      // Opened to be read: a branch with no checkout is read from the
-      // repository, with none made; any other answers as below.
-      const wsId = (await this.workspaceService.openForReading(branch)).id;
-      const place = await this.workspaceService.readPlaceOf(wsId);
-      const store = place.store;
+      const tree = await openTree(this.workspaceService, branch);
+      const store = tree.store;
       const files: CatalogFiles = store
         ? {
-            walker: store.files,
-            read: (abs) => store.files.readBytes(abs),
+            walker: store,
+            read: (abs) => store.readBytes(abs),
             readPinned: async (abs) => {
-              if (await store.files.linkAlong(abs)) throw new LinkNotRead();
-              return (await store.files.readBytes(abs)).toString('utf-8');
+              if (await store.linkAlong(abs)) throw new LinkNotRead();
+              return (await store.readBytes(abs)).toString('utf-8');
             },
           }
         : this.diskFiles;
-      return { wsId, kbRoot: place.repoDir, skills: await this.scanTree(place.repoDir, files), digests: new Map(), files };
+      return { wsId: tree.wsId, kbRoot: tree.repoDir, files };
     }
     const wsId = (await this.workspaceService.getOrCreateForBranch(branch)).id;
     const kbRoot = path.join(await this.workspaceService.getWorkspacePath(wsId), this.kbDirName);
-    return { wsId, kbRoot, skills: await this.scanTree(kbRoot, this.diskFiles), digests: new Map(), files: this.diskFiles };
+    return { wsId, kbRoot, files: this.diskFiles };
   }
 
   /** A clone's files, read from the disk. */
@@ -528,14 +665,31 @@ export class SkillService implements ISkillService {
     // A rejection is dropped rather than kept — `folderDigest` answers `null`
     // for a file it cannot read, so a throw here is a defect, and holding it
     // would answer with it for the catalog's whole life.
-    const pending = folderDigest(catalog.kbRoot, skill, catalog.files.read);
+    const pending = folderDigest(skill);
     catalog.digests.set(key, pending);
     pending.catch(() => catalog.digests.delete(key));
     return pending;
   }
 
-  /** Scan one clone's `Skills/` and `Plugins/` roots into a catalog's skills. */
-  private async scanTree(kbRoot: string, files: CatalogFiles): Promise<ParsedSkill[]> {
+  /**
+   * The skills of a space, in one tree of its repository. A space has no
+   * fixed structure: its whole folder is walked, and a skill is any folder
+   * with a `SKILL.md`.
+   */
+  private scanSpace(tree: ScanTree, space: SkillsSpace): Promise<ParsedSkill[]> {
+    const { folder, name } = space.space;
+    return this.scanRoot(tree, { folder, listed: space.outward(folder), space: name });
+  }
+
+  /**
+   * The skills under one root of a tree. `folder` is the root from the
+   * repository's root, `listed` the same folder as the catalogue names it.
+   */
+  private async scanRoot(
+    tree: ScanTree,
+    root: { folder: string; listed: string; space: string },
+  ): Promise<ParsedSkill[]> {
+    const { kbRoot, files } = tree;
     // Skills may be grouped in category subfolders (each carrying its own
     // access.md), so a SKILL.md can live at any depth under either root. Walk
     // the tree and treat every folder that directly contains a SKILL.md as a
@@ -555,77 +709,79 @@ export class SkillService implements ISkillService {
     const isSkillFolder = (entries: readonly { name: string; isFile(): boolean }[]) =>
       entries.some((e) => e.isFile() && e.name === 'SKILL.md');
     const disk = files.walker;
-    const walkRoot = async (rootRel: string): Promise<void> => {
-      await disk.walk(
-        path.join(kbRoot, rootRel),
+    await disk.walk(
+      path.join(kbRoot, ...root.folder.split('/')),
+      {
+        skip: (e) => e.isDirectory() && e.name.startsWith('.'),
+        ignore: true,
+        // A skill folder is a LEAF whatever the ignore rules say of it — so
+        // judged on what is THERE: a rule naming its SKILL.md suppresses the
+        // skill (below), it does not turn the folder's assets into skills of
+        // their own.
+        leaf: (dir) => isSkillFolder(dir.listed),
+      },
+      [
         {
-          skip: (e) => e.isDirectory() && e.name.startsWith('.'),
-          ignore: true,
-          // A skill folder is a LEAF whatever the ignore rules say of it — so
-          // judged on what is THERE: a rule naming its SKILL.md suppresses the
-          // skill (below), it does not turn the folder's assets into skills of
-          // their own.
-          leaf: (dir) => isSkillFolder(dir.listed),
-        },
-        [
-          {
-            async onDir(rel, entries, { abs: dir, listed, ignore }) {
-              if (!isSkillFolder(listed)) return;
-              if (!isSkillFolder(entries)) return; // the SKILL.md is ignored: no skill
-              const relFolder = rel ? `${rootRel}/${rel}` : rootRel;
-              let raw: string;
-              try {
-                raw = (await files.read(path.join(dir, 'SKILL.md'))).toString('utf-8');
-              } catch {
-                return;
-              }
-              const fm = parseSkillFrontmatter(raw);
-              // Identity via the shared rule: frontmatter `id` → `name` → folder name.
-              // `getSkill()` refuses unsafe names (path separators, `.`/`..`), so a
-              // declared id that fails the same check would list but never fetch —
-              // fall back to the folder name (a readdir entry, safe by construction)
-              // to keep listing and lookup consistent.
-              const declared = resolveDeclaredId(fm.frontmatter, path.basename(dir));
-              const name = isSafeSkillName(declared) ? declared : path.basename(dir);
-              out.push({
-                summary: {
-                  name,
-                  description: fm.description,
-                  version: fm.version,
-                  path: relFolder,
-                },
-                body: fm.body,
-                allowedTools: fm.allowedTools,
-                files: await listBundledFiles(disk, dir, relFolder, ignore),
-              });
-            },
+          async onDir(rel, entries, { abs: dir, listed, ignore }) {
+            if (!isSkillFolder(listed)) return;
+            if (!isSkillFolder(entries)) return; // the SKILL.md is ignored: no skill
+            const relFolder = below(root.listed, rel);
+            const folder = below(root.folder, rel);
+            // A repository that is itself one skill has no folder to be named after: its space names it.
+            const folderName = folder === '' ? root.space : path.basename(dir);
+            let raw: string;
+            try {
+              raw = (await files.read(path.join(dir, 'SKILL.md'))).toString('utf-8');
+            } catch (err) {
+              // Gone since the listing, or reached through a link: no skill.
+              // Any other failure is said, never taken for a missing skill.
+              if (isAbsence(err) || err instanceof LinkNotRead) return;
+              throw err;
+            }
+            const fm = parseSkillFrontmatter(raw);
+            // Identity via the shared rule: frontmatter `id` → `name` → folder name.
+            // `getSkill()` refuses unsafe names (path separators, `.`/`..`), so a
+            // declared id that fails the same check would list but never fetch —
+            // fall back to the folder name (a readdir entry, safe by construction)
+            // to keep listing and lookup consistent.
+            const declared = resolveDeclaredId(fm.frontmatter, folderName);
+            const name = isSafeSkillName(declared) ? declared : folderName;
+            out.push({
+              summary: {
+                name,
+                description: fm.description,
+                version: fm.version,
+                path: relFolder,
+              },
+              body: fm.body,
+              allowedTools: fm.allowedTools,
+              files: await listBundledFiles(disk, dir, relFolder, ignore),
+              home: { ...tree, folder, space: root.space },
+            });
           },
-        ],
-      );
-    };
-    // Each root starts its own ignore stack (the walk extends it with the
-    // root's own file first). Order is cosmetic: the sort below is by name
-    // then path, so a same-named pair resolves the same way regardless.
-    const { skillsDir, pluginsDir } = this.kb.layout;
-    await walkRoot(skillsDir);
-    await walkRoot(pluginsDir);
+        },
+      ],
+    );
+    return out;
+  }
+
+  /** The skills of a catalog in the order its readers take them, one per id. */
+  private inCatalogOrder(out: ParsedSkill[]): ParsedSkill[] {
     // A skill's id (frontmatter `id`/`name`, else folder name) is how getSkill()
     // resolves it, so it must be unique — per OWNER: a personal folder is one
     // person's, nobody else reads it, so a name there never takes a skill away
     // from another person, nor theirs from them (`readableSkills` picks one per
     // name for each reader). A shared skill still takes the name from every
-    // personal one. Sort by (name, root, path) for a deterministic winner —
-    // the shared root FIRST, since `Skills/` is a skill's canonical home and a
-    // same-named inline copy is the stale one, and personal folders LAST —
-    // then REFUSE later duplicates via the shared dedup — the same rule tools
-    // use (no silent auto-suffix that would rebind an id under the caller).
+    // personal one. Sort by (name, shared before personal, space, path) for a
+    // deterministic winner, then REFUSE later duplicates via the shared dedup:
+    // the same rule tools use (no silent auto-suffix that would rebind an id
+    // under the caller).
     const ownerOf = (s: ParsedSkill) => personalPluginFolderOf(s.summary.path, this.kb.layout);
-    const rootRank = (s: ParsedSkill) =>
-      s.summary.path === skillsDir || s.summary.path.startsWith(`${skillsDir}/`) ? 0 : ownerOf(s) === null ? 1 : 2;
     out.sort(
       (a, b) =>
         a.summary.name.localeCompare(b.summary.name) ||
-        rootRank(a) - rootRank(b) ||
+        Number(ownerOf(a) !== null) - Number(ownerOf(b) !== null) ||
+        a.home.space.localeCompare(b.home.space) ||
         a.summary.path.localeCompare(b.summary.path),
     );
     const shared = new Set(out.filter((s) => ownerOf(s) === null).map((s) => s.summary.name));
@@ -648,7 +804,7 @@ export class SkillService implements ISkillService {
  * sentence, in one place, and an agent that has read it once recognises it.
  */
 export function unmergedSkillNotice(branch: string): string {
-  return `This skill is read from the unmerged branch "${branch}" and is not approved.`;
+  return `This skill is read from the unmerged branch "${gitBranchOf(branch)}" and is not approved.`;
 }
 
 /**
@@ -680,15 +836,15 @@ function asUnmerged(result: Extract<GetSkillResult, { ok: true }>, branch: strin
  * ignore rules hide is one as well. `null` when a listed file cannot be read,
  * which the caller treats as "cannot prove it is the released copy".
  */
-async function folderDigest(kbRoot: string, skill: ParsedSkill, read: (abs: string) => Promise<Buffer>): Promise<string | null> {
+async function folderDigest(skill: ParsedSkill): Promise<string | null> {
+  const { kbRoot, folder, files } = skill.home;
   if (!kbRoot) return null;
-  const folder = skill.summary.path;
-  const rels = ['SKILL.md', ...skill.files.map((f) => f.slice(folder.length + 1))].sort();
+  const rels = ['SKILL.md', ...skill.files.map((f) => f.slice(skill.summary.path.length + 1))].sort();
   const hash = createHash('sha256');
   for (const rel of rels) {
     hash.update(`${rel}\0`);
     try {
-      hash.update(await read(path.join(kbRoot, folder, ...rel.split('/'))));
+      hash.update(await files.read(path.join(kbRoot, ...below(folder, rel).split('/'))));
     } catch {
       return null;
     }

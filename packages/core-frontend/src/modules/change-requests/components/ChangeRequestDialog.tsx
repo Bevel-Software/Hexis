@@ -1,6 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  DEFAULT_BRANCH,
   type FileDiffPayload,
   type PullRequestDetail,
   type PullRequestSummary,
@@ -34,13 +33,15 @@ import { deniedSentence, readErrorLead, type ReadFailure } from '../utils/readFa
 import { changeAuthorName } from '../utils/author';
 import { conflictResolutionPrompt } from '../utils/conflict';
 import { ConflictHelp } from './ConflictHelp';
-import { useDefaultBranchFileRead } from '../hooks/useFileOnBranch';
+import { useFileOnBranchRead } from '../hooks/useFileOnBranch';
 import { useForkPointFileRead } from '../hooks/useForkPointFile';
 import { diffLines, type DiffLine } from '../utils/diff';
 import { BranchFileDownload, BranchFilePreview } from './BranchFilePreview';
 import { MarkdownDiffViewer } from '../../review/components/MarkdownDiffViewer';
 import { CrFileTree, type CrTreeFileState } from './CrFileTree';
 import { hasOwnApproval } from '../utils/approval';
+import { branchLabel } from '../../spaces';
+import { MirrorLink } from './MirrorLink';
 
 /**
  * Extra context for the file list — NOT a filter. The dialog always shows
@@ -503,12 +504,10 @@ export function ChangeRequestDialog({
     // The fork point belongs to the TARGET's tree, which is also the tree the
     // route checks read authority against — so it is the tree to name a
     // governing folder from when the read comes back refused.
-    { targetBranch: cr.base || DEFAULT_BRANCH, revision: baseRevision },
+    { targetBranch: cr.base, revision: baseRevision },
   );
-  const tipRead = useDefaultBranchFileRead(
-    detail !== null && !readAtFork ? beforePath : null,
-    baseRevision,
-  );
+  // The file as the request's target holds it now.
+  const tipRead = useFileOnBranchRead(cr.base, detail !== null && !readAtFork ? beforePath : null, baseRevision);
   const mainRead = readAtFork ? forkRead : tipRead;
   const mainRaw = mainRead.content;
   const branchRaw = branchContents[selected] ?? null;
@@ -583,7 +582,7 @@ export function ChangeRequestDialog({
    * doesn't touch. `base` is always populated by the PR APIs; the fallback is
    * for fixtures and for a summary that predates the field.
    */
-  const targetBranch = cr.base || DEFAULT_BRANCH;
+  const targetBranch = cr.base;
 
   /**
    * A binary file the file page has a VIEWER for — so the dialog shows the
@@ -897,9 +896,9 @@ export function ChangeRequestDialog({
    * confirm something they have no way to recognise. Authors and admins read
    * the same sentence; what varies is the branch, not who is looking.
    */
-  const armedDeleteLabel = cr.branch.startsWith('suggestions/')
+  const armedDeleteLabel = branchLabel(cr.branch).startsWith('suggestions/')
     ? 'Really delete request and branch?'
-    : `Really delete request and branch ${cr.branch}?`;
+    : `Really delete request and branch ${branchLabel(cr.branch)}?`;
   async function deleteRequest() {
     if (deleting) return;
     setDeleting(true);
@@ -1167,7 +1166,8 @@ export function ChangeRequestDialog({
             <p className="mt-2 flex flex-wrap items-center gap-2 text-detail text-ink-muted">
               <span>{author}</span>
               <span aria-hidden="true" className="text-ink-faint">·</span>
-              <span className="font-mono">{cr.branch}</span>
+              <span className="font-mono">{branchLabel(cr.branch)}</span>
+              <MirrorLink number={cr.number} />
             </p>
           </div>
           {detail?.viewerCanEdit && !editing && (
@@ -1367,8 +1367,7 @@ export function ChangeRequestDialog({
         )}
 
         {/* A request that no longer changes anything — everything it proposed
-            has since landed on (or been removed from) the target, or its only
-            change was one the merge never takes (roles.yaml). The file grid
+            has since landed on (or been removed from) the target. The file grid
             below would render a blank pill over an eternal "Loading…", which
             reads as a hang; the truth is simpler and gets said instead. */}
         {detail !== null && allFiles.length === 0 ? (

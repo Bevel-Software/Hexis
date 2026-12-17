@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -121,7 +122,7 @@ const DEPENDENTS: ToolDependents = {
 };
 
 const workspace = {
-  workspaceId: 'ws',
+  workspaceId: encodeURIComponent(primaryBranch("ws")),
   kbDirName: 'knowledge-base',
 } as unknown as WorkspaceContextValue;
 
@@ -139,9 +140,6 @@ const ADMIN = {
   lastSeen: null,
   markSeen: vi.fn(),
   refresh: vi.fn(),
-  rolesConfigCorrupted: false,
-  rolesConfigErrors: [],
-  runRolesRecovery: vi.fn(),
 };
 
 function LocationProbe() {
@@ -159,8 +157,8 @@ let stream: EventStream;
 function toolFileDeleted(byUserId: string, byUserName: string) {
   stream.emit({
     kind: 'file-changed',
-    workspaceId: 'target-company-state',
-    branch: 'target-company-state',
+    workspaceId: encodeURIComponent(primaryBranch("target-company-state")),
+    branch: primaryBranch('target-company-state'),
     path: 'knowledge-base/Plugins/GTM/heyreach.tool',
     newSha: 'abc',
     byUserId,

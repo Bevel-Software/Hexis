@@ -42,7 +42,7 @@ const ADMIN: RoleRosterEntry = {
   groups: [],
   capability: { description: 'Full administrative access.', groupAssignable: true },
   isAdmin: true,
-  referencedBy: [],
+  ruleCount: 0,
 };
 
 // A capability role whose registry entry opts out of group assignment.
@@ -53,7 +53,7 @@ const OPTED_OUT: RoleRosterEntry = {
   groups: [],
   capability: { description: 'Read-only audit access.', groupAssignable: false },
   isAdmin: false,
-  referencedBy: [],
+  ruleCount: 0,
 };
 
 const EDITOR: RoleRosterEntry = {
@@ -63,7 +63,7 @@ const EDITOR: RoleRosterEntry = {
   groups: ['engineering'],
   capability: { description: 'Can edit everything.', groupAssignable: true },
   isAdmin: false,
-  referencedBy: [],
+  ruleCount: 0,
 };
 
 // A legacy people-set role: no capability behind it — gets the Convert action.
@@ -74,7 +74,7 @@ const LEGACY: RoleRosterEntry = {
   groups: [],
   capability: null,
   isAdmin: false,
-  referencedBy: [],
+  ruleCount: 0,
 };
 
 function renderPage() {
@@ -86,9 +86,6 @@ function renderPage() {
         lastSeen: null,
         markSeen: () => {},
         refresh: () => {},
-        rolesConfigCorrupted: false,
-        rolesConfigErrors: [],
-        runRolesRecovery: async () => {},
       }}
     >
       <AdminRolesPage />
@@ -171,8 +168,8 @@ describe('AdminRolesPage: capabilities, groups, and legacy conversion', () => {
   });
 
   it('a legacy role WITH assignments keeps the chips and remove control — but no add input', async () => {
-    // A legacy role can already carry assignments (hand-edited roles.yaml, or
-    // assigned before the gating existed). convertRoleToGroup refuses until
+    // A legacy role can already carry assignments (assigned before the
+    // gating existed). convertRoleToGroup refuses until
     // they're removed, so the unassign controls MUST stay reachable.
     const legacyAssigned: RoleRosterEntry = { ...LEGACY, groups: ['engineering'] };
     vi.mocked(fetchRoles).mockResolvedValue([ADMIN, EDITOR, legacyAssigned]);

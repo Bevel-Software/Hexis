@@ -46,24 +46,6 @@ export interface PluginsSidebarProps {
    * people's problem, and the count is not the news.
    */
   teams: { name: string; count: number; urgent: number }[];
-  /** Start a new plugin. The layout owns the dialog; this is only the intent. */
-  onCreatePlugin(): void;
-  /**
-   * Whether to spell the first plugin out in words, as a row above the trees.
-   * The hover-revealed `+` is unchanged for everyone; this is only the
-   * teaching mark, and it is an administrator's — see the row itself below.
-   *
-   * The caller passes a SETTLED verdict, not just a role: the layout derives
-   * it from `workspaceHasNoPlugins`, which stays false while plugin discovery
-   * is loading or has failed. Without that, an admin whose plugins were still
-   * arriving would briefly read "Create a plugin" over a workspace that has
-   * twenty.
-   *
-   * Optional, defaulting to OFF: this props type is public, and a host
-   * application rendering the nav must stay source-compatible across the
-   * upgrade. Omitting it reproduces the nav with no written-out CTA at all.
-   */
-  canCreatePlugin?: boolean;
   /**
    * A row — or the nav's empty space — was right-clicked. Like every other
    * handler here this is an INTENT, not a menu: the layout owns the popup.
@@ -82,6 +64,14 @@ export interface PluginsSidebarProps {
    */
   skillsTree?: ReactNode;
   pluginsTree?: ReactNode;
+  /**
+   * The spaces of Skills & Tools, as the layout draws them. Given, they are
+   * listed below the two lenses IN PLACE of the Groups / Advanced switch:
+   * the groups are then a filter on Everything, and each space brings its
+   * own tree. Omitted (no spaces, or the list could not be read), the nav is
+   * what it was before spaces existed.
+   */
+  spaces?: ReactNode;
 }
 
 /**
@@ -127,12 +117,12 @@ export function PluginsSidebar({
   ownedCount,
   ownedAttention,
   teams,
-  onCreatePlugin,
-  canCreatePlugin = false,
   onContextMenu,
   skillsTree,
   pluginsTree,
+  spaces,
 }: PluginsSidebarProps) {
+  const listsSpaces = spaces !== undefined && spaces !== null && spaces !== false;
   const [view, setView] = useState<SidebarView>(readStoredView);
   const switchView = (next: SidebarView) => {
     setView(next);
@@ -283,6 +273,14 @@ export function PluginsSidebar({
         ownedAttention > 0 ? 'pending' : 'count',
       )}
 
+      {listsSpaces ? (
+        // A space's row and tree answer their own right-click: it must not
+        // reach the nav behind them.
+        <div onContextMenu={(e) => e.stopPropagation()}>
+          {spaces}
+        </div>
+      ) : (
+      <>
       {/* The switch — a segmented control as quiet as the rows, on the
           nav's own hover tint, the chosen half lifted onto the surface. */}
       <div
@@ -309,8 +307,7 @@ export function PluginsSidebar({
         hidden={view !== 'teams'}
         className="flex flex-col gap-px"
       >
-        {/* Groups only: your own space is not a group — it is reached from
-            its row on Everything and its folder in the Plugins tree. */}
+        {/* Groups only: a person's own skills are in their personal space. */}
         {teams.map(({ name, count, urgent }) =>
           // Orange wins the count slot: members locked out of a skill outrank
           // how much the team can use, which is not the news.
@@ -329,36 +326,14 @@ export function PluginsSidebar({
         hidden={view !== 'advanced'}
         className="flex flex-col gap-px"
       >
-        {/* The usual ways to a new plugin are a right-click — on the nav's
-            empty space, or on a folder in the Plugins tree — and a person
-            with no plugins yet is exactly the person who has not learned
-            either. While the workspace holds no plugins AT ALL, the way to
-            the first one is said in words, as a row above the trees.
-            Words only, no chalk arrow: the `Skills/` and `Plugins/` roots
-            render directly beneath this row even when both are empty, so
-            there is no empty space for an arrow to come from — it drew
-            across the two root rows. (The empty plugin page keeps its
-            arrow; it has the room.) Administrators only: on an untouched
-            workspace the first plugin is theirs to make, and telling
-            everyone else to make it points them at a decision that is not
-            theirs. (Everything says the same in its plugin band, for
-            whoever never opens this view.) */}
-        {canCreatePlugin && (
-          <button
-            type="button"
-            onClick={onCreatePlugin}
-            className={cn(
-              'flex items-center gap-2 rounded-sm py-1.5 text-left text-ui text-ink-faint transition-colors hover:bg-hover hover:text-ink',
-              SIDEBAR_ROW_INSET,
-            )}
-          >
-            <span aria-hidden="true">+</span>
-            <span className="truncate">Create a plugin</span>
-          </button>
-        )}
+        {/* No "Create a plugin" row here. A new plugin is a right-click away,
+            on the nav's empty space or on a folder in the Plugins tree, and
+            an empty space says how to make the first one on its own page. */}
         {skillsTree}
         {pluginsTree}
       </div>
+      </>
+      )}
     </nav>
   );
 }

@@ -7,5 +7,6 @@ export { fetchAdmins, fetchFileAccess, fetchFileAccessBatch, fetchProspectiveAcc
 export type { AccessEligible, AccessPrincipalRef, AccessResponse, AdminContact, GrantSources, HolderChangeRef, HolderChanges, PathPrincipals, ProspectiveAccess } from './api';
 export { useAccessRequests } from './hooks/useAccessRequests';
 export type { AccessRequestsState } from './hooks/useAccessRequests';
+export type { AccessRequestRow } from './requests.api';
 export { formatEligible, useFileAccess } from './hooks/useFileAccess';
 export { offersManageAccess } from './manage-access-affordance';

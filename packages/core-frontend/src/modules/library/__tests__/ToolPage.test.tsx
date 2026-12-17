@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -118,7 +119,7 @@ const SOURCE = [
   '',
 ].join('\n');
 const workspace = {
-  workspaceId: 'target-company-state',
+  workspaceId: encodeURIComponent(primaryBranch("target-company-state")),
   kbDirName: 'knowledge-base',
 } as unknown as WorkspaceContextValue;
 
@@ -129,9 +130,6 @@ function admin(isAdmin: boolean) {
     lastSeen: null,
     markSeen: vi.fn(),
     refresh: vi.fn(),
-    rolesConfigCorrupted: false,
-    rolesConfigErrors: [],
-    runRolesRecovery: vi.fn(),
   };
 }
 
@@ -534,7 +532,7 @@ describe('ToolPage: OAuth round-trip', () => {
     window.history.replaceState(
       null,
       '',
-      '/workspace/main/knowledge-base/Plugins/Everyone/mcp.json?server=heyreach#authorized=sec_1',
+      '/skills-and-tools/Plugins/Everyone/mcp.json?server=heyreach#authorized=sec_1',
     );
     renderPage();
 
@@ -546,9 +544,7 @@ describe('ToolPage: OAuth round-trip', () => {
     ).toContain('Signed in to heyreach.');
     await waitFor(() => expect(window.location.hash).toBe(''));
     expect(window.location.search).toBe('?server=heyreach');
-    expect(window.location.pathname).toBe(
-      '/workspace/main/knowledge-base/Plugins/Everyone/mcp.json',
-    );
+    expect(window.location.pathname).toBe('/skills-and-tools/Plugins/Everyone/mcp.json');
   });
 
   /**
@@ -630,7 +626,7 @@ describe('ToolPage: source', () => {
     await waitFor(() => expect(sourceMock.readFileOnBranch).toHaveBeenCalledTimes(1));
     // The OFFICIAL version — the file the platform runs, not a draft branch.
     expect(sourceMock.readFileOnBranch).toHaveBeenCalledWith(
-      'target-company-state',
+      primaryBranch('target-company-state'),
       'Plugins/GTM/heyreach.tool',
     );
   });
@@ -711,7 +707,7 @@ describe('ToolPage: source', () => {
     fireEvent.click(toggle());
     await waitFor(() => expect(document.querySelector('pre')).not.toBeNull());
     expect(sourceMock.readFileOnBranch).toHaveBeenCalledWith(
-      'target-company-state',
+      primaryBranch('target-company-state'),
       'Plugins/GTM/mcp.json',
     );
     expect(document.querySelector('pre')!.textContent).toBe(MCP_JSON);
@@ -753,8 +749,8 @@ describe('ToolPage: deleted elsewhere', () => {
       await act(async () =>
         stream.emit({
           kind: 'file-changed',
-          workspaceId: 'target-company-state',
-          branch: 'target-company-state',
+          workspaceId: encodeURIComponent(primaryBranch("target-company-state")),
+          branch: primaryBranch('target-company-state'),
           path: TOOL_FILE,
           newSha: 'abc',
           byUserId: 'u2',
@@ -774,7 +770,7 @@ describe('ToolPage: deleted elsewhere', () => {
     expect(screen.getByRole('alert').closest('p')).toHaveTextContent(
       'heyreach.tool was deleted from target-company-state by Dana just now.',
     );
-    expect(fileReads).toContain(`/api/workspace/target-company-state/file?path=${TOOL_FILE}`);
+    expect(fileReads).toContain(`/api/workspace/~primary~target-company-state/file?path=${TOOL_FILE}`);
 
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(libraryReload).toHaveBeenCalled();

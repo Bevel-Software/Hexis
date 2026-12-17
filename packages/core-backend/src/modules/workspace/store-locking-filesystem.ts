@@ -42,7 +42,7 @@ export interface StoreLockingOptions extends DraftWriteDeps {
  * The lock-aware filesystem of a draft with no checkout. Every lock, gate,
  * validator, creator grant and rollback is `LockingFilesystem`'s; only what it
  * acts through is different. A change goes through `DraftWriter`: its content
- * into the store and the file's save into the database (`draft_saves`), as
+ * into the store and the file's save into the database (the change queue), as
  * the person whose lock it is; nothing is written to a disk and no folder is
  * made. A read is of the draft now: its commit with its saves. A change that
  * stands is released as a person's save to such a draft is (`releaseLock`):
@@ -71,7 +71,7 @@ export class StoreLockingFilesystem extends LockingFilesystem {
     super({ basePath: workspaceDir, contained: true }, lock);
     this.writer = new DraftWriter(
       { workspaceId: lock.workspaceId, branch: lock.branch, repoDir: opts.repoDir, read: opts.read },
-      { store: opts.store, saves: opts.saves, pluginsDir: opts.pluginsDir, review: opts.review },
+      { store: opts.store, saves: opts.saves, review: opts.review },
       // An agent's filesystem, unless its maker says a person writes through it (the app's archive landing).
       opts.by ?? 'agent',
     );
@@ -250,8 +250,8 @@ export class StoreLockingFilesystem extends LockingFilesystem {
 
   /**
    * A path let go as untouched that this filesystem DID change under the
-   * lock was put back by its caller (a move that failed and was undone, a
-   * seed that failed and was removed): the caller put it back by writing,
+   * lock was put back by its caller (a move that failed and was undone):
+   * the caller put it back by writing,
    * which on a disk leaves the file as it was, and here would leave a save
    * of its own, by this person, in place of the save that was there (or of
    * none). So the save each file had before is put back, exactly.

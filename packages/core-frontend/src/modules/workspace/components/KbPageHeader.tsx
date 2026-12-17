@@ -16,6 +16,7 @@ import { Badge, Button, IconButton, MenuItem, MenuPanel } from '../../../shared/
 import { useDismissableMenu } from '../../../shared/components';
 import { HEADER_BAND, PAGE_HEADER_TESTID, TITLE_INK_ROOM } from '../../../shared/theme/header';
 import { rootAnchoredPath } from '../utils/pasteLink';
+import { spacePathOf, useSpaceLocation } from '../../spaces';
 import { displayFileName, fileNameTooltip } from '../utils/display-file-name';
 import { SELF_HOLD_MESSAGE } from '../../version-control';
 import { FullScreenButton } from './FullScreenView';
@@ -40,8 +41,8 @@ const KNOWN_EXTENSIONS =
   /\.(md|markdown|txt|csv|tsv|json|yaml|yml|html|htm|pdf|docx|xlsx|pptx|doc|ppt|xls|odt|odp|ods|eml|msg|tool|png|jpe?g|gif|webp|svg)$/i;
 
 /** A platform file keeps its plain name whole: "Plugin settings", not a stripped file name. */
-function titleOf(path: string, kbDirName: string | null): string {
-  if (fileNameTooltip(path, kbDirName) !== undefined) return displayFileName(path, kbDirName);
+function titleOf(path: string, kbDirName: string | null, branch: string | null): string {
+  if (fileNameTooltip(path, kbDirName, branch) !== undefined) return displayFileName(path, kbDirName, branch);
   const base = path.slice(path.lastIndexOf('/') + 1);
   return base.replace(KNOWN_EXTENSIONS, '');
 }
@@ -193,6 +194,8 @@ export function KbPageHeader({
 }: KbPageHeaderProps) {
   const [shareOpen, setShareOpen] = useState(false);
   const [copied, setCopied] = useState<Record<string, CopyState>>({});
+  const here = useSpaceLocation();
+  const branch = here?.branch ?? null;
   const shareTriggerRef = useRef<HTMLButtonElement>(null);
 
   const closeShare = useCallback(() => setShareOpen(false), []);
@@ -212,13 +215,15 @@ export function KbPageHeader({
   // Copy path gives: pasted into a Markdown link it works from any folder.
   const copyPath = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(rootAnchoredPath(path));
+      // By its space, as agents and links name it (D31).
+      const named = here ? spacePathOf(here.branch, path) : null;
+      await navigator.clipboard.writeText(rootAnchoredPath(named ?? path));
       return true;
     } catch (err) {
       console.error('Failed to copy path:', err);
       return false;
     }
-  }, [path]);
+  }, [path, here]);
 
   const copyLabel = (key: string, idle: string) =>
     copied[key] === 'ok' ? 'Copied' : copied[key] === 'fail' ? "Couldn't copy" : idle;
@@ -269,10 +274,10 @@ export function KbPageHeader({
           // `title` because `truncate` hides the rest of a long file name, and
           // a heading you cannot finish reading needs somewhere to say it. A
           // platform file shown by its plain name hovers its real one.
-          title={fileNameTooltip(path, kbDirName) ?? titleOf(path, kbDirName)}
+          title={fileNameTooltip(path, kbDirName, branch) ?? titleOf(path, kbDirName, branch)}
           className={`min-w-0 truncate text-display font-semibold text-ink focus:outline-none ${TITLE_INK_ROOM}`}
         >
-          {titleOf(path, kbDirName)}
+          {titleOf(path, kbDirName, branch)}
         </h1>
 
         {/* The three chips the deleted strip used to carry. */}

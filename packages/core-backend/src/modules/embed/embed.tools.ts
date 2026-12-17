@@ -27,6 +27,13 @@ export interface EmbedToolsDeps {
   kb: KbContext;
   /** `read_file`'s own read — see {@link ReadForTool}. */
   readForTool: ReadForTool;
+  /**
+   * Where the page at a space path is kept: the default branch of the
+   * repository its space is in, and its path from that repository's root.
+   * Throws for a path in no space, and for a page of a personal space, which
+   * no chat may be shown.
+   */
+  placeOf: (spacePath: string) => { branch: string; path: string };
   /** Whether a chat host's sandbox can load from this deployment's public address at all (https). */
   canBeReached: () => boolean;
   /** The file's address in the app, for the answer and for the view's fallback link. */
@@ -157,13 +164,16 @@ export function registerEmbedTools(
       const heading = typeof args.heading === 'string' && args.heading.trim() ? args.heading.trim() : undefined;
       const repoRelative = toRepoRelative(raw, kbDirName);
       if (repoRelative === null) throw new ToolError(OUTSIDE_REPO(kbDirName), 400);
-      const branch = deps.kb.defaultBranch;
-      const wsPath = `${kbDirName}/${repoRelative}`;
+      // The path names its space first; the read takes it where the space's repository keeps it.
+      const { branch, path: kept } = deps.placeOf(repoRelative);
+      const wsPath = `${kbDirName}/${kept}`;
 
       // The read comes FIRST, and it is `read_file`'s own: a path the caller
       // may not read, or one that is not there, is refused here in the words
       // `read_file` refuses it — and no token is minted, because the mint is
       // below this line.
+      // `placeOf` has refused a path in no space and a personal page: what
+      // is left is a page of a repository's default branch.
       const result = await deps.readForTool(branch, wsPath, ctx);
       const content =
         result.kind === 'text' ? result.text : result.kind === 'image' ? result.note : result.message;

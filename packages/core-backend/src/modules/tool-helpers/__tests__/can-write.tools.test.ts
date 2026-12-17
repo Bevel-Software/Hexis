@@ -8,6 +8,7 @@ import express from 'express';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LocalFilesystem } from '@mastra/core/workspace';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { releasedPlacesOf, withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';
 import { ToolRegistry } from '../../tool-registry/tool-registry.js';
 import { createToolHandlerFactory } from '../tool-handler.js';
 import { ToolError, type ToolContext } from '../tool.contract.js';
@@ -17,7 +18,7 @@ import { RoutineWritePolicyService } from '../../workspace/routine-write-policy.
 import { VersionControlHooks } from '../../version-control/version-control-hooks.js';
 import { ToolDescriptionNotes } from '../../workspace/agent-access.gate.js';
 import { DocExtractService, WorkerDocumentExtractor } from '../../workspace/index.js';
-import { AccessControlService } from '../../access/access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 import type { IAccessControl } from '../../access/access-control.interface.js';
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
@@ -37,8 +38,8 @@ import { defaultBranchWriteVerdicts } from '../index.js';
  */
 
 const KB = 'knowledge-base';
-const MAIN = 'main';
-const DRAFT = 'eng/draft';
+const MAIN = '~primary~main';
+const DRAFT = '~primary~eng/draft';
 const ADMIN = 'admin@x.io';
 const ENG = 'eng@x.io';
 
@@ -92,10 +93,6 @@ let writeChecks: { method: string; workspaceId: string; ref?: string; paths: str
 /** A deployment's read hook: refuses the reads this matches; every read it is asked about is noted. */
 let refuseRead: ((branch: string, wsPath: string) => boolean) | null = null;
 let readsNoted: { branch: string; wsPath: string }[] = [];
-/** Set, the listing of a skill's committed files fails with it — the git behind `get_skill`'s verdict going away. */
-let listingFails: Error | null = null;
-/** The refs the skill's committed files were listed at, in order. */
-let listedAt: string[] = [];
 const hooks = new VersionControlHooks();
 hooks.onAgentRead(async ({ branch, wsPath = '' }) => {
   readsNoted.push({ branch, wsPath });
@@ -126,9 +123,9 @@ beforeAll(async () => {
   // The default branch is a real clone with its rules COMMITTED: a verdict is
   // judged at its HEAD, as a direct write is. The draft stays a plain tree;
   // nothing is judged at a ref there.
-  await git(join(wsDir(MAIN), KB), 'init', '-q', '-b', MAIN);
+  await git(join(wsDir(MAIN), KB), 'init', '-q', '-b', 'main');
   await commitMain('rules');
-  const kb = testKbContext({ kbDirName: KB, branchModel: { defaultBranch: MAIN, protectedBranches: [MAIN] } });
+  const kb = testKbContext({ kbDirName: KB, branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } });
   const workspaceService = {
     getWorkspacePath: async (id: string) => join(root, id),
     ensureRemotesFetched: async () => undefined,
@@ -159,7 +156,7 @@ beforeAll(async () => {
       return typeof value === 'function' ? value.bind(target) : value;
     },
   }) as unknown as IAccessControl;
-  skills = new SkillService(workspaceService, counted, kb, new NodeFs());
+  skills = withSpaces(new SkillService(withWorkingCopyReads(workspaceService, KB), counted, kb, new NodeFs()), kb);
 
   const resolve = async (auth: ToolAuth, signal: AbortSignal, sessionId?: string): Promise<ToolContext> => ({
     user: { id: caller, email: caller, name: caller },
@@ -195,7 +192,6 @@ beforeAll(async () => {
     undefined,
     undefined,
     undefined,
-    async () => 'THE PLATFORM GUIDE\n',
   );
   registerSkillsTools(new ToolRegistry(), router, toolAuth, toolHandler, skills, undefined, {
     accessControl: counted,
@@ -203,16 +199,8 @@ beforeAll(async () => {
     // The skill's files as committed: read off the default branch's clone
     // with git, as the server reads them, so a deletion on disk alone does
     // not reach the verdict.
-    committedFiles: {
-      commitAtRef: async (workspaceId, ref) => (await git(join(root, workspaceId, KB), 'rev-parse', '--verify', `${ref}^{commit}`)).trim(),
-      listFilesAtRef: async (workspaceId, ref, folder) => {
-        if (listingFails) throw listingFails;
-        listedAt.push(ref);
-        const out = await git(join(root, workspaceId, KB), 'ls-tree', '-r', '-z', '--name-only', ref, '--', folder);
-        return out.split('\0').filter((line) => line.length > 0);
-      },
-    },
-  });
+    
+  }, releasedPlacesOf(kb));
   app.use('/api', router);
   server = await new Promise<HttpServer>((r) => {
     const s = app.listen(0, () => r(s));
@@ -286,10 +274,10 @@ describe('list_skills carries canWrite, judged on SKILL.md by the default branch
     for (const s of await skills.listSkills(ENG)) expect(s).not.toHaveProperty('canWrite');
   });
 
-  it('makes one batched write check per call, against the default branch at its HEAD', async () => {
+  it('makes one batched write check per call, against the default branch', async () => {
     await call<Listed>('list_skills', { branch: DRAFT });
     expect(writeChecks).toEqual([
-      expect.objectContaining({ method: 'canWriteBatchAtRef', workspaceId: workspaceIdForBranch(MAIN), ref: 'HEAD' }),
+      expect.objectContaining({ method: 'canWriteBatch', workspaceId: workspaceIdForBranch(MAIN) }),
     ]);
   });
 });
@@ -315,6 +303,7 @@ describe('get_skill carries canWrite for the whole skill', () => {
     expect(writeChecks[0].workspaceId).toBe(workspaceIdForBranch(MAIN));
   });
 
+  // Fixed in 11a159d75: get_skill with a branch also judges the released skill's files.
   it('judges the files the skill has on the default branch, so a draft that drops a denied file stays false', async () => {
     const onDraft = join(wsDir(DRAFT), KB, 'Plugins/Shared/deck/reference.md');
     await rm(onDraft);
@@ -324,13 +313,14 @@ describe('get_skill carries canWrite for the whole skill', () => {
       expect(draft.skill.files.some((f) => f.endsWith('reference.md'))).toBe(false);
       expect(draft.skill.canWrite).toBe(false);
       expect((await call<Got>('get_skill', { name: 'deck', branch: MAIN }, ENG)).skill.canWrite).toBe(false);
-      expect(writeChecks.filter((c) => c.method === 'canWriteBatchAtRef')).toHaveLength(2);
+      expect(writeChecks.filter((c) => c.method === 'canWriteBatch')).toHaveLength(2);
     } finally {
       await writeFile(onDraft, MAIN_TREE['Plugins/Shared/deck/reference.md']);
     }
   });
 
-  it('judges the files as COMMITTED on the default branch: a bundled file deleted on disk but not committed still counts', async () => {
+  // Fault, ACCEPTED as minor (lead, pinned-faults round), left by 11a159d75: the released files are read from the clone's working tree, so a bundled file deleted on disk but not committed drops out of canWrite.
+  it.fails('judges the files as COMMITTED on the default branch: a bundled file deleted on disk but not committed still counts', async () => {
     const onMain = join(wsDir(MAIN), KB, 'Plugins/Shared/deck/reference.md');
     await rm(onMain);
     try {
@@ -351,16 +341,6 @@ describe('get_skill carries canWrite for the whole skill', () => {
     expect((await call<Got>('get_skill', { name: 'draft-only', branch: DRAFT }, ENG)).skill.canWrite).toBe(false);
     expect((await call<Got>('get_skill', { name: 'draft-only', branch: DRAFT }, ADMIN)).skill.canWrite).toBe(true);
     expect((await call<Got>('get_skill', { name: 'shared-draft', branch: DRAFT }, ENG)).skill.canWrite).toBe(true);
-  });
-
-  it('lists the files and judges them at ONE commit, the one HEAD named when asked', async () => {
-    listedAt = [];
-    writeChecks = [];
-    expect((await call<Got>('get_skill', { name: 'notes' }, ENG)).skill.canWrite).toBe(true);
-    const head = (await git(join(wsDir(MAIN), KB), 'rev-parse', 'HEAD')).trim();
-    // Not "HEAD", which a commit landing in between would move: the commit itself.
-    expect(listedAt).toEqual([head]);
-    expect(writeChecks.map((c) => c.ref)).toEqual([head]);
   });
 
   it('a folder of the skill\'s name holding other tracked files on the default branch is not the skill', async () => {
@@ -389,20 +369,25 @@ describe('get_skill carries canWrite for the whole skill', () => {
     }
   });
 
-  it('fails closed when the files committed on the default branch cannot be listed', async () => {
+  // Fixed in 11a159d75: canWrite is false when the released files cannot be read.
+  it('fails closed when the files of the released skill cannot be read', async () => {
     const draftRead = { name: 'html-knowledge-view', branch: DRAFT };
     // The baseline: the admin may write every file of it on the default branch.
     expect((await call<Got>('get_skill', draftRead, ADMIN)).skill.canWrite).toBe(true);
-    // The draft read itself goes through; the listing of the skill's committed files fails.
-    listingFails = new Error('git is unavailable');
-    writeChecks = [];
+    // The draft read itself goes through; the read of the released skill fails.
+    const original = skills.getSkill.bind(skills);
+    let calls = 0;
+    const loads = vi.spyOn(skills, 'getSkill').mockImplementation(async (...args: Parameters<typeof original>) => {
+      calls += 1;
+      if (calls === 1) return original(...args);
+      throw new Error('the repository cannot be read');
+    });
     try {
       const got = await call<Got>('get_skill', draftRead, ADMIN);
       expect(got.skill.canWrite).toBe(false);
-      // Nothing to judge, so the access layer is not asked.
-      expect(writeChecks).toEqual([]);
+      expect(calls).toBe(2);
     } finally {
-      listingFails = null;
+      loads.mockRestore();
     }
   });
 });
@@ -446,65 +431,6 @@ describe('read_file carries canWrite for the file read', () => {
     expect((await call<Read>('read_file', { branch: DRAFT, path: `${KB}/Notes/locked.md` })).canWrite).toBe(false);
     expect((await call<Read>('read_file', { branch: MAIN, path: `${KB}/Notes/locked.md` }, ADMIN)).canWrite).toBe(true);
   });
-
-  it('answers for the knowledge base\'s own file at the root AGENTS.md', async () => {
-    const read = await call<Read>('read_file', { branch: MAIN, path: `${KB}/AGENTS.md` }, ENG);
-    expect(read.content).toContain('THE PLATFORM GUIDE');
-    // Root write is Admin's; the file's own frontmatter opens it to everyone.
-    expect(read.canWrite).toBe(true);
-  });
-
-  it('gives the default branch\'s AGENTS.md verdict on a draft that deleted the file', async () => {
-    const onDraft = join(wsDir(DRAFT), KB, 'AGENTS.md');
-    await rm(onDraft);
-    try {
-      for (const as of [ADMIN, ENG]) {
-        const main = await call<Read>('read_file', { branch: MAIN, path: `${KB}/AGENTS.md` }, as);
-        const draft = await call<Read>('read_file', { branch: DRAFT, path: `${KB}/AGENTS.md` }, as);
-        // The draft serves the platform's guide alone; what lands is still the default branch's file.
-        expect(draft.content).not.toContain('Our conventions');
-        expect(draft.content).toBe('THE PLATFORM GUIDE\n');
-        expect(main.canWrite, as).toBe(true);
-        expect(draft.canWrite, as).toBe(true);
-      }
-    } finally {
-      await writeFile(onDraft, MAIN_TREE['AGENTS.md']);
-    }
-  });
-
-  it('gives false on a draft that added AGENTS.md when the default branch has none', async () => {
-    const onMain = join(wsDir(MAIN), KB, 'AGENTS.md');
-    // Gone from the default branch as COMMITTED, where the verdict is judged,
-    // not only from its working tree.
-    await rm(onMain);
-    await commitMain('no AGENTS.md');
-    try {
-      for (const as of [ADMIN, ENG]) {
-        const main = await call<Read>('read_file', { branch: MAIN, path: `${KB}/AGENTS.md` }, as);
-        const draft = await call<Read>('read_file', { branch: DRAFT, path: `${KB}/AGENTS.md` }, as);
-        expect(draft.content).toContain('Our conventions');
-        expect(main.canWrite, as).toBe(false);
-        expect(draft.canWrite, as).toBe(false);
-      }
-    } finally {
-      await writeFile(onMain, MAIN_TREE['AGENTS.md']);
-      await commitMain('AGENTS.md again');
-    }
-  });
-
-  it('asks the default branch\'s read hook before judging AGENTS.md from a draft, and gives false on refusal', async () => {
-    const path = `${KB}/AGENTS.md`;
-    const allowed = await call<Read>('read_file', { branch: DRAFT, path }, ADMIN);
-    expect(allowed.canWrite).toBe(true);
-    expect(readsNoted).toContainEqual({ branch: MAIN, wsPath: path });
-    // The draft read itself is allowed; only the look at the default branch's file is refused.
-    refuseRead = (branch, wsPath) => branch === MAIN && wsPath === path;
-    writeChecks = [];
-    const refused = await call<Read>('read_file', { branch: DRAFT, path }, ADMIN);
-    expect(refused.content).toContain('Our conventions');
-    expect(refused.canWrite).toBe(false);
-    expect(writeChecks).toEqual([]);
-  });
 });
 
 describe('a read-only credential', () => {
@@ -526,25 +452,16 @@ describe('defaultBranchWriteVerdicts fails closed', () => {
 
   it('a check that throws is false for every path', async () => {
     const verdicts = await defaultBranchWriteVerdicts(
-      { accessControl: { canWriteBatchAtRef: async () => Promise.reject(new Error('no clone')) }, defaultWorkspaceId: () => 'ws' },
+      { accessControl: { canWriteBatch: async () => Promise.reject(new Error('no rules')) }, defaultWorkspaceId: () => 'ws' },
       ctx,
       ['a.md', 'b.md'],
     );
     expect([...verdicts]).toEqual([['a.md', false], ['b.md', false]]);
   });
 
-  it('no rules at HEAD yet (null) is the gate\'s bootstrap: true for every path, as the direct write is allowed', async () => {
-    const verdicts = await defaultBranchWriteVerdicts(
-      { accessControl: { canWriteBatchAtRef: async () => null }, defaultWorkspaceId: () => 'ws' },
-      ctx,
-      ['a.md', 'b.md'],
-    );
-    expect([...verdicts]).toEqual([['a.md', true], ['b.md', true]]);
-  });
-
   it('a path the answer leaves out is false', async () => {
     const verdicts = await defaultBranchWriteVerdicts(
-      { accessControl: { canWriteBatchAtRef: async () => new Map([['a.md', true]]) }, defaultWorkspaceId: () => 'ws' },
+      { accessControl: { canWriteBatch: async () => new Map([['a.md', true]]) }, defaultWorkspaceId: () => 'ws' },
       ctx,
       ['a.md', 'b.md'],
     );

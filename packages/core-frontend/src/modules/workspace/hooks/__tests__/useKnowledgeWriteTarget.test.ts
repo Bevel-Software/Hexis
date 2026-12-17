@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../../__tests__/branch-refs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { FileTreeEntry } from '@bevel-software/platform-shared';
@@ -37,7 +38,7 @@ vi.mock('../useMergedWorkspaceTree', () => ({
 import { useKnowledgeWriteTarget } from '../useKnowledgeWriteTarget';
 
 const ROOT = 'kb/KnowledgeBase';
-const DRAFT = 'alice/draft';
+const DRAFT = primaryBranch('alice/draft');
 let writable = new Set<string>();
 let readable = new Set<string>();
 
@@ -78,7 +79,7 @@ async function settledTarget(over: Partial<typeof workspace.current> = {}, shown
 beforeEach(() => {
   writable = new Set();
   readable = new Set();
-  workspace.current = { workspaceId: 'ws-1', workspaceBranch: 'target-company-state', kbDirName: 'kb', openFilePath: null };
+  workspace.current = { workspaceId: 'ws-1', workspaceBranch: primaryBranch('target-company-state'), kbDirName: 'kb', openFilePath: null };
   merged.tree = FOLDERS;
   batch.mockReset().mockImplementation(async (_ws, paths, verb = 'write') => ({
     results: Object.fromEntries(paths.map((p) => [p, (verb === 'read' ? readable : writable).has(p)])),
@@ -298,5 +299,39 @@ describe('useKnowledgeWriteTarget on a draft branch', () => {
     batch.mockRejectedValue(new Error('HTTP 500'));
     const { result } = await settledTarget({ workspaceBranch: DRAFT });
     expect(result.current.folder).toBeNull();
+  });
+});
+
+/**
+ * A page of no space (b34e9d7a8): no Knowledge folder on screen, so nothing is
+ * asked and the answer is known at once, nowhere, even when an answer about
+ * the space just left named a folder.
+ */
+describe('useKnowledgeWriteTarget with no Knowledge folder on screen', () => {
+  it('is settled at once with no folder, asking nothing', () => {
+    show({ openFilePath: null });
+    const { result } = renderHook(() => useKnowledgeWriteTarget(null));
+    expect(result.current.settled).toBe(true);
+    expect(result.current.folder).toBeNull();
+    expect(batch).not.toHaveBeenCalled();
+  });
+
+  it('drops the folder an earlier answer named once the page on screen is in no space', async () => {
+    writable = new Set(['KnowledgeBase']);
+    show();
+    const { result, rerender } = renderHook(({ root }: { root: string | null }) => useKnowledgeWriteTarget(root), {
+      initialProps: { root: ROOT as string | null },
+    });
+    await waitFor(() => expect(result.current.folder).toBe(ROOT));
+    rerender({ root: null });
+    expect(result.current.settled).toBe(true);
+    expect(result.current.folder).toBeNull();
+  });
+
+  it('is not settled before the workspace is known', () => {
+    show({ kbDirName: null as unknown as string });
+    const { result } = renderHook(() => useKnowledgeWriteTarget(null));
+    expect(result.current.folder).toBeNull();
+    expect(result.current.settled).toBe(false);
   });
 });

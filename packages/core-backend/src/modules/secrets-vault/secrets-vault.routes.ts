@@ -20,6 +20,7 @@ import type { IConnectionProbeService } from '../connection-probe/index.js';
 import { utcpNamespacedKey } from '../../shared/utcp-namespace.js';
 import type { IAccessControl } from '../access/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
+import type { CataloguePlaces } from '../spaces/index.js';
 import type { IBots, Principal } from '../bots/index.js';
 import '../auth/index.js'; // Express Request augmentation (req.userId / req.userEmail)
 
@@ -36,6 +37,8 @@ export interface SecretsVaultRoutesDeps {
   userOf?: (userId: string) => Promise<Principal | null>;
   /** The released branch's clone — where the `.tool` files the access verdicts are read from live. */
   kb: Pick<KbContext, 'defaultWorkspaceId'>;
+  /** Where each tool's file is kept and judged. Absent: every tool is the first repository's. */
+  places: Pick<CataloguePlaces, 'ask'>;
   /** Source of `.tool` manuals + their declared variable scopes (default-branch catalog). */
   toolManualService: IToolManualService;
   /** Gates who may set a tool's ADMIN (shared) secrets — writers of the `.tool` file. */
@@ -157,7 +160,7 @@ export function isSafeReturnPath(returnTo: unknown): returnTo is string {
  * `req.userId` — secrets are private per user. Mounted behind the JWT middleware.
  */
 export function createSecretsVaultRoutes(deps: SecretsVaultRoutesDeps): express.Router {
-  const { secretsVault, toolManualService, accessControl, connectionProbe, kb } = deps;
+  const { secretsVault, toolManualService, accessControl, connectionProbe } = deps;
   const router = express.Router();
   // A FUNCTION, not a constant. Routers are constructed at boot, and on a
   // deployment configured through the setup screen the branch model does not
@@ -166,7 +169,11 @@ export function createSecretsVaultRoutes(deps: SecretsVaultRoutesDeps): express.
   // body see it; a construction-time capture would keep handing an empty
   // workspace id to the access resolver until the next restart ("Invalid
   // workspace ID" on every /secrets/tools call).
-  const defaultWs = () => kb.defaultWorkspaceId();
+  const { places } = deps;
+  // Who may write a tool is asked in the repository that holds its file: a
+  // tool of a space kept in another repository has its rules there.
+  const canWriteTool = (email: string, toolPath: string) =>
+    places.ask(toolPath, (wsId, repositoryPath) => accessControl.canWrite(wsId, email, repositoryPath), false);
 
   // The vault key = the exact key UTCP looks the var up under (doubles underscores
   // in the manual namespace), so storage and resolution agree for snake_case ids.
@@ -358,7 +365,7 @@ export function createSecretsVaultRoutes(deps: SecretsVaultRoutesDeps): express.
           path: m.path,
           type: m.type,
           setup: m.setup ?? null,
-          canWrite: await accessControl.canWrite(defaultWs(), email, m.path),
+          canWrite: await canWriteTool(email, m.path),
           variables: (m.variables ?? []).map((v) => {
             const key = varKey(m.name, v.name);
             const st = statusByKey.get(key);
@@ -433,7 +440,7 @@ export function createSecretsVaultRoutes(deps: SecretsVaultRoutesDeps): express.
         await Promise.all(
           manuals.map(
             async (m) =>
-              [m.slug, await accessControl.canWrite(defaultWs(), email, m.path)] as const,
+              [m.slug, await canWriteTool(email, m.path)] as const,
           ),
         ),
       );
@@ -564,7 +571,7 @@ export function createSecretsVaultRoutes(deps: SecretsVaultRoutesDeps): express.
       if (found.variable.scope !== 'admin') {
         return void res.status(422).json({ error: 'This variable is set by each user, not the tool owner.' });
       }
-      if (!(await accessControl.canWrite(defaultWs(), email, found.manual.path))) {
+      if (!(await canWriteTool(email, found.manual.path))) {
         return void res.status(403).json({ error: 'You need write access to this tool to set its shared secrets.' });
       }
       const body = req.body ?? {};
@@ -621,7 +628,7 @@ export function createSecretsVaultRoutes(deps: SecretsVaultRoutesDeps): express.
       if (!found.variable.oauth) {
         return void res.status(422).json({ error: 'This variable is not an OAuth sign-in.' });
       }
-      if (!(await accessControl.canWrite(defaultWs(), email, found.manual.path))) {
+      if (!(await canWriteTool(email, found.manual.path))) {
         return void res.status(403).json({ error: 'You need write access to this tool to set its client secret.' });
       }
       // A declaration that names only its client id is completed from the
@@ -734,7 +741,7 @@ export function createSecretsVaultRoutes(deps: SecretsVaultRoutesDeps): express.
             });
           }
           const shared = signIn.scope === 'admin';
-          if (shared && !(await accessControl.canWrite(defaultWs(), email, manual.path))) {
+          if (shared && !(await canWriteTool(email, manual.path))) {
             return void res.status(403).json({ error: 'Only a writer of this tool can connect its workspace account.' });
           }
           const { url } = await port.start({
@@ -795,7 +802,7 @@ export function createSecretsVaultRoutes(deps: SecretsVaultRoutesDeps): express.
     try {
       const found = await findManualVar(email, req.params.slug, req.params.var);
       if (!found) return void res.status(404).json({ error: 'Tool or variable not found' });
-      if (!(await accessControl.canWrite(defaultWs(), email, found.manual.path))) {
+      if (!(await canWriteTool(email, found.manual.path))) {
         return void res.status(403).json({ error: 'You need write access to this tool to remove its shared secrets.' });
       }
       await secretsVault.removeShared(varKey(found.manual.name, found.variable.name));

@@ -1,13 +1,10 @@
 import fs from 'node:fs';
 import {
-  AGENTS_DIR,
-  DATA_DIR,
   DEFAULT_KB_LAYOUT,
   FIXED_PLATFORM_FILE_NAMES,
   HEXIS_EXTENSION_NS,
   HEXIS_TOOLS_DIR,
   PERSONAL_DIR,
-  WORKFLOWS_DIR,
   PLUGIN_MANIFEST_FILE,
   PLUGIN_MCP_FILE,
   PLUGIN_SKILLS_DIR,
@@ -16,7 +13,7 @@ import {
 import { describe, expect, it } from 'vitest';
 import { hexisTools } from '../../../__tests__/hexis-catalog.js';
 import { agentGuideDir } from '../../../assets.js';
-import { GROUPS_YAML, SYNCED_GROUPS_YAML } from '../../access-model/index.js';
+
 import { platformInstructions } from '../../agent-instructions/index.js';
 import { BUNDLE_FILE } from '../../plugins/index.js';
 import type { UtcpTool } from '../../tool-registry/index.js';
@@ -214,18 +211,24 @@ describe('the guide names the folders and files kb-layout.ts defines', () => {
     expect(named.filter((part) => !parts.has(part)), 'a plugin part kb-layout.ts does not define').toEqual([]);
     expect([...parts].filter((part) => !named.includes(part)), 'a plugin part the guide never lays out').toEqual([]);
     expect(raw).toContain(`<Plugin>/${HEXIS_TOOLS_DIR}/`);
-    expect(raw).toContain(`{{pluginsDir}}/${PERSONAL_DIR}/<email part>-<id>/`);
-    expect(raw).toContain(`{{knowledgeBaseDir}}/${PERSONAL_DIR}/<email part>-<id>/`);
+    // A person's own skills and tools live in a personal space, not under the plugins root.
+    expect(raw).not.toContain(`{{pluginsDir}}/${PERSONAL_DIR}/<email part>-<id>/`);
+    // Private knowledge lives in a personal space, not under the knowledge root.
+    expect(raw).not.toContain(`{{knowledgeBaseDir}}/${PERSONAL_DIR}/<email part>-<id>/`);
   });
 
-  it('names the platform files and reserved folders by their defined names', async () => {
+  it('names the platform files by their defined names', async () => {
     const guide = (await agentGuideSections(DEFAULT_KB_LAYOUT)).map((s) => s.body).join('\n');
-    for (const name of [...FIXED_PLATFORM_FILE_NAMES, GROUPS_YAML, SYNCED_GROUPS_YAML, PREAMBLE_FILE, BUNDLE_FILE, DATA_DIR, AGENTS_DIR, WORKFLOWS_DIR]) {
+    for (const name of [...FIXED_PLATFORM_FILE_NAMES, BUNDLE_FILE]) {
       expect(guide, name).toContain(name);
     }
+    // The guide no longer lists the reserved folder names (42093f2e9). The
+    // preamble file is not read any more (the description is deployment
+    // data), so the guide does not point an agent at it.
+    expect(guide).not.toContain(PREAMBLE_FILE);
     // A lowercase `.yaml` or `.json` file the guide names is one of the
     // platform's: a misspelt one (`group.yaml`) is a file nothing reads.
-    const known = new Set([...FIXED_PLATFORM_FILE_NAMES, GROUPS_YAML, SYNCED_GROUPS_YAML, PLUGIN_MANIFEST_FILE, PLUGIN_MCP_FILE, BUNDLE_FILE]);
+    const known = new Set([...FIXED_PLATFORM_FILE_NAMES, PLUGIN_MANIFEST_FILE, PLUGIN_MCP_FILE, BUNDLE_FILE]);
     const files = inlineCode(guide).flatMap((code) => [...code.matchAll(/(?:^|\/)([a-z][a-z.-]*\.(?:yaml|json))$/g)].map((m) => m[1]!));
     expect(files.filter((file) => !known.has(file))).toEqual([]);
   });

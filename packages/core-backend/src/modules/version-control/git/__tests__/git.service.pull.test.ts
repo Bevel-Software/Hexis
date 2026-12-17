@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { testKbContext } from '../../../../__tests__/kb-context.js';
 import fs from 'node:fs/promises';
@@ -5,7 +6,6 @@ import path from 'node:path';
 import os from 'node:os';
 import { GitService } from '../git.service.js';
 import { PullRebaseConflictError } from '../../../../shared/domain-errors.js';
-import type { IAccessControl } from '../../../access/index.js';
 import { runGit, gitOut, stubVersionControlHooks, stubWorkspaceService } from './git-test-helpers.js';
 
 /** See git.service.createBranch.test.ts — same prod-mirroring layout. */
@@ -14,14 +14,14 @@ async function seedWorkspace(root: string, workspaceId: string): Promise<{
   repo: string;
 }> {
   const upstream = path.join(root, 'upstream.git');
-  await runGit(root, ['init', '--bare', '-b', 'target-company-state', upstream]);
+  await runGit(root, ['init', '--bare', '-b', primaryBranch('target-company-state'), upstream]);
 
   const seed = path.join(root, '.seed');
   await fs.mkdir(seed);
-  await runGit(seed, ['init', '-b', 'target-company-state']);
+  await runGit(seed, ['init', '-b', primaryBranch('target-company-state')]);
   await runGit(seed, ['remote', 'add', 'origin', upstream]);
   await runGit(seed, ['commit', '--allow-empty', '-m', 'init']);
-  await runGit(seed, ['push', 'origin', 'target-company-state']);
+  await runGit(seed, ['push', 'origin', primaryBranch('target-company-state')]);
   await runGit(upstream, ['symbolic-ref', 'HEAD', 'refs/heads/target-company-state']);
 
   const workspaceDir = path.join(root, workspaceId);
@@ -51,12 +51,12 @@ async function advanceOrigin(root: string, upstream: string): Promise<void> {
   await fs.writeFile(path.join(pusher, 'remote-change.txt'), 'from origin\n');
   await runGit(pusher, ['add', '.']);
   await runGit(pusher, ['commit', '-m', 'remote change']);
-  await runGit(pusher, ['push', 'origin', 'target-company-state']);
+  await runGit(pusher, ['push', 'origin', primaryBranch('target-company-state')]);
 }
 
 describe('GitService.pull', () => {
   let root: string;
-  const workspaceId = 'target-company-state';
+  const workspaceId = primaryBranch('target-company-state');
 
   beforeEach(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-git-pull-'));
@@ -169,7 +169,7 @@ describe('GitService.pull', () => {
     const originTip = await gitOut(repo, ['rev-parse', 'origin/target-company-state']);
     const hostile =
       `${strayCommit}\t\tbranch 'some-other-branch' of ${upstream}\n` +
-      `${originTip}\t\tbranch 'target-company-state' of ${upstream}\n`;
+      `${originTip}\t\tbranch primaryBranch('target-company-state') of ${upstream}\n`;
     const fetchHeadPath = path.join(repo, '.git', 'FETCH_HEAD');
     await fs.writeFile(fetchHeadPath, hostile);
 
@@ -202,7 +202,7 @@ describe('GitService.pull', () => {
     await fs.writeFile(path.join(repo, 'dash.html'), 'v0\n');
     await runGit(repo, ['add', '.']);
     await runGit(repo, ['commit', '-m', 'add dashboard']);
-    await runGit(repo, ['push', 'origin', 'target-company-state']);
+    await runGit(repo, ['push', 'origin', primaryBranch('target-company-state')]);
 
     // Origin advances independently...
     await advanceOrigin(root, upstream);
@@ -265,7 +265,7 @@ describe('GitService.pull', () => {
     const pusher = path.join(root, '.empty-pusher');
     await runGit(root, ['clone', upstream, pusher]);
     await runGit(pusher, ['commit', '--allow-empty', '-m', 'empty remote commit']);
-    await runGit(pusher, ['push', 'origin', 'target-company-state']);
+    await runGit(pusher, ['push', 'origin', primaryBranch('target-company-state')]);
     const headBefore = await gitOut(repo, ['rev-parse', 'HEAD']);
 
     const svc = new GitService(
@@ -294,7 +294,7 @@ describe('GitService.pull', () => {
     await fs.writeFile(path.join(repo, 'PR-7.html'), 'base\n');
     await runGit(repo, ['add', '.']);
     await runGit(repo, ['commit', '-m', 'add overview']);
-    await runGit(repo, ['push', 'origin', 'target-company-state']);
+    await runGit(repo, ['push', 'origin', primaryBranch('target-company-state')]);
 
     // Origin rewrites it one way...
     const pusher = path.join(root, '.conflict-pusher');
@@ -302,7 +302,7 @@ describe('GitService.pull', () => {
     await fs.writeFile(path.join(pusher, 'PR-7.html'), 'origin version\n');
     await runGit(pusher, ['add', '.']);
     await runGit(pusher, ['commit', '-m', 'origin rewrite']);
-    await runGit(pusher, ['push', 'origin', 'target-company-state']);
+    await runGit(pusher, ['push', 'origin', primaryBranch('target-company-state')]);
 
     // ...and the local branch rewrites it another way (the stranded commit).
     await fs.writeFile(path.join(repo, 'PR-7.html'), 'local version\n');
@@ -318,7 +318,7 @@ describe('GitService.pull', () => {
 
     const err = await svc.pull(workspaceId).then(() => null).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(PullRebaseConflictError);
-    expect((err as PullRebaseConflictError).branch).toBe('target-company-state');
+    expect((err as PullRebaseConflictError).branch).toBe(primaryBranch('target-company-state'));
     expect((err as PullRebaseConflictError).conflictedPaths).toEqual(['PR-7.html']);
 
     // The rebase was aborted: no in-progress rebase state, clean tree, and
@@ -334,42 +334,32 @@ describe('GitService.pull', () => {
     expect(onDisk.replace(/\r/g, '')).toBe('local version\n');
   });
 
-  // The branch's access model follows the head by what it is told. This pull
-  // lands (the head is at origin's commit) and still fails: the edit it set
-  // aside does not go back on. The model must hear of it all the same.
-  it("tells the branch's access model when the pull lands and putting the set-aside edit back fails", async () => {
+  // This pull lands (the head is at origin's commit) and still fails: the
+  // edit it set aside does not go back on.
+  it('lands the pull and reports the conflict when putting the set-aside edit back fails', async () => {
     const { upstream, repo } = await seedWorkspace(root, workspaceId);
     await fs.writeFile(path.join(repo, 'rules.md'), 'base\n');
     await runGit(repo, ['add', '.']);
     await runGit(repo, ['commit', '-m', 'add rules']);
-    await runGit(repo, ['push', 'origin', 'target-company-state']);
+    await runGit(repo, ['push', 'origin', primaryBranch('target-company-state')]);
     const pusher = path.join(root, '.stash-pusher');
     await runGit(root, ['clone', upstream, pusher]);
     await fs.writeFile(path.join(pusher, 'rules.md'), 'origin version\n');
     await runGit(pusher, ['add', '.']);
     await runGit(pusher, ['commit', '-m', 'origin rewrite']);
-    await runGit(pusher, ['push', 'origin', 'target-company-state']);
+    await runGit(pusher, ['push', 'origin', primaryBranch('target-company-state')]);
     const published = await gitOut(pusher, ['rev-parse', 'HEAD']);
     // In the tree and in no commit.
     await fs.writeFile(path.join(repo, 'rules.md'), 'local edit\n');
 
-    const dropped: string[] = [];
-    const accessControl = {
-      invalidate: (ws: string) => dropped.push(ws),
-      headMoved: () => undefined,
-      filesChanged: () => undefined,
-    } as unknown as IAccessControl;
     const svc = new GitService(
       stubWorkspaceService({ [workspaceId]: path.join(root, workspaceId) }),
       stubVersionControlHooks(),
       testKbContext(),
-      undefined,
-      accessControl,
     );
 
     await expect(svc.pull(workspaceId)).rejects.toBeInstanceOf(PullRebaseConflictError);
     expect(await gitOut(repo, ['rev-parse', 'HEAD'])).toBe(published);
-    expect(dropped).toEqual([workspaceId]);
   });
 
   // hasUnpushedCommits backs the worker's no-op arm (see runPendingCommit).
@@ -388,42 +378,10 @@ describe('GitService.pull', () => {
     await runGit(repo, ['commit', '-m', 'unpushed']);
     await expect(svc.hasUnpushedCommits(workspaceId)).resolves.toBe(true);
 
-    await runGit(repo, ['push', 'origin', 'target-company-state']);
+    await runGit(repo, ['push', 'origin', primaryBranch('target-company-state')]);
     await expect(svc.hasUnpushedCommits(workspaceId)).resolves.toBe(false);
   });
 
-  /**
-   * The question the roles.yaml preservation asks before pushing a restore it
-   * finds already committed: not "is there unpushed work" but "would the push
-   * fast-forward origin to HEAD". A clone behind origin answers no, and one
-   * whose tracking ref git cannot even resolve answers with an error — the
-   * guard that asks must fail closed on it, so the probe may not swallow it.
-   */
-  it('headContainsOrigin: true in sync and ahead, false behind origin, an error without a tracking ref', async () => {
-    const { repo } = await seedWorkspace(root, workspaceId);
-    const svc = new GitService(
-      stubWorkspaceService({ [workspaceId]: path.join(root, workspaceId) }),
-      stubVersionControlHooks(),
-      testKbContext(),
-    );
-
-    await expect(svc.headContainsOrigin(workspaceId)).resolves.toBe(true);
-
-    // Ahead: a local commit on top of origin's tip.
-    await fs.writeFile(path.join(repo, 'new.txt'), 'x\n');
-    await runGit(repo, ['add', '.']);
-    await runGit(repo, ['commit', '-m', 'unpushed']);
-    await expect(svc.headContainsOrigin(workspaceId)).resolves.toBe(true);
-
-    // Behind: publish it, then step the clone back before it.
-    await runGit(repo, ['push', 'origin', 'target-company-state']);
-    await runGit(repo, ['reset', '--hard', 'HEAD~1']);
-    await expect(svc.headContainsOrigin(workspaceId)).resolves.toBe(false);
-
-    // No tracking ref at all: not "false", an error.
-    await runGit(repo, ['checkout', '-b', 'never-pushed']);
-    await expect(svc.headContainsOrigin(workspaceId)).rejects.toThrow();
-  });
 });
 
 /**
@@ -456,28 +414,28 @@ describe('GitService.pull — an unpushed merge commit', () => {
    */
   async function seedUnpushedMerge(): Promise<{ repo: string; targetTip: string }> {
     const upstream = path.join(root, 'upstream.git');
-    await runGit(root, ['init', '--bare', '-b', 'target-company-state', upstream]);
+    await runGit(root, ['init', '--bare', '-b', primaryBranch('target-company-state'), upstream]);
 
     const seed = path.join(root, '.seed');
     await fs.mkdir(seed);
-    await runGit(seed, ['init', '-b', 'target-company-state']);
+    await runGit(seed, ['init', '-b', primaryBranch('target-company-state')]);
     await runGit(seed, ['remote', 'add', 'origin', upstream]);
     await fs.writeFile(path.join(seed, 'shared.txt'), 'one\n');
     await runGit(seed, ['add', '.']);
     await runGit(seed, ['commit', '-m', 'init']);
-    await runGit(seed, ['push', 'origin', 'target-company-state']);
+    await runGit(seed, ['push', 'origin', primaryBranch('target-company-state')]);
     // The proposal branch, forked here.
-    await runGit(seed, ['checkout', '-b', 'alice/deal']);
+    await runGit(seed, ['checkout', '-b', primaryBranch('alice/deal')]);
     await fs.writeFile(path.join(seed, 'proposal.txt'), 'alice proposes\n');
     await runGit(seed, ['add', '.']);
     await runGit(seed, ['commit', '-m', 'propose']);
-    await runGit(seed, ['push', 'origin', 'alice/deal']);
+    await runGit(seed, ['push', 'origin', primaryBranch('alice/deal')]);
     // The target moves on, in a file the proposal does not touch.
-    await runGit(seed, ['checkout', 'target-company-state']);
+    await runGit(seed, ['checkout', primaryBranch('target-company-state')]);
     await fs.writeFile(path.join(seed, 'elsewhere.txt'), 'someone else\n');
     await runGit(seed, ['add', '.']);
     await runGit(seed, ['commit', '-m', 'target moves']);
-    await runGit(seed, ['push', 'origin', 'target-company-state']);
+    await runGit(seed, ['push', 'origin', primaryBranch('target-company-state')]);
     const targetTip = await gitOut(seed, ['rev-parse', 'HEAD']);
 
     const workspaceDir = path.join(root, workspaceId);
@@ -486,7 +444,7 @@ describe('GitService.pull — an unpushed merge commit', () => {
     // `core.autocrlf=false` on the clone itself, not only afterwards: a
     // Windows git would otherwise check the files out with CRLF, and the
     // rebase's autostash of that "dirty" tree conflicts on reapply.
-    await runGit(root, ['-c', 'core.autocrlf=false', 'clone', '-b', 'alice/deal', upstream, repo]);
+    await runGit(root, ['-c', 'core.autocrlf=false', 'clone', '-b', primaryBranch('alice/deal'), upstream, repo]);
     await runGit(repo, ['config', 'user.email', 'workspace@bevel.test']);
     await runGit(repo, ['config', 'user.name', 'bevel Workspace']);
     await runGit(repo, ['config', 'core.autocrlf', 'false']);
@@ -501,11 +459,11 @@ describe('GitService.pull — an unpushed merge commit', () => {
 
     // Origin's alice/deal moves on too (the author saved from another client),
     // so the pull has a real rebase to do rather than nothing.
-    await runGit(seed, ['checkout', 'alice/deal']);
+    await runGit(seed, ['checkout', primaryBranch('alice/deal')]);
     await fs.writeFile(path.join(seed, 'proposal.txt'), 'alice proposes\nand adds\n');
     await runGit(seed, ['add', '.']);
     await runGit(seed, ['commit', '-m', 'another save']);
-    await runGit(seed, ['push', 'origin', 'alice/deal']);
+    await runGit(seed, ['push', 'origin', primaryBranch('alice/deal')]);
 
     return { repo, targetTip };
   }

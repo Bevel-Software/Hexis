@@ -15,13 +15,11 @@ import type { IAdminAccessService } from '../../admin/admin.interface.js';
 import { createWorkspaceRoutes } from '../workspace.routes.js';
 import type { ICreatorAccess } from '../../access-model/creator.js';
 import type { WorkspaceService } from '../workspace.service.js';
-import { AccessDeniedError } from '../../access-model/access-errors.js';
+import { AccessFileNotEditedError } from '../../kb-fs/index.js';
+import { primaryWorkspaceId } from '../../../__tests__/branch-refs.js';
+import { branchRefFor, workspaceIdForBranch } from '../../../shared/workspace-id.js';
 
-const stubCreatorAccess: ICreatorAccess = {
-  planForCreate: async () => null,
-  grantInExtractedFile: async () => null,
-  noteAccessFileWritten: () => {},
-};
+const stubCreatorAccess: ICreatorAccess = { grantForCreate: async () => {} };
 
 /**
  * Contract test for DELETE /workspace/:id/file on a *directory* target —
@@ -60,12 +58,7 @@ async function makeHarness(): Promise<Harness> {
     canDownload: vi.fn(),
     eligibleWriters: vi.fn(),
     eligibleWriterEmails: vi.fn(),
-    invalidate: vi.fn(),
     findEmailByHash: vi.fn(),
-    canWriteAtRef: vi.fn(),
-    canWriteBatchAtRef: vi.fn(),
-    eligibleWritersAtRef: vi.fn(),
-    eligibleWritersForPathsAtRef: vi.fn(),
   } as unknown as IAccessControl;
 
   // deleteFile just removes the file from disk — the lock/commit machinery is
@@ -76,6 +69,8 @@ async function makeHarness(): Promise<Harness> {
     // A draft with a checkout: its writes go to it.
     writesToStore: vi.fn(async () => false),
     withFolderTurn: async <T>(_id: string, _dir: string, op: () => Promise<T>) => op(),
+    // Not a space's default branch: the per-file deletes of a draft or a checkout.
+    changesAsNodes: () => false,
     deleteFile: vi.fn(async (_id: string, relPath: string) => {
       await fs.rm(path.resolve(workspaceDir, relPath));
     }),
@@ -100,7 +95,7 @@ async function makeHarness(): Promise<Harness> {
   const app = express();
   app.use(express.json());
   app.use('/api', (req, _res, next) => {
-    (req as any).userId = USER_ID;
+    req.userId = USER_ID;
     next();
   });
   app.use('/api', createWorkspaceRoutes(
@@ -227,12 +222,13 @@ describe('DELETE /workspace/:id/file — one file identity', () => {
 });
 
 /**
- * The root's `access.md` and `roles.yaml` govern the whole repository, so the
- * app's delete route refuses them — with the sentence `delete_file` and the
- * explorer use — before a lock is taken. A nested `access.md` is a file like
- * any other here: the lock gate decides whether the caller may write it.
+ * An `access.md` is written by Hexis. The lock refuses a delete of one
+ * (`acquireLock`, see version-control.service.access-file.test.ts), and the
+ * route answers what the lock said. It goes only with its whole folder: the
+ * folder's delete says so on each file's lock. A `roles.yaml` is a file like
+ * any other, at the root too: roles are not a file.
  */
-describe('DELETE /workspace/:id/file — the repository\'s own files', () => {
+describe('DELETE /workspace/:id/file — access.md and roles.yaml', () => {
   let h: Harness | null = null;
   afterEach(async () => {
     if (h) {
@@ -242,31 +238,55 @@ describe('DELETE /workspace/:id/file — the repository\'s own files', () => {
     h = null;
   });
 
-  const del = (base: string, p: string) =>
-    fetch(`${base}/api/workspace/${WORKSPACE_ID}/file?path=${encodeURIComponent(p)}`, { method: 'DELETE' });
+  const del = (base: string, p: string, workspaceId = WORKSPACE_ID) =>
+    fetch(`${base}/api/workspace/${workspaceId}/file?path=${encodeURIComponent(p)}`, { method: 'DELETE' });
 
-  it.each(['access.md', 'roles.yaml'])('refuses the root %s with one sentence and leaves it', async (name) => {
+  it.each(['access.md', 'Team/access.md'])('answers the lock\'s refusal of %s with its one sentence and leaves the file', async (name) => {
     h = await makeHarness();
-    await fs.mkdir(h.repoDir, { recursive: true });
+    await fs.mkdir(path.join(h.repoDir, 'Team'), { recursive: true });
     await fs.writeFile(path.join(h.repoDir, name), 'x', 'utf-8');
+    h.acquireLockMock.mockRejectedValueOnce(new AccessFileNotEditedError(`${KB}/${name}`));
 
     const res = await del(h.baseUrl, name);
 
     expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({ error: `${name} is the repository's own file and cannot be deleted.` });
+    expect(await res.json()).toEqual({
+      error: 'access.md is written by Hexis from the access settings and is not edited; change access in the Share dialog.',
+      kind: 'access-file-not-edited',
+      path: `${KB}/${name}`,
+    });
+    // Asked as a file's own delete: no word of a folder.
+    expect(h.acquireLockMock).toHaveBeenCalledWith(WORKSPACE_ID, WORKSPACE_ID, `${KB}/${name}`, USER);
     expect(h.deleteFileMock).not.toHaveBeenCalled();
     expect(await exists(path.join(h.repoDir, name))).toBe(true);
   });
 
-  it('deletes a nested access.md like any file, and a nested roles.yaml too', async () => {
+  it('a folder\'s delete takes its access.md along: each file\'s lock says it goes with its folder', async () => {
     h = await makeHarness();
     await fs.mkdir(path.join(h.repoDir, 'Team'), { recursive: true });
-    await fs.writeFile(path.join(h.repoDir, 'Team/access.md'), '---\nread: Admin\n---\n', 'utf-8');
+    await fs.writeFile(path.join(h.repoDir, 'Team/access.md'), 'x', 'utf-8');
+    await fs.writeFile(path.join(h.repoDir, 'Team/notes.md'), 'n', 'utf-8');
+
+    const res = await del(h.baseUrl, 'Team');
+
+    expect(res.status).toBe(200);
+    const folderLocks = h.acquireLockMock.mock.calls.filter((c) => (c[2] as string).startsWith(`${KB}/Team/`));
+    expect(folderLocks.map((c) => [c[2], c[4]]).sort()).toEqual([
+      [`${KB}/Team/access.md`, { withFolder: true }],
+      [`${KB}/Team/notes.md`, { withFolder: true }],
+    ]);
+    expect(await exists(path.join(h.repoDir, 'Team'))).toBe(false);
+  });
+
+  it('deletes a roles.yaml wherever it is', async () => {
+    h = await makeHarness();
+    await fs.mkdir(path.join(h.repoDir, 'Team'), { recursive: true });
     await fs.writeFile(path.join(h.repoDir, 'Team/roles.yaml'), 'content', 'utf-8');
+    await fs.writeFile(path.join(h.repoDir, 'roles.yaml'), 'content', 'utf-8');
     // Not emptied by these deletes, so no placeholder needs keeping.
     await fs.writeFile(path.join(h.repoDir, 'Team/notes.md'), 'n', 'utf-8');
 
-    for (const p of ['Team/access.md', 'Team/roles.yaml']) {
+    for (const p of ['Team/roles.yaml', 'roles.yaml']) {
       const res = await del(h.baseUrl, p);
       expect(res.status).toBe(200);
       expect(h.deleteFileMock).toHaveBeenCalledWith(WORKSPACE_ID, `${KB}/${p}`, expect.objectContaining({ email: USER.email }));
@@ -274,36 +294,33 @@ describe('DELETE /workspace/:id/file — the repository\'s own files', () => {
     }
   });
 
-  it('refuses a nested access.md with the ordinary write refusal when the caller may not write it', async () => {
-    h = await makeHarness();
-    await fs.mkdir(path.join(h.repoDir, 'Team'), { recursive: true });
-    await fs.writeFile(path.join(h.repoDir, 'Team/access.md'), '---\nwrite: Admin\n---\n', 'utf-8');
-    // The write gate lives inside `acquireLock`; it refuses as it does for any file.
-    const refusal = new AccessDeniedError({ path: 'Team/access.md', eligibleRoles: ['Admin'], eligibleUsers: [] });
-    h.acquireLockMock.mockRejectedValueOnce(refusal);
-
-    const res = await del(h.baseUrl, 'Team/access.md');
-
-    expect(res.status).toBe(403);
-    const body = (await res.json()) as { error: string };
-    expect(body.error).toBe(refusal.message);
-    expect(body.error).not.toContain('platform file');
-    expect(body.error).not.toContain("repository's own file");
-    expect(h.deleteFileMock).not.toHaveBeenCalled();
-    expect(await exists(path.join(h.repoDir, 'Team/access.md'))).toBe(true);
-  });
-
   it('refuses a reserved top-level folder as delete_folder does, and leaves what it holds', async () => {
     h = await makeHarness();
     await fs.mkdir(path.join(h.repoDir, 'KnowledgeBase/Product'), { recursive: true });
     await fs.writeFile(path.join(h.repoDir, 'KnowledgeBase/Product/Plan.md'), 'p', 'utf-8');
 
-    const res = await del(h.baseUrl, `${KB}/KnowledgeBase`);
+    // A branch of the repository the deployment had before spaces: the only one whose top folders the layout names.
+    const res = await del(h.baseUrl, `${KB}/KnowledgeBase`, primaryWorkspaceId('feature-branch'));
 
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ error: 'KnowledgeBase/ is a platform folder and cannot be moved or deleted.' });
     expect(h.deleteFileMock).not.toHaveBeenCalled();
     expect(await exists(path.join(h.repoDir, 'KnowledgeBase/Product/Plan.md'))).toBe(true);
+  });
+
+  // The other side: in a space's own repository the top is the space's, and a folder of one of those names is a person's.
+  it.each(['KnowledgeBase', 'Skills', 'Plugins'])('deletes a top folder %s in a repository of its own (~docs~main): it is a person\'s own', async (name) => {
+    h = await makeHarness();
+    await fs.mkdir(path.join(h.repoDir, `${name}/Product`), { recursive: true });
+    await fs.writeFile(path.join(h.repoDir, `${name}/Product/Plan.md`), 'p', 'utf-8');
+    const docs = workspaceIdForBranch(branchRefFor('docs', 'main'));
+    expect(docs).toBe('~docs~main');
+
+    const res = await del(h.baseUrl, `${KB}/${name}`, docs);
+
+    expect(res.status).toBe(200);
+    expect(h.deleteFileMock).toHaveBeenCalledWith(docs, `${KB}/${name}/Product/Plan.md`, expect.objectContaining({ email: USER.email }));
+    expect(await exists(path.join(h.repoDir, name))).toBe(false);
   });
 
   it.each([KB, `${KB}/`])('refuses the repository root as a folder (%j) and leaves its own files', async (p) => {

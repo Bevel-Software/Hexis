@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_BRANCH, type FileTreeEntry } from '@bevel-software/platform-shared';
+import type { FileTreeEntry } from '@bevel-software/platform-shared';
+import { catalogueFileOf } from '../../spaces';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Banner, Button } from '../../../shared/components';
 import { cn } from '../../../lib/utils';
@@ -65,13 +66,14 @@ export function PluginPage() {
   const [filterOn, setFilterOn] = useState(false);
   const [refreshState, setRefreshState] = useState<'idle' | 'spin' | 'done'>('idle');
   /**
-   * Which folder's `access.md` the Manage-access dialog is on, as the dialog
+   * Which folder the Manage-access dialog is on, as the dialog
    * itself addresses it. Held as the ENTRY rather than the repo-relative
    * folder every opener here names, because retargeting at an ancestor hands
    * back an entry — and the gallery and the skill page hold it the same way.
    * `setManageFolder` is the openers' door in, and builds one from a folder.
    */
   const [manageTarget, setManageTarget] = useState<FileTreeEntry | null>(null);
+  const [manageWorkspace, setManageWorkspace] = useState('');
   /** Bumped when an access edit lands, so the join-request surface refetches. */
   const [accessRevision, setAccessRevision] = useState(0);
   /** The proposal — skill or tool — being reviewed, if the reader opened one. */
@@ -245,21 +247,17 @@ export function PluginPage() {
   }
 
   /**
-   * Open the access dialog on a repo-relative folder — what every opener on
-   * this page names, from the title row's `Share` to a skill card's.
-   *
-   * `kbDirName` gates it because the resolver addresses files repo-relative
-   * and the dialog strips that prefix — without it the path we would hand over
-   * is not the path we mean. Same guard the skill dialog uses.
+   * Open the access dialog on a folder named by its catalogue path — what
+   * every opener on this page names, from the title row's `Share` to a skill
+   * card's. The rules are edited on the default branch of the space that
+   * keeps the folder: a linked skill can be in another space than the plugin.
    */
   const setManageFolder = useCallback(
     (folder: string) => {
-      if (!kbDirName) return;
-      setManageTarget({
-        name: folder.split('/').pop() ?? folder,
-        relativePath: `${kbDirName}/${folder}`,
-        type: 'directory',
-      });
+      const file = kbDirName ? catalogueFileOf(folder, kbDirName) : null;
+      if (!file) return;
+      setManageWorkspace(file.workspaceId);
+      setManageTarget({ name: folder.split('/').pop() ?? folder, relativePath: file.workspacePath, type: 'directory' });
     },
     [kbDirName],
   );
@@ -277,11 +275,9 @@ export function PluginPage() {
         // Keyed on the path, so retargeting at an ancestor remounts it against
         // that folder — the gallery's arrangement exactly.
         key={manageTarget.relativePath}
-        // The Library speaks the DEFAULT branch: this page lists what is on
-        // it, so the rules it shares are edited where it read them, whatever
-        // branch the ambient workspace happens to be on. Same choice the
-        // gallery's Share and the skill page's make.
-        workspaceId={encodeURIComponent(DEFAULT_BRANCH)}
+        // The default branch of the space that keeps the folder, whatever
+        // branch the ambient workspace happens to be on.
+        workspaceId={manageWorkspace}
         entry={manageTarget}
         // The `Manage <Folder> →` walk. A skill card's Share lands on a folder
         // that usually inherits its rules from this plugin, and without this
@@ -345,9 +341,10 @@ export function PluginPage() {
   // What the page CALLS the plugin — its display name. `plugin` stays the
   // identity: the URL, the grants, the API.
   const label = pluginLabel(plugin, data.pluginSummaries);
-  // Where its files ARE, below the plugins root — what the manifest button
-  // and the extensions listing build paths from. The identity is not a path.
-  const folderBelowRoot = primaryFolder ? primaryFolder.slice(primaryFolder.indexOf('/') + 1) : plugin;
+  // Where its files ARE, as the catalogue names it (`<Space>/<folder>`) —
+  // what the manifest button and the extensions listing build paths from.
+  // The identity is not a path.
+  const pluginFolder = primaryFolder ?? plugin;
 
   return (
     <div className="pb-14">
@@ -387,7 +384,7 @@ export function PluginPage() {
         <div className="flex flex-none items-center gap-1">
           <ManifestButton
             kbDirName={kbDirName}
-            folder={folderBelowRoot}
+            folder={pluginFolder}
             canWrite={summary?.canWrite === true}
             managed={summary?.linksAreManaged !== false}
           />
@@ -682,16 +679,15 @@ export function PluginPage() {
         />
       )}
 
-      <ClientExtensionsSection kbDirName={kbDirName} folder={folderBelowRoot} />
+      <ClientExtensionsSection kbDirName={kbDirName} folder={pluginFolder} />
       {/* Last, and closed by default: the file behind the page, for whoever
           wants to see exactly what the plugin declares. Only once the SUMMARY
-          is in: it is what says where the plugin's folder is (a nested
-          plugin's is not `Plugins/<identity>`) and which manifest file it
-          carries — before it, `folderBelowRoot` is a guess from the URL. */}
+          is in: it is what says where the plugin's folder is and which
+          manifest file it carries — before it, `pluginFolder` is a guess from the URL. */}
       {summary && (
         <ManifestSection
           kbDirName={kbDirName}
-          folder={folderBelowRoot}
+          folder={pluginFolder}
           managed={summary.linksAreManaged !== false}
           canWrite={summary.canWrite}
         />
@@ -706,9 +702,9 @@ export function PluginPage() {
  * spoken the way a person lists them.
  *
  * "Its editors" is not a placeholder for a list that failed to load: a skill
- * root whose access file names nobody is still writable by the platform's
- * admins through the rescue on `access.md`, so the sentence stays true and
- * stays actionable when the list comes back empty.
+ * root whose rules name nobody still has its access changed by the
+ * platform's admins, so the sentence stays true and stays actionable when the
+ * list comes back empty.
  */
 function editorsText(link: UnrepairedLink): string {
   return joinNames([...link.editors.roles, ...link.editors.users.map((u) => u.name)]) || 'Its editors';

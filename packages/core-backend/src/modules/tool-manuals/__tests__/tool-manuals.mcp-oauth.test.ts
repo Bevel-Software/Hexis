@@ -323,7 +323,7 @@ describe('ToolManualService — MCP OAuth auto-discovery decoration', () => {
       expect(stale.variables?.[0].oauth?.clientId).toBe('client-A');
 
       const live = await svc.liveDeclaration('user@example.com', 'hubspot', 'HUBSPOT_TOKEN');
-      expect(live?.manual.name).toBe('hubspot');
+      expect(live?.manual?.name).toBe('hubspot');
       expect(live?.variable?.oauth).toEqual({ clientId: 'client-B', ...HUBSPOT_ENDPOINTS, scopes: ['crm.read'] });
     });
 
@@ -373,7 +373,7 @@ describe('ToolManualService — MCP OAuth auto-discovery decoration', () => {
         providerForDeclaredClient: async () => ({ status: 'unsupported' as const, reason: 'no authorization-server metadata' }),
       }).liveDeclaration('user@example.com', 'hubspot', 'HUBSPOT_TOKEN');
       expect(stuck?.variable?.oauth).toEqual({ clientId: 'owner-app' });
-      expect(stuck?.manual.setup).toEqual({ kind: 'oauth-manual', reason: 'no authorization-server metadata' });
+      expect(stuck?.manual?.setup).toEqual({ kind: 'oauth-manual', reason: 'no authorization-server metadata' });
       warn.mockRestore();
     });
 
@@ -436,13 +436,16 @@ describe('ToolManualService — MCP OAuth auto-discovery decoration', () => {
       warn.mockRestore();
     });
 
+    // Was pinned (since 8013ad667): liveDeclaration resolved null ("no sign-in declared") when no space could be
+    // read, as the scan only marks itself `incomplete`. Fixed in 58a748b9b: an incomplete scan is an error for a
+    // sign-in start, in its own words rather than the workspace's.
     test('a workspace that cannot be opened is an error for a sign-in start, where the catalog answers empty', async () => {
       await writeDeclaredServer({ clientId: 'owner-app', ...HUBSPOT_ENDPOINTS });
-      const down = {
-        getOrCreateForBranch: async () => {
-          throw new Error('workspace unavailable');
-        },
-      } as unknown as WorkspaceService;
+      // Down every way a catalogue opens a branch: a draft's workspace, and a space's tree (8013ad667).
+      const unavailable = async () => {
+        throw new Error('workspace unavailable');
+      };
+      const down = { getOrCreateForBranch: unavailable, openForReading: unavailable, readPlaceOf: unavailable } as unknown as WorkspaceService;
       const allowAll = {
         canRead: async () => true,
         canReadBatch: async (_w: string, _e: string, paths: string[]) => new Map(paths.map((p) => [p, true])),
@@ -457,7 +460,7 @@ describe('ToolManualService — MCP OAuth auto-discovery decoration', () => {
       await expect(svc.listAccessible('user@example.com')).resolves.toEqual([]);
       // …but a sign-in start must not read that as "no sign-in declared".
       await expect(svc.liveDeclaration('user@example.com', 'hubspot', 'HUBSPOT_TOKEN')).rejects.toThrow(
-        'workspace unavailable',
+        'The tool files of a space could not be read, so this sign-in cannot be looked up.',
       );
     });
 
@@ -467,7 +470,7 @@ describe('ToolManualService — MCP OAuth auto-discovery decoration', () => {
       const svc = svcWith({ statusFor });
       // The zero-config variable is synthesised by the catalog, not declared in any file.
       const bare = await svc.liveDeclaration('user@example.com', 'notion', 'MCP_OAUTH');
-      expect(bare?.manual.name).toBe('notion');
+      expect(bare?.manual?.name).toBe('notion');
       expect(bare?.variable).toBeUndefined();
       expect(statusFor).not.toHaveBeenCalled();
 

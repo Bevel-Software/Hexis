@@ -14,6 +14,7 @@ import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
 import type { IAccessControl } from '../../access/access-control.interface.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { releasedPlacesOf, withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';
 
 /**
  * THE TWO HTTP SURFACES, over a real catalog.
@@ -78,13 +79,16 @@ const nextListing = () => {
  * catalog rather than two of their own.
  */
 async function baseUrlAs(email: string | undefined): Promise<{ base: string; service: ToolManualService }> {
-  const service = new ToolManualService(
-    workspaceService,
-    accessControl,
+  const service = withSpaces(
+    new ToolManualService(
+      withWorkingCopyReads(workspaceService, KB_DIR),
+      accessControl,
+      testKbContext({ kbDirName: KB_DIR }),
+      disk,
+      new KbPluginSource(disk, testKbContext({ kbDirName: KB_DIR })),
+      () => clock,
+    ),
     testKbContext({ kbDirName: KB_DIR }),
-    disk,
-    new KbPluginSource(disk, testKbContext({ kbDirName: KB_DIR })),
-    () => clock,
   );
   const app = express();
   app.use(express.json());
@@ -100,6 +104,7 @@ async function baseUrlAs(email: string | undefined): Promise<{ base: string; ser
     '/api',
     createSecretsVaultRoutes({
       kb: testKbContext({ kbDirName: KB_DIR }),
+      places: releasedPlacesOf(testKbContext({ kbDirName: KB_DIR })),
       secretsVault: { statusFor: async () => [] } as unknown as Parameters<
         typeof createSecretsVaultRoutes
       >[0]['secretsVault'],

@@ -1,23 +1,26 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH as DEFAULT_GIT_BRANCH } from '@bevel-software/platform-shared';
+const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
 import { testKbContext } from '../../../__tests__/kb-context.js';
 
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
-import { AccessControlService } from '../../access/access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 import { AccessMutationService } from '../../access/access-mutation.service.js';
 import { SkillService } from '../../skills/skills.service.js';
 import { ToolManualService } from '../../tool-manuals/tool-manuals.service.js';
-import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import { PRIMARY_REPOSITORY_KEY, workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { PluginIndexService } from '../plugins.service.js';
 import { PluginLinkIndex } from '../plugin-links.js';
 import { PluginLinksService } from '../plugin-links.service.js';
 import { KbPluginSource } from '../discovery/kb-plugin-source.js';
 import { MarketplaceCompilerService } from '../compile/marketplace-compiler.service.js';
 import { NodeGitRunner } from '../../version-control/git/node-git-runner.js';
+import { firstRepositorySpaces, withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';
 
 /**
  * A customer's repository, read as-is: lowercase `skills/` and `plugins/`
@@ -52,12 +55,15 @@ describe('bundle dialect, end to end', () => {
     const kb = testKbContext({ kbDirName: KB_DIR, layout: { knowledgeBaseDir: 'docs', skillsDir: 'skills', pluginsDir: 'plugins' } });
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-dialect-'));
     repo = path.join(root, wsId, KB_DIR);
-    const workspaceService = {
-      getOrCreateForBranch: async () => ({ id: wsId }),
-      getWorkspacePath: async (id: string) => path.join(root, id),
-      readFile: async (id: string, rel: string) => fs.readFile(path.join(root, id, rel), 'utf-8'),
-      ensureRemotesFetched: async () => undefined,
-    } as unknown as WorkspaceService;
+    const workspaceService = withWorkingCopyReads(
+      {
+        getOrCreateForBranch: async () => ({ id: wsId }),
+        getWorkspacePath: async (id: string) => path.join(root, id),
+        readFile: async (id: string, rel: string) => fs.readFile(path.join(root, id, rel), 'utf-8'),
+        ensureRemotesFetched: async () => undefined,
+      },
+      KB_DIR,
+    ) as unknown as WorkspaceService;
 
     await write('roles.yaml', 'roles:\n  Admin:\n    - admin@x.io\n');
     // Their scopes decide readability; everything here is open to signed-in people.
@@ -99,12 +105,26 @@ describe('bundle dialect, end to end', () => {
     const disk = new NodeFs();
     const source = new KbPluginSource(disk, kb);
     access = new AccessControlService(workspaceService, KB_DIR, disk, [], new NodeGitRunner(), kb);
-    skills = new SkillService(workspaceService, access, kb, disk);
-    tools = new ToolManualService(workspaceService, access, kb, disk, source);
-    links = new PluginLinkIndex(workspaceService, skills, access, kb, source);
-    index = new PluginIndexService(workspaceService, access, skills, tools, kb, source, Date.now, links);
-    compiler = new MarketplaceCompilerService(workspaceService, access, skills, links, kb, { name: 'acme', owner: 'Acme' }, source, disk, new NodeGitRunner());
-    linkService = new PluginLinksService(workspaceService, { runPendingCommit: async () => undefined }, access, new AccessMutationService(workspaceService, access, kb.kbDirName), skills, links, kb);
+    // The spaces a deployment from before spaces starts with: one per top folder, the registry's too.
+    const spaces = [
+      ...firstRepositorySpaces(kb.layout),
+      { id: 'space-configs', app: 'knowledge' as const, name: 'configs', kind: 'space' as const, repositoryKey: PRIMARY_REPOSITORY_KEY, folder: 'configs', formerNames: [] },
+    ];
+    skills = withSpaces(new SkillService(workspaceService, access, kb, disk), kb, spaces);
+    tools = withSpaces(new ToolManualService(workspaceService, access, kb, disk, source), kb, spaces);
+    links = withSpaces(new PluginLinkIndex(workspaceService, skills, access, kb, source), kb, spaces);
+    index = withSpaces(new PluginIndexService(workspaceService, access, skills, tools, kb, source, Date.now, links), kb, spaces);
+    // The tree is not a git checkout; the compile stamps what it cannot read as unknown.
+    compiler = withSpaces(
+      new MarketplaceCompilerService(workspaceService, access, skills, links, kb, { name: 'acme', owner: 'Acme' }, source, disk, async () => null),
+      kb,
+      spaces,
+    );
+    linkService = withSpaces(
+      new PluginLinksService(workspaceService, access, new AccessMutationService({ accessControl: access, rules: access.fixture.live, spaces: () => access.fixture.theSpaces(), principals: access.rolesGroups }), skills, links, kb),
+      kb,
+      spaces,
+    );
   });
   afterEach(async () => {
     await fs.rm(root, { recursive: true, force: true });

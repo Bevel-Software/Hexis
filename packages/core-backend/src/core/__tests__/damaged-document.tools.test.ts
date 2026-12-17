@@ -131,7 +131,6 @@ async function startPlatform(extractorOpts: WorkerDocumentExtractorOptions = {})
     undefined,
     undefined,
     undefined,
-    undefined,
     matcher,
   );
   app.use('/api', router);

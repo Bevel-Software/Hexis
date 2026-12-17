@@ -68,8 +68,8 @@ export interface IVersionControlService {
   draftNameFor(workspaceId: string, name: string, user: AuthUser): Promise<string>;
   /**
    * Delete a branch. Removes both local and origin refs in one call. The
-   * branch's author (per `<email-localpart>/...` naming) OR an admin (per the
-   * workspace's `roles.yaml`) can delete it. Admins can additionally remove
+   * branch's author (per `<email-localpart>/...` naming) OR an admin (a holder
+   * of the Admin role) can delete it. Admins can additionally remove
    * unprefixed CLI-created branches that have no recognisable author.
    *
    * `onlyIfNoRemote: true` is the legacy orphan-cleanup path: bypasses the
@@ -147,7 +147,7 @@ export interface IVersionControlService {
    * pull-conflict error AND queues a background recovery run attributed to
    * `user` when provided (falls back to the recovery bot).
    */
-  updateFromRemote(workspaceId: string, user?: AuthUser): Promise<void>;
+  updateFromRemote(workspaceId: string): Promise<void>;
   /**
    * The remote-sync step for ONE branch's clone, driven by a git host's
    * webhook or a pipeline rather than by a person's save. Pulls with the same
@@ -173,12 +173,6 @@ export interface IVersionControlService {
    * whether the clone was removed.
    */
   retireRemoteGoneClone(workspaceId: string): Promise<boolean>;
-  /**
-   * Hard-reset the workspace's checked-out branch to `origin/<branch>` (fetch
-   * first), discarding any local divergence. Break-glass primitive for
-   * roles.yaml recovery so the restoring commit can fast-forward on push.
-   */
-  resetToRemote(workspaceId: string, branch: string): Promise<void>;
   /**
    * Best-fit protected branch that `branch` was forked from — picks the
    * protected branch on origin yielding the smallest "ahead" count.
@@ -211,7 +205,7 @@ export interface IVersionControlService {
    * atomic change, then push. Unlike `commitChange` (one file at a time, guarded
    * at the commit boundary) this commits the whole dirty set together — for the
    * rare case where a group of files must land together or not at all (e.g. a
-   * role rename rewriting `roles.yaml` + every reference). Does NOT write
+   * group rename rewriting every rule that names the group). Does NOT write
    * content: the caller writes the files first (e.g. via the lock-aware
    * filesystem) and is responsible for any validation. Returns null on a
    * no-op — nothing to commit WITHIN SCOPE: with `onlyPaths` given, none of
@@ -223,20 +217,12 @@ export interface IVersionControlService {
    * concurrent save whose commit is still queued, and an unscoped commit
    * would sweep them in under this caller's author/summary. Omitted → the
    * whole dirty set (legacy behavior for flows that own the workspace).
-   *
-   * `push: 'queued'` (with `onlyPaths`): the commit is made before this
-   * answers, and its push is left to the commit queue, as a single file's
-   * save is. A push the host refuses is then told by the sync banner, not by
-   * this call. One exception: when the queue cannot take the push (its
-   * database is away), the push is made before this answers after all, and a
-   * refusal is this call's, as without the option.
    */
   commitChanges(
     workspaceId: string,
     user: AuthUser,
     summary: string,
     onlyPaths?: string[],
-    opts?: { push?: 'queued' },
   ): Promise<Change | null>;
   /** Per-file history. Newest first; clamps to ≤ 100 entries. */
   listChangesForFile(workspaceId: string, path: string, limit?: number): Promise<Change[]>;
@@ -341,49 +327,24 @@ export interface IVersionControlService {
    * Pessimistic per the spec. Auto-released when the lock expires past TTL
    * without a heartbeat — stale locks must not block forever.
    *
-   * `opts.coordination` acquires the lock as a PURE MUTEX: the implementation
-   * skips its write-permission gate for the path, because the caller only
-   * wants to serialize against the path's writer (e.g. hold a machine-owned
-   * file steady across a read → check → decide flow) and will never write the
-   * path itself. A coordination hold grants NO write authority — the mode is
-   * persisted on the lock row, and every path that would treat "you hold the
-   * lock" as write possession (`commitFileWhileLocked`, `releaseLock`'s
-   * commit enqueue) refuses a coordination hold. Contention, TTL, and
-   * heartbeat behave identically. Release ONLY via `releaseLockNoCommit` (or
-   * `releaseLockUntouched`) — `releaseLock` rejects rather than ever enqueue
-   * a commit for a hold that was never allowed to write. Internal callers
-   * only; never plumbed from a route.
-   *
-   * Every non-coordination acquire also passes the READ-BEFORE-WRITE gate, on
+   * Every acquire also passes the READ-BEFORE-WRITE gate, on
    * every branch: the caller must be able to read the path (for a new path,
    * where it lands), or the path must start a new folder directly under one
    * of the three roots (knowledge, skills, plugins). Nothing is created,
    * changed or removed where its author cannot see it, whatever write rules
    * say; a refusal is an `AccessDeniedError` whose `access.unreadable` names
-   * the place. A write that passed only as a platform-file restore is not
-   * asked — that rescue exists for a destination whose rules deny the admin
-   * making it.
+   * the place.
    *
-   * `opts.platformRestore` CLAIMS that this acquire is the destination side of
-   * an admin putting a misplaced platform file back (`access.md`, `roles.yaml`,
-   * `.bevelignore`, the agent guide), and names the move's `source` — the path the
-   * file is coming FROM, in the same spelling as `path`.
-   *
-   * It is a claim, not an authorisation. The implementation re-asks both
-   * halves of it: that source→path is a restore at all (a misplaced copy
-   * going back under its own name, never the root's own copy coming out —
-   * `isPlatformRestoreShape`), and that the access module
-   * (`canRestorePlatformFile`) lets this caller land this exact path. Only
-   * both yeses let the acquire past the write gate, so a caller that omits or
-   * fakes the source gains nothing: the gate never takes the route's word for
-   * which move this is.
+   * An `access.md` is written by the platform from the access rules, so a
+   * lock on one is refused, except with `opts.withFolder`: the file goes with
+   * its whole folder, in a folder's delete or move.
    */
   acquireLock(
     workspaceId: string,
     branch: string,
     path: string,
     user: AuthUser,
-    opts?: { coordination?: boolean; platformRestore?: { source: string } },
+    opts?: { withFolder?: boolean },
   ): Promise<AcquireLockResult>;
   /** Heartbeat to keep an acquired lock alive past its current TTL. */
   heartbeatLock(workspaceId: string, branch: string, path: string, user: AuthUser): Promise<FileLock>;
@@ -407,19 +368,8 @@ export interface IVersionControlService {
   /**
    * Release a held lock. The "I'm done editing this file" terminal signal.
    *
-   * **Does not commit or push synchronously.** This method enqueues a row in
-   * `pending_commits` and drops the lock, then returns `void`. The background
-   * `PendingCommitsWorker` claims the row, synthesises the commit subject
-   * (callers do *not* supply one — the worker derives a default from the path
-   * and any worker-side metadata), runs `commitFile` against whatever bytes
-   * are on disk, and pushes the result. Decoupling the user-visible lock
-   * release from git means a transient push failure no longer wedges the
-   * editor, and a process crash mid-commit becomes resumable instead of
-   * leaving an orphan on disk. See `lock-decoupling-plan.md` for the full
-   * design.
-   *
-   * The autosave-checkpoint timer and explicit `commitChange` calls land
-   * commits directly (no queue); `releaseLock` is queue-only.
+   * It asks for no commit: what was written under the lock is on the change
+   * queue already, and is committed from there.
    */
   releaseLock(
     workspaceId: string,
@@ -464,20 +414,8 @@ export interface IVersionControlService {
     user: AuthUser,
   ): Promise<void>;
   /**
-   * Whether the background commit queue holds a LIVE row (one the worker
-   * will still drive — pending or running, not a terminally-escalated one)
-   * for `(branch, path)`. Lets a caller that landed a commit but hit a push
-   * failure PROVE the retry vehicle exists instead of inferring it from
-   * lock state (a release that failed before its enqueue and a release that
-   * enqueued-then-dropped both leave the lock gone — only the queue itself
-   * can tell them apart).
-   */
-  hasQueuedCommit(workspaceId: string, branch: string, path: string): Promise<boolean>;
-  /**
    * Whether the workspace's local branch is ahead of (or has no) upstream —
-   * i.e. holds commits not yet published. The complement of `hasQueuedCommit`
-   * for push-retry proofs: no live queued row AND nothing unpushed means the
-   * worker already drained the row and published it.
+   * i.e. holds commits not yet published.
    */
   hasUnpushedCommits(workspaceId: string): Promise<boolean>;
   /** Current lock holder for `(branch, path)`, or null when nobody holds it. */
@@ -651,7 +589,7 @@ export interface IVersionControlService {
 
   /**
    * Delete a change request outright: close it and retire its source branch.
-   * Admin-only (write on `roles.yaml` at `origin/<base>`); refuses a merged
+   * For the author or an admin; refuses a merged
    * request.
    */
   deleteChangeRequest(number: number, user: AuthUser): Promise<void>;
@@ -747,21 +685,14 @@ export interface IVersionControlService {
    *     and `user` could not commit every file the merge changes directly to
    *     it. Decided against the target commit the merge is built on, not a
    *     workspace `HEAD` that may be behind it.
-   *   - refused (`VersionControlDomainError`, `kind: 'protected-merge-changes-roles'`,
-   *     status 403) when `targetBranch` is protected and the merge would
-   *     change its `roles.yaml` — whoever the caller is. Roles never change
-   *     through a merge; a change request's merge restores the target's copy
-   *     first, and this path refuses instead. Roles are changed in the app.
    *   - refused (`VersionControlDomainError`, `kind: 'merge-target-busy'`, status
    *     409) when `targetBranch`'s workspace still holds unshared edits: the
    *     merge resets it to the published tip, which would discard them.
    *
    * Conflicts write nothing and come back as `conflicts-need-resolution`.
    *
-   * Writes are committed asynchronously, so before merging this waits — up to
-   * 20 seconds, holding no lock — for `sourceBranch` to have no queued commit.
-   * Still queued after that, or a queued commit escalated to a person, comes
-   * back as `pending-commits` with nothing merged. A target that already held
+   * Writes are committed after they are answered, so before merging, what
+   * waits on `sourceBranch` is committed first. A target that already held
    * everything on the source comes back as `nothing-to-merge` with its tip;
    * `merged` means a merge commit was made.
    */
@@ -784,8 +715,6 @@ export interface IVersionControlService {
    *   - refused (`VersionControlDomainError`, `kind: 'branch-busy'`, 409) while the
    *     workspace holds edits not committed yet: a merge over them could lose
    *     them.
-   *   - `pending-commits` when writes on either branch are still being
-   *     committed (waited for, up to 20 seconds); nothing merged.
    *   - `merged` means the merge commit is PUBLISHED: the push runs inside the
    *     merge's own reservation, through the cooperative recovery every
    *     version-control push takes — a push the host rejects because the branch
@@ -796,21 +725,12 @@ export interface IVersionControlService {
    *     kept on the branch, unpublished, the checkout clean.
    *
    * Per-file read access to what a `conflicts` answer carries is the
-   * CALLER's to check and withhold, as for `fileAtBranch`. Resolutions come
-   * with `validateWrite`, the caller's pre-disk write gate (what its file
-   * writes take before a byte lands — a `roles.yaml` that must parse, say):
-   * required with them, refused without; asked with the workspace path and
-   * the content of every resolution that brings content, inside the merge's
-   * reservation before the merge runs; its throw refuses the update. A side
-   * kept whole brings no new content and is not asked.
+   * CALLER's to check and withhold, as for `fileAtBranch`.
    */
   updateBranch(
     workspaceId: string,
     user: AuthUser,
-    opts?: { from?: string } & (
-      | { resolutions?: undefined; validateWrite?: undefined }
-      | { resolutions: MergeResolution[]; validateWrite: (wsPath: string, content: string) => void | Promise<void> }
-    ),
+    opts?: { from?: string; resolutions?: MergeResolution[] },
   ): Promise<UpdateBranchOutcome>;
   /**
    * One file as `branch` has it, with the commit it was read at (`IGitService.readFileAtBranch`).

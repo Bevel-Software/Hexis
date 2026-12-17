@@ -35,9 +35,11 @@ export const INSTRUCTIONS_TOKEN_BUDGET = 2_000;
  * every registrar the root mounts, the change-request readers and `open_page`
  * included: 46 tools, 17,278 tokens at 0.35.0 (an earlier figure of 15,710
  * left those five out). 18,000 since `merge_change_request` came back
- * (about 430: 47 tools).
+ * (about 430: 47 tools). 19,000 since `get_access` and `set_access`: access
+ * rules left the files, so agents read and change them through these two
+ * (about 800: 49 tools).
  */
-export const TOOL_LIST_TOKEN_BUDGET = 18_000;
+export const TOOL_LIST_TOKEN_BUDGET = 19_000;
 
 /** The ceiling for a section a distribution adds, which core's checks cannot see: the same as core's own. */
 export const SECTION_TOKEN_BUDGET = 2_500;
@@ -90,7 +92,11 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
 });
 
 /**
- * Every core section at once: what `section: "all"` returns. 24,400 since
+ * Every core section at once: what `section: "all"` returns. 24,500 since
+ * `directory-structure` says that the root folders are spaces, that a space
+ * may be kept in a repository of its own, and that one call takes paths in
+ * one repository's spaces (about 85: the refusal of a call that mixes two is
+ * new, and an agent has no other place to learn why); 24,400 since
  * `access-control` says that approving a change takes `write`, not `owner`,
  * with the one more approval a moved file takes, and that rules which already
  * do what was asked get no change offered (about 65: agents asked who may
@@ -134,7 +140,7 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
  * README); 23,000 since the `onboarding` section (about 1,200) was added;
  * 21,500 before.
  */
-export const WHOLE_GUIDE_TOKEN_BUDGET = 24_400;
+export const WHOLE_GUIDE_TOKEN_BUDGET = 24_500;
 
 /** One task: the start section plus the sections it routes the task to. */
 export const TASK_TOKEN_BUDGET = 6_000;

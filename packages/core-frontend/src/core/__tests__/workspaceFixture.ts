@@ -10,11 +10,11 @@ import type { WorkspaceContextValue } from '../../modules/workspace';
 /** An idle session on `main` with nothing open; `overrides` set the rest. */
 export function makeShellWorkspace(overrides: Partial<WorkspaceContextValue> = {}): WorkspaceContextValue {
   return {
-    workspaceId: 'ws-1',
+    workspaceId: '~primary~main',
     kbDirName: 'knowledge-base',
     fileTree: null,
     bootstrapError: null,
-    workspaceBranch: 'main',
+    workspaceBranch: '~primary~main',
     retryBootstrap: () => {},
     openTabs: [],
     activeTab: null,

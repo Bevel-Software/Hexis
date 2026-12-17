@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
@@ -55,7 +56,7 @@ afterAll(() => patternMatcher.close());
 
 const KB = 'knowledge-base';
 const BRANCH = 'main';
-const WS = workspaceIdForBranch(BRANCH);
+const WS = workspaceIdForBranch(primaryBranch(BRANCH));
 const USER = { id: 'user-1', email: 'alice@example.com', name: 'Alice' };
 
 /** Every spelling of a path INSIDE the git folder (see `gitFolderFileSpellings`). `symlinked` goes through `knowledge-base/gitlink -> .git`. */
@@ -158,11 +159,7 @@ const allowAll = {
   eligibleWritersAtRef: async () => [],
 } as unknown as IAccessControl;
 
-const stubCreatorAccess = {
-  planForCreate: async () => null,
-  grantInExtractedFile: async () => null,
-  noteAccessFileWritten: () => {},
-} as unknown as ICreatorAccess;
+const stubCreatorAccess = { grantForCreate: async () => {} } as unknown as ICreatorAccess;
 
 async function listen(app: express.Express): Promise<{ server: Server; baseUrl: string }> {
   const server = await new Promise<Server>((resolve) => {
@@ -202,18 +199,18 @@ describe('workspace tools refuse the git folder', () => {
   let server: Server | undefined;
   let baseUrl = '';
   let versionControl: ReturnType<typeof makeVersionControl>;
-  let unzipSpy: ReturnType<typeof vi.spyOn>;
-  let bootstrappedSpy: ReturnType<typeof vi.spyOn>;
+  let unzipSpy: import('vitest').MockInstance<ReturnType<typeof newWorkspaceService>['unzipFile']>;
+  let bootstrappedSpy: import('vitest').MockInstance<ReturnType<typeof newWorkspaceService>['hasBootstrappedWorkspace']>;
   let getFilesystem: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
     versionControl = makeVersionControl();
-    const service = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB }), realDisk());
+    const service = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB, branchModel: { defaultBranch: BRANCH, protectedBranches: [BRANCH] } }), realDisk());
     unzipSpy = vi.spyOn(service, 'unzipFile');
     bootstrappedSpy = vi.spyOn(service, 'hasBootstrappedWorkspace');
     const lockingFs = new LockingFilesystem(
       { basePath: workspaceDir, contained: true },
-      { versionControl: versionControl as unknown as IVersionControlService, workspaceId: WS, branch: BRANCH, user: USER, kbDirName: KB },
+      { versionControl: versionControl as unknown as IVersionControlService, workspaceId: WS, branch: primaryBranch(BRANCH), user: USER, kbDirName: KB },
     );
     getFilesystem = vi.fn(async () => lockingFs);
     const resolve = async (auth: ToolAuth, signal: AbortSignal, sessionId?: string): Promise<ToolContext> => ({
@@ -241,12 +238,11 @@ describe('workspace tools refuse the git folder', () => {
       createToolHandlerFactory(resolve),
       new DocExtractService(join(root, 'doc-cache'), new WorkerDocumentExtractor()),
       allowAll,
-      testKbContext({ kbDirName: KB }),
+      testKbContext({ kbDirName: KB, branchModel: { defaultBranch: BRANCH, protectedBranches: [BRANCH] } }),
       { recoveryBotEmail: 'recovery-bot@bevel.local', hooks: new VersionControlHooks(), notes: new ToolDescriptionNotes() },
       new RoutineWritePolicyService(),
       {} as never,
       // Skill check, change gate, uploads, guide, downloads, starter packs, disk: not this harness's business.
-      undefined,
       undefined,
       undefined,
       undefined,
@@ -272,7 +268,7 @@ describe('workspace tools refuse the git folder', () => {
     fetch(`${baseUrl}/api/agent/tools/${tool}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ branch: BRANCH, ...args }),
+      body: JSON.stringify({ branch: primaryBranch(BRANCH), ...args }),
     });
 
   const fileOps: Array<[string, (p: string) => Record<string, unknown>]> = [
@@ -349,7 +345,8 @@ describe('workspace tools refuse the git folder', () => {
     const res = await call('list_files', { path: KB });
     expect(res.status).toBe(200);
     const names = ((await res.json()) as { entries: { name: string }[] }).entries.map((e) => e.name);
-    expect(names).toContain('Notes');
+    // The root lists the spaces, none wired here; a folder below lists its files.
+    expect((await call('list_files', { path: `${KB}/Notes` })).status).toBe(200);
     expect(names).not.toContain('.git');
     expect(names).not.toContain('gitlink');
     expect(names).not.toContain('cfglink');
@@ -391,7 +388,7 @@ describe('workspace routes refuse the git folder', () => {
 
   beforeEach(async () => {
     versionControl = makeVersionControl();
-    service = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB }), realDisk());
+    service = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB, branchModel: { defaultBranch: BRANCH, protectedBranches: [BRANCH] } }), realDisk());
     const app = express();
     app.use(express.json());
     app.use('/api', (req, _res, next) => {
@@ -410,7 +407,7 @@ describe('workspace routes refuse the git folder', () => {
         versionControl as unknown as IVersionControlService,
         { emit: vi.fn() } as unknown as VersionControlEventBus,
         allowAll,
-        testKbContext({ kbDirName: KB }),
+        testKbContext({ kbDirName: KB, branchModel: { defaultBranch: BRANCH, protectedBranches: [BRANCH] } }),
         stubCreatorAccess,
         { isAdmin: async () => true } as unknown as IAdminAccessService,
         realDisk(),
@@ -553,7 +550,7 @@ describe('WorkspaceService refuses the git folder on its own', () => {
   };
 
   beforeEach(() => {
-    service = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB }), realDisk());
+    service = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB, branchModel: { defaultBranch: BRANCH, protectedBranches: [BRANCH] } }), realDisk());
   });
 
   afterEach(async () => {
@@ -610,7 +607,7 @@ describe('WorkspaceService refuses the git folder on its own', () => {
         return { stdout: '.git\n', stderr: '', code: 0 };
       }),
     };
-    const refService = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB }), realDisk(), gitRunner as never);
+    const refService = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB, branchModel: { defaultBranch: BRANCH, protectedBranches: [BRANCH] } }), realDisk(), gitRunner as never);
 
     for (const [form, raw] of Object.entries(fileForms('config'))) {
       if (!form.startsWith('symlinked')) continue;
@@ -666,7 +663,7 @@ describe('the route guard on its own', () => {
   beforeEach(async () => {
     reached = 0;
     userId = USER.id;
-    const service = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB }), realDisk());
+    const service = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB, branchModel: { defaultBranch: BRANCH, protectedBranches: [BRANCH] } }), realDisk());
     const app = express();
     // The server's own order: the guard ahead of the body parser, then again
     // on the parsed body, then again once the caller is known.
@@ -772,7 +769,7 @@ describe('agent filesystems refuse the git folder on their own', () => {
     });
     const lockingFs = new LockingFilesystem(
       { basePath: workspaceDir, contained: true },
-      { versionControl: versionControl as unknown as IVersionControlService, workspaceId: WS, branch: BRANCH, user: USER, kbDirName: KB },
+      { versionControl: versionControl as unknown as IVersionControlService, workspaceId: WS, branch: primaryBranch(BRANCH), user: USER, kbDirName: KB },
     );
     const refused: [string, unknown][] = [];
     // `gitlink` is a link into the git folder: its lock is refused by the gates, and the batch drops it as that path's alone.
@@ -792,7 +789,7 @@ describe('agent filesystems refuse the git folder on their own', () => {
     const versionControl = makeVersionControl();
     const lockingFs = new LockingFilesystem(
       { basePath: workspaceDir, contained: true },
-      { versionControl: versionControl as unknown as IVersionControlService, workspaceId: WS, branch: BRANCH, user: USER, kbDirName: KB },
+      { versionControl: versionControl as unknown as IVersionControlService, workspaceId: WS, branch: primaryBranch(BRANCH), user: USER, kbDirName: KB },
     );
     for (const p of Object.values(FILE_FORMS).map(resolved)) {
       await expect(lockingFs.readFile(p)).rejects.toBeInstanceOf(GitInternalsError);
@@ -815,7 +812,7 @@ describe('agent filesystems refuse the git folder on their own', () => {
     const versionControl = makeVersionControl();
     const lockingFs = new LockingFilesystem(
       { basePath: workspaceDir, contained: true },
-      { versionControl: versionControl as unknown as IVersionControlService, workspaceId: WS, branch: BRANCH, user: USER, kbDirName: KB },
+      { versionControl: versionControl as unknown as IVersionControlService, workspaceId: WS, branch: primaryBranch(BRANCH), user: USER, kbDirName: KB },
     );
     for (const [form, spelled] of Object.entries(FILE_FORMS)) {
       const before = versionControl.acquireLock.mock.calls.length;
@@ -867,7 +864,7 @@ describe('agent filesystems refuse the git folder on their own', () => {
     const versionControl = makeVersionControl();
     const lockingFs = new LockingFilesystem(
       { basePath: workspaceDir, contained: true },
-      { versionControl: versionControl as unknown as IVersionControlService, workspaceId: WS, branch: BRANCH, user: USER, kbDirName: KB },
+      { versionControl: versionControl as unknown as IVersionControlService, workspaceId: WS, branch: primaryBranch(BRANCH), user: USER, kbDirName: KB },
     );
     await expect(lockingFs.writeFile(`${KB}/hook.md`, '#!/bin/sh\n')).rejects.toBeInstanceOf(GitInternalsError);
     expect(versionControl.acquireLock).not.toHaveBeenCalled();

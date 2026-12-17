@@ -63,7 +63,7 @@ beforeEach(async () => {
   hooks = realVersionControlHooks();
   hooks.onCommitValidation(vi.fn(async () => ({ ok: true, mustFix: [], warnings: [], rawOutput: '' })));
   // What the git layer reports landing — the one place every commit is announced from.
-  hooks.onCommitLanded((change) => landed.push(change));
+  hooks.onCommitLanded((change) => void landed.push(change));
   const svc = realGitService(
     { getWorkspacePath: async () => root } as unknown as WorkspaceService,
     hooks,
@@ -86,10 +86,10 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
-const fsLayer = (validateWrite?: (p: string, content: unknown) => Promise<void>) =>
+const fsLayer = () =>
   new LockingFilesystem(
     { basePath: root, contained: true },
-    { versionControl, workspaceId: WS, branch: 'feature-test', user: USER, kbDirName: KB, ...(validateWrite ? { validateWrite } : {}) },
+    { versionControl, workspaceId: WS, branch: '~primary~feature-test', user: USER, kbDirName: KB },
   );
 
 /** The paths each release kind was called with. */
@@ -134,7 +134,7 @@ describe('LockingFilesystem.moveWithEdits', () => {
     expect(heard()).toEqual([
       {
         workspaceId: WS,
-        branch: 'feature-test',
+        branch: '~primary~feature-test',
         byUser: USER,
         paths: [
           `${KB}/Index.md`,
@@ -273,7 +273,7 @@ describe('LockingFilesystem.moveWithEdits', () => {
     expect(heard()).toEqual([
       {
         workspaceId: WS,
-        branch: 'feature-test',
+        branch: '~primary~feature-test',
         byUser: USER,
         paths: [
           `${KB}/Index.md`,
@@ -308,23 +308,6 @@ describe('LockingFilesystem.moveWithEdits', () => {
     ).rejects.toThrow('lock store down');
     expect(released(versionControl.releaseLockUntouched)).toEqual([`${KB}/Index.md`, `${KB}/Projects/A`]);
     expect((await git(repo, ['status', '--porcelain'])).trim()).toBe('');
-  });
-
-  it('every edit is judged again once the locks are held, and a refusal there changes nothing', async () => {
-    const acquire = versionControl.acquireLock as ReturnType<typeof vi.fn>;
-    // A validator whose verdict depends on the state under the locks.
-    const validateWrite = vi.fn(async (p: string) => {
-      if (acquire.mock.calls.length > 0 && p.endsWith('Index.md')) throw new Error('refused under lock');
-    });
-    const head = await git(repo, ['rev-parse', 'HEAD']);
-    await expect(
-      fsLayer(validateWrite).moveWithEdits(`${KB}/Projects/A`, `${KB}/Topics/Deep/A`, edits(), 'Move A'),
-    ).rejects.toThrow('refused under lock');
-    expect(validateWrite.mock.calls.filter((c) => c[0] === `${KB}/Index.md`)).toHaveLength(2);
-    expect(await git(repo, ['rev-parse', 'HEAD'])).toBe(head);
-    expect((await git(repo, ['status', '--porcelain'])).trim()).toBe('');
-    expect(versionControl.releaseLockNoCommit).not.toHaveBeenCalled();
-    expect(released(versionControl.releaseLockUntouched)).toContain(`${KB}/Index.md`);
   });
 
   it('an edit whose bytes cannot be put back is released with the discard, not untouched', async () => {

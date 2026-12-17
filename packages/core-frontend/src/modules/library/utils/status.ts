@@ -221,9 +221,7 @@ export type LibraryFilter =
    * use. The slice is the server's (`TeamAccess`), not a property of the
    * items — see `filterLibraryItems`'s `teams` argument.
    */
-  | { kind: 'team'; group: string }
-  /** Owned by someone, in no plugin — the prototype calls these "yours alone". */
-  | { kind: 'ungrouped' };
+  | { kind: 'team'; group: string };
 
 /**
  * What one team can use, by id — `GET /api/teams`, one entry per group.
@@ -281,26 +279,16 @@ export interface LibraryFilterable {
   plugin: string | null;
   /**
    * Lives under the shared `Skills/` root rather than in a plugin folder.
-   * Such an item has no folder plugin, but it is not "yours alone" either —
-   * it is owned by a scope and shared into plugins by link — so the
-   * ungrouped view leaves it out and only the catalog-wide view lists it.
+   * Such an item has no folder plugin, and it is not anyone's alone —
+   * it is owned by a scope and shared into plugins by link.
    */
   shared?: boolean;
   /**
    * Every plugin the item belongs to, inline or by link. `plugin` above is the
-   * FOLDER plugin only (routing, "yours alone"); this is what the plugin
+   * FOLDER plugin only (routing); this is what the plugin
    * page and the sidebar counts go by.
    */
   plugins?: { name: string }[];
-}
-
-/**
- * "Yours alone": in no plugin folder, not a shared skill, and in no plugin
- * by link either — a tool under a root a plugin links arrives on that
- * plugin's page with the skills beside it, so it is not alone.
- */
-export function isUngrouped(item: Pick<LibraryFilterable, 'plugin' | 'shared' | 'plugins'>): boolean {
-  return item.plugin === null && !item.shared && !(item.plugins?.length ?? 0);
 }
 
 /** Whether an item belongs to `plugin` — by folder, or by a link from the plugin's manifest. */
@@ -429,8 +417,6 @@ export function filterLibraryItems<T extends LibraryFilterable>(
         return isInPlugin(item, filter.plugin);
       case 'team':
         return isInTeam(item, team);
-      case 'ungrouped':
-        return isUngrouped(item);
     }
   });
 }

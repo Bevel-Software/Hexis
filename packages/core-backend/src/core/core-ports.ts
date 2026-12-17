@@ -1,8 +1,4 @@
 import type { ISessionSink } from '../modules/workspace/session-sink.js';
-import type {
-  ISystemNoticeSink,
-  RecoveryAgentRunner,
-} from '../modules/version-control/pending-commits.worker.js';
 import type { ILlmUsageMeter } from '../modules/tool-auth/llm-usage-meter.js';
 import type { AuthProviderPlugin } from '../modules/auth/auth.routes.js';
 import type { IErasureParticipant } from '../modules/auth/account-erasure.service.js';
@@ -48,8 +44,7 @@ export interface BotDirectoryCollaborators {
  *
  * Two consumption patterns exist, and they matter for wiring order:
  *
- * - CONSTRUCTION-TIME ports (`recoveryAgent`, `systemNotice`,
- *   `erasureParticipants`): dereferenced while core services are being
+ * - CONSTRUCTION-TIME ports (`erasureParticipants`): dereferenced while core services are being
  *   constructed. Enterprise implementations of these need core services that
  *   don't exist yet at that point (the background-agent factory, the thread
  *   service, …), so the enterprise root passes FORWARDING DELEGATORS / a
@@ -83,19 +78,6 @@ export interface CorePorts {
    */
   sessionSink?: ISessionSink;
   /**
-   * Recovery-agent dispatcher for the pending-commits worker. The worker
-   * requires one, so the core default is {@link noopRecoveryAgent} — a run
-   * that just returns, meaning the row stays pending until the recovery
-   * budget is exhausted and the worker escalates via `systemNotice`.
-   */
-  recoveryAgent?: RecoveryAgentRunner;
-  /**
-   * Where the pending-commits worker escalates terminal failures. Core
-   * default: {@link consoleSystemNoticeSink} (stderr, no dashboard).
-   * Enterprise passes its feedback service.
-   */
-  systemNotice?: ISystemNoticeSink;
-  /**
    * Per-connection-key LLM usage metering shown on the connection-key
    * management routes. Core default: {@link unmeteredLlmUsage} (no proxy,
    * nothing to meter). Enterprise passes the LLM proxy's usage service.
@@ -115,26 +97,18 @@ export interface CorePorts {
    */
   erasureParticipants?: IErasureParticipant[];
   /**
-   * Root folders THIS distribution reserves in the knowledge base, on top of
-   * core's `KnowledgeBase/` + `Plugins/`. Core default: `[]`.
-   *
-   * A name here does two things: the seeder guarantees the folder exists on
-   * every branch it tops up, and — because the names are already reserved in
-   * `kb-layout.ts` — the file tree keeps rendering it as its own root instead
-   * of folding it into Knowledge as stray content.
-   *
-   * The folder is created as an empty `<dir>/.gitkeep`, written rather than
-   * copied, so reserving a root does not oblige a distribution to fork the
-   * packaged template. Ship a `KB_TEMPLATE_DIR` of your own when those folders
-   * should arrive carrying READMEs.
-   */
-  kbExtraRootDirs?: readonly string[];
-  /**
    * Steps THIS distribution appends to the KB startup phase, run after core's
    * own steps in array order (see `startup/on-server-start.ts` for the
    * contract each step signs up to). Core default: `[]`.
    */
   kbStartupSteps?: readonly OnServerStart[];
+  /**
+   * Folders at the root of the repository in which THIS distribution kept
+   * pages before spaces, beside core's own. Each that is there when a
+   * deployment gets its first spaces becomes a Knowledge space named after
+   * it, so every path in it still leads where it led. Core default: none.
+   */
+  firstSpaceFolders?: readonly string[];
   /**
    * THIS distribution's say over the agent guide — the text `get_agent_guide`
    * and a `read_file` of the guide's name serve. Called with core's sections
@@ -207,14 +181,3 @@ export interface CorePorts {
   managedSignIns?: ManagedSignInPort;
 }
 
-/**
- * Core default recovery agent: does nothing. The worker's retry ladder still
- * works — a stuck row burns its recovery budget on these no-op runs and then
- * escalates to the `systemNotice` sink, which is exactly the "no recovery
- * agent available" behavior a core-only deployment wants.
- */
-export const noopRecoveryAgent: RecoveryAgentRunner = {
-  async run(): Promise<void> {
-    // Intentionally empty — see doc comment.
-  },
-};

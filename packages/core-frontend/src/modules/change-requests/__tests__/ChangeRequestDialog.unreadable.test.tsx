@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -56,8 +57,8 @@ import { ChangeRequestDialog } from '../components/ChangeRequestDialog';
 import { WorkspaceApiError } from '../../workspace/services/workspace.api';
 import { BranchUnavailableError } from '../utils/readFailure';
 
-/** What `test-setup.ts` pins the default branch to. */
-const MAIN = 'target-company-state';
+/** The branch the request goes into: the dialog reads the before-side on `cr.base`. */
+const MAIN = primaryBranch('main');
 const CR_BRANCH = 'ali.raza/payroll-bands';
 const PATH = 'Knowledge/Finance/Payroll/bands.yaml';
 
@@ -75,7 +76,7 @@ const CR: PullRequestSummary = {
   author: { login: 'user-abc', name: 'Ali' },
   appAuthor: { name: 'Ali' },
   branch: CR_BRANCH,
-  base: 'main',
+  base: MAIN,
   state: 'open',
   createdAt: '2026-09-17T00:00:00.000Z',
   touchedNodePaths: [],
@@ -118,9 +119,9 @@ function reads(answers: Record<string, string | Error>) {
 }
 
 /** The resolved access view, as far as the folder-naming cares about it. */
-function governedBy(accessMdPath: string) {
+function governedBy(folder: string) {
   accessMock.fetchFileAccess.mockResolvedValue({
-    sources: { 'r:admin': { owner: [{ kind: 'ancestor', path: accessMdPath }] } },
+    sources: { 'r:admin': { owner: [{ kind: 'ancestor', path: folder }] } },
   });
 }
 
@@ -206,7 +207,7 @@ describe('ChangeRequestDialog: a file the request removes', () => {
 describe("ChangeRequestDialog: a file the viewer may not read", () => {
   it('says it is an access decision, and names the folder to ask an owner of', async () => {
     reads({ [CR_BRANCH]: new WorkspaceApiError(403), [MAIN]: 'bands:\n  - L3\n' });
-    governedBy('Knowledge/Finance/Payroll/access.md');
+    governedBy('Knowledge/Finance/Payroll');
 
     render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
 
@@ -223,7 +224,7 @@ describe("ChangeRequestDialog: a file the viewer may not read", () => {
 
   it('carries a lock on the file row, with the same sentence as its tooltip', async () => {
     reads({ [CR_BRANCH]: new WorkspaceApiError(403), [MAIN]: 'bands:\n  - L3\n' });
-    governedBy('Knowledge/Finance/Payroll/access.md');
+    governedBy('Knowledge/Finance/Payroll');
 
     render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
     await screen.findByText(DENIED_HERE);
@@ -257,7 +258,7 @@ describe("ChangeRequestDialog: a file the viewer may not read", () => {
 
   it('gives the CURRENT text the same two forms — a refused base copy reads the same', async () => {
     reads({ [CR_BRANCH]: 'bands:\n  - L3\n', [MAIN]: new WorkspaceApiError(403) });
-    governedBy('Knowledge/Finance/Payroll/access.md');
+    governedBy('Knowledge/Finance/Payroll');
 
     render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
 
@@ -274,7 +275,7 @@ describe("ChangeRequestDialog: a file the viewer may not read", () => {
    */
   it("locks the row on a refused base copy too, with the pane's own sentence", async () => {
     reads({ [CR_BRANCH]: 'bands:\n  - L3\n', [MAIN]: new WorkspaceApiError(403) });
-    governedBy('Knowledge/Finance/Payroll/access.md');
+    governedBy('Knowledge/Finance/Payroll');
 
     render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
     await screen.findByText(DENIED_HERE);

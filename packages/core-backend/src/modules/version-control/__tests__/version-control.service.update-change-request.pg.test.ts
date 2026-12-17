@@ -16,7 +16,6 @@ import type { GitService } from '../git/git.service.js';
 import type { PullRequestService } from '../git/pull-request.service.js';
 import type { IChangeRequestReviewService } from '../change-request-review/change-request-review.interface.js';
 import type { FileLockService } from '../file-lock.service.js';
-import type { PendingCommitsService } from '../pending-commits.service.js';
 import { VersionControlService } from '../version-control.service.js';
 
 /**
@@ -64,7 +63,6 @@ async function seeded(): Promise<{ svc: VersionControlService; db: Database; num
     {} as WorkspaceService,
     {} as IAccessControl,
     {} as FileLockService,
-    {} as PendingCommitsService,
     testKbContext(),
     openChangeGate(),
   );

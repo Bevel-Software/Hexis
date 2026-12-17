@@ -10,6 +10,8 @@ import {
 // components and their icon imports into the boot path to set one string.
 import { configureMcpUrl } from '../shared/mcp/connect-snippets';
 import { configureMarketplaceGitUrl } from '../shared/marketplace-url';
+// The pure module, for the same reason: no component may load on the boot path.
+import { configureSpaceAddresses } from '../modules/spaces/utils/space-address';
 
 /** What `GET /api/config` serves. Unauthenticated — see the route's comment. */
 interface ServerConfig {
@@ -28,6 +30,8 @@ interface ServerConfig {
   kbLayout?: KbLayout;
   /** The per-user marketplace git remote; absent from an older server. */
   marketplaceGitUrl?: string;
+  /** The folder of a workspace that holds the repository; absent from an older server. */
+  kbDirName?: string;
 }
 
 /**
@@ -98,6 +102,9 @@ export async function loadServerConfig(): Promise<void> {
    */
   configureMcpUrl(config.mcpUrl);
   configureMarketplaceGitUrl(config.marketplaceGitUrl);
+  // Before the first address is read: an address that names a space is read
+  // with this folder name. A server from before the field leaves the default.
+  if (typeof config.kbDirName === 'string' && config.kbDirName) configureSpaceAddresses({ kbDirName: config.kbDirName });
 }
 
 /**

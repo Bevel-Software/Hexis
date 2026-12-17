@@ -1,5 +1,5 @@
 import type { Server as HttpServer } from 'node:http';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
@@ -15,7 +15,7 @@ import { ToolRegistry } from '../../tool-registry/index.js';
 import { ToolDescriptionNotes } from '../agent-access.gate.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
-import { STARTER_GUIDE_FILE, firstRunNote } from '../first-run.js';
+import { STARTER_GUIDE_FILE } from '../first-run.js';
 import { RoutineWritePolicyService } from '../routine-write-policy.js';
 import { registerWorkspaceTools } from '../workspace.tools.js';
 
@@ -65,12 +65,18 @@ async function startSession(kb: KbContext, defaultWorkspaceDir?: string): Promis
     source: auth.source,
     abortSignal: signal,
     workspaceService: (defaultWorkspaceDir
-      ? { hasBootstrappedWorkspace: async () => true, getWorkspacePath: async () => defaultWorkspaceDir }
+      ? {
+          hasBootstrappedWorkspace: async () => true,
+          getWorkspacePath: async () => defaultWorkspaceDir,
+          // The first-run check asks what is at a path and reads a default branch
+          // from its nodes (a24436c34): here the checkout on disk is the branch.
+          kindAt: async (_workspaceId: string, wsPath: string) => stat(join(defaultWorkspaceDir, wsPath)).then((found) => (found.isDirectory() ? 'dir' : 'file'), () => null),
+          defaultBranchFiles: () => null,
+        }
       : {}) as never,
     versionControlService: {} as never,
     events: {} as never,
     getFilesystem: async () => ({}) as never,
-    getWriteValidator: async () => ({}) as never,
   });
   const auth = (req: express.Request, _res: express.Response, next: express.NextFunction) => {
     req.toolAuth = { source: 'external', userId: 'user-42', scope: 'write' };
@@ -90,7 +96,6 @@ async function startSession(kb: KbContext, defaultWorkspaceDir?: string): Promis
     { recoveryBotEmail: 'recovery-bot@bevel.local', hooks: {} as never, notes: new ToolDescriptionNotes() },
     new RoutineWritePolicyService(),
     { createSession: async () => ({ sessionId: 'thread-xyz' }) },
-    undefined,
     undefined,
     undefined,
     undefined,
@@ -128,7 +133,8 @@ describe('start_session names the default branch', () => {
     expect(await call(base)).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
   });
 
-  it('answers firstRun beside them while the knowledge base is empty', async () => {
+  // A deployment older than spaces, with an empty knowledge folder and no starter pack chosen, is not new: no note.
+  it('answers no firstRun on an older deployment whose knowledge folder holds only the starter guide', async () => {
     wsDir = await mkdtemp(join(tmpdir(), 'bevel-start-session-'));
     await mkdir(join(wsDir, KB_DIR, 'KnowledgeBase'), { recursive: true });
     await writeFile(join(wsDir, KB_DIR, 'KnowledgeBase', STARTER_GUIDE_FILE), '# How to get started\n');
@@ -137,15 +143,14 @@ describe('start_session names the default branch', () => {
       sessionId: 'thread-xyz',
       defaultBranch: 'target-company-state',
       connectedAs: null,
-      firstRun: firstRunNote(`${KB_DIR}/KnowledgeBase`),
     });
   });
 
-  it('names the branch in effect when called, not the one in effect when the tool was registered', async () => {
-    const kb = testKbContext({ kbDirName: KB_DIR });
-    const { base } = await startSession(kb);
-    kb.applyBranchModel({ defaultBranch: 'company-state', protectedBranches: ['company-state'] });
-    expect(await call(base)).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'company-state', connectedAs: null });
+  it('answers no firstRun on a new deployment, which has no knowledge folder (D114)', async () => {
+    wsDir = await mkdtemp(join(tmpdir(), 'bevel-start-session-'));
+    await mkdir(join(wsDir, KB_DIR), { recursive: true });
+    const { base } = await startSession(testKbContext({ kbDirName: KB_DIR }), wsDir);
+    expect(await call(base)).toEqual({ sessionId: 'thread-xyz', defaultBranch: 'target-company-state', connectedAs: null });
   });
 
   it('says so in its description and declares the field, required, in its output schema', async () => {

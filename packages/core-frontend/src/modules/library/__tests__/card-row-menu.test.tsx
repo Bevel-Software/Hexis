@@ -91,7 +91,7 @@ const summary = (over: Partial<PluginSummary>): PluginSummary => ({
   readers: { restricted: true, roles: [], users: [] },
   isPrivate: false,
   hasRequested: false,
-  requestNumber: null,
+  requestId: null,
   ...over,
 });
 
@@ -298,12 +298,6 @@ describe('a plugin row', () => {
 
     fireEvent.click(trigger('GTM'));
     expect(items()).toEqual(['Open', 'Requested']);
-  });
-
-  it("gives the caller's own space no menu — it is not a plugin, and has neither verb", () => {
-    rows([entry({ name: null, label: 'Yours', summary: null })], vi.fn());
-
-    expect(screen.queryByRole('button', { name: /^Actions for/ })).not.toBeInTheDocument();
   });
 
   it('gives a readable plugin no menu when there is no folder to point Share at', () => {

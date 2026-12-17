@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
+import { primaryBranch } from '../../__tests__/branch-refs.js';
+import { DEFAULT_BRANCH as DEFAULT_GIT_BRANCH } from '@bevel-software/platform-shared';
+const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
 import { publicConfig } from '../public-config.js';
 import { testKbContext } from '../../__tests__/kb-context.js';
 
@@ -35,5 +37,10 @@ describe('GET /api/config payload', () => {
     expect(body.mcpUrl).toBe('https://kb.acme.com/api/mcp');
     expect(body.marketplaceGitUrl).toBe('https://kb.acme.com/git/marketplace.git');
     expect(body.kbLayout).toBeDefined();
+  });
+
+  it('names the folder that holds the repository, which an address that names a space is read with', () => {
+    expect(body.kbDirName).toBe(testKbContext().kbDirName);
+    expect(body.kbDirName).not.toBe('');
   });
 });

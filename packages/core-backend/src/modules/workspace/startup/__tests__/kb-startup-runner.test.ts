@@ -1,3 +1,5 @@
+import { gitBranchOf } from '../../../../shared/workspace-id.js';
+import { primaryBranch, primaryWorkspaceId } from '../../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { testKbContext } from '../../../../__tests__/kb-context.js';
 import { NodeFs } from '../../../kb-fs/node-fs.js';
@@ -8,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { NodeGitRunner } from '../../../version-control/git/node-git-runner.js';
 import { ClassifiedFailure, classifyGitFailure, failureOf } from '../../../../shared/git-failure.js';
-import { GitRunError, gitCredentials } from '../../../../shared/git.contract.js';
+import { GitRunError, gitCredentials, type GitRunOptions, type IGitRunner } from '../../../../shared/git.contract.js';
 import type { OnServerStart, ServerStartContext, StepResult } from '../on-server-start.js';
 import { newKbStartupRunner, newWorkspaceService } from '../../../../__tests__/workspace-service.js';
 
@@ -80,19 +82,31 @@ function runnerOpts(steps: OnServerStart[], overrides: Record<string, unknown> =
     workspacesRoot,
     setAsideRoot: path.join(root, 'set-aside'),
     kbDirName: 'knowledge-base',
-    templateDir: path.join(root, 'template'),
-    defaultBranch: () => DEFAULT_BRANCH,
-    protectedBranches: () => PROTECTED,
-    seedAdminEmails: ['admin@example.com'],
+    defaultBranch: () => primaryBranch(DEFAULT_BRANCH),
+    protectedBranches: () => PROTECTED.map(primaryBranch),
     // An unfinished clone made by a suite is abandoned the moment it exists.
     unfinishedCloneQuietMs: 0,
     steps,
-    buildSeedTree: async (dir: string) => {
-      await fs.writeFile(path.join(dir, 'seeded.md'), 'from template', 'utf8');
-      return [];
-    },
     ...overrides,
   };
+}
+
+/**
+ * A git runner that, the first time the empty-remote seed makes its commit,
+ * runs `beforeSeedCommit` first: a concurrent replica landing its own seed
+ * between this one's empty ls-remote and its push.
+ */
+function winnerFirstRunner(beforeSeedCommit: () => Promise<void>): IGitRunner {
+  const inner = new NodeGitRunner(undefined, credentials);
+  let fired = false;
+  const run = async (cwd: string, args: string[], opts?: GitRunOptions) => {
+    if (!fired && args.includes('commit') && args.includes('Start the repository')) {
+      fired = true;
+      await beforeSeedCommit();
+    }
+    return inner.run(cwd, args, opts as GitRunOptions & { encoding?: 'utf8' });
+  };
+  return { defaultTimeoutMs: inner.defaultTimeoutMs, credentials: inner.credentials, run: run as IGitRunner['run'] };
 }
 
 function step(name: string, run: (ctx: ServerStartContext) => Promise<StepResult>): OnServerStart {
@@ -116,7 +130,7 @@ describe('KbStartupRunner — the repository was replaced', () => {
     await (await ctx.defaultBranch()).repoDir();
     return { outcome: 'ok' };
   });
-  const cloneDir = (branch: string) => path.join(workspacesRoot, encodeURIComponent(branch), 'knowledge-base');
+  const cloneDir = (branch: string) => path.join(workspacesRoot, primaryWorkspaceId(branch), 'knowledge-base');
 
   /** A second, unrelated repository with the same branch names. */
   async function replacementUpstream(): Promise<string> {
@@ -184,12 +198,12 @@ describe('KbStartupRunner — the repository was replaced', () => {
     await makeRunner([touchDefault], { kbRepoUrl: () => replacement }).runAll();
 
     const kept = await setAside();
-    const keptDefault = path.join(kept, encodeURIComponent(DEFAULT_BRANCH));
+    const keptDefault = path.join(kept, primaryWorkspaceId(DEFAULT_BRANCH));
     expect((await git(keptDefault, ['rev-parse', 'HEAD'])).trim()).toBe(head);
     expect(await fs.readFile(path.join(keptDefault, 'unpushed.md'), 'utf8')).toBe('the only copy');
     expect(await fs.readFile(path.join(keptDefault, 'marker.txt'), 'utf8')).toBe('seeded');
     // The draft's clone too, under its own workspace's name.
-    await expect(fs.access(path.join(kept, encodeURIComponent('someone/draft'), '.git'))).resolves.toBeUndefined();
+    await expect(fs.access(path.join(kept, primaryWorkspaceId('someone/draft'), '.git'))).resolves.toBeUndefined();
     // And the probe that compared the histories left no refs behind in it.
     expect((await git(keptDefault, ['for-each-ref', 'refs/hexis-probe/'])).trim()).toBe('');
   });
@@ -216,7 +230,7 @@ describe('KbStartupRunner — the repository was replaced', () => {
       rename.mockRestore();
     }
 
-    const keptDefault = path.join(await setAside(), encodeURIComponent(DEFAULT_BRANCH));
+    const keptDefault = path.join(await setAside(), primaryWorkspaceId(DEFAULT_BRANCH));
     expect((await git(keptDefault, ['rev-parse', 'HEAD'])).trim()).toBe(head);
     expect(await fs.readFile(path.join(keptDefault, 'unpushed.md'), 'utf8')).toBe('the only copy');
     expect(await fs.readFile(path.join(cloneDir(DEFAULT_BRANCH), 'marker.txt'), 'utf8')).toBe('replacement');
@@ -317,7 +331,7 @@ it('tells the workspace layer about every working copy it deletes', async () => 
     }).runAll();
 
     expect(discarded.sort()).toEqual(
-      [encodeURIComponent(DEFAULT_BRANCH), encodeURIComponent('someone/draft')].sort(),
+      [primaryWorkspaceId(DEFAULT_BRANCH), primaryWorkspaceId('someone/draft')].sort(),
     );
   });
 
@@ -359,7 +373,7 @@ it('tells the workspace layer about every working copy it deletes', async () => 
       onCloneDiscarded: (id: string) => void order.push(`aside ${id}`),
     }).runAll();
 
-    const main = encodeURIComponent(DEFAULT_BRANCH);
+    const main = primaryWorkspaceId(DEFAULT_BRANCH);
     expect(order.indexOf(`queue ${main}`)).toBeGreaterThanOrEqual(0);
     expect(order.indexOf(`queue ${main}`)).toBeLessThan(order.indexOf(`aside ${main}`));
   });
@@ -379,7 +393,7 @@ it('tells the workspace layer about every working copy it deletes', async () => 
     }).runAll();
 
     // Every working copy the phase made in place of one it set aside.
-    expect(announced).toContain(encodeURIComponent(DEFAULT_BRANCH));
+    expect(announced).toContain(primaryWorkspaceId(DEFAULT_BRANCH));
   });
 
   it('says nothing about a working copy it keeps', async () => {
@@ -410,11 +424,16 @@ describe('KbStartupRunner', () => {
         return { outcome: 'ok' };
       }),
     ]).runAll();
-    expect(seen.sort()).toEqual([...PROTECTED].sort());
+    expect(seen.sort()).toEqual(PROTECTED.map(primaryBranch).sort());
+    // One empty commit, the same on every protected branch: no file.
+    const heads = new Set<string>();
     for (const b of PROTECTED) {
+      heads.add((await git(root, ['ls-remote', upstream, `refs/heads/${b}`])).split('\t')[0]!);
       const dir = await checkout(b);
-      expect(await fs.readFile(path.join(dir, 'seeded.md'), 'utf8')).toBe('from template');
+      expect(await git(dir, ['ls-tree', '-r', '--name-only', 'HEAD'])).toBe('');
+      expect((await git(dir, ['rev-list', '--count', 'HEAD'])).trim()).toBe('1');
     }
+    expect(heads.size).toBe(1);
   });
 
   it('rejects a repository URL with embedded credentials — operator error, fail-closed', async () => {
@@ -443,8 +462,9 @@ describe('KbStartupRunner', () => {
 
   it('accepts a concurrent replica\'s seed when the empty-remote seed push loses the race', async () => {
     // The WINNER lands its seed between this replica's empty ls-remote and
-    // its push — buildSeedTree runs exactly in that window, which makes the
-    // race deterministic with real git.
+    // its push — the seed's own commit runs exactly in that window, so a
+    // runner that lets the winner push there makes the race deterministic
+    // with real git.
     const seen: string[] = [];
     vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
@@ -456,7 +476,7 @@ describe('KbStartupRunner', () => {
           }),
         ],
         {
-          buildSeedTree: async (dir: string) => {
+          gitRunner: winnerFirstRunner(async () => {
             const winner = path.join(root, 'winner-seed');
             await fs.mkdir(winner);
             await git(winner, ['init', '-b', DEFAULT_BRANCH]);
@@ -466,15 +486,13 @@ describe('KbStartupRunner', () => {
             await git(winner, ['branch', PROTECTED[1]!]);
             await git(winner, ['remote', 'add', 'origin', upstream]);
             await git(winner, ['push', 'origin', ...PROTECTED]);
-            await fs.writeFile(path.join(dir, 'seeded.md'), 'loser content', 'utf8');
-            return [];
-          },
+          }),
         },
       ).runAll(); // resolves — the loser accepts the winner's identical work
     } finally {
       vi.restoreAllMocks();
     }
-    expect(seen.sort()).toEqual([...PROTECTED].sort());
+    expect(seen.sort()).toEqual(PROTECTED.map(primaryBranch).sort());
     // The remote carries the WINNER's seed; the loser's never landed.
     for (const b of PROTECTED) {
       const dir = await checkout(b);
@@ -572,7 +590,7 @@ describe('KbStartupRunner', () => {
       }),
     ]).runAll(); // resolves — the server boots
     // The applied-but-uncommitted change was reset; the remote never saw it.
-    const local = path.join(workspacesRoot, DEFAULT_BRANCH, 'knowledge-base');
+    const local = path.join(workspacesRoot, primaryWorkspaceId(DEFAULT_BRANCH), 'knowledge-base');
     await expect(fs.access(path.join(local, 'good.md'))).rejects.toThrow();
     // The rollback lands EXACTLY on the pre-phase sha recorded at clone time.
     expect((await git(local, ['rev-parse', 'HEAD'])).trim()).toBe(originSha);
@@ -604,7 +622,7 @@ describe('KbStartupRunner', () => {
     } finally {
       vi.restoreAllMocks();
     }
-    const local = path.join(workspacesRoot, DEFAULT_BRANCH, 'knowledge-base');
+    const local = path.join(workspacesRoot, primaryWorkspaceId(DEFAULT_BRANCH), 'knowledge-base');
     expect((await git(local, ['rev-parse', 'HEAD'])).trim()).toBe(originSha);
     await expect(fs.access(path.join(local, 'managed.md'))).rejects.toThrow();
   });
@@ -618,20 +636,27 @@ describe('KbStartupRunner', () => {
         return { outcome: 'ok' };
       }),
     ]).runAll();
-    const local = path.join(workspacesRoot, DEFAULT_BRANCH, 'knowledge-base');
+    const local = path.join(workspacesRoot, primaryWorkspaceId(DEFAULT_BRANCH), 'knowledge-base');
     await fs.writeFile(path.join(local, 'stray.md'), 'operator dirt', 'utf8');
     // A crashed tool even STAGED it — the pre-existing index state must be
     // dropped, not adopted into the phase's commit.
     await git(local, ['add', '--', 'stray.md']);
 
-    await makeRunner([
-      step('write', async (ctx) => {
-        const b = await ctx.defaultBranch();
-        b.write('managed.md', 'phase');
-        b.note('Add managed.md');
-        return { outcome: 'ok' };
-      }),
-    ]).runAll();
+    // The change queue holds an entry for the default branch: the start's
+    // carry-over of what the working copy holds beyond its commits leaves it
+    // alone (the runner is writing that entry's files), so the dirt is still
+    // there when the phase commits.
+    await makeRunner(
+      [
+        step('write', async (ctx) => {
+          const b = await ctx.defaultBranch();
+          b.write('managed.md', 'phase');
+          b.note('Add managed.md');
+          return { outcome: 'ok' };
+        }),
+      ],
+      { changesWaitFor: async () => true },
+    ).runAll();
 
     // The commit carries ONLY the phase's path.
     const committed = (await git(local, ['show', '--name-only', '--format=', 'HEAD'])).trim();
@@ -665,7 +690,7 @@ describe('KbStartupRunner', () => {
     ]).runAll();
 
     const draft = await checkout('alice/draft');
-    expect(await fs.readFile(path.join(draft, 'uniform.md'), 'utf8')).toBe('maintained alice/draft');
+    expect(await fs.readFile(path.join(draft, 'uniform.md'), 'utf8')).toBe('maintained ~primary~alice/draft');
     expect(await fs.readFile(path.join(draft, 'draft.md'), 'utf8')).toBe('draft');
   });
 
@@ -732,13 +757,16 @@ describe('KbStartupRunner', () => {
         return { outcome: 'ok' };
       }),
     ]).runAll();
-    const local = path.join(workspacesRoot, DEFAULT_BRANCH, 'knowledge-base');
+    const local = path.join(workspacesRoot, primaryWorkspaceId(DEFAULT_BRANCH), 'knowledge-base');
     await fs.writeFile(path.join(local, 'unpushed.md'), 'precious', 'utf8');
     await git(local, ['add', '-A']);
     await git(local, ['commit', '-m', 'committed but unpushed']);
 
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
+      // An entry of the change queue waits for the default branch, so the
+      // start's carry-over does not push the AHEAD commit: it is still only
+      // here when the race is lost.
       await makeRunner([
         step('dirty-and-race', async (ctx) => {
           const b = await ctx.defaultBranch();
@@ -753,7 +781,7 @@ describe('KbStartupRunner', () => {
           await git(other, ['push', 'origin', DEFAULT_BRANCH]);
           return { outcome: 'ok' };
         }),
-      ]).runAll(); // resolves — the carve-out rolls back and continues
+      ], { changesWaitFor: async () => true }).runAll(); // resolves — the carve-out rolls back and continues
     } finally {
       vi.restoreAllMocks();
     }
@@ -774,7 +802,7 @@ describe('KbStartupRunner', () => {
         return { outcome: 'ok' };
       }),
     ]).runAll();
-    const local = path.join(workspacesRoot, DEFAULT_BRANCH, 'knowledge-base');
+    const local = path.join(workspacesRoot, primaryWorkspaceId(DEFAULT_BRANCH), 'knowledge-base');
     // A crash-before-push scenario: a committed local change origin never got.
     await fs.writeFile(path.join(local, 'unpushed.md'), 'precious', 'utf8');
     await git(local, ['add', '-A']);
@@ -795,7 +823,7 @@ describe('KbStartupRunner — a working copy whose clone was never finished', ()
     await (await ctx.defaultBranch()).repoDir();
     return { outcome: 'ok' };
   });
-  const local = () => path.join(workspacesRoot, DEFAULT_BRANCH, 'knowledge-base');
+  const local = () => path.join(workspacesRoot, primaryWorkspaceId(DEFAULT_BRANCH), 'knowledge-base');
 
   /** What an interrupted clone leaves: the repository made, its remote set, nothing checked out. */
   async function halfMadeClone(): Promise<void> {
@@ -814,13 +842,13 @@ describe('KbStartupRunner — a working copy whose clone was never finished', ()
 
     // A real clone stands in its place.
     expect(await fs.readFile(path.join(local(), 'marker.txt'), 'utf8')).toBe('seeded');
-    expect((await git(local(), ['rev-parse', '--abbrev-ref', 'HEAD'])).trim()).toBe(DEFAULT_BRANCH);
+    expect((await git(local(), ['rev-parse', '--abbrev-ref', 'HEAD'])).trim()).toBe(gitBranchOf(DEFAULT_BRANCH));
     // Nothing was deleted: what was in the folder is where set-aside copies go.
     const runs = await fs.readdir(path.join(root, 'set-aside'));
     expect(runs).toHaveLength(1);
-    const kept = path.join(root, 'set-aside', runs[0]!, DEFAULT_BRANCH);
+    const kept = path.join(root, 'set-aside', runs[0]!, primaryWorkspaceId(DEFAULT_BRANCH));
     expect(await fs.readFile(path.join(kept, 'left-here.txt'), 'utf8')).toBe('somebody put this here');
-    expect(discarded).toEqual([DEFAULT_BRANCH]);
+    expect(discarded).toEqual([primaryWorkspaceId(DEFAULT_BRANCH)]);
 
     // And the next start finds an ordinary clone: nothing more is set aside.
     await makeRunner([touchDefault]).runAll();
@@ -1072,6 +1100,9 @@ describe('KbStartupRunner redaction', () => {
 });
 
 describe('KbStartupRunner credentials', () => {
+  // The suite's default branch is this file's: a branch of the workspace
+  // service that is not its default is a draft, which has no working copy.
+  const credentialsKb = () => testKbContext({ branchModel: { defaultBranch: DEFAULT_BRANCH, protectedBranches: [DEFAULT_BRANCH] } });
   // The phase clones the default branch into the very directory
   // `WorkspaceService` adopts, and `GitService.push` later runs a bare
   // `git push` from it. Position of the credential config is what decides
@@ -1093,7 +1124,7 @@ describe('KbStartupRunner credentials', () => {
         return { outcome: 'ok' };
       }),
     ]).runAll();
-    expect(repoDir).toBe(path.join(workspacesRoot, DEFAULT_BRANCH, 'knowledge-base'));
+    expect(repoDir).toBe(path.join(workspacesRoot, primaryWorkspaceId(DEFAULT_BRANCH), 'knowledge-base'));
     return repoDir;
   }
 
@@ -1131,8 +1162,8 @@ describe('KbStartupRunner credentials', () => {
     await git(repo, ['config', '--add', 'credential.helper',
       '!f() { echo "username=stale-user"; echo "password=$GITHUB_TOKEN"; }; f']);
 
-    const ws = newWorkspaceService(workspacesRoot, upstream, testKbContext(), new NodeFs(), new NodeGitRunner(undefined, credentials));
-    await ws.getOrCreateForBranch(DEFAULT_BRANCH);
+    const ws = newWorkspaceService(workspacesRoot, upstream, credentialsKb(), new NodeFs(), new NodeGitRunner(undefined, credentials));
+    await ws.getOrCreateForBranch(primaryBranch(DEFAULT_BRANCH));
 
     const all = (await git(repo, ['config', '--local', '--get-all', 'credential.helper'])).trim();
     expect(all.split('\n')).toHaveLength(1);
@@ -1149,15 +1180,15 @@ describe('KbStartupRunner credentials', () => {
     const repo = await materializeDefaultBranchClone();
     await git(repo, ['config', '--add', 'credential.helper', 'cache --timeout=300']);
 
-    const ws = newWorkspaceService(workspacesRoot, upstream, testKbContext(), new NodeFs(), new NodeGitRunner(undefined, credentials));
-    await ws.getOrCreateForBranch(DEFAULT_BRANCH); // stamp with token
+    const ws = newWorkspaceService(workspacesRoot, upstream, credentialsKb(), new NodeFs(), new NodeGitRunner(undefined, credentials));
+    await ws.getOrCreateForBranch(primaryBranch(DEFAULT_BRANCH)); // stamp with token
     let all = (await git(repo, ['config', '--local', '--get-all', 'credential.helper'])).trim();
     expect(all).toContain('cache --timeout=300');
     expect(all).toContain('password=$GITHUB_TOKEN');
 
     token = null;
-    const ws2 =newWorkspaceService(workspacesRoot, upstream, testKbContext(), new NodeFs(), new NodeGitRunner(undefined, credentials));
-    await ws2.getOrCreateForBranch(DEFAULT_BRANCH); // unset OUR helper only
+    const ws2 =newWorkspaceService(workspacesRoot, upstream, credentialsKb(), new NodeFs(), new NodeGitRunner(undefined, credentials));
+    await ws2.getOrCreateForBranch(primaryBranch(DEFAULT_BRANCH)); // unset OUR helper only
     all = (await git(repo, ['config', '--local', '--get-all', 'credential.helper'])).trim();
     expect(all).toContain('cache --timeout=300');
     expect(all).not.toContain('password=$GITHUB_TOKEN');
@@ -1172,8 +1203,8 @@ describe('KbStartupRunner credentials', () => {
     const repo = await materializeDefaultBranchClone(); // stamped
     token = null;
 
-    const ws = newWorkspaceService(workspacesRoot, upstream, testKbContext(), new NodeFs(), new NodeGitRunner(undefined, credentials));
-    await ws.getOrCreateForBranch(DEFAULT_BRANCH);
+    const ws = newWorkspaceService(workspacesRoot, upstream, credentialsKb(), new NodeFs(), new NodeGitRunner(undefined, credentials));
+    await ws.getOrCreateForBranch(primaryBranch(DEFAULT_BRANCH));
 
     await expect(git(repo, ['config', '--local', '--get', 'credential.helper']))
       .rejects.toMatchObject({ code: 1 });
@@ -1187,10 +1218,10 @@ describe('KbStartupRunner credentials', () => {
     await populatedUpstream();
     const repo = await materializeDefaultBranchClone(); // no helper
 
-    const ws = newWorkspaceService(workspacesRoot, upstream, testKbContext(), new NodeFs(), new NodeGitRunner(undefined, credentials));
-    await ws.getOrCreateForBranch(DEFAULT_BRANCH); // adopt, tokenless
+    const ws = newWorkspaceService(workspacesRoot, upstream, credentialsKb(), new NodeFs(), new NodeGitRunner(undefined, credentials));
+    await ws.getOrCreateForBranch(primaryBranch(DEFAULT_BRANCH)); // adopt, tokenless
     token = 'ghp_late';
-    await ws.getOrCreateForBranch(DEFAULT_BRANCH); // cached fast path
+    await ws.getOrCreateForBranch(primaryBranch(DEFAULT_BRANCH)); // cached fast path
 
     const helper = (await git(repo, ['config', '--local', '--get', 'credential.helper'])).trim();
     expect(helper).toContain('password=$GITHUB_TOKEN');
@@ -1206,5 +1237,96 @@ describe('KbStartupRunner credentials', () => {
     // pass this test while proving nothing.
     await expect(git(repo, ['config', '--local', '--get', 'credential.helper']))
       .rejects.toMatchObject({ code: 1 });
+  });
+});
+
+/**
+ * The old commit queue is gone (dc0ef05c8): what an earlier release saved
+ * into a default branch's working copy and never committed is committed at
+ * the start, by the platform, and pushed — unless the change queue holds an
+ * entry for that workspace, whose runner is then writing those files.
+ */
+describe('KbStartupRunner — a default branch working copy holding files beyond its commits', () => {
+  const touchDefault = step('touch', async (ctx) => {
+    await (await ctx.defaultBranch()).repoDir();
+    return { outcome: 'ok' };
+  });
+  const local = () => path.join(workspacesRoot, primaryWorkspaceId(DEFAULT_BRANCH), 'knowledge-base');
+  /** The upstream's default branch, as `%an <%ae>|%s` lines, newest first. */
+  const upstreamLog = async () => (await git(upstream, ['log', '--format=%an <%ae>|%s', DEFAULT_BRANCH])).trim().split('\n');
+  const onUpstream = (file: string) => git(upstream, ['show', `${DEFAULT_BRANCH}:${file}`]).then((t) => t, () => null);
+  const CARRY = 'Bevel Workflow <bevel-workflow@bevel.software>|Keep the changes saved before the upgrade';
+
+  /** A start that made the working copy, then a file saved into it and never committed. */
+  async function savedAndNotCommitted(): Promise<void> {
+    await populatedUpstream();
+    await makeRunner([touchDefault]).runAll();
+    await fs.mkdir(path.join(local(), 'Notes'), { recursive: true });
+    await fs.writeFile(path.join(local(), 'Notes/left.md'), 'saved before the upgrade', 'utf8');
+    // An edit of a committed file too.
+    await fs.writeFile(path.join(local(), 'marker.txt'), 'edited, never committed', 'utf8');
+  }
+
+  it('commits them as the platform, in one commit, and pushes it, with no change queue entry', async () => {
+    await savedAndNotCommitted();
+    const asked: string[] = [];
+    await makeRunner([touchDefault], {
+      changesWaitFor: async (workspaceId: string) => {
+        asked.push(workspaceId);
+        return false;
+      },
+    }).runAll();
+
+    expect(asked).toEqual([primaryWorkspaceId(DEFAULT_BRANCH)]);
+    expect((await upstreamLog())[0]).toBe(CARRY);
+    expect(await onUpstream('Notes/left.md')).toBe('saved before the upgrade');
+    expect(await onUpstream('marker.txt')).toBe('edited, never committed');
+    const files = (await git(upstream, ['show', '--name-only', '--format=', DEFAULT_BRANCH])).trim().split('\n').sort();
+    expect(files).toEqual(['Notes/left.md', 'marker.txt']);
+    expect((await git(local(), ['status', '--porcelain'])).trim()).toBe('');
+    // The next start finds nothing to carry over.
+    await makeRunner([touchDefault]).runAll();
+    expect((await upstreamLog()).filter((line) => line === CARRY)).toHaveLength(1);
+  });
+
+  it('leaves the working copy alone while the change queue holds an entry for that workspace', async () => {
+    await savedAndNotCommitted();
+    const before = (await git(local(), ['rev-parse', 'HEAD'])).trim();
+    await makeRunner([touchDefault], { changesWaitFor: async () => true }).runAll();
+
+    expect((await git(local(), ['rev-parse', 'HEAD'])).trim()).toBe(before);
+    expect(await onUpstream('Notes/left.md')).toBeNull();
+    expect((await git(local(), ['status', '--porcelain', '--untracked-files=all'])).split('\n').filter(Boolean).sort()).toEqual([' M marker.txt', '?? Notes/left.md']);
+  });
+
+  it('a push the remote refuses: a warning, the start goes on, and the next start pushes it', async () => {
+    await savedAndNotCommitted();
+    const hook = path.join(upstream, 'hooks', 'pre-receive');
+    await fs.writeFile(hook, '#!/bin/sh\necho "refused by policy" >&2\nexit 1\n', { mode: 0o755 });
+    const warned: string[] = [];
+    vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => void warned.push(args.map(String).join(' ')));
+    let stepRan = false;
+    try {
+      await makeRunner([
+        step('after', async (ctx) => {
+          await (await ctx.defaultBranch()).repoDir();
+          stepRan = true;
+          return { outcome: 'ok' };
+        }),
+      ]).runAll();
+    } finally {
+      vi.restoreAllMocks();
+    }
+
+    expect(stepRan).toBe(true);
+    expect(warned.join('\n')).toMatch(/could not be committed and pushed; the next start tries again/);
+    expect(await onUpstream('Notes/left.md')).toBeNull();
+    // Committed here, kept for the next start.
+    expect((await git(local(), ['log', '--format=%s', '-1'])).trim()).toBe('Keep the changes saved before the upgrade');
+
+    await fs.rm(hook);
+    await makeRunner([touchDefault]).runAll();
+    expect(await onUpstream('Notes/left.md')).toBe('saved before the upgrade');
+    expect((await upstreamLog()).filter((line) => line === CARRY)).toHaveLength(1);
   });
 });

@@ -2,33 +2,23 @@ import type { IAccessControl } from '../access/index.js';
 import { logger } from '../../shared/logging.js';
 
 const log = logger('admin');
-import { type WorkspaceService } from '../workspace/index.js';
-import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { canonicalEmail } from '../../shared/email-identity.js';
 import type { IAdminAccessService } from './admin.interface.js';
 
 /**
- * Admin = holder of the `Admin` role in `roles.yaml`. We resolve it through the
- * access model exactly as the rest of the app does — `canWrite('roles.yaml')` is
- * the existing source of truth for Admin-role membership (only admins may write
- * `roles.yaml`). Read from the default-branch workspace so admin status doesn't
- * depend on whichever branch the caller happens to be on.
- *
- * There is no env allow-list (`ADMIN_EMAILS` is gone) — `roles.yaml` is the
- * single source of truth.
+ * Admin = a member of the `Admin` role, directly or through a group, or a
+ * deployment owner: the access model's one answer (`IAccessControl.isAdmin`),
+ * the same on every repository and branch.
  */
 export class AdminAccessService implements IAdminAccessService {
   constructor(
-    private readonly accessControl: IAccessControl,
-    private readonly workspaceService: WorkspaceService,
-    /** Branch whose `roles.yaml` defines admins (the authoritative default branch). */
-    private readonly branch: string | (() => string),
+    private readonly accessControl: Pick<IAccessControl, 'isAdmin'>,
     /**
-     * Emails treated as admin WITHOUT consulting `roles.yaml` — the env
-     * bootstrap admin (`ADMIN_EMAIL`). A fresh deployment's KB may not list
-     * that email yet, and the bootstrap credential must be able to administer
-     * accounts/roles regardless; membership here tracks the env var, so
-     * removing the var removes the privilege.
+     * Emails treated as admin WITHOUT asking the access model: the env
+     * bootstrap admin (`ADMIN_EMAIL`). It is the way in when nothing else
+     * works (the roles cannot be read, the database holds none yet);
+     * membership here tracks the env var, so removing the var removes the
+     * privilege.
      */
     private readonly alwaysAdminEmails: string[] = [],
   ) {}
@@ -38,15 +28,10 @@ export class AdminAccessService implements IAdminAccessService {
     const normalized = canonicalEmail(email);
     if (this.alwaysAdminEmails.includes(normalized)) return true;
     try {
-      // Ensure the authoritative clone is on disk, then resolve Admin-role
-      // membership via the access model. Any failure (missing/invalid
-      // roles.yaml, clone error) resolves to "not admin" — the safe default.
-      const branch = typeof this.branch === 'function' ? this.branch() : this.branch;
-      await this.workspaceService.getOrCreateForBranch(branch);
-      return await this.accessControl.canWrite(workspaceIdForBranch(branch), email, 'roles.yaml');
+      return await this.accessControl.isAdmin(email);
     } catch (err) {
-      // Log so an admin lockout caused by a clone / roles.yaml failure is
-      // diagnosable rather than a silent denial.
+      // Any failure (the roles could not be read) resolves to "not admin",
+      // the safe default. Logged so a lockout it causes can be diagnosed.
       log.warn('isAdmin resolution failed:', { err });
       return false;
     }

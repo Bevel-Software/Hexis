@@ -25,21 +25,12 @@ import {
   PinOff,
   Users,
   Undo2,
-  Lock,
 } from 'lucide-react';
 import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import {
   currentBranchModel,
   isProtectedBranch,
-  protectedBranchDisplayName,
   validateFilename,
-  KNOWLEDGE_BASE_DIR,
-  DATA_DIR,
-  PLUGINS_DIR,
-  SKILLS_DIR,
-  AGENTS_DIR,
-  WORKFLOWS_DIR,
-  pathUnderRoot,
 } from '@bevel-software/platform-shared';
 import {
   KNOWLEDGE_UPLOAD_TARGET,
@@ -51,7 +42,6 @@ import {
 import { rootAnchoredPath } from '../utils/pasteLink';
 import {
   checkoutRoot,
-  KB_ROOT_DIRS,
   pathExistsInTree,
   subtreeHasVisibleEntries,
   subtreeWithheld,
@@ -68,18 +58,30 @@ import {
 } from '../../change-requests';
 import { cancelPullRequest } from '../../pr';
 import { snapshotEntries } from '../utils/readDroppedEntries';
-import { splitPersonalFolder } from '../utils/personal-folder';
-import { ensurePersonalKnowledgeFolder } from '../services/workspace.api';
-import { AuthContext } from '../../auth';
-import { useSearchParams } from 'react-router-dom';
-import { CR_FILE_PARAM, CR_PARAM, useFileNav } from '../routing/kb-routes';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { CR_FILE_PARAM, CR_PARAM, fileHasAddress, useFileNav } from '../routing/kb-routes';
+import {
+  addressInSpace,
+  inSameRepository,
+  isReachable,
+  pathBelowKbDir,
+  personalSpaceAddress,
+  spaceHolding,
+  spacePathOf,
+  spaceRootPath,
+  spacesOfApp,
+  useSpaceSettingsLink,
+  useSpaces,
+  type ReachableSpace,
+} from '../../spaces';
+import { SpaceList } from '../../spaces/components/SpaceList';
+import { NewSpaceDialog } from '../../spaces/components/NewSpaceDialog';
 import { rawFileUrl } from '../services/workspace.api';
 import { downloadViaBlob } from './renderers/downloadFile';
 import { cn } from '../../../lib/utils';
 import { Banner, MenuPanel, MenuItem, TextField, IconButton, useDismissableMenu, usePointerMenuPosition } from '../../../shared/components';
 import { displayFileName, fileNameTooltip } from '../utils/display-file-name';
 import { useOpenChangeRequests } from '../hooks/useOpenChangeRequests';
-import { AdminContext } from '../../admin';
 import { ManageAccessDialog } from '../../access/components/ManageAccessDialog';
 import { offersManageAccess, fetchFileAccess, fetchProspectiveAccess } from '../../access';
 import {
@@ -103,7 +105,6 @@ import {
   accessChangeOf,
   moveWarnings,
   platformFileDeleteRefusal,
-  platformFileDragRefusal,
   platformFileMoveRefusal,
 } from '../utils/treeConfirm';
 
@@ -296,6 +297,18 @@ export interface TreeNav {
    * (The Library's Plugins tree adds "New plugin" on folders this way.)
    */
   menuItems?(entry: FileTreeEntry): TreeMenuItem[];
+  /**
+   * A small icon before a row's name, decided by the SURFACE for the entry
+   * at hand. Skills & Tools says with it what a row is: a skill, a tool, a
+   * folder or a plain file. Absent, rows carry no icon, as in Knowledge.
+   */
+  iconFor?(entry: FileTreeEntry): ReactNode;
+  /**
+   * Whether the surface can open the file at `path`. A file it cannot open
+   * (one that lies in no space has no address) is left out of the tree.
+   * Absent, every file is listed.
+   */
+  hasAddress?(path: string): boolean;
 }
 
 /** One injected context-menu item — see `TreeNav.menuItems`. */
@@ -415,8 +428,8 @@ function useDownloadVerdict(entry: FileTreeEntry | null): boolean | null {
 // ── Context Menu ──
 
 /** The proposed row's hover text, with the real file name when the row shows a plain one. */
-function proposedRowTitle(path: string, kbDirName: string | null): string {
-  const real = fileNameTooltip(path, kbDirName);
+function proposedRowTitle(path: string, kbDirName: string | null, branch: string | null): string {
+  const real = fileNameTooltip(path, kbDirName, branch);
   return real ? `Proposed by you: opens the change request (${real})` : 'Proposed by you: opens the change request';
 }
 
@@ -438,7 +451,6 @@ function ContextMenu({
   deletable = true,
   extraItems = [],
   proposed = false,
-  unprovisioned = false,
 }: {
   x: number;
   y: number;
@@ -452,14 +464,6 @@ function ContextMenu({
    * access — which follows the file to the proposal — are offered.
    */
   proposed?: boolean;
-  /**
-   * The personal folder, not made yet (the "Personal" row before its first
-   * item). Nothing that would act on it directly is offered: neither its
-   * access rules nor a deployment's own folder entries, which would write
-   * there before its private rules are made. The tree's own create items go
-   * through `beforePersonalWrite`, which makes them first.
-   */
-  unprovisioned?: boolean;
   /** False for a folder the platform owns (a reserved root): no Delete. */
   deletable?: boolean;
   onClose: () => void;
@@ -467,15 +471,16 @@ function ContextMenu({
   onCreateFolder?: () => void;
   onRename?: () => void;
   /**
-   * Why Rename is not on offer for this row — a platform file stays in its
-   * folder, and a rename is a move. The item is still drawn and still
-   * reachable: an affordance that vanishes teaches nobody why.
+   * Why Rename is not on offer for this row — an `access.md` is written by
+   * Hexis, a platform file stays in its folder, and a rename is a move. The
+   * item is still drawn and still reachable: an affordance that vanishes
+   * teaches nobody why.
    */
   renameRefusal?: string | null;
   /**
-   * Why Delete is not on offer for this row — the repository's own files
-   * (the root's `access.md` and `roles.yaml`) are deleted by nobody. Drawn
-   * disabled with the reason, as a refused Rename is.
+   * Why Delete is not on offer for this row — an `access.md` is written by
+   * Hexis and deleted by nobody. Drawn disabled with the reason, as a refused
+   * Rename is.
    */
   deleteRefusal?: string | null;
   onDownload?: () => void;
@@ -532,7 +537,7 @@ function ContextMenu({
   // where nothing here could create anything.
   const { folderMenuItems } = useAppRegistry();
   const { open: openPath } = useTreeNav();
-  const offersRegistered = entry.type === 'directory' && !proposed && !unprovisioned && folderMenuItems.length > 0;
+  const offersRegistered = entry.type === 'directory' && !proposed && folderMenuItems.length > 0;
   // Answered by the hook the tree's own write hints use, so an entry is told
   // the same thing about this folder that the rest of the explorer believes.
   // It short-circuits outside the repository and on an unprotected branch, so
@@ -636,7 +641,8 @@ function ContextMenu({
   // folder, where the bare `knowledge-base/…` resolved against the linking
   // file's own folder and landed on File not found.
   const handleCopyPath = async () => {
-    const copied = rootAnchoredPath(entry.relativePath);
+    // By its space, as agents and links name it (D31).
+    const copied = rootAnchoredPath(spacePathOf(branch, entry.relativePath) ?? entry.relativePath);
     try {
       await navigator.clipboard.writeText(copied);
       onClose();
@@ -812,7 +818,7 @@ function ContextMenu({
           <span className="flex items-center gap-2"><Link2 size={14} />Copy path</span>
         </MenuItem>
       )}
-      {!unprovisioned && offersManageAccess(entry) && (
+      {offersManageAccess(entry) && (
         <>
           <div className="my-1 border-t border-line" />
           <MenuItem role="menuitem" onClick={() => { openManageAccess(entry); onClose(); }}>
@@ -1081,44 +1087,6 @@ function RowNotice({
 
 const DRAG_MIME = 'application/x-workspace-path';
 
-/**
- * The caller's personal knowledge folder, for the rows below it: where it is
- * (a workspace path) and how to make it. Every write into it asks for it
- * first (`beforePersonalWrite`), so its private rules land before anything
- * that should be under them.
- */
-interface PersonalFolder {
-  path: string;
-  /**
-   * Makes the folder; answers its workspace path, which the server found by
-   * the id. Rejects on any branch but the default one, where the server makes it.
-   */
-  ensure(): Promise<string>;
-}
-const PersonalFolderContext = createContext<PersonalFolder | null>(null);
-
-/**
- * `target` as a write may use it: unchanged — and at once, so every other
- * write is sent exactly when it was — unless it is inside the personal
- * folder. Then the server is asked for the folder first, every time: it
- * answers the person's private folder, making it (or giving a folder at its
- * path that has no rules the private ones) when there is none, and the
- * path is re-rooted on the one it answered (found by the id, so it may sit
- * under an older email part). The tree's own view of the folder decides
- * nothing here; a folder that cannot be made, or a branch other than the
- * default one, rejects, and the write is not attempted.
- */
-function useBeforePersonalWrite(): (target: string) => string | Promise<string> {
-  const personal = useContext(PersonalFolderContext);
-  return useCallback(
-    (target: string) => {
-      if (!personal || !pathUnderRoot(target, personal.path)) return target;
-      return personal.ensure().then((made) => made + target.slice(personal.path.length));
-    },
-    [personal],
-  );
-}
-
 export function FileTreeNode({
   entry,
   depth,
@@ -1127,12 +1095,21 @@ export function FileTreeNode({
   reserved = false,
   absent = false,
   root,
-  privateMark = false,
+  mark,
+  actions,
+  current = false,
 }: {
   entry: FileTreeEntry;
   depth: number;
-  /** Marks the row as readable by the caller alone (the "Personal" entry). */
-  privateMark?: boolean;
+  /** For a row that stands for a space: its settings are on screen, so the row is drawn as the current one. */
+  current?: boolean;
+  /**
+   * For a folder row that stands for more than a folder (a space): what is
+   * drawn before its name, and the controls at the row's right edge, shown
+   * beside the create buttons. The row stays the same folder row.
+   */
+  mark?: ReactNode;
+  actions?: ReactNode;
   // Overrides the depth-based default for whether this node starts expanded.
   // The explorer's Knowledge/Skills roots use this so their own children start
   // collapsed regardless of depth (auto-reveal on deep links still wins).
@@ -1166,28 +1143,19 @@ export function FileTreeNode({
    */
   root?: boolean;
 }) {
-  const { createFile, createDirectory, dispatchUpload, isUploading, moveEntry, workspaceId, kbDirName, pendingUploads } = useWorkspace();
+  const { createFile, createDirectory, dispatchUpload, isUploading, moveEntry, workspaceId, kbDirName, workspaceBranch, pendingUploads } = useWorkspace();
   const nav = useTreeNav();
   /**
-   * Why this row cannot be renamed, or null when it can. A platform file is
-   * refused here with the sentence the server refuses with — the tree says it
-   * without a round trip, and says the same thing.
+   * Why this row cannot be renamed or dragged, or null when it can. An
+   * `access.md` and a platform file are refused here, on the row, without a
+   * round trip.
    */
   const platformRefusal = platformFileMoveRefusal(entry.relativePath, kbDirName);
-  /**
-   * Why it cannot be DRAGGED — the same, minus an admin's one repair (see
-   * `platformFileDragRefusal`). Read through the context rather than
-   * `useAdmin()` so a tree rendered without an `AdminProvider` — a host app's,
-   * a test's — still draws: no provider is simply nobody's admin, which is the
-   * refusal this row had before the exception existed.
-   */
-  const isAdmin = useContext(AdminContext)?.isAdmin ?? false;
-  const dragRefusal = platformFileDragRefusal(entry.relativePath, kbDirName, isAdmin);
+  const dragRefusal = platformRefusal;
   const confirm = useTreeConfirm();
   // Which tree this row belongs to, so an upload's banners land here and not
   // in the other tree on the same page.
   const uploadTarget = useUploadTarget();
-  const beforeWrite = useBeforePersonalWrite();
   // One shared fetch behind this — see `OpenChangeRequestsProvider`.
   const openChangeRequests = useOpenChangeRequests();
   const suggestions = useSuggestions();
@@ -1208,11 +1176,6 @@ export function FileTreeNode({
    * Sales.") is the whole message, so it is shown verbatim.
    */
   const [moveError, setMoveError] = useState<string | null>(null);
-  /** Why the personal folder could not be made, so nothing was added under "Personal". */
-  const [personalError, setPersonalError] = useState<string | null>(null);
-  const reportPersonal = useCallback((err: unknown) => {
-    setPersonalError(`Couldn't save to your personal folder: ${err instanceof Error ? err.message : String(err)}`);
-  }, []);
   /**
    * Why the server just failed to read this document's text, pushed as it
    * happened (`document-unreadable`). Transient by design: only a row on
@@ -1302,15 +1265,9 @@ export function FileTreeNode({
    */
   const uploadAfterGate = useCallback(
     (input: UploadInput, targetDir: string) => {
-      setPersonalError(null);
-      const dir = beforeWrite(targetDir);
-      if (typeof dir === 'string') {
-        void dispatchUpload(input, dir, uploadTarget);
-        return;
-      }
-      dir.then((made) => dispatchUpload(input, made, uploadTarget), reportPersonal);
+      void dispatchUpload(input, targetDir, uploadTarget);
     },
-    [beforeWrite, dispatchUpload, uploadTarget, reportPersonal],
+    [dispatchUpload, uploadTarget],
   );
 
   // Where this row's own writes go. Keyed to the PATH, not to `isRoot`: the
@@ -1350,7 +1307,11 @@ export function FileTreeNode({
   const isPending = pendingUploads.has(entry.relativePath);
   // A folder with nothing in it still gets its caret — without one it reads
   // as a file — and opening it says so with a muted "Empty" row.
-  const isEmpty = (entry.children?.length ?? 0) === 0;
+  // A file with no address cannot be opened: it is left out, not drawn as a row that does nothing.
+  const listedChildren = entry.children?.filter(
+    (child) => child.type !== 'file' || nav.hasAddress?.(child.relativePath) !== false,
+  );
+  const isEmpty = (listedChildren?.length ?? 0) === 0;
   // Escape inside the context menu hands focus back to the row it came from.
   const rowRef = useRef<HTMLButtonElement>(null);
 
@@ -1402,17 +1363,6 @@ export function FileTreeNode({
       dismissLabel="Dismiss move error"
       paddingLeft={paddingLeft}
       onDismiss={() => setMoveError(null)}
-    />
-  );
-  // Under the row the item was added to, like the notices above: a native
-  // alert is easy to miss and is never in a screenshot of the tree.
-  const personalNotice = personalError && (
-    <RowNotice
-      message={personalError}
-      testId="tree-personal-error"
-      dismissLabel="Dismiss personal folder error"
-      paddingLeft={paddingLeft}
-      onDismiss={() => setPersonalError(null)}
     />
   );
   const unreadableNotice = unreadable && (
@@ -1476,9 +1426,8 @@ export function FileTreeNode({
         // in. In the split layout the explorer draws the clone's roots
         // (Knowledge, Data, …) and its loose files but no row for the clone
         // itself, so a drop that resolves to no folder is how the clone's
-        // root is reached at all: it is where an admin drops a misplaced
-        // `roles.yaml` to put it back. Left bare, that move would send the
-        // file to `roles.yaml` BESIDE the clone — out of the repository,
+        // root is reached at all. Left bare, that move would send the
+        // file BESIDE the clone — out of the repository,
         // where nothing reads it and git never sees it again.
         const kbPrefix = kbDirName ? `${kbDirName}/` : null;
         const targetDir =
@@ -1495,11 +1444,11 @@ export function FileTreeNode({
         ) {
           return;
         }
-        // The dragged row is a platform file: refused here, with the server's
-        // sentence, and nothing is sent. The row itself is not draggable, so
+        // The dragged row is an `access.md` or a platform file: refused here,
+        // and nothing is sent. The row itself is not draggable, so
         // this catches a drag begun before the tree knew the path's shape
         // (a drop is the last moment the answer is still cheap).
-        const refusal = platformFileDragRefusal(sourcePath, kbDirName, isAdmin);
+        const refusal = platformFileMoveRefusal(sourcePath, kbDirName);
         if (refusal) {
           alert(refusal);
           return;
@@ -1519,8 +1468,7 @@ export function FileTreeNode({
           run: async () => {
             try {
               setMoveError(null);
-              const target = beforeWrite(newPath);
-              await moveEntry(sourcePath, typeof target === 'string' ? target : await target);
+              await moveEntry(sourcePath, newPath);
             } catch (err) {
               // Same surfacing as rename — a refused move (a name already
               // taken here, a folder the caller may not write) must not read
@@ -1549,7 +1497,7 @@ export function FileTreeNode({
       if (files.length === 0) return;
       uploadAfterGate({ kind: 'files', files }, targetDir);
     },
-    [entry, isRoot, uploadAfterGate, moveEntry, beforeWrite, confirm, kbDirName, isAdmin],
+    [entry, isRoot, uploadAfterGate, moveEntry, confirm, kbDirName],
   );
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -1643,7 +1591,7 @@ export function FileTreeNode({
         <div
           className={cn(
             ROW_CLASS,
-            ROW_TONE(false),
+            ROW_TONE(current),
             'group',
             dragOver && 'bg-hover text-ink ring-1 ring-accent/40',
           )}
@@ -1665,6 +1613,8 @@ export function FileTreeNode({
             onClick={() => setUserIntent(!isExpanded)}
           >
             <CaretSlot open={isExpanded} show />
+            {mark}
+            {mark === undefined && nav.iconFor?.(entry)}
             {renaming ? (
               <RenameInput
                 currentName={entry.name}
@@ -1673,26 +1623,18 @@ export function FileTreeNode({
                 onCancel={() => setRenaming(false)}
               />
             ) : (
-              <span className="truncate">{entry.name}</span>
-            )}
-            {privateMark && (
-              <span
-                className="ml-1 inline-flex shrink-0 items-center gap-0.5 text-label text-ink-faint"
-                title="Only you can see this folder"
-              >
-                <Lock size={10} aria-hidden="true" />
-                Private
-              </span>
+              // A space's name is the heading of its tree.
+              <span className={cn('truncate', mark !== undefined && 'font-semibold text-ink')}>{entry.name}</span>
             )}
           </button>
           <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-focus-within:flex">
             {createButtons}
           </div>
+          {actions !== undefined && <span className="flex shrink-0 items-center gap-0.5">{actions}</span>}
           {isRoot && pickerButtons}
         </div>
         {downloadNotice}
         {moveNotice}
-        {personalNotice}
         {unreadableNotice}
         {isExpanded && (
           <div>
@@ -1713,15 +1655,7 @@ export function FileTreeNode({
                     // "Failed to create …" popup loop against an unchanging
                     // 403. Unmounting first breaks that cycle.
                     setCreating(null);
-                    setPersonalError(null);
-                    const pending = beforeWrite(fullPath);
-                    let target: string;
-                    try {
-                      target = typeof pending === 'string' ? pending : await pending;
-                    } catch (err) {
-                      reportPersonal(err);
-                      return;
-                    }
+                    const target = fullPath;
                     try {
                       if (kind === 'file') await createFile(target);
                       else await createDirectory(target);
@@ -1752,7 +1686,7 @@ export function FileTreeNode({
                 <span className="truncate">Empty</span>
               </div>
             )}
-            {entry.children?.map((child) => (
+            {listedChildren?.map((child) => (
               <FileTreeNode
                 key={child.relativePath}
                 entry={child}
@@ -1767,7 +1701,7 @@ export function FileTreeNode({
             x={contextMenu.x}
             y={contextMenu.y}
             entry={entry}
-            label={entry.type === 'directory' ? entry.name : displayFileName(entry.relativePath, kbDirName)}
+            label={entry.type === 'directory' ? entry.name : displayFileName(entry.relativePath, kbDirName, workspaceBranch)}
             isRoot={isRoot}
             onClose={() => setContextMenu(null)}
             onCreateFile={() => { setUserIntent(true); setCreating('file'); }}
@@ -1783,7 +1717,6 @@ export function FileTreeNode({
             renameRefusal={platformRefusal}
             deletable={!reserved}
             onDownload={absent ? undefined : handleDownload}
-            unprovisioned={privateMark && absent}
             extraItems={nav.menuItems?.(entry)}
             returnFocusTo={rowRef}
           />
@@ -1798,7 +1731,7 @@ export function FileTreeNode({
   // of the file affordances (rename, drag, download) apply — they would all
   // 404 against a path this branch has never heard of. The context menu keeps
   // only what makes sense for a proposal: the path, and Manage access, which
-  // the chrome points at the change request's branch. The accent colour is
+  // says the file must be published first. The accent colour is
   // the tell that this is proposed, not present.
   const suggestedCr = suggestions.crFor(entry.relativePath);
   if (suggestedCr !== null) {
@@ -1854,10 +1787,10 @@ export function FileTreeNode({
           style={{ paddingLeft }}
           onClick={() => suggestions.open(entry.relativePath, suggestedCr)}
           onContextMenu={handleContextMenu}
-          title={proposedRowTitle(entry.relativePath, kbDirName)}
+          title={proposedRowTitle(entry.relativePath, kbDirName, workspaceBranch)}
         >
           <CaretSlot show={false} />
-          <FileName name={displayFileName(entry.relativePath, kbDirName)} />
+          <FileName name={displayFileName(entry.relativePath, kbDirName, workspaceBranch)} />
           <span
             aria-hidden
             className="ml-auto h-1.5 w-1.5 flex-none rounded-full bg-accent"
@@ -1868,7 +1801,7 @@ export function FileTreeNode({
             x={contextMenu.x}
             y={contextMenu.y}
             entry={entry}
-            label={displayFileName(entry.relativePath, kbDirName)}
+            label={displayFileName(entry.relativePath, kbDirName, workspaceBranch)}
             isRoot={false}
             proposed
             deletable={false}
@@ -1903,7 +1836,7 @@ export function FileTreeNode({
         onClick={() => { if (!renaming && !isPending) nav.open(entry.relativePath); }}
         onContextMenu={handleContextMenu}
         // A platform file shows its plain name; hovering gives the real one.
-        title={isPending ? 'Adding…' : fileNameTooltip(entry.relativePath, kbDirName)}
+        title={isPending ? 'Adding…' : fileNameTooltip(entry.relativePath, kbDirName, workspaceBranch)}
       >
         {/* The pending spinner is the one glyph that survives the icon cull,
             because it says something no other part of the row says. It takes
@@ -1915,6 +1848,7 @@ export function FileTreeNode({
         ) : (
           <CaretSlot show={false} />
         )}
+        {nav.iconFor?.(entry)}
         {renaming ? (
           <RenameInput
             currentName={entry.name}
@@ -1923,7 +1857,7 @@ export function FileTreeNode({
             onCancel={() => setRenaming(false)}
           />
         ) : (
-          <FileName name={displayFileName(entry.relativePath, kbDirName)} />
+          <FileName name={displayFileName(entry.relativePath, kbDirName, workspaceBranch)} />
         )}
         {/* News about a file you are not looking at (proto:692). Amber, not
             the tab dot's accent: on a tab the dot marks the file you have
@@ -1937,14 +1871,13 @@ export function FileTreeNode({
       </button>
       {downloadNotice}
       {moveNotice}
-      {personalNotice}
       {unreadableNotice}
       {contextMenu && (
         <ContextMenu
           x={contextMenu.x}
           y={contextMenu.y}
           entry={entry}
-          label={displayFileName(entry.relativePath, kbDirName)}
+          label={displayFileName(entry.relativePath, kbDirName, workspaceBranch)}
           isRoot={false}
           onClose={() => setContextMenu(null)}
           onRename={() => setRenaming(true)}
@@ -1989,13 +1922,7 @@ export function TreeChrome({
   children: ReactNode;
 }) {
   const openChangeRequests = useOpenChangeRequests();
-  const { workspaceId, kbDirName } = useWorkspace();
-  // The move dialog's denied-destination warning reads this: the one move a
-  // denied destination still takes is an admin's platform-file restore, and
-  // for anyone else the refusal it predicts is the right prediction. Read
-  // through the context so a tree drawn without an `AdminProvider` still
-  // draws — see `FileTreeNode`.
-  const isAdmin = useContext(AdminContext)?.isAdmin ?? false;
+  const { workspaceId, kbDirName, workspaceBranch } = useWorkspace();
   /**
    * A clicked suggestion row opens the SHARED change-request dialog on the
    * request the path belongs to, AT that file — the row is a link to the
@@ -2065,34 +1992,12 @@ export function TreeChrome({
     [suggestionOnlyPaths, setOpenSuggestion, openChangeRequests],
   );
   // Right-click → Manage access opens this sheet for the chosen entry.
+  // Access is the same on every branch and a change to it applies at once, so
+  // the sheet needs no branch of its own. For a file that exists only on a
+  // change request it shows the server's sentence that it must be published
+  // first.
   const [accessTarget, setAccessTarget] = useState<FileTreeEntry | null>(null);
-  // `Manage <folder> →` from a proposed file's sheet keeps that file's change
-  // request: the inherited grant it retargets from was read on the request's
-  // branch, so the folder's rules are edited there too — not on the viewed
-  // branch, which the folder path alone would resolve to.
-  const [inheritedProposal, setInheritedProposal] = useState<
-    { number: number; branch: string | null } | undefined
-  >(undefined);
-  const openAccess = useCallback((entry: FileTreeEntry) => {
-    setInheritedProposal(undefined);
-    setAccessTarget(entry);
-  }, []);
-  // A proposed-only file does not exist on the branch being viewed, so its
-  // access can only be edited where it lives: the change request's branch.
-  // Everything else — including a file a request merely modifies, which is a
-  // real row here — keeps the ambient workspace. The branch is null when the
-  // request cannot be resolved; the dialog refuses rather than falling back
-  // to a workspace the file is not on.
-  const accessProposal = useMemo(() => {
-    if (!accessTarget) return undefined;
-    if (inheritedProposal) return inheritedProposal;
-    const crNumber = suggestionOnlyPaths.get(accessTarget.relativePath);
-    if (crNumber === undefined) return undefined;
-    const cr = openChangeRequests
-      .forPath(accessTarget.relativePath)
-      .find((c) => c.number === crNumber);
-    return { number: crNumber, branch: cr?.branch ?? null };
-  }, [accessTarget, inheritedProposal, suggestionOnlyPaths, openChangeRequests]);
+  const openAccess = setAccessTarget;
 
   // The one open delete/move confirmation for this tree, stamped with the
   // workspace it was asked in: its `run` closes over that workspace's
@@ -2147,10 +2052,10 @@ export function TreeChrome({
   // nothing about access it cannot resolve. `kbDirName` alone is the KB root.
   const insideKb = (path: string) =>
     !!kbDirName && (path === kbDirName || path.startsWith(`${kbDirName}/`));
-  // Folders are asked about as well as files. The rules a folder carries are
-  // the `access.md` files inside it, and the resolver counts them at the
-  // paths they land on — so a rename of a folder that grants its own access
-  // answers "nothing changes", which is what happens.
+  // Folders are asked about as well as files. On the main branch the rules a
+  // folder has move with it, so a rename of a folder that grants its own
+  // access answers "nothing changes", which is what happens. (In a draft the
+  // server refuses such a move with its own sentence.)
   const accessLookup =
     moveRequest && workspaceId && kbDirName
     && moveRequest.sourcePath.startsWith(`${kbDirName}/`)
@@ -2277,7 +2182,7 @@ export function TreeChrome({
           request={confirmRequest}
           warnings={
             confirmRequest.kind === 'move'
-              ? moveWarnings({ ...confirmRequest, kbDirName, canWrite: destinationWritable, isAdmin })
+              ? moveWarnings({ ...confirmRequest, kbDirName, branch: workspaceBranch, canWrite: destinationWritable })
               : []
           }
           accessChange={moveAccessChange}
@@ -2302,19 +2207,12 @@ export function TreeChrome({
       )}
       {accessTarget && (
         <ManageAccessDialog
-          key={`${accessTarget.relativePath}@${accessProposal?.branch ?? ''}`}
+          key={accessTarget.relativePath}
           entry={accessTarget}
-          proposal={accessProposal}
           // The dialog is keyed on the path, so pointing it at a parent remounts
-          // it against that folder, on the same branch the grant was read on.
-          onManageAncestor={(ancestor) => {
-            setInheritedProposal(accessProposal);
-            setAccessTarget(ancestor);
-          }}
-          onClose={() => {
-            setInheritedProposal(undefined);
-            setAccessTarget(null);
-          }}
+          // it against that folder.
+          onManageAncestor={setAccessTarget}
+          onClose={() => setAccessTarget(null)}
         />
       )}
     </>
@@ -2528,13 +2426,9 @@ export function FileExplorer({
   lead,
   fileOnScreen = true,
 }: { roots?: readonly string[]; lead?: GivenNode; fileOnScreen?: boolean } = {}) {
-  const { openFilePath, dispatchUpload, kbDirName, workspaceBranch } = useWorkspace();
-  // Read through the context, so a tree drawn without an `AuthContext` (a
-  // host app's, a test's) still draws: nobody signed in has no personal folder.
-  const user = useContext(AuthContext)?.user ?? null;
+  const { openFilePath, kbDirName, workspaceBranch } = useWorkspace();
   const claims = useRootClaims();
   const { openFile, openWorkspacePath } = useFileNav();
-  const [dragOver, setDragOver] = useState(false);
   // Download is a per-path permission (resolved server-side from the access
   // tree's `download:` verb), so there is no global gate here: the menu asks
   // about the entry it was opened on (`useDownloadVerdict`) and disables the
@@ -2548,6 +2442,21 @@ export function FileExplorer({
   // when the workspace holds no checkout, which is its own empty state
   // rather than a cue to go looking for a root that looks about right.
   const checkout = useMemo(() => checkoutRoot(mergedTree, kbDirName), [mergedTree, kbDirName]);
+  // The spaces Knowledge lists. None in a narrowed tree, and not one whose
+  // folder an app claims: that folder is the app's to show. With none (the
+  // list is empty, or could not be read) everything below draws as it did
+  // before spaces existed.
+  const { spaces: allSpaces, personal: personalSpaces, mayManage: mayManageSpaces, known: spacesKnown } = useSpaces();
+  const knowledgeSpaces = useMemo(
+    () =>
+      roots
+        ? []
+        : spacesOfApp(allSpaces, 'knowledge').filter(
+            (space) =>
+              !(space.folder !== '' && appClaimingRoot(claims, space.folder.split('/')[0]!) !== undefined),
+          ),
+    [roots, allSpaces, claims],
+  );
   // Whether the file page is on screen now. A delete lands seconds after it
   // was asked, so it reads this, not the render's value; false once this
   // explorer is gone.
@@ -2564,13 +2473,15 @@ export function FileExplorer({
     () => ({
       activePath: fileOnScreen ? openFilePath : null,
       open: openFile,
+      // On the branch the tree is of.
+      hasAddress: (path) => fileHasAddress(workspaceBranch, path),
       // The file page showed the tab the delete closed: on to the tab left,
       // replacing the entry, so Back does not return to the deleted file.
       leave: (_deleted, { activePath, closedActive }) => {
         if (closedActive && fileOnScreenRef.current) openWorkspacePath(activePath ?? '', { replace: true });
       },
     }),
-    [fileOnScreen, openFilePath, openFile, openWorkspacePath],
+    [fileOnScreen, openFilePath, openFile, openWorkspacePath, workspaceBranch],
   );
 
   // Pinned folders — a personal, client-side shortcut list surfaced at the top
@@ -2627,7 +2538,7 @@ export function FileExplorer({
   // KB content splits into separate top-level folders; surface them as labelled
   // sections rather than a single flat root. The Knowledge section hoists
   // `KnowledgeBase/`'s children and folds in any other top-level content folder
-  // (e.g. a stray `Legal/`); loose top-level files (access.md, roles.yaml) sit
+  // (e.g. a stray `Legal/`); loose top-level files (access.md, .bevelignore) sit
   // below a divider. Clones that predate the split (none of the well-known root
   // dirs) fall back to the flat tree.
   //
@@ -2650,145 +2561,106 @@ export function FileExplorer({
   // A root an app claims (`AppDef.roots`) is that app's to show: it is left
   // out here, whether reserved or not, and folds nowhere. A narrowed tree
   // (`roots`) is the other side of the same claim: its roots, nothing else.
-  const sections = useMemo(() => {
+  const narrowedRoots = useMemo(() => {
     const kids = checkout?.children;
-    if (!kids) return null;
-    const findDir = (name: string) =>
-      kids.find((c) => c.type === 'directory' && c.name === name);
-    const asSection = (name: string): FileTreeEntry | null => {
-      const found = findDir(name);
-      return found ? { ...found, name } : null;
-    };
-    if (roots) {
-      // By name in any case, as a claim is read (see `rootClaims`).
-      const narrowed = roots
-        .map((name) => kids.find((c) => c.type === 'directory' && c.name.toLowerCase() === name.toLowerCase()))
-        .filter((e): e is FileTreeEntry => e !== undefined);
-      return { knowledge: null, personal: null, roots: narrowed, looseFiles: [] };
-    }
-    const claimed = (name: string) => appClaimingRoot(claims, name) !== undefined;
-    const knowledgeBase = findDir(KNOWLEDGE_BASE_DIR);
-    const data = findDir(DATA_DIR);
-    const agents = findDir(AGENTS_DIR);
-    const workflows = findDir(WORKFLOWS_DIR);
-    // Plugins counts toward "is this a split layout?" even though it is never
-    // rendered: its presence proves the split just as well as the others, and
-    // without it a KB whose only root is Plugins would fail this check, fall
-    // back to the flat tree, and show the folder that way instead.
-    const plugins = findDir(PLUGINS_DIR);
-    // Same for Skills: the Library surface renders it, not this explorer.
-    const skills = findDir(SKILLS_DIR);
-    if (!knowledgeBase && !data && !agents && !workflows && !plugins && !skills) return null;
-    // Any other top-level content folder (e.g. a stray `Legal/`) folds into
-    // Knowledge, unless an app claims it.
-    const otherDirs = kids.filter(
-      (c) => c.type === 'directory' && !KB_ROOT_DIRS.has(c.name) && !claimed(c.name),
-    );
-    // Present Knowledge, Data, Agents and Workflows as named roots. Knowledge is
-    // synthetic so it can relabel `KnowledgeBase` and absorb the stray
-    // content folders; it reuses KnowledgeBase's own path so file ops on the
-    // row still resolve.
-    // The caller's personal folder is shown once, as "Personal" above
-    // Knowledge, whether or not it exists yet; never as a folder inside it.
-    // The knowledge root is always in the tree, also for a reader who may read
-    // nothing in it: the server keeps the reserved roots as (empty) folders
-    // (`GET /files`, workspace.routes.ts), so "Personal" never waits on a grant.
-    const split = knowledgeBase && user ? splitPersonalFolder(knowledgeBase, user) : null;
-    const knowledge: FileTreeEntry | null = knowledgeBase
-      ? {
-          ...knowledgeBase,
-          name: 'Knowledge',
-          children: [...(split ? split.children : (knowledgeBase.children ?? [])), ...otherDirs],
-        }
-      : otherDirs.length > 0
-        ? { name: 'Knowledge', relativePath: otherDirs[0].relativePath, type: 'directory', children: otherDirs }
-        : null;
-    return {
-      knowledge,
-      personal: split ? { entry: split.personal, exists: split.exists } : null,
-      roots: [DATA_DIR, AGENTS_DIR, WORKFLOWS_DIR]
-        .filter((name) => !claimed(name))
-        .map(asSection)
-        .filter((e): e is FileTreeEntry => e !== null),
-      looseFiles: kids.filter((c) => c.type === 'file'),
-    };
-  }, [checkout, roots, claims, user]);
-
-  const personal = sections?.personal ?? null;
-  // The server makes the folder, and its private rules, on the default branch
-  // only. Another branch may not hold those rules (a draft forked before the
-  // folder was made), and an item written there would be read under the
-  // knowledge root's rules, so a write under "Personal" on any other branch is
-  // refused before anything is sent.
-  const personalFolder = useMemo<PersonalFolder | null>(
-    () =>
-      personal && kbDirName
-        ? {
-            path: personal.entry.relativePath,
-            ensure: async () => {
-              const model = currentBranchModel();
-              if (workspaceBranch !== model.defaultBranch) {
-                const name = protectedBranchDisplayName(model, model.defaultBranch) ?? model.defaultBranch;
-                throw new Error(`Your personal notes are kept on ${name}. Switch to it to add them.`);
-              }
-              return `${kbDirName}/${(await ensurePersonalKnowledgeFolder()).path}`;
-            },
-          }
-        : null,
-    [personal, kbDirName, workspaceBranch],
+    if (!kids || !roots) return [];
+    // By name in any case, as a claim is read (see `rootClaims`).
+    return roots
+      .map((name) => kids.find((c) => c.type === 'directory' && c.name.toLowerCase() === name.toLowerCase()))
+      .filter((e): e is FileTreeEntry => e !== undefined);
+  }, [checkout, roots]);
+  // Every space of Knowledge is listed: a file a person reads is in one.
+  const listedSpaces = knowledgeSpaces;
+  // The space that holds what is on screen, read from the address: the
+  // branch names the repository, the open file's path the folder. Also
+  // while a page of the app's own covers the file: the tab is still open.
+  const currentSpace = useMemo(
+    () => spaceHolding(listedSpaces, workspaceBranch, pathBelowKbDir(openFilePath, kbDirName) ?? ''),
+    [listedSpaces, workspaceBranch, openFilePath, kbDirName],
   );
-
-  // The flat tree of a clone that predates the split, less the roots an app
-  // claims: still the checkout row, with its own path and actions, so a
-  // claim never makes another folder stand in for it.
-  const flatRoot = useMemo(
-    () =>
-      checkout && claims.size > 0
-        ? {
-            ...checkout,
-            children: checkout.children?.filter(
-              (c) => c.type !== 'directory' || appClaimingRoot(claims, c.name) === undefined,
-            ),
-          }
-        : checkout,
-    [checkout, claims],
-  );
-  /** Whether the tree below lists anything: a narrowed root that does not exist yet lists nothing. */
-  const hasFolders =
-    !!checkout &&
-    (!sections || sections.knowledge !== null || sections.roots.length > 0 || sections.looseFiles.length > 0);
-
-  const handleDrop = useCallback(
-    (e: React.DragEvent) => {
-      // Nothing to drop INTO: the tree below renders no row and says the
-      // checkout is missing, and this drop used to be sent with an empty
-      // target — the workspace root, beside the missing folder, where
-      // nothing this sidebar shows can ever live. Refused before
-      // `preventDefault`, so the browser's own cursor says "not here".
-      //
-      // A narrowed tree has no background folder either: the checkout is not
-      // one of its roots, and a file dropped there would land out of sight.
-      // Its folders' own rows take drops as they do in Knowledge.
-      if (!checkout || roots) return;
-      e.preventDefault();
-      setDragOver(false);
-      // Only handle external file/folder drops at the root level.
-      if (e.dataTransfer.getData(DRAG_MIME)) return;
-      // The background of the tree is the tree's ROOT — the checkout — not
-      // the workspace directory that happens to contain it.
-      const target = checkout.relativePath;
-      const entries = e.dataTransfer.items ? snapshotEntries(e.dataTransfer.items) : [];
-      if (entries.length > 0) {
-        // Outside the `TreeChrome` below, so this one names the tree itself.
-        dispatchUpload({ kind: 'items', entries }, target, KNOWLEDGE_UPLOAD_TARGET);
+  // One space is open at a time. Until the person picks one it is the space
+  // of the page on screen, or else the first space of this repository. A
+  // pick holds for as long as the address names the same place.
+  const placeKey = `${workspaceBranch ?? ''}|${currentSpace?.id ?? ''}`;
+  const [pickedSpace, setPickedSpace] = useState<{ id: string | null; at: string } | null>(null);
+  const openSpaceId =
+    pickedSpace && pickedSpace.at === placeKey
+      ? pickedSpace.id
+      : (currentSpace?.id ??
+        listedSpaces.find((space) => workspaceBranch !== null && inSameRepository(space.defaultBranch, workspaceBranch))
+          ?.id ??
+        null);
+  const spaceSettings = useSpaceSettingsLink();
+  const navigate = useNavigate();
+  const [makingSpace, setMakingSpace] = useState(false);
+  const enterSpace = useCallback(
+    (space: ReachableSpace) => {
+      if (workspaceBranch !== null && inSameRepository(space.defaultBranch, workspaceBranch)) {
+        // Its files are in the tree already: open it where the person is.
+        setPickedSpace({ id: space.id, at: placeKey });
         return;
       }
-      const files = Array.from(e.dataTransfer.files);
-      if (files.length > 0) dispatchUpload({ kind: 'files', files }, target, KNOWLEDGE_UPLOAD_TARGET);
+      // Kept elsewhere: its own address is the way in. The pick is kept for the place the address will name.
+      const there = spaceHolding(listedSpaces, space.defaultBranch, '');
+      setPickedSpace({ id: space.id, at: `${space.defaultBranch}|${there?.id ?? ''}` });
+      navigate(addressInSpace(space));
     },
-    [checkout, roots, dispatchUpload],
+    [workspaceBranch, placeKey, listedSpaces, navigate],
   );
+  /** The folder a space is in this tree, under the space's name. Null for a space kept in another repository. */
+  const spaceEntry = useCallback(
+    (space: ReachableSpace): { entry: FileTreeEntry; absent: boolean } | null => {
+      if (!checkout || workspaceBranch === null || !inSameRepository(space.defaultBranch, workspaceBranch)) return null;
+      const path = spaceRootPath(space, checkout.relativePath);
+      const found = space.folder === '' ? checkout : findEntryByPath(checkout, path);
+      if (found && found.type === 'directory') return { entry: { ...found, name: space.name }, absent: false };
+      // Not on this branch yet: drawn empty, at the path it will have.
+      return { entry: { name: space.name, relativePath: path, type: 'directory', children: [] }, absent: true };
+    },
+    [checkout, workspaceBranch],
+  );
+  // Also with no space yet: the list is where a person makes the first one.
+  // Not while the list is still unknown, and never in a narrowed tree.
+  const spaceList =
+    !roots && (listedSpaces.length > 0 || spacesKnown) ? (
+      <SpaceList
+        spaces={listedSpaces}
+        openId={openSpaceId}
+        currentId={currentSpace?.id ?? null}
+        settingsId={spaceSettings.openId}
+        mayManage={mayManageSpaces}
+        onEnter={enterSpace}
+        onLeave={() => setPickedSpace({ id: null, at: placeKey })}
+        onSettings={(space) => spaceSettings.open(space.id)}
+        onNew={() => setMakingSpace(true)}
+        personal={{
+          to: personalSpaceAddress('knowledge'),
+          name: personalSpaces.find((space) => space.app === 'knowledge')?.name ?? null,
+        }}
+        renderOpen={(space, parts) => {
+          const at = spaceEntry(space);
+          return at ? (
+            <FileTreeNode
+              entry={at.entry}
+              depth={0}
+              reserved
+              absent={at.absent}
+              initiallyExpanded
+              collapseChildren
+              mark={parts.mark}
+              actions={parts.actions}
+              current={parts.current}
+            />
+          ) : null;
+        }}
+      />
+    ) : null;
 
+  /** Whether a narrowed tree lists anything: a root that does not exist yet lists nothing. */
+  const hasFolders = narrowedRoots.length > 0;
+
+  // The background of the tree is no folder: a file is in a space, and a
+  // drop lands on the row of the space or folder it is meant for.
   return (
     <TreeChrome nav={nav} suggestionOnlyPaths={suggestionOnlyPaths} pinned={pinnedController}>
     {/* No background, no border, no width: this is the CONTENTS of the app's
@@ -2801,21 +2673,7 @@ export function FileExplorer({
       // complementary nested inside the first would be a lie about the page's
       // landmarks.
       data-testid="file-explorer-root"
-      className={`h-full w-full min-w-0 flex flex-col overflow-hidden ${
-        dragOver ? 'ring-2 ring-inset ring-accent/40' : ''
-      }`}
-      onDrop={handleDrop}
-      onDragOver={(e) => {
-        // Same refusal as the drop: no checkout, no drop target, so no
-        // highlight promising one.
-        if (!checkout || roots) return;
-        e.preventDefault();
-        setDragOver(true);
-      }}
-      onDragLeave={(e) => {
-        if (e.currentTarget.contains(e.relatedTarget as Node)) return;
-        setDragOver(false);
-      }}
+      className="h-full w-full min-w-0 flex flex-col overflow-hidden"
     >
       <UploadNotices />
       <div className="flex-1 overflow-y-auto min-h-0">
@@ -2854,61 +2712,28 @@ export function FileExplorer({
         )}
         {!mergedTree ? (
           <div className="px-3 py-4 text-xs text-ink-muted">Loading...</div>
-        ) : !checkout ? (
-          // No checkout in the workspace: no tree, and no guessing at one
-          // from whatever else is there. `EmptyTreeNotice` below says why.
-          null
-        ) : sections ? (
+        ) : (
+          // Knowledge is its spaces, the open one with its tree: every file
+          // a person reads is in a space, and a space says "Empty" itself.
+          // A narrowed tree is the folders its app claims.
           <>
-            {sections.personal && (
-              // Reserved: the platform's folder, never renamed, moved or
-              // deleted from here. Absent until the first item added under it.
-              <PersonalFolderContext.Provider value={personalFolder}>
-                <FileTreeNode
-                  entry={sections.personal.entry}
-                  depth={0}
-                  reserved
-                  absent={!sections.personal.exists}
-                  privateMark
-                  initiallyExpanded={false}
-                />
-              </PersonalFolderContext.Provider>
-            )}
-            {sections.knowledge && (
-              <FileTreeNode entry={sections.knowledge} depth={0} collapseChildren />
-            )}
-            {sections.roots.map((root) => (
+            {spaceList}
+            {narrowedRoots.map((root) => (
               <FileTreeNode key={root.relativePath} entry={root} depth={0} collapseChildren />
             ))}
-            {sections.looseFiles.length > 0 && (
-              <>
-                <div className="mx-3 my-2 border-t border-line" />
-                {sections.looseFiles.map((c) => (
-                  <FileTreeNode key={c.relativePath} entry={c} depth={0} />
-                ))}
-              </>
-            )}
           </>
-        ) : (
-          // A clone that predates the split: no named roots to section by, so
-          // the checkout folder itself is the tree. Still the checkout — the
-          // fallback is a different SHAPE, never a different directory — and
-          // it is the ROOT row, not a folder inside one: the workspace
-          // directory above it is not something this explorer shows.
-          <FileTreeNode entry={flatRoot ?? checkout} depth={0} root />
-        )}
-        {/* Under the (empty) roots, so the hint's "folder above" is on
-            screen: Knowledge's own folder is where a first page goes. A tree
-            that predates the split has no Knowledge section, so the checkout
-            folder itself is where a first page goes — and when there is no
-            checkout at all the notice says THAT instead, and there is no
-            folder to offer. */}
-        {!roots && (
-          <EmptyTreeNotice
-            rootPath={sections ? sections.knowledge?.relativePath ?? null : checkout?.relativePath ?? null}
-          />
         )}
       </div>
+      {makingSpace && (
+        <NewSpaceDialog
+          app="knowledge"
+          onClose={() => setMakingSpace(false)}
+          // A new space is kept in a repository of its own: its own address is the way in.
+          onCreated={(space) => {
+            if (isReachable(space)) navigate(addressInSpace(space));
+          }}
+        />
+      )}
     </div>
     </TreeChrome>
   );

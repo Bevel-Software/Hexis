@@ -27,7 +27,7 @@ const ENGINEERING: RoleRosterEntry = {
   groups: [],
   capability: null,
   isAdmin: false,
-  referencedBy: [],
+  ruleCount: 0,
 };
 
 function renderPage() {
@@ -39,9 +39,6 @@ function renderPage() {
         lastSeen: null,
         markSeen: () => {},
         refresh: () => {},
-        rolesConfigCorrupted: false,
-        rolesConfigErrors: [],
-        runRolesRecovery: async () => {},
       }}
     >
       <AdminRolesPage />

@@ -47,8 +47,8 @@ const HEADER_ROWS = [
   'modules/workspace/components/KbPageHeader.tsx',
   'modules/library/components/LibraryPage.tsx',
   'modules/library/components/PluginPage.tsx',
-  'modules/library/components/PersonalPluginPage.tsx',
   'modules/library/components/LockedPluginView.tsx',
+  'modules/library/components/SpacePage.tsx',
   'modules/library/components/skill-page/SkillPage.tsx',
   'modules/library/components/tool-page/ToolPage.tsx',
 ];
@@ -57,6 +57,7 @@ const HEADER_ROWS = [
 const HEADER_COLUMNS = [
   'modules/layout/components/SidebarFrame.tsx',
   'modules/library/components/LibraryLayout.tsx',
+  'modules/spaces/components/SpaceSettingsRoute.tsx',
   'modules/workspace/components/KbDocumentShell.tsx',
 ];
 

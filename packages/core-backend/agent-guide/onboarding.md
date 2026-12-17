@@ -12,11 +12,10 @@ The welcome uses real examples, so find them first. About eight calls; one
 search and one read are enough for the examples. Every read below takes
 `branch: "{{defaultBranch}}"`, the branch people read.
 
-- `read_file` on `{{kbDirName}}/mcp-description.md`: what this knowledge base
-  holds. If it is still the commented-out template, it says nothing about this
-  organisation; do not quote it.
-- `list_files` on `{{kbDirName}}` and `{{kbDirName}}/{{knowledgeBaseDir}}`: the
-  areas that exist.
+- The description in the server instructions (or at the top of
+  `start_session`): what this knowledge base holds, when an admin wrote one.
+- `list_files` on `{{kbDirName}}`, then on each space it shows: the areas
+  that exist.
 - `list_skills`: what people here can use.
 - If you know who the person is (most clients say who is signed in): `grep` for
   their name and email to find pages they own or that name them, and their

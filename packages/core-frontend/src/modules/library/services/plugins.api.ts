@@ -1,4 +1,5 @@
 import { authFetch } from '../../../lib/api';
+import type { AccessRequestRow } from '../../access';
 import { handleApiResponse } from '../../git';
 import { notePluginCreated } from '../state/plugins-revision';
 
@@ -6,12 +7,12 @@ import { notePluginCreated } from '../state/plugins-revision';
  * Plugin enumeration + join requests — the browser half of the backend's
  * `modules/plugins`.
  *
- * Enumeration is fail-closed with three ordinary access verdicts: a listed
- * plugin is one the caller is a MEMBER of (`canRead`), MANAGES (`canWrite`,
- * admin-rescued), or may DISCOVER (they can read the plugin's `access.md`
- * file — granted by its own `read: everyone` frontmatter). A plugin with no
- * verdict is absent. Asking to join opens a plain change request; nothing
- * request-shaped is stored anywhere else.
+ * A listed plugin is one the caller is a MEMBER of (`canRead`), MANAGES
+ * (`canWrite`: whoever may write it, and an Admin who may read it), or one
+ * that is not private: that one is listed by name for everyone signed in,
+ * locked, so that they can ask to join. A private plugin the caller neither
+ * reads nor manages is absent. Asking to join records a request, which the
+ * plugin's managers approve or decline.
  *
  * Every type below MIRRORS the backend contract (`plugins.contract.ts`). Keep
  * them in step.
@@ -47,12 +48,16 @@ export interface PluginSummary {
   linkedRoots?: string[];
   /** Per-caller: can read the folder (membership). Locked === !canRead. */
   canRead: boolean;
-  /** Per-caller; true ⇒ may manage the plugin's access (admin-rescue applies). */
+  /**
+   * Per-caller; true ⇒ may manage the plugin's access: whoever may write the
+   * folder, and an Admin who may read it.
+   */
   canWrite: boolean;
   /**
-   * Per-caller: holds the `owner` verb on the folder (owner-lists only, no
-   * admin rescue). Deleting the plugin is the owner's verb — the DELETE route
-   * enforces this same verdict, so it also decides who sees the affordance.
+   * Per-caller: holds the `owner` verb on the folder (an `owner` grant only;
+   * writing it, or being an Admin, does not give it). Deleting the plugin is
+   * the owner's verb — the DELETE route enforces this same verdict, so it
+   * also decides who sees the affordance.
    */
   isOwner: boolean;
   /**
@@ -76,10 +81,11 @@ export interface PluginSummary {
   writers: PluginPrincipals;
   readers: PluginReaders;
   /**
-   * The plugin's access.md says of itself that it is private: its
-   * frontmatter denies `everyone` and names nobody but people — a personal
-   * space's shape, or a plugin kept to a few named colleagues. Shown as a
-   * "Private" mark on the row. Absent from an older server.
+   * The plugin is kept private: its access rules deny `everyone` and name
+   * nobody but people — a personal space's shape, or a plugin kept to a few
+   * named colleagues. Shown as a "Private" mark on the row. A plugin that is
+   * not private is listed for everyone signed in, locked for those who
+   * cannot read it.
    */
   isPrivate?: boolean;
   /**
@@ -90,20 +96,13 @@ export interface PluginSummary {
    */
   warnings?: string[];
   /**
-   * The caller has asked to join this plugin — true from the moment the
-   * server records the ask, which is before the change request that carries
-   * it exists. That is what keeps the "Requested" card on the page through a
-   * reload while the server is still doing the git work.
+   * The caller has a pending request to join this plugin. That is what keeps
+   * the "Requested" card on the page through a reload. Once the request is
+   * answered it is false again, and the person may ask again.
    */
   hasRequested: boolean;
-  /** The join CR's number once it exists (deep-links the review UI); null before that. */
-  requestNumber: number | null;
-  /**
-   * Why the recorded request could not be sent, in the server's words — set
-   * only when `hasRequested` is false because it failed. Absent from an older
-   * server, and absent whenever there is nothing to say.
-   */
-  requestFailure?: string | null;
+  /** The pending request's id, or null when there is none. */
+  requestId: string | null;
 }
 
 export async function listPlugins(): Promise<PluginSummary[]> {
@@ -114,16 +113,12 @@ export async function listPlugins(): Promise<PluginSummary[]> {
 }
 
 /**
- * Create a plugin — the dedicated provisioning endpoint, not a workspace
- * write. The server owns name validation and the collision verdict (its
- * check is against the live tree, ours against a stale catalog), commits the
- * seeded `access.md` before answering, and refuses with its own words —
- * worth surfacing verbatim.
- */
-/**
- * Make a plugin. `parent` is a grouping folder below the plugins root to
- * make it in (`Teams`, `Teams/EU`); omitted or empty, it goes at the root.
- * The server owns every rule about where a plugin may go.
+ * Make a plugin, through the dedicated provisioning endpoint, not a
+ * workspace write. `where` is the space of Skills & Tools to make it in, or
+ * a folder of one (`<Space>`, `<Space>/Teams`). The server owns name
+ * validation, the collision verdict and every rule about where a plugin may
+ * go, makes its creator the owner before answering, and refuses with its own
+ * words, worth surfacing verbatim.
  *
  * The answer carries both names as the manifest now holds them: the identity
  * the endpoint derived, and the display name — the typed name, trimmed —
@@ -131,12 +126,12 @@ export async function listPlugins(): Promise<PluginSummary[]> {
  */
 export async function createPlugin(
   name: string,
-  parent = '',
+  where: string,
 ): Promise<{ folder: string; name: string; displayName: string }> {
   const res = await authFetch('/api/plugins', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(parent ? { name, parent } : { name }),
+    body: JSON.stringify({ name, in: where }),
   });
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
@@ -148,14 +143,14 @@ export async function createPlugin(
 }
 
 /**
- * Rename a plugin: its identifier (which rewrites every grant naming it),
- * its display name, or both. The refusal's message names the reason — a
- * taken name, a bad identifier, files the caller cannot edit.
+ * Rename a plugin: its identifier (every access rule that names the plugin
+ * keeps naming it), its display name, or both. The refusal's message names
+ * the reason — a taken name, a bad identifier.
  */
 export async function renamePlugin(
   name: string,
   patch: { name?: string; displayName?: string },
-): Promise<{ name: string; displayName: string; rewritten: string[] }> {
+): Promise<{ name: string; displayName: string }> {
   const res = await authFetch(`/api/plugins/${encodeURIComponent(name)}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
@@ -165,7 +160,7 @@ export async function renamePlugin(
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(body.error ?? "Couldn't rename the plugin.");
   }
-  return (await res.json()) as { name: string; displayName: string; rewritten: string[] };
+  return (await res.json()) as { name: string; displayName: string };
 }
 
 /**
@@ -180,20 +175,6 @@ export async function deletePlugin(name: string): Promise<void> {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(body.error ?? "Couldn't delete that plugin.");
   }
-}
-
-/**
- * Ensure the caller's personal folder (`Plugins/personal/<email part>-<id>/`) exists.
- * Idempotent; the server answers only after the folder's access.md is
- * COMMITTED, so a write into the folder may follow immediately.
- */
-export async function ensurePersonalPlugin(): Promise<{ folder: string; created: boolean }> {
-  const res = await authFetch('/api/plugins/personal', { method: 'POST' });
-  if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error ?? "Couldn't prepare your personal folder.");
-  }
-  return (await res.json()) as { folder: string; created: boolean };
 }
 
 /**
@@ -308,20 +289,12 @@ export class AlreadyReadableError extends Error {
 }
 
 /**
- * Ask to join a plugin. The server RECORDS the ask and answers — the branch,
- * the clone, the grant commit, the push and the change request happen after,
- * so this resolves in a round-trip rather than in however long a first clone
- * takes. `state` says which: `pending` while the git work is still to come,
- * `opened` when the change request already exists (a second click, a retry
- * the server had already finished), in which case `number` is that request's.
+ * Ask to join a plugin. The server records the request and answers with its
+ * id; the people who manage the plugin approve or decline it.
  *
- * Idempotent server-side, and by the recorded request rather than by the
- * branch: two tabs or two clicks record one request and open one change
- * request, and a click after a failure continues the recorded one.
+ * Idempotent server-side: two tabs or two clicks leave one pending request.
  */
-export async function requestPluginAccess(
-  name: string,
-): Promise<{ state: 'pending' | 'opened'; number: number | null }> {
+export async function requestPluginAccess(name: string): Promise<{ state: 'pending'; id: string }> {
   const res = await authFetch(`/api/plugins/${encodeURIComponent(name)}/join-request`, {
     method: 'POST',
   });
@@ -334,56 +307,34 @@ export async function requestPluginAccess(
       .catch(() => ({}))) as { kind?: string };
     if (body.kind === 'already-readable') throw new AlreadyReadableError();
   }
-  return handleApiResponse<{ ok: true; state: 'pending' | 'opened'; number: number | null }>(res);
+  return handleApiResponse<{ ok: true; state: 'pending'; id: string }>(res);
 }
 
 /**
- * ONE grant a join request is proposing — a principal and the verb it would
- * get. Mirrors the backend's `JoinProposal`; `principal` is the shape the
- * access-grant API takes, so accepting is a plain grant.
+ * The pending requests to join a plugin the caller MANAGES. Non-managers get
+ * `[]` (never a 403), so the caller may ask unconditionally — the same
+ * posture every other plugin surface takes.
+ *
+ * This route names what is asked for `verb`, where the access and skill
+ * routes name it `level`. The row is handed on as those routes give it.
  */
-export interface JoinProposal {
-  verb: 'read' | 'write' | 'owner' | 'download';
-  /** Canonical identity (lowercased email / canonical role) — a stable key. */
-  id: string;
-  principal:
-    | { kind: 'user'; email: string; displayName: string }
-    | { kind: 'role'; role: string };
-  label: string;
+export async function listJoinRequests(name: string): Promise<AccessRequestRow[]> {
+  const data = await handleApiResponse<{
+    requests: (Omit<AccessRequestRow, 'level'> & { verb: AccessRequestRow['level'] })[];
+  }>(await authFetch(`/api/plugins/${encodeURIComponent(name)}/join-requests`));
+  return data.requests.map(({ verb, ...rest }) => ({ ...rest, level: verb }));
 }
 
-export interface JoinRequest {
-  number: number;
-  branch: string;
-  requesterName: string;
-  createdAt: string;
-  /** Still-pending proposals; a request with none left is already closed. */
-  proposals: JoinProposal[];
-}
-
-/**
- * Open join requests for a plugin the caller MANAGES, each with what it still
- * proposes. Non-managers get `[]` (never a 403), so the caller may ask
- * unconditionally — the same posture every other plugin surface takes.
- */
-export async function listJoinRequests(name: string): Promise<JoinRequest[]> {
-  const data = await handleApiResponse<{ requests: JoinRequest[] }>(
-    await authFetch(`/api/plugins/${encodeURIComponent(name)}/join-requests`),
-  );
-  return data.requests;
-}
-
-/**
- * Ask the server to settle a request whose proposals have all landed. Called
- * after a grant so the banner updates now rather than on the next listing —
- * which reconciles anyway, so a failure here only delays it.
- */
-export async function reconcileJoinRequest(name: string, number: number): Promise<boolean> {
-  const data = await handleApiResponse<{ closed: boolean }>(
+/** Approve or decline one pending request to join a plugin. Either applies at once. */
+export async function answerJoinRequest(
+  name: string,
+  requestId: string,
+  answer: 'approve' | 'decline',
+): Promise<void> {
+  await handleApiResponse(
     await authFetch(
-      `/api/plugins/${encodeURIComponent(name)}/join-requests/${number}/reconcile`,
+      `/api/plugins/${encodeURIComponent(name)}/join-requests/${encodeURIComponent(requestId)}/${answer}`,
       { method: 'POST' },
     ),
   );
-  return data.closed;
 }

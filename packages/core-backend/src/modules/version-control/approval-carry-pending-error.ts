@@ -3,8 +3,8 @@ import { sanitizedPath } from '../../shared/printable.js';
 
 /**
  * Apply was refused by the approval gate while this request is still owed an
- * approval carry: the server moved the draft's head itself (the roles.yaml
- * restore, or an update from the target) and could not copy the approvals of
+ * approval carry: the server moved the draft's head itself (an update from
+ * the target) and could not copy the approvals of
  * the files that commit left alone onto the new head. Some of the files the
  * gate waits on wait only on that copy, and the next read of the request
  * tries it again; but a file the head move changed genuinely needs approving
@@ -23,7 +23,7 @@ export class ApprovalCarryPendingError extends VersionControlDomainError {
   static readonly LISTED_PATHS_MAX_CHARS = 400;
   constructor(waitingPaths: readonly string[] = []) {
     super(
-      'The server updated this draft (an update from its target, or while applying it) and could not yet carry the approvals already given over to the updated draft, so nothing was applied. ' +
+      'The server updated this draft from its target and could not yet carry the approvals already given over to the updated draft, so nothing was applied. ' +
         'Applying again tries once more to carry over the approvals of files the update left alone. ' +
         (waitingPaths.length > 0
           ? `Approval is still awaited on ${listedPaths(waitingPaths.map(sanitizedPath), ApprovalCarryPendingError.LISTED_PATHS_MAX_CHARS)}; any of those the update changed needs approving again.`

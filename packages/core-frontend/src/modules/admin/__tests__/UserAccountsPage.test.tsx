@@ -43,7 +43,7 @@ const REFS = {
   accessRules: 3,
   fileGrants: 1,
   total: 7,
-  files: ['Sales/Plan.md', 'Sales/access.md', 'groups.yaml', 'roles.yaml'],
+  files: ['Company/Sales/Plan.md', 'Company/Sales', 'Company/Legal', 'Nodes/group/sales-team'],
   removable: true,
   blockedReason: null,
   unwritable: [] as string[],
@@ -113,9 +113,6 @@ function renderPage(opts: { isAdmin?: boolean; invite?: InviteDialogController |
           lastSeen: null,
           markSeen: () => {},
           refresh: () => {},
-          rolesConfigCorrupted: false,
-          rolesConfigErrors: [],
-          runRolesRecovery: async () => {},
         }}
       >
         {pageWithInvite(opts.invite === undefined ? null : opts.invite)}
@@ -438,7 +435,7 @@ describe('UserAccountsPage', () => {
       name: 'Also remove them from roles, groups and access rules',
     });
     expect(option).toBeChecked();
-    expect(screen.getByRole('dialog')).not.toHaveTextContent(/will remain in those files/);
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(/will remain in those places/);
   });
 
   it('with the option off the dialog says the address remains, and the delete does not ask for removal', async () => {
@@ -449,19 +446,19 @@ describe('UserAccountsPage', () => {
     await userEvent.click(
       dialog.getByRole('checkbox', { name: 'Also remove them from roles, groups and access rules' }),
     );
-    expect(screen.getByRole('dialog')).toHaveTextContent('Their address will remain in those files.');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Their address will remain in those places.');
     await userEvent.click(dialog.getByRole('button', { name: 'Delete account' }));
     await waitFor(() =>
       expect(deleteAccount).toHaveBeenCalledWith('u-alice', { removeFromAccess: false }),
     );
   });
 
-  it('names the files this admin cannot write, and still runs the removal for the rest', async () => {
-    vi.mocked(getAccountReferences).mockResolvedValue({ ...REFS, unwritable: ['Sales/Plan.md'] });
+  it('names the groups from the directory the removal leaves, and still runs the removal for the rest', async () => {
+    vi.mocked(getAccountReferences).mockResolvedValue({ ...REFS, unwritable: ['Nodes/group/sales-team'] });
     vi.mocked(deleteAccount).mockResolvedValueOnce({
       ok: true,
-      removedFrom: ['Sales/access.md', 'groups.yaml', 'roles.yaml'],
-      stillNamedIn: ['Sales/Plan.md'],
+      removedFrom: ['Company/Sales/Plan.md', 'Company/Sales', 'Company/Legal'],
+      stillNamedIn: ['Nodes/group/sales-team'],
     });
     renderPage();
     await waitFor(() => screen.getByText('Alice'));
@@ -469,7 +466,7 @@ describe('UserAccountsPage', () => {
     const dialog = within(screen.getByRole('dialog'));
     await waitFor(() =>
       expect(screen.getByRole('dialog')).toHaveTextContent(
-        '1 file you cannot write will keep the address: Sales/Plan.md.',
+        '1 group from the directory will keep the address: Nodes/group/sales-team.',
       ),
     );
     expect(
@@ -481,29 +478,29 @@ describe('UserAccountsPage', () => {
     await waitFor(() =>
       expect(deleteAccount).toHaveBeenCalledWith('u-alice', { removeFromAccess: true }),
     );
-    // And the file it could not write is named again in the outcome.
-    await waitFor(() => screen.getByText(/Some files still name them/));
-    expect(screen.getByText('Sales/Plan.md')).toBeInTheDocument();
+    // And the place it left is named again in the outcome.
+    await waitFor(() => screen.getByText(/Some places still name them/));
+    expect(screen.getByText('Nodes/group/sales-team')).toBeInTheDocument();
   });
 
-  it('with the option off, the unwritable-files warning goes away', async () => {
-    vi.mocked(getAccountReferences).mockResolvedValue({ ...REFS, unwritable: ['Sales/Plan.md'] });
+  it('with the option off, the warning about groups from the directory goes away', async () => {
+    vi.mocked(getAccountReferences).mockResolvedValue({ ...REFS, unwritable: ['Nodes/group/sales-team'] });
     renderPage();
     await waitFor(() => screen.getByText('Alice'));
     await userEvent.click(screen.getByRole('button', { name: 'Delete account alice@example.com' }));
     const dialog = within(screen.getByRole('dialog'));
-    await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent(/you cannot write/));
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent(/from the directory will keep/));
     await userEvent.click(
       dialog.getByRole('checkbox', { name: 'Also remove them from roles, groups and access rules' }),
     );
-    expect(screen.getByRole('dialog')).not.toHaveTextContent(/you cannot write/);
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(/from the directory will keep/);
     await userEvent.click(dialog.getByRole('button', { name: 'Delete account' }));
     await waitFor(() =>
       expect(deleteAccount).toHaveBeenCalledWith('u-alice', { removeFromAccess: false }),
     );
   });
 
-  it('says so when it could not tell which files this admin can write', async () => {
+  it('says so when it could not tell which groups from the directory name them', async () => {
     vi.mocked(getAccountReferences).mockResolvedValue({ ...REFS, unwritable: null });
     renderPage();
     await waitFor(() => screen.getByText('Alice'));
@@ -511,12 +508,12 @@ describe('UserAccountsPage', () => {
     const dialog = within(screen.getByRole('dialog'));
     await waitFor(() =>
       expect(screen.getByRole('dialog')).toHaveTextContent(
-        /Which of these files you can write could not be checked/,
+        /Which groups from the directory name them could not be checked/,
       ),
     );
     // Unknown is not "none", and not a reason to refuse the removal. The
-    // definite "N files ...: <list>" line belongs to a check that DID run.
-    expect(screen.getByRole('dialog')).not.toHaveTextContent(/\d+ files? you cannot write/);
+    // definite "N groups ...: <list>" line belongs to a check that DID run.
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(/\d+ groups? from the directory will keep/);
     expect(
       dialog.getByRole('checkbox', { name: 'Also remove them from roles, groups and access rules' }),
     ).toBeChecked();
@@ -538,19 +535,19 @@ describe('UserAccountsPage', () => {
     });
     expect(option).toBeDisabled();
     expect(option).not.toBeChecked();
-    expect(screen.getByRole('dialog')).toHaveTextContent('Their address will remain in those files.');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Their address will remain in those places.');
     await userEvent.click(dialog.getByRole('button', { name: 'Delete account' }));
     await waitFor(() =>
       expect(deleteAccount).toHaveBeenCalledWith('u-alice', { removeFromAccess: false }),
     );
   });
 
-  it('a failed removal commit still reloads the (deleted) list and lists the files that still name the user', async () => {
+  it('a failed removal still reloads the (deleted) list and lists the places that still name the user', async () => {
     vi.mocked(deleteAccount).mockResolvedValueOnce({
       ok: false,
       error: 'Roles are being edited by Sam. Try again in a moment.',
       removedFrom: [],
-      stillNamedIn: ['Sales/access.md', 'roles.yaml'],
+      stillNamedIn: ['Company/Sales', 'Company/Legal'],
     });
     renderPage();
     await waitFor(() => screen.getByText('Alice'));
@@ -559,8 +556,8 @@ describe('UserAccountsPage', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent(/The account was deleted, but removing them .* failed: Roles are being edited by Sam/);
-    expect(within(alert).getByText('Sales/access.md')).toBeInTheDocument();
-    expect(within(alert).getByText('roles.yaml')).toBeInTheDocument();
+    expect(within(alert).getByText('Company/Sales')).toBeInTheDocument();
+    expect(within(alert).getByText('Company/Legal')).toBeInTheDocument();
     expect(listAccounts).toHaveBeenCalledTimes(2);
   });
 
@@ -590,8 +587,8 @@ describe('UserAccountsPage', () => {
     ).toBeChecked();
   });
 
-  it('a removal whose re-scan failed says the remaining files could not be checked', async () => {
-    vi.mocked(deleteAccount).mockResolvedValueOnce({ ok: true, removedFrom: ['roles.yaml'], stillNamedIn: null });
+  it('a removal whose re-scan failed says the remaining places could not be checked', async () => {
+    vi.mocked(deleteAccount).mockResolvedValueOnce({ ok: true, removedFrom: ['Company/Legal'], stillNamedIn: null });
     renderPage();
     await waitFor(() => screen.getByText('Alice'));
     await userEvent.click(screen.getByRole('button', { name: 'Delete account alice@example.com' }));
@@ -754,9 +751,6 @@ describe('UserAccountsPage — inviting new users', () => {
             lastSeen: null,
             markSeen: () => {},
             refresh: () => {},
-            rolesConfigCorrupted: false,
-            rolesConfigErrors: [],
-            runRolesRecovery: async () => {},
           }}
         >
           {pageWithInvite(controller(1))}
@@ -787,9 +781,6 @@ describe('UserAccountsPage — inviting new users', () => {
             lastSeen: null,
             markSeen: () => {},
             refresh: () => {},
-            rolesConfigCorrupted: false,
-            rolesConfigErrors: [],
-            runRolesRecovery: async () => {},
           }}
         >
           {pageWithInvite(controller(revision))}
@@ -824,9 +815,6 @@ describe('UserAccountsPage — inviting new users', () => {
             lastSeen: null,
             markSeen: () => {},
             refresh: () => {},
-            rolesConfigCorrupted: false,
-            rolesConfigErrors: [],
-            runRolesRecovery: async () => {},
           }}
         >
           {pageWithInvite(controller(revision))}

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Button } from '../../../shared/components';
 import { useCopyFeedback } from '../../../shared/mcp';
 import { formatRelativeTime } from '../../../lib/utils';
+import { branchLabel } from '../../spaces';
 import type { DeletedBy } from '../state/workspace.context';
 import { ErrorScreen } from './ErrorScreen';
 
@@ -49,7 +50,7 @@ export function DeletedFileNotice({
         <p className="text-ui text-ink-muted">
           <span role="alert">
             <span className="font-mono text-ink">{fileName}</span> was deleted from{' '}
-            <span className="font-mono text-ink">{branch}</span>
+            <span className="font-mono text-ink">{branchLabel(branch)}</span>
             {deletedBy.name ? ` by ${deletedBy.name}` : '.'}
           </span>
           {deletedBy.name && ` ${formatRelativeTime(deletedBy.at)}.`}

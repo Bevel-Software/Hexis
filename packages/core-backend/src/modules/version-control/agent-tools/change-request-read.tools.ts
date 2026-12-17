@@ -10,7 +10,8 @@ import { ToolError, type ToolContext, type ToolHandler, toolDef } from '../../to
 import type { ToolHandlerFactory } from '../../tool-helpers/index.js';
 import type { KbContext } from '../../../shared/kb-context.js';
 import type { IAccessControl } from '../../access/index.js';
-import { readablePathsAt } from '../read-on-branch.js';
+import { withBranchesInSpace, withChangedFilesBySpace, type ISpaceDirectory } from '../../spaces/index.js';
+import { readablePaths as readablePathsIn, workspaceInRepositoryOf } from '../read-on-branch.js';
 import {
   PER_PAGE_DEFAULT,
   PER_PAGE_MAX,
@@ -53,8 +54,7 @@ import {
  *
  * The app's own change-request routes serve the whole list and the whole
  * detail to any signed-in viewer; only the file CONTENT routes gate per path
- * (`canReadAtRef` at `origin/<base>`, with an unresolvable verdict as a
- * denial). These tools apply that same content gate to the whole payload,
+ * (`canRead`, by the live rules). These tools apply that same content gate to the whole payload,
  * because an agent's answer is the content: a file list, an approval
  * and a gate warning all name paths, and an agent hands what it reads to
  * whoever it is talking to.
@@ -95,14 +95,27 @@ import {
  * does not resolve — an access tree that will not load at `origin/<base>`, or a
  * clone that does not have the merge commit yet.
  */
+/** The keys under which these tools answer a changed file: a file's own, a move's old one, and the files a review names. */
+const CHANGED_PATH_KEYS: ReadonlySet<string> = new Set(['path', 'previousPath', 'files']);
+
 export function registerChangeRequestReadTools(
   registry: IToolRegistry,
   router: Router,
   toolAuth: RequestHandler,
   toolHandler: ToolHandlerFactory,
-  accessControl: Pick<IAccessControl, 'canReadBatchAtRef'>,
+  accessControl: Pick<IAccessControl, 'canReadBatch'>,
   kb: Pick<KbContext, 'defaultWorkspaceId'>,
+  /** The spaces: where the branches a listing filters by are, and how a changed file is named. Absent: taken as they come. */
+  spaces?: Pick<ISpaceDirectory, 'resolve' | 'spacePathOf'>,
 ): void {
+  /**
+   * An answer with its files named as the caller would pass them to a file
+   * tool: by their space. A request holds paths of its repository, and in a
+   * space that is the whole of its repository such a path names no space.
+   * A path no space holds is left as it is.
+   */
+  const bySpace = <T,>(targetBranch: string, answer: T, alsoNamed: readonly string[] = []): T =>
+    spaces ? withChangedFilesBySpace(spaces, targetBranch, answer, CHANGED_PATH_KEYS, alsoNamed) : answer;
   /**
    * Mount one read tool. Every one of them is keyed by a change-request number
    * (or by nothing at all), never by a draft, so none declares the injected
@@ -237,6 +250,7 @@ export function registerChangeRequestReadTools(
         state: { type: 'string', enum: ['open', 'closed', 'all'], description: 'Default `open`. `closed` covers applied and declined alike; the answer says which.' },
         head: { type: 'string', description: 'Source branch — list only requests coming FROM it.' },
         base: { type: 'string', description: 'Target branch — list only requests going INTO it.' },
+        space: { type: 'string', minLength: 1, description: 'The space whose repository `head` and `base` are in.' },
         author: { type: 'string', description: "The author's email, or their `author.login`." },
         ...pagingInputs,
       },
@@ -263,8 +277,9 @@ export function registerChangeRequestReadTools(
           400,
         );
       }
-      const head = typeof args.head === 'string' ? args.head : undefined;
-      const base = typeof args.base === 'string' ? args.base : undefined;
+      const placed = spaces ? withBranchesInSpace(spaces, args) : args;
+      const head = typeof placed.head === 'string' ? placed.head : undefined;
+      const base = typeof placed.base === 'string' ? placed.base : undefined;
       const author = typeof args.author === 'string' ? args.author : undefined;
       const { perPage, page } = pagingOf(args);
 
@@ -315,11 +330,14 @@ export function registerChangeRequestReadTools(
         const mine = isAuthor(cr, ctx.user.email);
         if (!maySeeChangeRequest({ readableFiles: readableCount, isAuthor: mine })) continue;
         visible.push(
-          toCrSummary(cr, {
-            readable: readableCount,
-            // One per withheld FILE, whatever its move names it.
-            withheld: files.length - readableCount,
-          }),
+          bySpace(
+            cr.base,
+            toCrSummary(cr, {
+              readable: readableCount,
+              // One per withheld FILE, whatever its move names it.
+              withheld: files.length - readableCount,
+            }),
+          ),
         );
       }
       // Paged AFTER the filter, so a page's length says nothing about what was
@@ -382,7 +400,7 @@ export function registerChangeRequestReadTools(
       const { detail, readableFiles, withheldFilePaths, withheldFileCount, viewerIsAuthor } = scoped;
       // Unwrapped, as `open_change_request` answers since #349: `url` is the
       // first field of the answer itself, so a truncation cannot take it.
-      return toCrDetail(
+      return bySpace(detail.base, toCrDetail(
         detail,
         { readable: readableFiles.length, withheld: withheldFileCount },
         visibleBlockers(detail.mergeBlockedReasons, withheldFilePaths),
@@ -393,7 +411,7 @@ export function registerChangeRequestReadTools(
           // approval keyed on a withheld file must not answer for it.
           detail.approvals.filter((a) => scoped.mayShow(a.path)),
         ),
-      );
+      ), readableFiles.flatMap(pathsOf));
     },
   });
 
@@ -430,7 +448,7 @@ export function registerChangeRequestReadTools(
           items: {
             type: 'object',
             properties: {
-              path: { type: 'string', description: 'Repository-relative path.' },
+              path: { type: 'string', description: 'The file, by its space.' },
               previousPath: { type: 'string', description: 'Where a `moved` file came from.' },
               change: { type: 'string', enum: ['added', 'changed', 'deleted', 'moved'], description: 'What happened to it.' },
               additions: { type: 'integer' },
@@ -481,11 +499,11 @@ export function registerChangeRequestReadTools(
       const scoped = await scopedDetail(ctx, number, { patches });
       const approvals = approvalsByPath(scoped.detail);
       const { items, ...paging } = pageOf(scoped.readableFiles, perPage, page);
-      return {
+      return bySpace(scoped.detail.base, {
         files: items.map((f) => toCrFile(f, approvals.get(f.path), { patches, open: scoped.detail.state === 'open' })),
         withheldFiles: scoped.withheldFileCount,
         ...paging,
-      };
+      });
     },
   });
 
@@ -542,7 +560,7 @@ export function registerChangeRequestReadTools(
       // `mayShow` keeps a withheld move out of the files a review names.
       const { reviews, withheldReviews } = toCrReviews(scoped.detail.approvals, scoped.mayShow);
       const { items, ...paging } = pageOf(reviews, perPage, page);
-      return { reviews: items, withheldReviews, ...paging };
+      return bySpace(scoped.detail.base, { reviews: items, withheldReviews, ...paging });
     },
   });
 }
@@ -591,20 +609,17 @@ export interface ScopedDetail {
  * names a request `get_change_request` answers as not found.
  */
 export function changeRequestScope(
-  accessControl: Pick<IAccessControl, 'canReadBatchAtRef'>,
+  accessControl: Pick<IAccessControl, 'canReadBatch'>,
   kb: Pick<KbContext, 'defaultWorkspaceId'>,
 ) {
-  /**
-   * A clone to resolve access verdicts in. All clones track the same origin and
-   * every verdict here is read at `origin/<base>`, so any existing one answers
-   * identically — reusing one avoids cloning a branch just to read a ref.
-   */
+  /** A workspace to ask verdicts in. Any existing one answers alike. */
   const repoGlobalWorkspaceId = async (ctx: ToolContext): Promise<string> =>
     (await ctx.workspaceService.findAnyWorkspaceId()) ?? kb.defaultWorkspaceId();
 
-  /** What the caller MAY read of `paths` at `origin/<base>` — the one rule, `readablePathsAt`. */
-  const readablePaths = (ctx: ToolContext, workspaceId: string, base: string, paths: string[]): Promise<Set<string>> =>
-    readablePathsAt(accessControl, workspaceId, ctx.user.email, base, paths);
+  /** What the caller may read of `paths`. */
+  const readablePaths = async (ctx: ToolContext, workspaceId: string, base: string, paths: string[]): Promise<Set<string>> =>
+    // Asked in the base's own repository, whichever workspace the caller resolved.
+    readablePathsIn(accessControl, await workspaceInRepositoryOf(ctx.workspaceService, workspaceId, base), ctx.user.email, paths);
 
   const scopedDetail = async (
     ctx: ToolContext,

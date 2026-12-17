@@ -59,7 +59,7 @@ export {
   type RendererSurface,
 } from './components/renderers';
 export { RendererWorkspaceContext } from './components/renderers/rendererWorkspace';
-export { asksForFilePage, kbFilePageUrl, kbFileUrl, resolveKbHref } from './routing/kb-routes';
+export { FILE_PAGE_QUERY, asksForFilePage, kbFilePageUrl, kbFileUrl, resolveKbHref } from './routing/kb-routes';
 export { PageLinkHomeContext } from './components/renderers/htmlToolBridge';
 export type { KbLinkTarget } from './components/renderers/KbAppLink';
 export { scrollToHeading } from './components/renderers/scrollToHeading';
@@ -85,10 +85,15 @@ export { useWorkspaceImageResolver } from './hooks/useWorkspaceImageResolver';
 // that renders something. The shell's folder surface narrows its `nav` to it.
 export type { GivenNode } from './components/FileExplorer';
 export {
-  KB_ROUTE_PREFIX,
+  KNOWLEDGE_HOME,
   openExternalHref,
   safeDecode,
   stripJunkBeforeKbDir,
+  fileHasAddress,
+  fileIsKnowledge,
+  findNode,
+  kbNodeUrlOfFile,
+  useAddressedFile,
   useFileNav,
   useFileNodeId,
   useNodeIdNav,

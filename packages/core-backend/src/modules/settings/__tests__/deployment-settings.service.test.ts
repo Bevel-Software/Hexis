@@ -134,7 +134,7 @@ describe('DeploymentSettingsService — precedence', () => {
   it('lets the environment win over a stored value', async () => {
     const { db } = makeDb();
     const settings = new DeploymentSettingsService(db, ENC_KEY);
-    await settings.save({ kbRepoUrl: 'https://example.com/stored.git' }, null);
+    await settings.save({ kbRepoUrl: 'https://example.com/stored.git' }, null, 'deployment');
 
     process.env.KB_REPO_URL = 'https://example.com/from-env.git';
     expect(settings.resolve('kbRepoUrl')).toBe('https://example.com/from-env.git');
@@ -154,7 +154,7 @@ describe('DeploymentSettingsService — precedence', () => {
     const { db } = makeDb();
     const settings = new DeploymentSettingsService(db, ENC_KEY);
     await expect(
-      settings.save({ kbRepoUrl: 'https://example.com/other.git' }, null),
+      settings.save({ kbRepoUrl: 'https://example.com/other.git' }, null, 'deployment'),
     ).rejects.toBeInstanceOf(SettingsValidationError);
   });
 });
@@ -169,10 +169,10 @@ describe('DeploymentSettingsService — a blank that means the default', () => {
   it('clears a blank-means-default setting on a blank save and leaves every other blank alone', async () => {
     const { db, rows } = makeDb();
     const settings = new DeploymentSettingsService(db, ENC_KEY);
-    await settings.save({ auditRetentionDays: '30', kbRepoUrl: 'https://example.com/stored.git' }, null);
+    await settings.save({ auditRetentionDays: '30', kbRepoUrl: 'https://example.com/stored.git' }, null, 'deployment');
     expect(settings.resolve('auditRetentionDays')).toBe('30');
 
-    await settings.save({ auditRetentionDays: '', kbRepoUrl: '' }, null);
+    await settings.save({ auditRetentionDays: '', kbRepoUrl: '' }, null, 'deployment');
 
     expect(settings.resolve('auditRetentionDays')).toBe('');
     expect(settings.sourceOf('auditRetentionDays')).toBe('unset');
@@ -248,7 +248,7 @@ describe('DeploymentSettingsService — secrets', () => {
   it('stores the token as ciphertext and reads it back', async () => {
     const { db, rows } = makeDb();
     const settings = new DeploymentSettingsService(db, ENC_KEY);
-    await settings.save({ gitToken: 'ghp_verysecret' }, null);
+    await settings.save({ gitToken: 'ghp_verysecret' }, null, 'deployment');
 
     const row = rows.find((r) => r.key === 'gitToken');
     expect(row?.encrypted).toBe(true);
@@ -264,11 +264,13 @@ describe('DeploymentSettingsService — secrets', () => {
   it('never puts a secret value in what the screen is sent', async () => {
     const { db } = makeDb();
     const settings = new DeploymentSettingsService(db, ENC_KEY);
-    await settings.save({ gitToken: 'ghp_verysecret' }, null);
+    // The git token is no longer on the screen (a former setting, internal): the SSO secret is the secret there is.
+    await settings.save({ oidcClientSecret: 'ghp_verysecret' }, null);
 
     const described = settings.describe();
     expect(JSON.stringify(described)).not.toContain('ghp_verysecret');
-    const token = described.find((s) => s.key === 'gitToken');
+    expect(described.find((s) => s.key === 'gitToken')).toBeUndefined();
+    const token = described.find((s) => s.key === 'oidcClientSecret');
     // Configured is all a client learns — enough to render "replace it?".
     expect(token).toMatchObject({ secret: true, configured: true });
     expect(token).not.toHaveProperty('value');
@@ -277,7 +279,7 @@ describe('DeploymentSettingsService — secrets', () => {
   it('keeps a stored token out of the process environment: git reads it per call', async () => {
     const { db } = makeDb();
     const settings = new DeploymentSettingsService(db, ENC_KEY);
-    await settings.save({ gitToken: 'ghp_fromsetup' }, null);
+    await settings.save({ gitToken: 'ghp_fromsetup' }, null, 'deployment');
     expect(process.env.GITHUB_TOKEN).toBeUndefined();
     expect(settings.resolve('gitToken')).toBe('ghp_fromsetup');
   });
@@ -285,7 +287,7 @@ describe('DeploymentSettingsService — secrets', () => {
   it('refuses to store a secret with no encryption key rather than writing plaintext', async () => {
     const { db } = makeDb();
     const settings = new DeploymentSettingsService(db, '');
-    await expect(settings.save({ gitToken: 'ghp_verysecret' }, null)).rejects.toBeInstanceOf(
+    await expect(settings.save({ gitToken: 'ghp_verysecret' }, null, 'deployment')).rejects.toBeInstanceOf(
       SettingsValidationError,
     );
   });
@@ -437,15 +439,15 @@ describe('DeploymentSettingsService — KB layout', () => {
   it('says which settings take a blank as their default, and that the rest leave a blank alone', async () => {
     const { db } = makeDb();
     const settings = new DeploymentSettingsService(db, ENC_KEY);
-    await settings.save({ kbRepoUrl: 'https://git.example.com/acme/kb.git', auditRetentionDays: '30' }, null);
+    await settings.save({ oidcClientId: 'hexis-app', auditRetentionDays: '30' }, null);
     const flag = (key: string) => settings.describe().find((s) => s.key === key)?.blankMeansDefault;
     expect(flag('auditRetentionDays')).toBe(true);
     expect(flag('allowedEmailDomains')).toBe(true);
-    expect(flag('kbRepoUrl')).toBe(false);
-    expect(flag('gitToken')).toBe(false);
+    expect(flag('oidcClientId')).toBe(false);
+    expect(flag('oidcClientSecret')).toBe(false);
     // What the flag says is what a blank save does.
-    await settings.save({ kbRepoUrl: '', auditRetentionDays: '' }, null);
-    expect(settings.resolve('kbRepoUrl')).toBe('https://git.example.com/acme/kb.git');
+    await settings.save({ oidcClientId: '', auditRetentionDays: '' }, null);
+    expect(settings.resolve('oidcClientId')).toBe('hexis-app');
     expect(settings.describe().find((s) => s.key === 'auditRetentionDays')?.source).toBe('unset');
   });
 
@@ -505,7 +507,7 @@ describe('DeploymentSettingsService — validation', () => {
     const { db, rows } = makeDb();
     const settings = new DeploymentSettingsService(db, ENC_KEY);
     await expect(
-      settings.save({ kbRepoUrl: 'not-a-url', gitToken: 'ghp_ok' }, null),
+      settings.save({ kbRepoUrl: 'not-a-url', gitToken: 'ghp_ok' }, null, 'deployment'),
     ).rejects.toBeInstanceOf(SettingsValidationError);
     // Nothing written: a URL saved without its token is a deployment that
     // fails at the first clone.
@@ -516,7 +518,7 @@ describe('DeploymentSettingsService — validation', () => {
     const { db } = makeDb();
     const settings = new DeploymentSettingsService(db, ENC_KEY);
     await expect(
-      settings.save({ kbRepoUrl: 'git@github.com:acme/kb.git' }, null),
+      settings.save({ kbRepoUrl: 'git@github.com:acme/kb.git' }, null, 'deployment'),
     ).rejects.toThrow(/Invalid settings/);
   });
 
@@ -547,7 +549,7 @@ describe('DeploymentSettingsService — validation', () => {
   it('rejects a username that would break out of the credential-helper snippet', async () => {
     const { db } = makeDb();
     const settings = new DeploymentSettingsService(db, ENC_KEY);
-    await expect(settings.save({ gitUsername: 'x"; rm -rf /; #' }, null)).rejects.toThrow(
+    await expect(settings.save({ gitUsername: 'x"; rm -rf /; #' }, null, 'deployment')).rejects.toThrow(
       /Invalid settings/,
     );
   });
@@ -559,48 +561,31 @@ describe('DeploymentSettingsService — validation', () => {
   it('treats a blank field as no change, not as an erase', async () => {
     const { db } = makeDb();
     const settings = new DeploymentSettingsService(db, ENC_KEY);
-    await settings.save({ gitToken: 'ghp_keepme' }, null);
-    await settings.save({ gitToken: '   ' }, null);
+    await settings.save({ gitToken: 'ghp_keepme' }, null, 'deployment');
+    await settings.save({ gitToken: '   ' }, null, 'deployment');
     expect(settings.resolve('gitToken')).toBe('ghp_keepme');
   });
 
   /**
-   * The branch pair is the one rule no per-field check can express: the default
-   * has to appear in the protected list, so each name is only valid in the
-   * other's company. If it were not checked, the pair would be rejected far
-   * later — by `configureBranchModel` at the NEXT BOOT, which is a deployment
-   * that saved successfully and then would not start.
+   * Only the default branch is protected, and there is no setting for it
+   * (D124). A deployment that saved a protected list before keeps the row in
+   * its database: it is loaded like any other row, read by nothing, and a
+   * save that names the setting is refused as unknown.
    */
-  it('refuses a default branch that is not in the protected list', async () => {
-    const { db } = makeDb();
+  it('knows no protected list any more: a save naming one is refused, and a stored one is read by nothing', async () => {
+    const { db, rows } = makeDb();
+    rows.push({ key: 'protectedBranches', value: 'main,target', encrypted: false });
     const settings = new DeploymentSettingsService(db, ENC_KEY);
-    await expect(
-      settings.save({ defaultBranch: 'main', protectedBranches: 'release' }, null),
-    ).rejects.toBeInstanceOf(SettingsValidationError);
-  });
-
-  it('accepts a pair that agrees', async () => {
-    const { db } = makeDb();
-    const settings = new DeploymentSettingsService(db, ENC_KEY);
-    await settings.save({ defaultBranch: 'main', protectedBranches: 'main, release' }, null);
-    expect(settings.resolve('defaultBranch')).toBe('main');
-  });
-
-  /**
-   * Judged on the model the save WOULD produce, not on the input: setting one
-   * half against an existing other half has to be checked against the result.
-   */
-  it('checks a half-save against what is already in effect', async () => {
-    const { db } = makeDb();
-    const settings = new DeploymentSettingsService(db, ENC_KEY);
-    await settings.save({ defaultBranch: 'main', protectedBranches: 'main' }, null);
-    // Narrowing the protected list to one that excludes the standing default.
-    await expect(settings.save({ protectedBranches: 'release' }, null)).rejects.toBeInstanceOf(
-      SettingsValidationError,
-    );
-    // …and the other way: a default that the standing list does cover.
-    await settings.save({ protectedBranches: 'main, release' }, null);
-    await expect(settings.save({ defaultBranch: 'release' }, null)).resolves.toBeTruthy();
+    await settings.load();
+    expect(settings.describe().map((s) => s.key)).not.toContain('protectedBranches');
+    // The default branch is the first repository's row's now: a former setting, not on the screen.
+    expect(settings.describe().map((s) => s.key)).not.toContain('defaultBranch');
+    await expect(settings.save({ protectedBranches: 'main' }, null)).rejects.toMatchObject({
+      problems: { protectedBranches: 'Unknown setting.' },
+    });
+    // The default branch alone is saved, with no list to agree with.
+    await settings.save({ defaultBranch: 'release' }, null, 'deployment');
+    expect(settings.resolve('defaultBranch')).toBe('release');
   });
 
   it('seals the SSO client secret like the git token', async () => {
@@ -614,7 +599,7 @@ describe('DeploymentSettingsService — validation', () => {
   it('reports a restart only for a setting a running server cannot pick up', async () => {
     const { db } = makeDb();
     const settings = new DeploymentSettingsService(db, ENC_KEY);
-    const live = await settings.save({ kbRepoUrl: 'https://example.com/kb.git' }, null);
+    const live = await settings.save({ kbRepoUrl: 'https://example.com/kb.git' }, null, 'deployment');
     expect(live.restartRequired).toBe(false);
     const staged = await settings.save({ kbDirName: 'company-brain' }, null);
     expect(staged.restartRequired).toBe(true);
@@ -866,7 +851,7 @@ describe('DeploymentSettingsService — with several server-workers', () => {
 
   it('a save through one worker is in effect on the other once it has read the rows again', async () => {
     const { a, b, settled } = twoWorkers();
-    await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
+    await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null, 'deployment');
     expect(a.resolve('kbRepoUrl')).toBe('https://example.com/one.git');
     await settled();
     expect(b.resolve('kbRepoUrl')).toBe('https://example.com/one.git');
@@ -879,10 +864,10 @@ describe('DeploymentSettingsService — with several server-workers', () => {
    */
   it('a save of several settings, one of them removed, is told to the others once', async () => {
     const { a, b, announced, settled } = twoWorkers();
-    await a.save({ auditRetentionDays: '30', kbRepoUrl: 'https://example.com/one.git' }, null);
+    await a.save({ auditRetentionDays: '30', kbRepoUrl: 'https://example.com/one.git' }, null, 'deployment');
     await settled();
     announced.count = 0;
-    await a.save({ auditRetentionDays: '', kbRepoUrl: 'https://example.com/two.git', gitUsername: 'x-access-token' }, null);
+    await a.save({ auditRetentionDays: '', kbRepoUrl: 'https://example.com/two.git', gitUsername: 'x-access-token' }, null, 'deployment');
     expect(announced.count).toBe(1);
     await settled();
     expect(b.resolve('kbRepoUrl')).toBe('https://example.com/two.git');
@@ -896,7 +881,7 @@ describe('DeploymentSettingsService — with several server-workers', () => {
    */
   it('a save that fails part-way writes none of it, on this worker or the others', async () => {
     const { a, b, table, announced, settled } = twoWorkers();
-    await a.save({ kbRepoUrl: 'https://example.com/zero.git' }, null);
+    await a.save({ kbRepoUrl: 'https://example.com/zero.git' }, null, 'deployment');
     await settled();
     announced.count = 0;
     const insert = table.db.insert.bind(table.db);
@@ -910,7 +895,7 @@ describe('DeploymentSettingsService — with several server-workers', () => {
       };
     };
     await expect(
-      a.save({ kbRepoUrl: 'https://example.com/one.git', gitUsername: 'x-access-token' }, null),
+      a.save({ kbRepoUrl: 'https://example.com/one.git', gitUsername: 'x-access-token' }, null, 'deployment'),
     ).rejects.toThrow('the database went away');
     expect(announced.count).toBe(0);
     expect(table.rows.map((r) => [r.key, r.value])).toEqual([['kbRepoUrl', 'https://example.com/zero.git']]);
@@ -928,7 +913,7 @@ describe('DeploymentSettingsService — with several server-workers', () => {
    */
   it('a read begun before this worker\'s own save does not undo that save when it is answered', async () => {
     const { a, b, table, settled } = twoWorkers();
-    await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
+    await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null, 'deployment');
     // b's next read of the rows is answered when the test says so, with what it found when it was made.
     const select = table.db.select.bind(table.db) as (...args: unknown[]) => { from: (...from: unknown[]) => Promise<unknown[]> };
     let answer: (() => void) | undefined;
@@ -981,7 +966,7 @@ describe('DeploymentSettingsService — with several server-workers', () => {
         }
         return (select as (...a: unknown[]) => unknown)(...args);
       };
-      await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
+      await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null, 'deployment');
       await settled();
       expect(b.resolve('kbRepoUrl')).toBe('');
       // The first catch-up fails as well, and leaves the copy as it was.
@@ -1032,7 +1017,7 @@ describe('DeploymentSettingsService — with several server-workers', () => {
       };
     };
     const loaded = b.load();
-    await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null);
+    await a.save({ kbRepoUrl: 'https://example.com/one.git' }, null, 'deployment');
     await loaded;
     await settled();
     expect(most).toBe(1);

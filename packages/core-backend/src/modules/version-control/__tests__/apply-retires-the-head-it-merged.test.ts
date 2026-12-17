@@ -10,7 +10,6 @@ import type { VersionControlEventBus } from '../event-bus.js';
 import type { FileLockService } from '../file-lock.service.js';
 import type { GitService } from '../git/git.service.js';
 import type { PullRequestService } from '../git/pull-request.service.js';
-import type { PendingCommitsService } from '../pending-commits.service.js';
 import { VersionControlService } from '../version-control.service.js';
 
 /**
@@ -84,7 +83,6 @@ function makeSvc(deleteBranch: GitService['deleteBranch']) {
     workspaceService,
     { invalidate: vi.fn() } as unknown as IAccessControl,
     { acquire: vi.fn(), release: vi.fn() } as unknown as FileLockService,
-    {} as unknown as PendingCommitsService,
     kb,
     openChangeGate(),
     { emit: vi.fn() } as unknown as VersionControlEventBus,

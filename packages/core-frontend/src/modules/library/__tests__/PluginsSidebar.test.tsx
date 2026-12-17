@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import { PluginsSidebar, type PluginsSidebarProps } from '../components/PluginsSidebar';
 import type { LibraryFilter } from '../utils/status';
@@ -20,15 +20,10 @@ function renderSidebar(over: Partial<PluginsSidebarProps> = {}) {
       { name: 'GTM', count: 3, urgent: 2 },
       { name: 'Product', count: 0, urgent: 0 },
     ],
-    onCreatePlugin: vi.fn(),
-    canCreatePlugin: false,
     ...over,
   };
   render(<PluginsSidebar {...props} />);
-  return {
-    onSelect,
-    onCreatePlugin: props.onCreatePlugin as Mock,
-  };
+  return { onSelect };
 }
 
 const row = (name: RegExp | string) => screen.getByRole('button', { name });
@@ -65,14 +60,14 @@ describe('PluginsSidebar', () => {
   });
 
   it("lists the groups in the server's order and nothing else — your own space is not a group", () => {
-    renderSidebar({ filter: { kind: 'ungrouped' } });
+    renderSidebar({ filter: { kind: 'all' } });
     const panel = screen.getByRole('tabpanel', { name: 'Groups' });
     expect(within(panel).getAllByRole('button').map((b) => b.textContent)).toEqual([
       'Engineering4',
       'GTM2',
       'Product',
     ]);
-    // The own-space page lights no row: it is reached from Everything, not from here.
+    // Everything lights no group row.
     expect(within(panel).queryByRole('button', { current: true })).toBeNull();
   });
 
@@ -190,21 +185,14 @@ describe('PluginsSidebar', () => {
     expect(rows).toHaveLength(2);
   });
 
-  it('spells out Create a plugin in the Advanced view when told the workspace is untouched — the `+` alone is hover-hidden', () => {
-    const { onCreatePlugin } = renderSidebar({ canCreatePlugin: true });
-    fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Create a plugin' }));
-    expect(onCreatePlugin).toHaveBeenCalledTimes(1);
-  });
-
-  it('says nothing about creating unless told to — the verdict is the layout\'s, and omitted means off', () => {
-    renderSidebar({ canCreatePlugin: false });
+  it('has no row for creating a plugin, in either view or below the spaces: that is a right-click, or an empty space\'s page', () => {
+    renderSidebar();
+    expect(screen.queryByRole('button', { name: 'Create a plugin' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }));
     expect(screen.queryByRole('button', { name: 'Create a plugin' })).not.toBeInTheDocument();
     cleanup();
-    window.localStorage.removeItem('bevel-library-sidebar-view');
-    renderSidebar({ canCreatePlugin: undefined });
-    fireEvent.click(screen.getByRole('tab', { name: 'Advanced' }));
+    renderSidebar({ spaces: <div>Plugins space</div> });
+    expect(screen.getByText('Plugins space')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Create a plugin' })).not.toBeInTheDocument();
   });
 

@@ -114,7 +114,7 @@ export interface McpProxyOptions {
   /** Public web address of the frontend, for the needs-authorization setup link. */
   publicFrontendUrl: string;
   /**
-   * Reads `mcp-description.md` on the default branch with platform rights
+   * Reads the admin's own description of the deployment
    * (see modules/agent-instructions). Called on every request that needs it
    * (an `initialize`, or a `tools/list` for the tool prefix), so an edit
    * reaches the next request without a restart. Optional so constructions
@@ -1332,7 +1332,7 @@ export class McpService {
     try {
       return composeAgentInstructions(await read(), layout, defaultBranch);
     } catch (err) {
-      log.warn('could not read mcp-description.md; this request gets the platform text alone:', { err });
+      log.warn('could not read the agent description; this request gets the platform text alone:', { err });
       return composeAgentInstructions(null, layout, defaultBranch);
     }
   }

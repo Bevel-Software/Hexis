@@ -1,6 +1,4 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import {
   HEXIS_EXTENSION_NS,
   PLUGIN_MANIFEST_FILE,
@@ -9,6 +7,8 @@ import {
 } from '@bevel-software/platform-shared';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
+import type { ReleasedPlace, ReleasedPlaces } from '../spaces/index.js';
+import { discoverInSpaces } from '../plugins/index.js';
 import { utcpNamespacePrefix } from '../../shared/utcp-namespace.js';
 import type { IAccessControl } from '../access/index.js';
 import type { IFsProbe } from '../../shared/fs.contract.js';
@@ -69,18 +69,6 @@ export class ToolDeleteError extends Error {
   }
 }
 
-interface CommitDriver {
-  runPendingCommit(
-    workspaceId: string,
-    branch: string,
-    targetPath: string,
-    user: AuthUser,
-    opts?: { systemAuthorized?: boolean },
-  ): Promise<void>;
-  /** Whether a commit is sitting on the local branch unpushed — see {@link ToolDeleteService.deleteManual}. */
-  hasUnpushedCommits(workspaceId: string): Promise<boolean>;
-}
-
 interface Located {
   tool: ToolManualSummary;
   source: 'manual' | 'server';
@@ -113,7 +101,6 @@ function hasOwn(obj: object, name: string): boolean {
 export class ToolDeleteService {
   constructor(
     private readonly workspaceService: WorkspaceService,
-    private readonly commits: CommitDriver,
     private readonly accessControl: IAccessControl,
     private readonly toolManuals: IToolManualService,
     private readonly skills: ISkillService,
@@ -123,6 +110,19 @@ export class ToolDeleteService {
     private readonly kb: KbContext,
     private readonly disk: IFsProbe,
   ) {}
+
+  /** Where a catalogue path is kept, and which spaces hold plugins. Until told: nowhere. */
+  private places: Pick<ReleasedPlaces, 'of' | 'skillsSpaces'> = {
+    of: () => {
+      throw new Error('the spaces are not known yet');
+    },
+    skillsSpaces: () => [],
+  };
+
+  /** Say where the Skills & Tools spaces are. The spaces are built after this service. */
+  setSpaces(places: Pick<ReleasedPlaces, 'of' | 'skillsSpaces'>): void {
+    this.places = places;
+  }
 
   private get kbDirName(): string {
     return this.kb.kbDirName;
@@ -156,12 +156,12 @@ export class ToolDeleteService {
       // removing its file here would be undone by the next sync, or worse.
       throw new ToolDeleteError("This tool's plugin is managed in another format — delete it there.", 422);
     }
-    const wsId = this.kb.defaultWorkspaceId();
-    await this.workspaceService.getOrCreateForBranch(this.kb.defaultBranch);
-    const kbRoot = path.join(await this.workspaceService.getWorkspacePath(wsId), this.kbDirName);
+    // Read and committed in the repository that holds the tool.
+    const at = this.places.of(tool.path);
+    const kbRoot = path.join(await this.workspaceService.getWorkspacePath(at.wsId), this.kbDirName);
 
-    if (source === 'manual') await this.deleteManual(user, wsId, kbRoot, tool);
-    else await this.deleteServer(user, wsId, kbRoot, tool, folder);
+    if (source === 'manual') await this.deleteManual(user, at);
+    else await this.deleteServer(user, at, kbRoot, tool, this.places.of(folder).path);
 
     // The definition is gone at HEAD; the catalogs learn now rather than at
     // their TTL, so the cards, the sidebar and the agent's tool list agree on
@@ -207,7 +207,8 @@ export class ToolDeleteService {
       }
     }
     if (!best) return null;
-    const owner = await this.accessControl.canOwner(this.kb.defaultWorkspaceId(), userEmail, best.folder);
+    const at = this.places.of(best.folder);
+    const owner = await this.accessControl.canOwner(at.wsId, userEmail, at.path);
     return owner ? best : null;
   }
 
@@ -265,41 +266,36 @@ export class ToolDeleteService {
     folder: string,
     home: PluginCatalogEntry,
   ): Promise<ToolDependents['plugins']> {
-    const wsId = this.kb.defaultWorkspaceId();
-    let discovered;
-    try {
-      await this.workspaceService.getOrCreateForBranch(this.kb.defaultBranch);
-      const kbRoot = path.join(await this.workspaceService.getWorkspacePath(wsId), this.kbDirName);
-      discovered = await this.source.discover(kbRoot);
-    } catch (err) {
-      // A partial answer is the one thing this list must never be: "no other
-      // plugin carries it" is what the owner deletes ON, so a scan that did
-      // not finish refuses rather than reassures.
+    // Every plugin of every space, by its catalogue folder. A partial answer
+    // is the one thing this list must never be: "no other plugin carries it"
+    // is what the owner deletes ON, so a scan that did not finish refuses
+    // rather than reassures, and so does a HOLE (a plugin that exists and
+    // could not be read).
+    const { found, complete } = await discoverInSpaces({ source: this.source, workspace: this.workspaceService, places: this.places });
+    const holes = found.reduce((n, f) => n + f.discovery.unreadable.length, 0);
+    if (!complete || holes > 0) {
       throw new ToolDeleteError(
-        `Couldn't read which plugins carry this tool (${err instanceof Error ? err.message : String(err)}) — nothing was deleted.`,
+        'Some plugins could not be read, so what carries this tool cannot be listed in full — nothing was deleted.',
         503,
       );
     }
-    if (discovered.unreadable.length > 0) {
-      // A HOLE is a plugin that exists and could not be read. Listing the
-      // rest as if it were the whole answer would let the dialog vouch for a
-      // tree it never saw.
-      throw new ToolDeleteError(
-        `${discovered.unreadable.length === 1 ? 'A plugin' : `${discovered.unreadable.length} plugins`} could not be read, so what carries this tool cannot be listed in full — nothing was deleted.`,
-        503,
-      );
-    }
+    const discovered = found.flatMap(({ space, discovery }) => discovery.plugins.map((p) => ({ ...p, folder: space.outward(p.folder) })));
     const catalog = await this.pluginIndex.catalog();
-    const candidates = discovered.plugins.filter((p) => {
+    const candidates = discovered.filter((p) => {
       if (p.folder === folder || p.name === home.name) return false;
-      const links = p.linkedRoots.some((r) => tool.path === r || tool.path.startsWith(`${r.replace(/\/+$/, '')}/`));
+      // The catalogue's roots: a native plugin's links resolved from skill ids to folders.
+      const roots = catalog.find((c) => c.name === p.name)?.linkedRoots ?? [];
+      const links = roots.some((r) => tool.path === r || tool.path.startsWith(`${r.replace(/\/+$/, '')}/`));
       const declares = p.mcpServers !== null && hasOwn(p.mcpServers, tool.name);
       return links || declares;
     });
     // Named only to a caller who can read the plugin's folder: a dependent
     // list is not a side door onto which plugins exist.
     const readable = await Promise.all(
-      candidates.map((p) => this.accessControl.canRead(wsId, userEmail, p.folder)),
+      candidates.map((p) => {
+        const at = this.places.of(p.folder);
+        return this.accessControl.canRead(at.wsId, userEmail, at.path);
+      }),
     );
     const out = new Map<string, { name: string; displayName: string }>();
     candidates.forEach((p, i) => {
@@ -311,36 +307,14 @@ export class ToolDeleteService {
   }
 
   /**
-   * Park-then-commit, as the plugin delete does: the file is renamed to a
-   * dot-prefixed sibling the scanner ignores, the deletion committed, and only
-   * a landed commit lets the parked bytes go. A refused commit renames it
-   * back, so a failed delete is a no-op.
+   * Remove the tool's file, as the person: one change, and git follows. The
+   * route authorized the delete with the owner verb; see class note. A
+   * removal that is refused removes nothing.
    */
-  private async deleteManual(user: AuthUser, wsId: string, kbRoot: string, tool: ToolManualSummary): Promise<void> {
-    const abs = path.join(kbRoot, ...tool.path.split('/'));
-    if ((await this.disk.lstatOrNull(abs))?.isFile() !== true) throw new ToolDeleteError('No such tool.', 404);
-    const parked = path.join(path.dirname(abs), `.deleting-${randomUUID()}`);
-    await fs.rename(abs, parked);
-    try {
-      await this.commits.runPendingCommit(wsId, this.kb.defaultBranch, `${this.kbDirName}/${tool.path}`, user, {
-        // The route authorized the delete with the owner verb; see class note.
-        systemAuthorized: true,
-      });
-    } catch (err) {
-      // Restore ONLY when nothing landed. The pipeline commits locally and
-      // THEN pushes, so a refused push leaves a commit that already removed
-      // the file: renaming it back there would leave the working tree dirty
-      // against HEAD — re-adding, on the next commit, the very tool this one
-      // deleted, which is the state the version-control layer's own recovery
-      // misreads (McpServerEditService refuses to touch the tree for the same
-      // reason). A probe that itself fails counts as "a commit may exist": the
-      // park survives, dot-prefixed and invisible to the scanner, for a person
-      // to clear — a delete must never destroy more than it names.
-      const committed = await this.commits.hasUnpushedCommits(wsId).catch(() => true);
-      if (!committed) await fs.rename(parked, abs).catch(() => {});
-      throw err;
-    }
-    await fs.rm(parked, { force: true }).catch(() => {});
+  private async deleteManual(user: AuthUser, at: ReleasedPlace): Promise<void> {
+    const rel = `${this.kbDirName}/${at.path}`;
+    if ((await this.workspaceService.kindAt(at.wsId, rel)) !== 'file') throw new ToolDeleteError('No such tool.', 404);
+    await this.workspaceService.deleteFile(at.wsId, rel, user);
   }
 
   /**
@@ -351,22 +325,25 @@ export class ToolDeleteService {
    */
   private async deleteServer(
     user: AuthUser,
-    wsId: string,
+    at: ReleasedPlace,
     kbRoot: string,
     tool: ToolManualSummary,
     folder: string,
   ): Promise<void> {
-    const pluginDir = path.join(kbRoot, ...path.posix.dirname(tool.path).split('/'));
+    const { wsId } = at;
+    const pluginDir = path.join(kbRoot, ...path.posix.dirname(at.path).split('/'));
     const mcpAbs = path.join(pluginDir, PLUGIN_MCP_FILE);
     const manifestAbs = path.join(pluginDir, PLUGIN_MANIFEST_FILE);
-    const mcp = await this.disk.readJsonObject(mcpAbs);
+    // The files as they are now: the nodes of the space over the working copy.
+    const files = this.workspaceService.defaultBranchFiles(wsId, kbRoot) ?? this.disk;
+    const mcp = await files.readJsonObject(mcpAbs);
     const servers = mcp?.mcpServers;
     if (!servers || typeof servers !== 'object' || Array.isArray(servers) || !hasOwn(servers, tool.name)) {
       throw new ToolDeleteError('No such server.', 404);
     }
     delete (servers as Record<string, unknown>)[tool.name];
 
-    const manifest = await this.disk.readJsonObject(manifestAbs);
+    const manifest = await files.readJsonObject(manifestAbs);
     const extServers = (
       (manifest?.extensions as Record<string, unknown> | undefined)?.[HEXIS_EXTENSION_NS] as
         | Record<string, unknown>
@@ -380,23 +357,16 @@ export class ToolDeleteService {
       hasOwn(extServers, tool.name);
     if (touchManifest) delete (extServers as Record<string, unknown>)[tool.name];
 
-    const [mcpBefore, manifestBefore] = await Promise.all([
-      fs.readFile(mcpAbs, 'utf8'),
-      touchManifest ? fs.readFile(manifestAbs, 'utf8') : Promise.resolve(null),
-    ]);
-    try {
-      await fs.writeFile(mcpAbs, `${JSON.stringify(mcp, null, 2)}\n`, 'utf8');
-      if (touchManifest) await fs.writeFile(manifestAbs, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
-    } catch (err) {
-      await fs.writeFile(mcpAbs, mcpBefore, 'utf8').catch(() => {});
-      if (manifestBefore !== null) await fs.writeFile(manifestAbs, manifestBefore, 'utf8').catch(() => {});
-      throw err;
-    }
-    // Commit-stage failures propagate as-is: the pipeline may already hold a
-    // local commit, and rewriting the tree under it is the state its own
-    // recovery misreads (same contract as McpServerEditService).
-    await this.commits.runPendingCommit(wsId, this.kb.defaultBranch, `${this.kbDirName}/${folder}`, user, {
-      systemAuthorized: true,
+    // Both files or neither, as ONE change and one commit (D57), as the
+    // person: the route authorized the delete with the owner verb.
+    const mcpRel = `${this.kbDirName}/${folder}/${PLUGIN_MCP_FILE}`;
+    await this.workspaceService.changeTogether(wsId, mcpRel, user, `Remove ${tool.name} from ${folder}/${PLUGIN_MCP_FILE}`, async () => {
+      await this.workspaceService.writeFile(wsId, mcpRel, `${JSON.stringify(mcp, null, 2)}\n`, { author: user });
+      if (touchManifest) {
+        await this.workspaceService.writeFile(wsId, `${this.kbDirName}/${folder}/${PLUGIN_MANIFEST_FILE}`, `${JSON.stringify(manifest, null, 2)}\n`, {
+          author: user,
+        });
+      }
     });
   }
 }

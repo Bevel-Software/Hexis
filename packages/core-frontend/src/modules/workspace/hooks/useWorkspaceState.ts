@@ -1,12 +1,12 @@
 import { useState, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import {
-  DEFAULT_BRANCH,
   currentBranchModel,
   isProtectedBranch,
   pathUnderRoot,
   type FileTreeEntry,
 } from '@bevel-software/platform-shared';
 import { useEventBus, canonicalizeWorkspaceId } from '../../version-control';
+import { anyDefaultBranch, defaultBranchNear } from '../../spaces';
 import { AuthContext } from '../../auth';
 import { fetchFileAccess } from '../../access';
 import {
@@ -76,7 +76,7 @@ function workspaceBranchOf(workspaceId: string, requested: string | undefined): 
   try {
     return decodeURIComponent(workspaceId);
   } catch {
-    return requested ?? DEFAULT_BRANCH;
+    return requested ?? anyDefaultBranch();
   }
 }
 
@@ -126,6 +126,16 @@ function collectPaths(root: FileTreeEntry): Set<string> {
 function fileNameOf(path: string): string {
   const name = path.split('/').filter(Boolean).pop();
   return name ?? path;
+}
+
+/**
+ * What an upload says about the files the server left out on purpose: how
+ * many, and the server's own reason, each distinct reason once.
+ */
+function uploadSkippedMessage(skipped: { name: string; reason: string }[]): string {
+  const reasons = [...new Set(skipped.map((s) => s.reason))];
+  const count = skipped.length === 1 ? '1 file was not added.' : `${skipped.length} files were not added.`;
+  return `${count} ${reasons.join(' ')}`;
 }
 
 /**
@@ -366,7 +376,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
         // branch, so that is the branch this failure is about — an empty
         // name would never match the URL a route is on.
         setBootstrapError({
-          branch: branch ?? DEFAULT_BRANCH,
+          branch: branch ?? anyDefaultBranch(),
           status: err instanceof WorkspaceApiError ? err.status : 0,
           message: err instanceof Error ? err.message : String(err),
         });
@@ -561,7 +571,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       try {
         ({ confirmed } = await confirm({
           title: 'Unsaved changes',
-          message: UNSAVED_TAB_WARNING(displayFileName(tab.path, kbDirName)),
+          message: UNSAVED_TAB_WARNING(displayFileName(tab.path, kbDirName, workspaceBranch)),
           confirmLabel: 'Close anyway',
           destructive: true,
         }));
@@ -583,7 +593,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       setActiveTabPath(newActivePath);
     }
     return { closed: true, newActivePath };
-  }, [kbDirName, confirm]);
+  }, [kbDirName, workspaceBranch, confirm]);
 
   const closeAllTabs = useCallback(() => {
     setOpenTabs([]);
@@ -884,7 +894,8 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
         throw new UnreadableUploadTargetError(repoRelative);
       }
       if (access.canWrite) return null;
-      return ensureKnowledgeSuggestionWorkspace(authUser);
+      // Proposed into the default branch of the repository this workspace is a branch of.
+      return ensureKnowledgeSuggestionWorkspace(authUser, defaultBranchNear(decodeURIComponent(workspaceId)));
     },
     [workspaceId, kbDirName, authUser],
   );
@@ -1000,6 +1011,10 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     let total: number | null = null;
     let abort = false;
     let firstError: UploadError | null = null;
+    // Files the server left out on purpose (an `access.md`, which Hexis
+    // writes itself), each with the server's reason. The rest of the drop
+    // lands; these are said as a warning, not as a failed upload.
+    const skipped: { name: string; reason: string }[] = [];
     // Tracks whether any deferred `createDirectory` (empty-dir preservation)
     // commits landed. Without this, a folder drop containing only empty
     // subdirectories would skip `flushBatch` (`uploaded === 0`) and leave
@@ -1059,7 +1074,14 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
         // would briefly hide the file in the explorer. Reconciliation
         // happens after the final refresh in the `finally` block below.
       } catch (err) {
-        recordError(path, err);
+        if (err instanceof WorkspaceApiError && err.kind === 'access-file-not-edited') {
+          skipped.push({ name: fileNameOf(path), reason: err.message });
+          // Counted as handled, so the progress reaches its total.
+          if (total !== null) total -= 1;
+          setProgress();
+        } else {
+          recordError(path, err);
+        }
         // On failure, remove the pending entry so the failed file
         // disappears from the explorer rather than lingering as a ghost.
         removePending(path);
@@ -1244,6 +1266,22 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
         // suggestion notice is a RESULT, and stays until dismissed. Scoped to
         // THIS tree so a drop settling in one never blanks another's news.
         if (remainingHere === 0) clearProgressNotice(uploadTarget);
+        // What the server left out, as a warning beside whatever else this
+        // drop has to say. Not with an error: that banner already says the
+        // drop did not go through.
+        if (skipped.length > 0 && !firstError) {
+          const warning = uploadSkippedMessage(skipped);
+          setUploadNotices((current) => {
+            const standing = current.get(uploadTarget);
+            return withBanner(
+              current,
+              uploadTarget,
+              standing?.kind === 'suggestion'
+                ? { kind: 'suggestion', message: `${standing.message}\n${warning}` }
+                : { kind: 'skipped', message: warning },
+            );
+          });
+        }
 
         // One final refresh to reconcile the server tree with whatever
         // committed, then clear pending overlay entries whose real
@@ -1293,7 +1331,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     if (dirty.length > 0) {
       const { confirmed } = await confirm({
         title: 'Unsaved changes',
-        message: UNSAVED_TABS_BULK_WARNING(dirty.map((t) => displayFileName(t.path, kbDirName))),
+        message: UNSAVED_TABS_BULK_WARNING(dirty.map((t) => displayFileName(t.path, kbDirName, workspaceBranch))),
         confirmLabel: 'Close anyway',
         destructive: true,
       });
@@ -1356,7 +1394,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     // `bumpFs()` either — the optimistic bump above already counted.
     // The caller moves the address there: this hook never navigates.
     return { activePath, closedActive };
-  }, [workspaceId, kbDirName, refreshFileTree, bumpFs, confirm]);
+  }, [workspaceId, kbDirName, workspaceBranch, refreshFileTree, bumpFs, confirm]);
 
   const isBeingDeleted = useCallback((id: string, path: string) => {
     if (!workspaceIdRef.current) return false;
@@ -1776,6 +1814,9 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       if (canonicalizeWorkspaceId(event.workspaceId) !== subscribedCanon) return;
       if (!event.listingUnchanged) refreshTree();
     });
+    // A role or a group changed, so what this person may read may have too.
+    // The event is the deployment's, not one workspace's: every tree asks again.
+    const offRolesGroupsChanged = bus.subscribe('roles-groups-changed', () => refreshTree());
     // Belt-and-suspenders: also refetch on `lock-released` for any open
     // tab. The teammate's save emits both `lock-released` and (when the
     // commit landed) `file-changed`, but if file-changed didn't fire —
@@ -1827,6 +1868,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       tree.stop();
       offFileChanged();
       offFsTreeChanged();
+      offRolesGroupsChanged();
       offLockReleased();
     };
   }, [bus, workspaceId, refreshFileTree, dropTabByPath, markTabDeleted]);

@@ -1,9 +1,26 @@
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, createRoutesFromChildren, useLocation, useNavigationType, type RouteObject } from 'react-router-dom';
+import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { ShellRoutes } from '../CoreAppShell';
 import { registrySettingsPages } from '../../modules/settings';
 import { AppRegistryContext, makeRegistry, type AdminMenuItem, type AppDef } from '../registry';
+import { nodeRoutes } from '../../__tests__/node-ids';
+import { PERSONAL_SPACE_ROUTE } from '../../modules/spaces';
+import { configureSpaces, firstSpaces, spaceFixture } from '../../__tests__/space-addresses';
+
+// The server, for the route that says which file an id is.
+const apiMock = vi.hoisted(() => ({ authFetch: vi.fn() }));
+vi.mock('../../lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/api')>()),
+  authFetch: apiMock.authFetch,
+}));
+/** Says which ids the server has, per branch. */
+function serve(nodes: Record<string, Record<string, string>>) {
+  const routes = nodeRoutes(nodes);
+  apiMock.authFetch.mockImplementation(routes.authFetch);
+  return routes;
+}
 
 // The /secrets standalone page fetches on mount — stub its data layer so the
 // route can render without a network. (The other standalone pages are not
@@ -48,7 +65,7 @@ const apps: AppDef[] = [
   {
     id: 'knowledge',
     label: 'Knowledge',
-    path: '/workspace',
+    path: '/knowledge',
     order: 10,
     element: <div data-testid="knowledge-surface" />,
   },
@@ -71,28 +88,28 @@ function renderAt(path: string) {
 }
 
 describe('ShellRoutes', () => {
-  it('redirects / to /workspace and renders the Knowledge surface', () => {
+  it('redirects / to /knowledge and renders the Knowledge surface', () => {
     renderAt('/');
-    expect(screen.getByTestId('pathname')).toHaveTextContent(/^\/workspace$/);
+    expect(screen.getByTestId('pathname')).toHaveTextContent(/^\/knowledge$/);
     expect(screen.getByTestId('knowledge-surface')).toBeInTheDocument();
   });
 
-  it('sends the retired /library path into the catch-all → /workspace', () => {
-    renderAt('/library');
-    expect(screen.getByTestId('pathname')).toHaveTextContent(/^\/workspace$/);
-    expect(screen.getByTestId('knowledge-surface')).toBeInTheDocument();
-  });
-
-  it('sends an unknown URL into the catch-all → /workspace', () => {
+  it('sends an unknown URL into the catch-all → /knowledge', () => {
     renderAt('/no-such-page/at-all');
-    expect(screen.getByTestId('pathname')).toHaveTextContent(/^\/workspace$/);
+    expect(screen.getByTestId('pathname')).toHaveTextContent(/^\/knowledge$/);
     expect(screen.getByTestId('knowledge-surface')).toBeInTheDocument();
   });
 
-  it('keeps a KB deep link inside the Knowledge surface', () => {
-    renderAt('/workspace/main/SomeFile.md');
-    expect(screen.getByTestId('pathname')).toHaveTextContent('/workspace/main/SomeFile.md');
+  it('keeps a file of a Knowledge space inside the Knowledge surface', () => {
+    renderAt('/knowledge/KnowledgeBase/SomeFile.md');
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/knowledge/KnowledgeBase/SomeFile.md');
     expect(screen.getByTestId('knowledge-surface')).toBeInTheDocument();
+  });
+
+  it('keeps a file of a Skills & Tools space inside the Skills & Tools surface', () => {
+    renderAt('/skills-and-tools/Plugins/sales/mcp.json');
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/skills-and-tools/Plugins/sales/mcp.json');
+    expect(screen.getByTestId('skills-surface')).toBeInTheDocument();
   });
 
   it('renders the Skills & Tools surface at /skills-and-tools', () => {
@@ -135,7 +152,7 @@ describe('ShellRoutes', () => {
   // table. Settings and the app surfaces are exclusive siblings, so they can
   // never both mount a frame carrying the same DOM id.
   it('does not wrap an app surface in the settings layout', () => {
-    renderAt('/workspace/main');
+    renderAt('/knowledge/KnowledgeBase');
     expect(screen.queryByRole('navigation', { name: 'Settings' })).toBeNull();
     expect(screen.getByTestId('knowledge-surface')).toBeInTheDocument();
   });
@@ -152,26 +169,143 @@ describe('ShellRoutes — the change-request address', () => {
   });
 });
 
-describe('ShellRoutes — /connect', () => {
-  /** The whole address, and how the router got there. */
-  function AddressProbe() {
-    const { pathname, search, hash } = useLocation();
-    return (
-      <>
-        <div data-testid="address">{pathname + search + hash}</div>
-        <div data-testid="navigation">{useNavigationType()}</div>
-      </>
-    );
-  }
+/** The whole address, and how the router got there. */
+function AddressProbe() {
+  const { pathname, search, hash } = useLocation();
+  return (
+    <>
+      <div data-testid="address">{pathname + search + hash}</div>
+      <div data-testid="navigation">{useNavigationType()}</div>
+    </>
+  );
+}
 
-  function renderConnect(path: string) {
-    return render(
-      <MemoryRouter initialEntries={[path]}>
-        <ShellRoutes apps={apps} />
-        <AddressProbe />
-      </MemoryRouter>,
+function renderConnect(path: string) {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <ShellRoutes apps={apps} />
+      <AddressProbe />
+    </MemoryRouter>,
+  );
+}
+
+/**
+ * The one address from before spaces that is still read. Every deployment's
+ * first spaces are named after the top folders they stand for (the suite's
+ * setup says those three), so the old address of a file names its space.
+ */
+describe('ShellRoutes: a file link from before spaces', () => {
+  it.each([
+    [
+      '/workspace/main/knowledge-base/KnowledgeBase/How%20to%20get%20started.md',
+      '/knowledge/KnowledgeBase/How%20to%20get%20started.md',
+      'knowledge-surface',
+    ],
+    // The query and the fragment come along.
+    [
+      '/workspace/main/knowledge-base/KnowledgeBase/Team/Plan.md?fullscreen=1#goals',
+      '/knowledge/KnowledgeBase/Team/Plan.md?fullscreen=1#goals',
+      'knowledge-surface',
+    ],
+    [
+      '/workspace/target-company-state/knowledge-base/Plugins/sales/mcp.json?server=crm#authorized=1',
+      '/skills-and-tools/Plugins/sales/mcp.json?server=crm#authorized=1',
+      'skills-surface',
+    ],
+    // The space is found whatever the case, and the branch the link named is left behind.
+    ['/workspace/ali%2Ffix/knowledge-base/skills/deploy/SKILL.md', '/skills-and-tools/Skills/deploy/SKILL.md', 'skills-surface'],
+  ])('sends %s to %s', (from, to, surface) => {
+    renderConnect(from);
+    expect(screen.getByTestId('address').textContent).toBe(to);
+    expect(screen.getByTestId(surface)).toBeInTheDocument();
+    // Back must not land on an address that only bounces forward again.
+    expect(screen.getByTestId('navigation')).toHaveTextContent('REPLACE');
+  });
+
+  it.each([
+    '/workspace',
+    '/workspace/main',
+    // Files that are in no space.
+    '/workspace/main/knowledge-base/roles.yaml',
+    '/workspace/main/knowledge-base/Data/Tickets/1.md',
+    '/workspace/no/such/thing/at-all.md?x=1#y',
+  ])('sends %s, which is no file of a space, to the home page', (from) => {
+    renderConnect(from);
+    expect(screen.getByTestId('address').textContent).toBe('/knowledge');
+    expect(screen.getByTestId('knowledge-surface')).toBeInTheDocument();
+  });
+});
+
+/**
+ * b34846519: a link in an embedded page names its file from the root of the
+ * branch's repository. When the first part names no space, the space that
+ * holds the path there opens.
+ */
+describe('ShellRoutes: a link from an embedded page (b34846519)', () => {
+  beforeEach(() => {
+    configureSpaces([
+      ...firstSpaces(),
+      spaceFixture({ id: 'sp-th', name: 'Team Handbook', repositoryKey: 'team-handbook', defaultBranch: '~team-handbook~main', folder: '' }),
+      spaceFixture({ id: 'sp-sales', name: 'Sales Team', folder: 'Teams/Sales' }),
+    ]);
+  });
+
+  it.each([
+    ['/workspace/~team-handbook~main/knowledge-base/Guides/a.md?fullscreen=1#goals', '/knowledge/Team%20Handbook/Guides/a.md?fullscreen=1#goals'],
+    [`/workspace/${DEFAULT_BRANCH}/knowledge-base/Teams/Sales/Q1.md?x=1#y`, '/knowledge/Sales%20Team/Q1.md?x=1#y'],
+    [`/workspace/${DEFAULT_BRANCH}/knowledge-base/plugins/sales/mcp.json`, '/skills-and-tools/Plugins/sales/mcp.json'],
+  ])('sends %s to %s', (from, to) => {
+    renderConnect(from);
+    expect(screen.getByTestId('address').textContent).toBe(to);
+    expect(screen.getByTestId('navigation')).toHaveTextContent('REPLACE');
+  });
+
+  it.each([
+    '/workspace/~nowhere~main/knowledge-base/Guides/a.md',
+    `/workspace/${DEFAULT_BRANCH}/knowledge-base/Teams/Ops/x.md`,
+  ])('sends %s, in no space, to the home page', (from) => {
+    renderConnect(from);
+    expect(screen.getByTestId('address').textContent).toBe('/knowledge');
+  });
+});
+
+/**
+ * The links people copied before spaces named a page by its id:
+ * `/workspace/<branch>/<id>`. The id is asked on the default branch, whatever
+ * branch the link named, and the link leaves for the page's id address.
+ */
+describe('ShellRoutes: a link by id from before spaces', () => {
+  it('goes to the id address of the page in its space, on the default branch, query and fragment kept', async () => {
+    const { asked } = serve({ [DEFAULT_BRANCH]: { 'service-terms': 'knowledge-base/KnowledgeBase/Legal/Terms.md' } });
+    renderConnect('/workspace/ali%2Ffix/service-terms?fullscreen=1#scope');
+    await waitFor(() =>
+      expect(screen.getByTestId('address').textContent).toBe('/knowledge/KnowledgeBase/service-terms?fullscreen=1#scope'),
     );
-  }
+    expect(screen.getByTestId('knowledge-surface')).toBeInTheDocument();
+    expect(screen.getByTestId('navigation')).toHaveTextContent('REPLACE');
+    expect(asked).toEqual([`${DEFAULT_BRANCH} resolve-id service-terms`]);
+  });
+
+  it('goes to the space the page is in, in Skills & Tools too', async () => {
+    serve({ [DEFAULT_BRANCH]: { 'crm-notes': 'knowledge-base/Plugins/sales/notes.md' } });
+    renderConnect('/workspace/main/crm-notes');
+    await waitFor(() => expect(screen.getByTestId('address').textContent).toBe('/skills-and-tools/Plugins/crm-notes'));
+    expect(screen.getByTestId('skills-surface')).toBeInTheDocument();
+  });
+
+  it.each([
+    // Each its own id: the app remembers an answer for a while.
+    ['an id nobody has', 'nobody-has', {}],
+    ['a page that is in no space', 'old-ticket', { [DEFAULT_BRANCH]: { 'old-ticket': 'knowledge-base/Data/Tickets/1.md' } }],
+  ])('goes to the home page for %s', async (_what, id, nodes) => {
+    serve(nodes);
+    renderConnect(`/workspace/main/${id}?x=1#y`);
+    await waitFor(() => expect(screen.getByTestId('address').textContent).toBe('/knowledge'));
+    expect(screen.getByTestId('navigation')).toHaveTextContent('REPLACE');
+  });
+});
+
+describe('ShellRoutes — /connect', () => {
 
   // The server keeps handing out `/connect` — MCP consent (`?oauth=`), tool
   // sign-in returns (`#authorized`, `#error=`) — and each of those depends on
@@ -220,7 +354,9 @@ describe('ShellRoutes with a settings page the registry brings', () => {
       routes.flatMap((route) => [...(route.path ? [route.path] : []), ...patterns(route.children ?? [])]);
     // The catch-all answers what nothing else does: it owns no address.
     const owned = patterns(table).filter((pattern) => pattern !== '*');
-    expect(owned).toEqual(expect.arrayContaining(['/workspace/*', '/secrets', '/connect', '/', '/auth/*', '/change-requests/:number']));
+    expect(owned).toEqual(
+      expect.arrayContaining(['/knowledge/*', '/workspace/*', '/secrets', '/connect', '/', '/auth/*', '/change-requests/:number']),
+    );
 
     for (const pattern of owned) {
       // An address the pattern answers: a value for each parameter, a segment for a splat.
@@ -230,6 +366,17 @@ describe('ShellRoutes with a settings page the registry brings', () => {
         adminMenuItems: [{ id: 'page', label: 'Page', path: address, page: <div /> }],
       });
       expect(registrySettingsPages(registry), `a page at ${address} (${pattern})`).toEqual([]);
+    }
+  });
+
+  it('lets no registry page take the address of the personal space', () => {
+    const table = createRoutesFromChildren(ShellRoutes({ apps }).props.children);
+    const patterns = (routes: RouteObject[]): string[] =>
+      routes.flatMap((route) => [...(route.path ? [route.path] : []), ...patterns(route.children ?? [])]);
+    expect(patterns(table)).toContain(PERSONAL_SPACE_ROUTE);
+    for (const address of ['/personal/knowledge', '/personal/skills/notes']) {
+      const registry = makeRegistry({ apps, adminMenuItems: [{ id: 'page', label: 'Page', path: address, page: <div /> }] });
+      expect(registrySettingsPages(registry), address).toEqual([]);
     }
   });
 });

@@ -83,9 +83,10 @@ export interface AccessReaders extends AccessEligible {
 
 /**
  * ONE place a principal is named for a verb (mirrors the backend `GrantSource`).
- * Both kinds are file-backed and removable from the dialog: `direct` → remove
- * here; `ancestor` → remove-from-parent or deny-here. A principal who only
- * resolves via a role / group / `everyone` / admin-rescue produces no source.
+ * `direct` is a rule on the target itself → remove here; `ancestor` is a rule
+ * on a folder above it, `path` being that folder (repo-relative, `''` for the
+ * top) → remove-from-parent or deny-here. A principal who only resolves via a
+ * role / group / `everyone` produces no source.
  */
 export type GrantSource =
   | { kind: 'direct' }
@@ -169,16 +170,6 @@ export interface AccessResponse {
     /** Restricted here; each carries {@link AccessUser.hasAccount} like a holder does. */
     users: AccessUser[];
   };
-  /**
-   * Present for a file that cannot carry frontmatter (a PDF, a deck, an
-   * image — or binary bytes saved under a note's name, which the server
-   * judges by reading them): the repo-relative folder (`''` for the root)
-   * whose rules govern it. Such a file has no per-file rules, and the
-   * mutation routes refuse it with `folder-governs-access`. This is the
-   * server's ruling, and the dialog follows it rather than re-deciding from
-   * the path, so the sheet and the routes can never disagree.
-   */
-  governedByFolder?: string;
 }
 
 /**
@@ -208,7 +199,7 @@ export function asInheritedError(err: unknown): InheritedRevokeError | null {
 
 /**
  * A grantable principal — a person (by email), a role (an app-defined
- * capability from the registry, or a legacy roles.yaml role), or a group (a
+ * capability from the registry, or a legacy people-set role), or a group (a
  * people-set from the active group source — IdP-synced or manual). The backend
  * writes groups as explicit `group/<Name>` tokens and roles as `role/<Name>`
  * tokens itself, never a bare name — the dialog just sends the kind. The separate kinds exist so the backend
@@ -231,7 +222,7 @@ export type GrantVerb = Verb;
  * alias of `roles` is deliberately NOT in this type — nothing may read it.)
  */
 export interface SuggestResponse {
-  /** Role principals (registry roles + legacy roles.yaml roles + `Everyone`). */
+  /** Role principals (registry roles + legacy people-set roles + `Everyone`). */
   roles?: string[];
   /** Active-source groups. A name shared with a role is offered as BOTH. */
   groups?: string[];
@@ -285,9 +276,12 @@ export async function suggestPrincipals(
 }
 
 /**
- * Grant a principal a verb on a path. `kind` distinguishes a folder target
- * (edits the folder's access.md) from a file target (edits the node's own
- * frontmatter). Returns the fresh resolved access for the path.
+ * Grant a principal a verb on a path. `kind` says whether the target is a
+ * folder or a file. The change applies at once, on every branch. Returns the
+ * fresh resolved access for the path.
+ *
+ * Refused with 409 `publish-first` for an item that exists only in a draft,
+ * and with 403 (`access.unreadable`) for a target the caller cannot read.
  */
 export async function grantAccess(
   workspaceId: string,
@@ -420,10 +414,8 @@ export interface ProspectiveAccess {
 
 /**
  * Resolve who holds read and write on `relativePath` today and who would hold
- * them once it sits in `toDir` — the destination's folder rules with what the
- * move carries layered on top: a file's own frontmatter, or the `access.md`
- * files inside a folder, counted at the paths they land on — and who loses
- * and who gains in between (`changes`). Both paths are repo-relative
+ * them once it sits in `toDir`, and who loses and who gains in between
+ * (`changes`). Both paths are repo-relative
  * (`Knowledge/Foo.md`, `Knowledge/Sales`); `toDir` is `''` for the repo root.
  * The route answers 403 when the caller may not read the file or the
  * destination folder: the dialog then says it could not work the change out.
@@ -440,55 +432,6 @@ export async function fetchProspectiveAccess(
   const query = `from=${encodeURIComponent(relativePath)}&toDir=${encodeURIComponent(toDir)}`;
   return handleApiResponse(
     await authFetch(`/api/workspace/${workspaceId}/access/prospective?${query}`, { signal }),
-  );
-}
-
-/** A principal named by a rule, as the overrides endpoint reports it. */
-export type AccessOverridePrincipal =
-  | { kind: 'role'; role: string }
-  | { kind: 'user'; email: string; name: string }
-  | { kind: 'everyone' };
-
-/** One `verb: principal` line of a rule; `deny` mirrors the literal prefix. */
-export interface AccessOverrideEntry {
-  verb: GrantVerb;
-  deny: boolean;
-  principal: AccessOverridePrincipal;
-}
-
-/**
- * A file INSIDE a folder that declares its own access rules — a descendant
- * `access.md` or a node's own frontmatter. `path` is the file that declares;
- * `governs` is what the rules apply to (the containing directory for an
- * `access.md`, the file itself for frontmatter). `parseError` is set, with
- * `entries: []`, when an `access.md` could not be parsed.
- */
-export interface AccessOverride {
-  path: string;
-  governs: string;
-  source: 'access-md' | 'frontmatter';
-  entries: AccessOverrideEntry[];
-  parseError?: string;
-}
-
-/**
- * Every access rule declared inside `folder` (repo-relative). Display-only: a
- * folder's share list is not the whole story, because resolution is
- * closeness-first and a rule written on one item overrides the folder's rule
- * for the principals it names.
- *
- * 403s for a caller who cannot read the folder, and drops rows governing
- * anything they cannot read — so this can only ever describe rules on things
- * the caller already sees.
- */
-export async function fetchAccessOverrides(
-  workspaceId: string,
-  folder: string,
-): Promise<{ overrides: AccessOverride[]; truncated: boolean }> {
-  return handleApiResponse(
-    await authFetch(
-      `/api/workspace/${workspaceId}/access/overrides?path=${encodeURIComponent(folder)}`,
-    ),
   );
 }
 
