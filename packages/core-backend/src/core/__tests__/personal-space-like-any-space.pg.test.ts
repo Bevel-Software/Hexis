@@ -71,6 +71,25 @@ describe.skipIf(!PG_ADMIN_URL)('a personal space through the routes of every spa
     expect((ok(await read(gus, 'locked.md')).content as string)).toContain('after');
   }, PG_TEST_TIMEOUT);
 
+  it('tells the open file trees of a file an agent wrote, and of one brought back', async () => {
+    const told: string[] = [];
+    const off = p.core.eventBus.onEmit((event) => {
+      if (event.kind === 'fs-tree-changed') told.push(event.branch);
+    }, 'origin-worker');
+    try {
+      ok(await gus.tool('write_file', { branch: 'main', path: `${KB}/${space.name}/by-agent.md`, content: 'written' }));
+      expect(told).toContain(space.defaultBranch);
+
+      ok(await gus.call('DELETE', `${ws}/file?${at('by-agent.md')}`));
+      const removed = ok(await gus.call('GET', `/spaces/${space.id}/removed`)).removed as Array<{ id: string; path: string }>;
+      told.length = 0;
+      ok(await gus.call('POST', `/spaces/${space.id}/removed/${removed.find((file) => file.path === 'by-agent.md')!.id}/restore`));
+      expect(told).toContain(space.defaultBranch);
+    } finally {
+      off();
+    }
+  }, PG_TEST_TIMEOUT);
+
   it('a file of a space in a repository, saved a moment ago, is renamed by the same route', async () => {
     const main = `/workspace/${encodeURIComponent('~primary~main')}`;
     const file = (path: string) => `${main}/file?${at(path)}`;

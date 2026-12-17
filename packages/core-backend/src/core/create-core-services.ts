@@ -16,6 +16,7 @@ import { KbContext } from '../shared/kb-context.js';
 import {
   PRIMARY_REPOSITORY_KEY,
   branchForWorkspaceId,
+  databaseSpaceRef,
   gitBranchOf,
   homeKeyOf,
   isBranchRef,
@@ -2197,8 +2198,10 @@ async function buildCoreServices(
           pluginIndexService.invalidate();
           pluginLinkIndex.invalidate();
         }
-        // Every open file tree of that default branch: what it lists is the nodes, and they just changed.
-        const branch = space?.repositoryKey ? kb.defaultBranchOfRepository(space.repositoryKey) : '';
+        // Every open file tree of the space's default branch, or of its one
+        // branch when it is kept in the database: what it lists is the nodes,
+        // and they just changed.
+        const branch = space?.repositoryKey ? kb.defaultBranchOfRepository(space.repositoryKey) : databaseSpaceRef(spaceId);
         if (branch !== '') eventBus.emit({ kind: 'fs-tree-changed', workspaceId: workspaceIdForBranch(branch), branch });
       },
       // A space in a repository: its change is queued for git with the node write.

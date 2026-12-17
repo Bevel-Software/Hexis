@@ -2357,6 +2357,8 @@ export function registerWorkspaceTools(
           // write-denial wrapper below, which would otherwise offer to propose
           // a change to it.
           if (spec.fileTool !== false) await assertToolPathsNotGitInternals(normalized, ctx);
+          // With both ways between a space path and the handler's: for the links in a page, and for the name of a space's top.
+          const inSpace = placed ? { ...ctx, spacePaths: { inward: placed.inward, outward: placed.outward } } : ctx;
           if (!spec.proposable) {
             // The root is no place of any repository, and its listing is the
             // spaces. On a deployment with no repository from before spaces
@@ -2364,7 +2366,7 @@ export function registerWorkspaceTools(
             const rootWithNoRepository = spec.name === 'list_files' && named.path === kbDirName;
             const result = rootWithNoRepository
               ? { path: kbDirName, entries: [] }
-              : await Promise.resolve(spec.handler(normalized, ctx)).catch((err: unknown) => {
+              : await Promise.resolve(spec.handler(normalized, inSpace)).catch((err: unknown) => {
                   throw placed ? placed.refusal(err) : err;
                 });
             if (spec.name === 'list_files') {
@@ -2375,8 +2377,6 @@ export function registerWorkspaceTools(
           }
           try {
             // Awaited here so a refusal is caught; proposable tools never stream.
-            // With both ways between a space path and the handler's, for what it reads in a page (its links).
-            const inSpace = placed ? { ...ctx, spacePaths: { inward: placed.inward, outward: placed.outward } } : ctx;
             return answered(await spec.handler(normalized, inSpace));
           } catch (err) {
             // The write denial is made from the handler's refusal, its path
