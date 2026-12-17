@@ -7,14 +7,10 @@ import { isReachable, type ReachableSpace } from '../utils/space-location';
 
 interface Loaded {
   spaces: ReachableSpace[];
-  personal: SpaceSummary[];
   mayManage: boolean;
 }
 
-const NOTHING: Loaded = { spaces: [], personal: [], mayManage: false };
-
-/** A personal space: the server lists one only for its owner. */
-const isPersonal = (space: SpaceSummary): boolean => space.kind === 'personal' && space.source === 'database';
+const NOTHING: Loaded = { spaces: [], mayManage: false };
 
 /**
  * Loads the deployment's spaces once, for both apps, and again after a
@@ -30,20 +26,22 @@ export function SpacesProvider({ children }: { children: ReactNode }) {
   const [known, setKnown] = useState(false);
   // The newest request wins: an older answer that lands late is dropped.
   const latest = useRef(0);
+  const reading = useRef(0);
 
   const refresh = useCallback((): Promise<void> => {
     const mine = ++latest.current;
+    reading.current += 1;
     return listSpaces()
       .then((list) => {
         if (mine !== latest.current) return;
-        const all = list.spaces ?? [];
-        setLoaded({ spaces: all.filter(isReachable), personal: all.filter(isPersonal), mayManage: list.mayManage === true });
+        setLoaded({ spaces: (list.spaces ?? []).filter(isReachable), mayManage: list.mayManage === true });
         setKnown(true);
       })
       .catch(() => {
         // Keep what is on screen. Before the first answer that is nothing.
       })
       .finally(() => {
+        reading.current -= 1;
         if (mine === latest.current) setLoading(false);
       });
   }, []);
@@ -63,7 +61,6 @@ export function SpacesProvider({ children }: { children: ReactNode }) {
 
   const put = useCallback((space: SpaceSummary) => {
     setLoaded((prev) => {
-      if (isPersonal(space)) return { ...prev, personal: [...prev.personal.filter((s) => s.id !== space.id), space] };
       const without = prev.spaces.filter((s) => s.id !== space.id);
       if (!isReachable(space)) return { ...prev, spaces: without };
       const known = prev.spaces.some((s) => s.id === space.id);
@@ -72,7 +69,9 @@ export function SpacesProvider({ children }: { children: ReactNode }) {
         spaces: known ? prev.spaces.map((s) => (s.id === space.id ? space : s)) : [...without, space],
       };
     });
-  }, []);
+    // A list being read now may be from before this change, and would undo it: read again, the newest answer wins.
+    if (reading.current > 0) void refresh();
+  }, [refresh]);
 
   // The default branch of a space's own repository is protected like the
   // deployment's default branch: said to the branch model before the
@@ -81,11 +80,11 @@ export function SpacesProvider({ children }: { children: ReactNode }) {
     configureOtherRepositoryDefaults(loaded.spaces.map((space) => space.defaultBranch ?? ''));
     // And which spaces there are, for every address built or read below and
     // for where a catalogue path is kept: one list for both.
-    configureSpaceAddresses({ spaces: loaded.spaces, personal: loaded.personal });
-  }, [loaded.spaces, loaded.personal]);
+    configureSpaceAddresses({ spaces: loaded.spaces });
+  }, [loaded.spaces]);
 
   const value = useMemo<SpacesState>(
-    () => ({ spaces: loaded.spaces, personal: loaded.personal, mayManage: loaded.mayManage, loading, known, refresh, put }),
+    () => ({ spaces: loaded.spaces, mayManage: loaded.mayManage, loading, known, refresh, put }),
     [loaded, loading, known, refresh, put],
   );
   return <SpacesContext.Provider value={value}>{children}</SpacesContext.Provider>;

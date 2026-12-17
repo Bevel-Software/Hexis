@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { branchInRepository, resolveSpacePath, spaceHolding, spacePathOf, type DefaultBranches, type SpaceView } from '../space-paths.js';
 import { SpaceRefusedError } from '../space-names.js';
 
+const NOTES_ID = '0b6c2a6e-6d3f-4c9a-9a4e-3f1f2f0c7d11';
+
 const space = (over: Partial<SpaceView> & { name: string }): SpaceView => ({
   id: `id-${over.name}`,
   app: 'knowledge',
@@ -23,7 +25,7 @@ const spaces: SpaceView[] = [
   space({ name: 'Plugins', app: 'skills' }),
   space({ name: 'Docs', repositoryKey: 'docs', folder: '', formerNames: ['Documentation'] }),
   space({ name: 'Handbook', repositoryKey: 'site', folder: 'content/handbook' }),
-  space({ name: 'Notes', kind: 'personal', repositoryKey: null, folder: '' }),
+  space({ id: NOTES_ID, name: 'Notes', kind: 'personal', repositoryKey: null, folder: '' }),
 ];
 
 const defaults: DefaultBranches = {
@@ -127,7 +129,7 @@ describe('resolveSpacePath', () => {
   });
 
   it('answers a space kept in the database with no repository, and the path from the space\'s root', () => {
-    expect(resolve('main', 'Notes/todo.md')).toMatchObject({ repositoryKey: null, branch: 'main', path: 'todo.md', space: { name: 'Notes' } });
+    expect(resolve('main', 'Notes/todo.md')).toMatchObject({ repositoryKey: null, branch: `~~${NOTES_ID}`, path: 'todo.md', space: { name: 'Notes' } });
   });
 
   it('follows a first space that was renamed: the folder stays, the name leads to it', () => {

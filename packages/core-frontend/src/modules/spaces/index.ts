@@ -13,10 +13,7 @@ export {
   listConnectedRepositories,
   findFilesInSpaces,
   listSpaces,
-  readPersonalFile,
-  removePersonalEntry,
   removeSpace,
-  savePersonalFile,
   syncSpace,
   updateSpace,
 } from './services/spaces.api';
@@ -38,6 +35,7 @@ export { SpacesContext, useSpaces, type SpacesState } from './state/spaces-conte
 export { SPACE_SETTINGS_PARAM, spaceSettingsIdOf, useSpaceSettingsLink, type SpaceSettingsLink } from './hooks/useSpaceSettingsLink';
 export {
   branchLabel,
+  hasDrafts,
   inSameRepository,
   repositoryOfBranch,
   siblingBranch,
@@ -68,7 +66,7 @@ export {
   type SpaceAddresses,
   type SpaceLocation,
 } from './utils/space-address';
-export { catalogueFileOf, cataloguePlaceOf, cataloguePrefixOf, personalCataloguePlaceOf, type CataloguePlace } from './utils/catalogue-place';
+export { catalogueFileOf, cataloguePlaceOf, cataloguePrefixOf, type CataloguePlace } from './utils/catalogue-place';
 export { PERSONAL_SPACE_ROUTE, personalSpaceAddress } from './utils/personal-space-address';
 export {
   folderHolds,

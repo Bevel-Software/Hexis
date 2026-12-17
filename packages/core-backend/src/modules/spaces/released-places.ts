@@ -1,6 +1,6 @@
 import type { IFsProbe, ITreeWalker } from '../../shared/fs.contract.js';
 import type { KbContext } from '../../shared/kb-context.js';
-import { databaseSpaceWorkspaceId, workspaceIdForBranch } from '../../shared/workspace-id.js';
+import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import type { ISpaceDirectory } from './space-directory.js';
 import { spacePathOf, type SpaceView } from './space-paths.js';
 
@@ -17,9 +17,9 @@ import { spacePathOf, type SpaceView } from './space-paths.js';
 
 /** Where one released catalogue path is kept and judged. */
 export interface ReleasedPlace {
-  /** The default-branch workspace of the repository that holds it; for a space kept in the database, that space's own id (`databaseSpaceWorkspaceId`). */
+  /** The default-branch workspace of the repository that holds it; for a space kept in the database, the space's own workspace (`databaseSpaceRef`). */
   readonly wsId: string;
-  /** That default branch, as a branch reference; for a space kept in the database, the same id, which names no branch. */
+  /** That default branch, as a branch reference; for a space kept in the database, its one branch, spelled as `wsId`. */
   readonly branch: string;
   /** The path from that repository's root. */
   readonly path: string;
@@ -48,12 +48,6 @@ export class ReleasedPlaces {
     const branch = '';
     try {
       const address = this.directory.resolve(branch, path);
-      if (address.space !== null && address.repositoryKey === null) {
-        // A space kept in the database has no repository and no branch: it is
-        // judged as itself, by its own rules, and no working copy is behind it.
-        const wsId = databaseSpaceWorkspaceId(address.space.id);
-        return { wsId, branch: wsId, path: address.path, space: address.space };
-      }
       return { wsId: workspaceIdForBranch(address.branch), branch: address.branch, path: address.path, space: address.space };
     } catch {
       return { wsId: workspaceIdForBranch(branch), branch, path, space: null };

@@ -374,7 +374,7 @@ describe('ShellRoutes with a settings page the registry brings', () => {
     const patterns = (routes: RouteObject[]): string[] =>
       routes.flatMap((route) => [...(route.path ? [route.path] : []), ...patterns(route.children ?? [])]);
     expect(patterns(table)).toContain(PERSONAL_SPACE_ROUTE);
-    for (const address of ['/personal/knowledge', '/personal/skills/notes']) {
+    for (const address of ['/personal/knowledge', '/personal/skills']) {
       const registry = makeRegistry({ apps, adminMenuItems: [{ id: 'page', label: 'Page', path: address, page: <div /> }] });
       expect(registrySettingsPages(registry), address).toEqual([]);
     }

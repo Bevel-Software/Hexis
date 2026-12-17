@@ -8,7 +8,7 @@ import { users, type Database } from '../../database/index.js';
 import { DbNodeStore, DbNodeVersionStore, NodeRetention } from '../../nodes/index.js';
 import { DbSpaceStore } from '../../spaces/index.js';
 import { SpaceFiles } from '../index.js';
-import { createSpaceFilesRoutes, type SpaceFilesSpace } from '../space-files.routes.js';
+import { createSpaceFilesRoutes } from '../space-files.routes.js';
 
 /**
  * A removed file of a personal space brought back (56e89d2e6): through the
@@ -24,7 +24,8 @@ describe.skipIf(!PG_ADMIN_URL)('bringing back a removed file of a personal space
   let spaceStore: DbSpaceStore;
   let server: http.Server;
   let base: string;
-  const spaces: SpaceFilesSpace[] = [];
+  /** Whose each space is. */
+  const owners = new Map<string, string>();
 
   beforeAll(async () => {
     ({ db, close } = await openMigratedScratchDb('bring_back'));
@@ -37,11 +38,17 @@ describe.skipIf(!PG_ADMIN_URL)('bringing back a removed file of a personal space
     // The caller, as the auth middleware would set it.
     app.use((req, _res, next) => {
       const who = req.header('x-user');
-      if (who) (req as unknown as { userId: string }).userId = who;
-      if (req.header('x-admin')) (req as unknown as { user: unknown }).user = { id: who, role: 'Admin', isAdmin: true };
+      if (who) Object.assign(req, { userId: who, userEmail: who });
       next();
     });
-    app.use('/api/spaces', createSpaceFilesRoutes({ files, versions, spaces: () => spaces }));
+    // The rules a personal space starts with: its owner may do everything in it, nobody else anything.
+    const owns = (who: string, space: string) => owners.get(space) === who;
+    const access = {
+      readsWithin: async (who: string, space: string) => owns(who, space),
+      canWriteBatch: async (ws: string, who: string, paths: string[]) => new Map(paths.map((path) => [path, owns(who, ws.slice(2))])),
+    };
+    const spaces = () => [...owners.keys()].map((id) => ({ id, repositoryKey: null }));
+    app.use('/api/spaces', createSpaceFilesRoutes({ files, spaces, access }));
     server = http.createServer(app);
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/spaces`;
@@ -60,11 +67,11 @@ describe.skipIf(!PG_ADMIN_URL)('bringing back a removed file of a personal space
   /** A personal space of `owner`, as the directory lists it. */
   const personal = async (owner: string): Promise<string> => {
     const record = await spaceStore.create({ app: 'knowledge', name: `Mine ${randomBytes(4).toString('hex')}`, kind: 'personal', ownerUserId: owner });
-    spaces.push({ id: record.id, kind: 'personal', ownerUserId: owner, repositoryKey: null } as SpaceFilesSpace);
+    owners.set(record.id, owner);
     return record.id;
   };
-  const call = async (method: string, path: string, user: string | null, extra: Record<string, string> = {}) => {
-    const res = await fetch(`${base}${path}`, { method, headers: { ...(user ? { 'x-user': user } : {}), ...extra } });
+  const call = async (method: string, path: string, user: string | null) => {
+    const res = await fetch(`${base}${path}`, { method, headers: user ? { 'x-user': user } : {} });
     return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, unknown> | null };
   };
   type Listed = { id: string; path: string; name: string; removedAt: string };
@@ -73,8 +80,7 @@ describe.skipIf(!PG_ADMIN_URL)('bringing back a removed file of a personal space
     expect(res.status).toBe(200);
     return res.body!.removed as Listed[];
   };
-  const restore = (space: string, nodeId: string, user: string, extra: Record<string, string> = {}) =>
-    call('POST', `/${space}/removed/${nodeId}/restore`, user, extra);
+  const restore = (space: string, nodeId: string, user: string) => call('POST', `/${space}/removed/${nodeId}/restore`, user);
 
   it('brings a removed file back with its text, its versions and its id, and it leaves the list', async () => {
     const ada = await account('ada');
@@ -121,13 +127,11 @@ describe.skipIf(!PG_ADMIN_URL)('bringing back a removed file of a personal space
     expect(await files.at(space, 'proj')).toMatchObject({ kind: 'folder' });
     expect(await files.at(space, 'proj/sub')).toMatchObject({ kind: 'folder' });
     expect((await files.at(space, 'proj/sub/b.md'))!.content).toMatch(/B\n$/);
-    expect((await call('GET', `/${space}/files?path=proj/sub`, ada)).body).toMatchObject({ entries: [expect.objectContaining({ name: 'b.md' })] });
+    expect((await files.list(space, 'proj/sub')).map((node) => node.name)).toEqual(['b.md']);
     // The other file is still listed, and comes back next to it.
     expect((await listed(space, ada)).map((r) => r.path)).toEqual(['proj/a.md']);
     expect((await restore(space, gone.find((r) => r.path === 'proj/a.md')!.id, ada)).status).toBe(200);
-    expect((await call('GET', `/${space}/files?path=proj`, ada)).body!.entries).toEqual(
-      expect.arrayContaining([expect.objectContaining({ name: 'a.md' }), expect.objectContaining({ name: 'sub' })]),
-    );
+    expect((await files.list(space, 'proj')).map((node) => node.name).sort()).toEqual(['a.md', 'sub']);
   });
 
   it('two removed files that had one path: the second is refused while the first is back', async () => {
@@ -170,10 +174,9 @@ describe.skipIf(!PG_ADMIN_URL)('bringing back a removed file of a personal space
     expect(await files.at(space, 'z')).toMatchObject({ kind: 'folder' });
   });
 
-  it('answers 404 to another person and to an admin, and for a node of another space', async () => {
+  it('answers 404 to a person the rules let read nothing there, and for a node of another space', async () => {
     const ada = await account('ada');
     const bob = await account('bob');
-    const admin = await account('admin');
     const space = await personal(ada);
     const bobs = await personal(bob);
     await files.write(space, 'secret.md', 'mine\n', ada);
@@ -183,10 +186,8 @@ describe.skipIf(!PG_ADMIN_URL)('bringing back a removed file of a personal space
     const bobId = (await files.at(bobs, 'b.md'))!.id;
     await files.remove(bobs, 'b.md');
 
-    for (const [who, extra] of [[bob, {}], [admin, { 'x-admin': '1' }]] as const) {
-      expect((await call('GET', `/${space}/removed`, who, extra)).status).toBe(404);
-      expect((await restore(space, id, who, extra)).status).toBe(404);
-    }
+    expect((await call('GET', `/${space}/removed`, bob)).status).toBe(404);
+    expect((await restore(space, id, bob)).status).toBe(404);
     expect((await call('GET', `/${space}/removed`, null)).status).toBe(404);
     expect(await files.at(space, 'secret.md')).toBeNull();
     // Ada asks for Bob's node through her own space: no such removed file there.
@@ -208,12 +209,7 @@ describe.skipIf(!PG_ADMIN_URL)('bringing back a removed file of a personal space
     const id = (await files.at(space, 'e.md'))!.id;
     await files.remove(space, 'e.md');
     expect((await restore(space, id, ada)).status).toBe(200);
-    const res = await fetch(`${base}/${space}/file`, {
-      method: 'PUT',
-      headers: { 'x-user': ada, 'content-type': 'application/json' },
-      body: JSON.stringify({ path: 'e.md', content: (await files.at(space, 'e.md'))!.content!.replace('two', 'three') }),
-    });
-    expect(res.status).toBe(200);
+    await files.write(space, 'e.md', (await files.at(space, 'e.md'))!.content!.replace('two', 'three'), ada);
     expect((await files.at(space, 'e.md'))!.content).toMatch(/three\n$/);
     const list = await versions.list(id);
     expect(new Set(list.map((v) => v.version)).size).toBe(list.length);

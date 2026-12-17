@@ -7,6 +7,7 @@ import { DEFAULT_BRANCH as DEFAULT_GIT_BRANCH } from '@bevel-software/platform-s
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratchDb } from '../../../__tests__/pg-scratch.js';
 import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { ownersRead } from '../../../__tests__/owners-read.js';
 import { realDisk, realPluginSource } from '../../../__tests__/real-disk.js';
 import { realSkillService } from '../../../__tests__/real-skills.js';
 import { firstRepositorySpaces, releasedPlacesOf, withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';
@@ -54,7 +55,7 @@ describe.skipIf(!PG_ADMIN_URL)('personal skills in the marketplace tree', () => 
     nodeStore = nodes;
     files = new SpaceFiles({ nodes, versions: new DbNodeVersionStore(db), transact: (fn) => db.transaction((tx) => fn(tx)) });
     spaceStore = new DbSpaceStore(db, nodes);
-    reader = new PersonalSkills({ spaces: () => views, files, userIdOf: async (email) => ids.get(email) ?? null });
+    reader = new PersonalSkills({ spaces: () => views, files, userIdOf: async (email) => ids.get(email) ?? null, access: ownersRead(views, ids) });
   }, PG_TEST_TIMEOUT);
   afterAll(async () => {
     await close?.();

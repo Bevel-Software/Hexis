@@ -14,8 +14,8 @@ import type { SpaceView } from '../spaces/index.js';
  * `.tool` files.
  *
  * Who may read a manual is not decided here. A manual's path is judged as
- * every catalogue path is, by the rules of the space that holds it, and a
- * personal space's rules name its owner alone.
+ * every catalogue path is, by the rules of the space that holds it: its
+ * owner, and whoever the owner shares it with.
  */
 
 /** One `.tool` file of a personal space. */

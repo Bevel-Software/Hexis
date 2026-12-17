@@ -167,7 +167,7 @@ beforeEach(() => {
 
 /** The list of spaces as `SpacesProvider` answers it once read. */
 function spacesOf(spaces: ReachableSpace[], known = true): SpacesState {
-  return { spaces, personal: [], mayManage: false, loading: false, known, refresh: async () => {}, put: () => {} };
+  return { spaces, mayManage: false, loading: false, known, refresh: async () => {}, put: () => {} };
 }
 
 function makeAuth(user: AuthUser | null = null): AuthContextValue {

@@ -11,8 +11,8 @@ import {
 import {
   PRIMARY_REPOSITORY_KEY,
   branchRefFor,
+  databaseSpaceIdOf,
   isRepositoryKey,
-  partsOfBranchRef,
   repositoryKeyOfBranch,
   workspaceIdForBranch,
 } from './workspace-id.js';
@@ -100,22 +100,24 @@ export class KbContext {
   }
 
   /**
-   * Whether writes to this branch go through a change request: a repository
-   * has exactly one such branch, its default (D43, D124).
+   * Whether the access rules decide who writes to this branch: a repository
+   * has exactly one such branch, its default (D43, D124), and whoever may not
+   * write proposes a change request. The one branch of a space kept in the
+   * database is such a branch too, with no change requests beside it.
    */
   isProtectedBranch(name: string | null | undefined): boolean {
-    if (!name) return false;
-    const { repositoryKey, branch } = partsOfBranchRef(name);
-    return this.defaults.get(repositoryKey) === branch;
+    return this.isDefaultBranch(name);
   }
 
   /**
    * The default branch of the repository `ref` belongs to, as a branch
    * reference: the one people read, and the usual target of a change request
    * made from `ref`. `''` for a repository this context has not been told
-   * about, as for a first repository that is not configured yet.
+   * about, as for a first repository that is not configured yet. The one
+   * branch of a space kept in the database is its default.
    */
   defaultBranchOf(ref: string): string {
+    if (databaseSpaceIdOf(ref) !== null) return ref;
     return this.defaultBranchOfRepository(repositoryKeyOfBranch(ref));
   }
 

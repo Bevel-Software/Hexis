@@ -15,7 +15,7 @@ import { MenuPanel, useDismissableMenu, useLatestRef } from '../../../shared/com
 import { cn } from '../../../lib/utils';
 import { useWorkspace, useMergedWorkspaceTree, useFileNav, fileIsKnowledge, knowledgeFiles } from '../../workspace';
 import { listSkills, listPlugins } from '../../library';
-import { addressInSpace, findFilesInSpaces, inSameRepository, personalSpaceAddress, useSpaces, type FoundFile } from '../../spaces';
+import { addressInSpace, findFilesInSpaces, inSameRepository, useSpaces, type FoundFile } from '../../spaces';
 import { listToolSecrets } from '../../secrets-vault';
 import { rankByName, rankByNames } from '../search/rank';
 import {
@@ -358,7 +358,7 @@ function SearchPanel({
   // The tree above is the repository on screen. Pages of every other
   // Knowledge space are found by name on the server, once two letters are
   // typed and the typing pauses. A slow or failed answer leaves them out.
-  const { spaces, personal } = useSpaces();
+  const { spaces } = useSpaces();
   const [found, setFound] = useState<{ text: string; files: FoundFile[] }>({ text: '', files: [] });
   const asked = query.trim();
   useEffect(() => {
@@ -382,15 +382,12 @@ function SearchPanel({
     // An answer to an earlier text is shown while the next one loads only if it still fits what is typed.
     if (asked.length < 2 || !asked.toLowerCase().startsWith(found.text.toLowerCase()) || found.text === '') return [];
     return foundPageResults(found.files, (file) => {
-      // The person's own personal space has an address of its own.
-      const own = personal.find((candidate) => candidate.id === file.spaceId);
-      if (own) return personalSpaceAddress(own.app, file.path);
       const space = spaces.find((candidate) => candidate.id === file.spaceId);
       // The repository on screen is already listed from its tree, drafts included.
       if (!space || (branch && inSameRepository(space.defaultBranch, branch))) return null;
       return addressInSpace(space, file.path);
     });
-  }, [asked, found, spaces, personal, branch]);
+  }, [asked, found, spaces, branch]);
   const items = useMemo(
     () => (catalogState.catalog ? libraryResults(catalogState.catalog, kbDirName) : []),
     [catalogState.catalog, kbDirName],

@@ -16,7 +16,7 @@ import { useGit } from '../../git';
 import { LayoutContext } from '../../layout';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { fileIsKnowledge, useAddressedFile, useCanonicalFileUrl, useFileNav } from '../routing/kb-routes';
-import { SPACE_APP_ROOT, addressInSpace, defaultBranchNear, isDefaultBranchOfItsRepository, isReachable, spacesOfApp, useSpaceLocation, useSpaces } from '../../spaces';
+import { SPACE_APP_ROOT, addressInSpace, defaultBranchNear, hasDrafts, isDefaultBranchOfItsRepository, isReachable, spacesOfApp, useSpaceLocation, useSpaces } from '../../spaces';
 import { NewSpaceDialog } from '../../spaces/components/NewSpaceDialog';
 import { PullNeededBanner } from '../../git/components/PullNeededBanner';
 import { GitSyncFailedBanner } from '../../git/components/GitSyncFailedBanner';
@@ -1409,7 +1409,8 @@ export function FileViewer() {
 
   // The pane bar's write action — the labelled button at the frame's top
   // left, same slot the skill page uses. What it says is the access answer:
-  // `Edit` when you may write the file, `Propose changes` when you may not
+  // `Edit` when you may write the file, `Propose changes` when you may not,
+  // and nothing when you may not in a space with no drafts (`hasDrafts`)
   // (null = lookup in flight = optimistic Edit, exactly the header's old
   // rule). While a mode is OPEN it shows the way out instead. The header's
   // own cluster is suppressed for prose files (`writeActionInPane`).
@@ -1441,7 +1442,7 @@ export function FileViewer() {
     >
       Done
     </Button>
-  ) : accessRestricted ? (
+  ) : accessRestricted ? hasDrafts(workspaceBranch) && (
     <Button
       variant="outline"
       size="tiny"
@@ -1538,6 +1539,7 @@ export function FileViewer() {
             path={openFilePath}
             kbDirName={kbDirName}
             canWrite={access.canWrite}
+            canPropose={hasDrafts(workspaceBranch)}
             editMode={editMode}
             entering={isEnteringEdit}
             proposeMode={proposeMode}

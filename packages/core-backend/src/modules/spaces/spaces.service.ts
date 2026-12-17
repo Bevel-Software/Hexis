@@ -9,7 +9,7 @@ import type {
   RepositorySyncErrorKind,
 } from '../repositories/index.js';
 import { gitUsernameForUrl } from '../repositories/index.js';
-import { PRIMARY_REPOSITORY_KEY, branchRefFor, isRepositoryKey } from '../../shared/workspace-id.js';
+import { PRIMARY_REPOSITORY_KEY, branchRefFor, databaseSpaceRef, isRepositoryKey } from '../../shared/workspace-id.js';
 import { logger } from '../../shared/logging.js';
 import { SpaceRefusedError, spaceNameProblem } from './space-names.js';
 import {
@@ -62,9 +62,10 @@ export interface SpaceSummary {
   /**
    * The branch people read the space on, as the application names it: the
    * default branch of its repository, as a branch reference. The file routes
-   * take it as their branch. Null for `database`.
+   * take it as their branch. For `database`, the space's own one branch
+   * (`databaseSpaceRef`): it has no other, so no drafts.
    */
-  readonly defaultBranch: string | null;
+  readonly defaultBranch: string;
   /** The folder of the repository that is the space; `''` is the whole repository. */
   readonly folder: string;
   /** For a mirror: its address, branch and settings. Never the token: only whether one is stored. */
@@ -102,7 +103,7 @@ export interface CreateSpaceRequest {
   };
   /** The id of the user who makes it. */
   readonly createdBy?: string | null;
-  /** That person's address: the owner of what a space kept by Hexis starts with. */
+  /** That person's address: the new space starts open to them, and to Admin. */
   readonly creatorEmail?: string | null;
 }
 
@@ -144,8 +145,7 @@ export interface SpacesServiceDeps {
    */
   ensureManagedRepository: (repositoryKey: string, defaultBranch: string) => Promise<void>;
   /**
-   * Make the person who made a space kept by Hexis the owner of its top, in
-   * the transaction that makes the space. Absent: the space starts open to
+   * Make the person who made a space the owner of its top, in the transaction that makes the space. Absent: the space starts open to
    * Admin only.
    */
   grantOwner?: (spaceId: string, creator: { userId: string | null; email: string }, tx: DbExecutor) => Promise<void>;
@@ -424,6 +424,7 @@ export class SpacesService {
       refuse(`A space named "${request.name}" already exists.`, 'space-name-taken', 409);
     }
     const record = request.mirror ? await this.createMirror(request, request.mirror) : await this.createKeptByHexis(request);
+    if (request.creatorEmail?.trim()) this.deps.ownerGranted?.(record.id);
     await this.deps.registry.changed();
     await this.deps.directory.changed();
     // Before the answer: a write that follows it at once must find the
@@ -440,22 +441,21 @@ export class SpacesService {
     const key = await this.freeRepositoryKey(request.name);
     // The folder first: a row with no repository behind it would fail every read. A folder with no row is found again by its key.
     await this.deps.ensureManagedRepository(key, MANAGED_DEFAULT_BRANCH);
-    const email = request.creatorEmail?.trim().toLowerCase() ?? '';
-    const record = await this.deps.transact(async (tx) => {
+    return this.deps.transact(async (tx) => {
       const repository = await this.deps.repositories.create(
         { key, source: 'managed', defaultBranch: MANAGED_DEFAULT_BRANCH, syncDirection: 'hexis', createdBy: request.createdBy ?? null },
         tx,
       );
-      const space = await this.deps.spaces.create(
-        { app: request.app, name: request.name, repositoryId: repository.id, folder: '', createdBy: request.createdBy ?? null },
-        tx,
-      );
-      // A space nobody but Admin can see cannot be used by the person who made it.
-      if (email) await this.deps.grantOwner?.(space.id, { userId: request.createdBy ?? null, email }, tx);
-      return space;
+      return this.createOwned(request, repository.id, '', tx);
     });
-    if (email) this.deps.ownerGranted?.(record.id);
-    return record;
+  }
+
+  /** The space, closed to everyone but the person who makes it (and Admin): without that they could not use it. */
+  private async createOwned(request: CreateSpaceRequest, repositoryId: string, folder: string, tx: DbExecutor): Promise<SpaceRecord> {
+    const space = await this.deps.spaces.create({ app: request.app, name: request.name, repositoryId, folder, createdBy: request.createdBy ?? null }, tx);
+    const email = request.creatorEmail?.trim().toLowerCase();
+    if (email) await this.deps.grantOwner?.(space.id, { userId: request.createdBy ?? null, email }, tx);
+    return space;
   }
 
   private async createMirror(request: CreateSpaceRequest, mirror: NonNullable<CreateSpaceRequest['mirror']>): Promise<SpaceRecord> {
@@ -476,10 +476,7 @@ export class SpacesService {
       }
       return this.deps.transact(async (tx) => {
         if (mirror.token) await this.deps.repositories.update(existing.id, { credentialSealed: this.sealed(mirror.token) }, tx);
-        return this.deps.spaces.create(
-          { app: request.app, name: request.name, repositoryId: existing.id, folder, createdBy: request.createdBy ?? null },
-          tx,
-        );
+        return this.createOwned(request, existing.id, folder, tx);
       });
     }
 
@@ -494,10 +491,7 @@ export class SpacesService {
         { key, source: 'external', url, credentialSealed: sealed, defaultBranch: branch, syncDirection, crMirror, createdBy: request.createdBy ?? null },
         tx,
       );
-      return this.deps.spaces.create(
-        { app: request.app, name: request.name, repositoryId: repository.id, folder, createdBy: request.createdBy ?? null },
-        tx,
-      );
+      return this.createOwned(request, repository.id, folder, tx);
     });
   }
 
@@ -630,7 +624,7 @@ function summaryOf(record: SpaceRecord, repository: RepositoryRecord | null): Sp
     kind: record.kind,
     source,
     repositoryKey: repository?.key ?? null,
-    defaultBranch: repository ? branchRefFor(repository.key, repository.defaultBranch) : null,
+    defaultBranch: repository ? branchRefFor(repository.key, repository.defaultBranch) : databaseSpaceRef(record.id),
     folder: record.folder,
     mirror:
       repository && repository.source === 'external'

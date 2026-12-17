@@ -77,7 +77,7 @@ const TOOLS = summary({ id: 'tools', app: 'skills', name: 'Team Tools', reposito
 function renderPalette(tree: FileTreeEntry) {
   const git = { status: { branch: ON_SCREEN, hasUpstream: true, unmergedFromUpstream: false } } as unknown as GitContextValue;
   const admin: AdminContextValue = { isAdmin: false, isAdminLoading: false, unreadCount: 0, lastSeen: null, markSeen: () => {}, refresh: () => {} };
-  const spaces: SpacesState = { spaces: [NOTES, TOOLS], personal: [], mayManage: false, loading: false, known: true, refresh: async () => {}, put: () => {} };
+  const spaces: SpacesState = { spaces: [NOTES, TOOLS], mayManage: false, loading: false, known: true, refresh: async () => {}, put: () => {} };
   const apps: AppDef[] = [{ id: 'knowledge', label: 'Knowledge', path: '/knowledge', order: 10, element: <></> }];
   return render(
     <MemoryRouter initialEntries={['/knowledge/Field%20Notes']}>
@@ -125,7 +125,7 @@ async function search(tree: FileTreeEntry, text: string, hits: FoundFile[]) {
 beforeEach(() => {
   resetOnboardingForTests();
   // What SpacesProvider says once the list is read: this deployment's spaces, no `primary`.
-  configureSpaceAddresses({ spaces: [NOTES, TOOLS], personal: [] });
+  configureSpaceAddresses({ spaces: [NOTES, TOOLS] });
   api.find.mockReset().mockResolvedValue([]);
 });
 
@@ -198,7 +198,7 @@ describe('SearchPalette: where a skill of a space lies', () => {
   });
 
   it('says Skills, the space name, for a skill of a space named Skills', async () => {
-    configureSpaceAddresses({ spaces: [NOTES, { ...TOOLS, name: 'Skills' }], personal: [] });
+    configureSpaceAddresses({ spaces: [NOTES, { ...TOOLS, name: 'Skills' }] });
     const rows = await itemRows([{ name: 'deploy', description: '', path: 'Skills/deploy' }], 'deploy');
     expect(rows.some((r) => r.startsWith('deploy') && r.endsWith('Skills'))).toBe(true);
   });

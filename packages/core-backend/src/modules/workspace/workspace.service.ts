@@ -45,6 +45,7 @@ import {
 import {
   PRIMARY_REPOSITORY_KEY,
   branchRefFor,
+  databaseSpaceIdOf,
   workspaceIdForBranch,
   branchForWorkspaceId,
   canonicalWorkspaceId,
@@ -1028,6 +1029,8 @@ export class WorkspaceService implements IWorkspaceService {
     if (!objectsOf || !besideDisk || !workspaceId) return null;
     const branch = branchForWorkspaceId(workspaceId);
     assertValidBranchName(branch);
+    // A space kept in the database is its nodes, as any default branch is, and no repository has it.
+    if (databaseSpaceIdOf(branch) !== null) return null;
     // The repository the branch is in. One the deployment does not have: the branch does not exist.
     const repository = this.repositories.ofBranch(branch);
     const objects = objectsOf(branch);
@@ -1394,6 +1397,8 @@ export class WorkspaceService implements IWorkspaceService {
     } catch {
       return false;
     }
+    const inDatabase = this.databaseSpaceThere(branch);
+    if (inDatabase !== null) return !inDatabase;
     // A branch of a repository the deployment does not have is no branch at all.
     const repository = this.repositories.ofKey(repositoryKeyOfBranch(branch));
     if (!repository) return true;
@@ -1554,6 +1559,24 @@ export class WorkspaceService implements IWorkspaceService {
     return cloned;
   }
 
+  /** Whether `branch` is that of a space kept in the database which the deployment has; null for any other branch. */
+  private databaseSpaceThere(branch: string): boolean | null {
+    if (databaseSpaceIdOf(branch) === null) return null;
+    return (this.defaultContent?.spacesOf(workspaceIdForBranch(branch)) ?? []).length > 0;
+  }
+
+  /**
+   * The workspace of a space kept in the database. Everything in it is its
+   * nodes (`useDefaultBranchContent`); an empty folder stands where another
+   * workspace has its working copy, for whatever asks the disk first.
+   */
+  private async openDatabaseSpace(branch: string): Promise<WorkspaceInfo> {
+    if (!this.databaseSpaceThere(branch)) throw new BranchNotFoundError(branch);
+    const workspaceDir = this.workspaceDirWithinRoot(workspaceIdForBranch(branch));
+    await fs.mkdir(this.repoRoot(workspaceDir), { recursive: true });
+    return this.buildWorkspaceInfo(branch, workspaceDir);
+  }
+
   /**
    * Get-or-create the per-branch workspace. Idempotent — repeat calls for
    * the same branch reuse the existing clone. Concurrent first-callers
@@ -1561,6 +1584,7 @@ export class WorkspaceService implements IWorkspaceService {
    */
   async getOrCreateForBranch(branch: string): Promise<WorkspaceInfo> {
     assertValidBranchName(branch);
+    if (databaseSpaceIdOf(branch) !== null) return this.openDatabaseSpace(branch);
     // The repository the branch is in: its working copy is a worktree of that
     // one. A reference to a repository the deployment does not have names a
     // branch that does not exist (`BranchNotFoundError`), before anything is made.
@@ -3158,6 +3182,19 @@ export class WorkspaceService implements IWorkspaceService {
    */
   async moveEntry(workspaceId: string, oldWsPath: string, newWsPath: string, author?: DraftAuthor): Promise<void> {
     const who = this.authorOf(author);
+    const content = this.defaultContent;
+    const oldPlace = content?.place(workspaceId, oldWsPath) ?? null;
+    const newPlace = content?.place(workspaceId, newWsPath) ?? null;
+    if (content && who && (oldPlace || newPlace)) {
+      // A space's default branch: the move is one change of its nodes, and git follows.
+      if (!oldPlace || !newPlace || oldPlace.spaceId !== newPlace.spaceId) {
+        throw new VersionControlValidationError('A file moves inside its space only. To put it in another space, make it there and delete it here.');
+      }
+      const there = await content.kind(newPlace);
+      if (there !== null) throw new EntryExistsError(there === 'dir' ? 'folder' : 'file', newWsPath);
+      await content.move(oldPlace, newPlace, who);
+      return;
+    }
     const inStore = who ? await this.storeWriteAt(workspaceId, oldWsPath) : null;
     if (inStore) {
       const to = await this.resolveInsideRepo(workspaceId, newWsPath, undefined, inStore.workspaceDir);
@@ -4189,6 +4226,8 @@ export class WorkspaceService implements IWorkspaceService {
     } catch {
       return false;
     }
+    const inDatabase = this.databaseSpaceThere(branch);
+    if (inDatabase !== null) return inDatabase;
     if (this.branchDirs.has(branch)) return true;
     let workspaceDir: string;
     try {
@@ -4211,6 +4250,8 @@ export class WorkspaceService implements IWorkspaceService {
   async workingCopyOf(workspaceId: string): Promise<'live' | 'gone'> {
     if (!workspaceId) throw new Error('Invalid workspace ID');
     const workspaceDir = this.workspaceDirWithinRoot(workspaceId);
+    const inDatabase = this.databaseSpaceThere(branchForWorkspaceId(workspaceId));
+    if (inDatabase !== null) return inDatabase ? 'live' : 'gone';
     if (this.branchDirs.has(branchForWorkspaceId(workspaceId))) return 'live';
     const checkout = this.repoRoot(workspaceDir);
     const there = await fs.stat(checkout).then(
@@ -4376,6 +4417,7 @@ export class WorkspaceService implements IWorkspaceService {
   private async resolveWorkspaceDir(workspaceId: string): Promise<string> {
     if (!workspaceId) throw new Error('Invalid workspace ID');
     const branch = branchForWorkspaceId(workspaceId);
+    if (databaseSpaceIdOf(branch) !== null) return (await this.openDatabaseSpace(branch)).absolutePath;
     // Asked of a draft, this is a fault in the caller: a draft is read through
     // `readOnlyFilesystemFromStore` and written through `storeWritePlaceOf`.
     if (this.isDraft(branch)) throw new Error(`"${gitBranchOf(branch)}" is a draft: it has no working copy on disk`);

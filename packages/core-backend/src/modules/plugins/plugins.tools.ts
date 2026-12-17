@@ -53,11 +53,9 @@ const PROVISIONED_OUTPUT = {
  * What an agent reads about the personal plugin, for the layout in effect.
  *
  * THE RULE COMES FIRST, and the order is the substance of it rather than a
- * matter of style. A personal plugin holds its owner's skills and tools;
- * nothing under the plugins root is part of the knowledge graph, and a
- * personal plugin is readable only by its owner — so a note filed there is
- * never found as knowledge again, by anyone, including its author's next
- * agent. Agents asked to "save this for me" were reading the old opening,
+ * matter of style. The personal space for skills and tools is in the Skills &
+ * Tools app: a note filed there is not where anyone looks for knowledge, its
+ * author's next agent included. Agents asked to "save this for me" were reading the old opening,
  * "their personal space in the knowledge base", as an invitation to do
  * precisely that.
  *
@@ -85,7 +83,7 @@ export function myPluginDescription(): string {
     '`<skillsDir>/<skill-name>/SKILL.md` with the file tools, opening with the Agent Skills frontmatter ' +
     '(`name`, `description`, and `metadata.version` such as `"1.0.0"`), and a tool as a `.tool` file. ' +
     'No drafts: a change applies at once. No MCP servers: those need a plugin. ' +
-    'Readable only by its owner, not even admins. Idempotent.'
+    'Readable only by its owner, not even admins, until the owner shares it. Idempotent.'
   );
 }
 
@@ -99,7 +97,7 @@ export function myKnowledgeFolderDescription(): string {
   return (
     "The caller's personal space for knowledge, created on first use: where anything the person calls private goes, " +
     'without asking them where. Write there with the file tools. No drafts: a change applies at once, and the ' +
-    'earlier text is kept as a version. Text files only. Readable only by its owner, not even admins. ' +
+    'earlier text is kept as a version. Text files only. Readable only by its owner, not even admins, until the owner shares it. ' +
     "Returns `path` (the space's name: the first part of every path into it) and `created`. " +
     'Skills and tools go in `my_plugin`, not here. Idempotent.'
   );

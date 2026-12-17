@@ -114,7 +114,7 @@ beforeEach(() => {
 afterEach(() => configureSpaces(firstSpaces()));
 
 function Harness({ path, workspace }: { path: string; workspace: Partial<WorkspaceContextValue> }) {
-  const state: SpacesState = { spaces: SPACES, personal: [], mayManage: false, loading: false, known: true, refresh: async () => {}, put: () => {} };
+  const state: SpacesState = { spaces: SPACES, mayManage: false, loading: false, known: true, refresh: async () => {}, put: () => {} };
   const value = makeWorkspaceFixture({ kbDirName: KB, setPersistenceBranch, hasUnsavedFileChanges: false, ...workspace });
   return (
     <MemoryRouter initialEntries={[path]}>

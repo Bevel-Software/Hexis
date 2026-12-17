@@ -10,7 +10,8 @@ import {
   urlForLibraryItem,
   urlForSkillFile,
 } from '../routes/library-paths';
-import { configureSpaceAddresses } from '../../spaces';
+import { configureSpaceAddresses, currentSpaceAddresses } from '../../spaces';
+import { spaceFixture } from '../../../__tests__/space-addresses';
 import type { LibraryFilter } from '../utils/status';
 
 /**
@@ -83,28 +84,33 @@ describe('libraryHomeForItemPath', () => {
 
 /**
  * A skill or tool of the person's own Skills and Tools space (D121) is listed
- * in the catalogue under `<Space name>/…`. It is on no branch, so it opens at
- * the personal space's address, `/personal/skills/<path inside the space>`.
+ * in the catalogue under `<Space name>/…`, and opens at its address in that
+ * space, as an item of any space does.
  */
 describe('the address of an item of the person\'s own space', () => {
-  const OWN = { id: 'ps-alice', app: 'skills' as const, name: "Alice's Skills and Tools" };
+  const OWN = spaceFixture({
+    id: 'ps-alice', app: 'skills', name: "Alice's Skills and Tools", kind: 'personal', source: 'database',
+    repositoryKey: null, defaultBranch: '~~5f0c1a52-3f0e-4c1b-9b7e-0a1b2c3d4e5f', folder: '',
+  });
   const KB = 'knowledge-base';
+  const AT = "/skills-and-tools/Alice's%20Skills%20and%20Tools";
+  const before = currentSpaceAddresses().spaces;
 
-  beforeEach(() => configureSpaceAddresses({ personal: [OWN] }));
-  afterEach(() => configureSpaceAddresses({ personal: [] }));
+  beforeEach(() => configureSpaceAddresses({ spaces: [OWN] }));
+  afterEach(() => configureSpaceAddresses({ spaces: before }));
 
-  it('opens a skill of the own space on its SKILL.md at /personal/skills/…', () => {
-    expect(urlForLibraryItem(KB, { kind: 'skill', id: 'notes', path: "Alice's Skills and Tools/notes" })).toBe('/personal/skills/notes/SKILL.md');
-    expect(urlForSkillFile(KB, "Alice's Skills and Tools/team/notes")).toBe('/personal/skills/team/notes/SKILL.md');
+  it('opens a skill of the own space on its SKILL.md', () => {
+    expect(urlForLibraryItem(KB, { kind: 'skill', id: 'notes', path: "Alice's Skills and Tools/notes" })).toBe(`${AT}/notes/SKILL.md`);
+    expect(urlForSkillFile(KB, "Alice's Skills and Tools/team/notes")).toBe(`${AT}/team/notes/SKILL.md`);
   });
 
-  it('opens a tool of the own space at its file in /personal/skills/…', () => {
-    expect(urlForLibraryItem(KB, { kind: 'integration', id: 'lookup', path: "Alice's Skills and Tools/lookup.tool" })).toBe('/personal/skills/lookup.tool');
-    expect(urlForItemFile(KB, "Alice's Skills and Tools/lookup.tool")).toBe('/personal/skills/lookup.tool');
+  it('opens a tool of the own space at its file', () => {
+    expect(urlForLibraryItem(KB, { kind: 'integration', id: 'lookup', path: "Alice's Skills and Tools/lookup.tool" })).toBe(`${AT}/lookup.tool`);
+    expect(urlForItemFile(KB, "Alice's Skills and Tools/lookup.tool")).toBe(`${AT}/lookup.tool`);
   });
 
-  it('gives no personal address once the space is not the person\'s own: the path then leads to the Library home', () => {
-    configureSpaceAddresses({ personal: [] });
+  it('gives no address in a space the person cannot open: the path then leads to the Library home', () => {
+    configureSpaceAddresses({ spaces: [] });
     expect(urlForItemFile(KB, "Alice's Skills and Tools/lookup.tool")).toBe(LIBRARY_ROOT);
   });
 });

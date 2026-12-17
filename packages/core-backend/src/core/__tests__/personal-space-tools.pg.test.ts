@@ -122,6 +122,27 @@ describe.skipIf(!PG_ADMIN_URL)('the file tools over a personal space', () => {
     for (const path of ['d', 'd/x.md', 'd/in', 'd/in/y.md']) expect(await nodeAt(path), path).toBeNull();
   }, PG_TEST_TIMEOUT);
 
+  it('copy_file previews a copy, and refuses one onto a file that is there', async () => {
+    ok(await write('c/from.md', 'copied\n'));
+    ok(await write('c/taken.md', 'taken\n'));
+    const copy = (dest: string, dryRun: boolean) => fay.tool('copy_file', { branch: 'main', src: `${top}/c/from.md`, dest: `${top}/c/${dest}`, dryRun });
+    expect(ok(await copy('to.md', true))).toMatchObject({ dryRun: true, dest: `${top}/c/to.md` });
+    expect(await nodeAt('c/to.md')).toBeNull();
+    expect(JSON.stringify((await copy('taken.md', true)).body)).toContain('already exists');
+    ok(await copy('to.md', false));
+    expect((await nodeAt('c/to.md'))!.content).toContain('copied');
+  }, PG_TEST_TIMEOUT);
+
+  it('move_file keeps the links of the pages that lead to the file', async () => {
+    ok(await write('l/target.md', 'here\n'));
+    ok(await write('l/page.md', `[root](/${encodeURI(top)}/l/target.md) and [beside](target.md)\n`));
+    ok(await fay.tool('move_file', { branch: 'main', src: `${top}/l/target.md`, dest: `${top}/l/in/moved.md` }));
+    const page = (await nodeAt('l/page.md'))!.content!;
+    expect(page).toContain('l/in/moved.md)');
+    expect(page).toContain('[beside](in/moved.md)');
+    expect(page).not.toContain('target.md');
+  }, PG_TEST_TIMEOUT);
+
   it('refuses a move out of the space', async () => {
     ok(await write('stay.md', 's'));
     const refused = await fay.tool('move_file', { branch: 'main', src: `${top}/stay.md`, dest: `${KB}/KnowledgeBase/stay.md` });
@@ -142,11 +163,9 @@ describe.skipIf(!PG_ADMIN_URL)('the file tools over a personal space', () => {
     expect((await nodeAt('many.md'))!.content).toBe('---\nid: many\n---\nm');
   }, PG_TEST_TIMEOUT);
 
-  it('refuses any other file tool with code database_space', async () => {
-    ok(await write('z.md', 'z'));
+  it('any other file tool answers as in every space: unzip of an archive that is not there is a 404', async () => {
     const unzip = await fay.tool('unzip', { branch: 'main', path: `${top}/z.zip`, destination: `${top}/out` });
-    expect(unzip.status).toBe(400);
-    expect(unzip.body).toMatchObject({ code: 'database_space', path: `${top}/z.zip` });
+    expect(unzip.status, JSON.stringify(unzip.body)).toBe(404);
     expect(await nodeAt('out')).toBeNull();
   }, PG_TEST_TIMEOUT);
 

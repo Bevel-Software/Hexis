@@ -239,7 +239,7 @@ function columnUi({
             })}
           >
             <SpacesContext.Provider
-              value={{ spaces: firstSpaces(), personal: [], mayManage: false, loading: false, known: true, refresh: async () => {}, put: () => {}, ...spaces }}
+              value={{ spaces: firstSpaces(), mayManage: false, loading: false, known: true, refresh: async () => {}, put: () => {}, ...spaces }}
             >
               <InviteDialogProvider>
                 {withPalette && <SearchPalette compact />}

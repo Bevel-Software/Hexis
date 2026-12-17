@@ -1,5 +1,5 @@
 import nodeFs from 'node:fs/promises';
-import { dirname as pathDirname, isAbsolute, join, relative, sep } from 'node:path';
+import { dirname as pathDirname, isAbsolute, join, posix, relative, sep } from 'node:path';
 import AdmZip from 'adm-zip';
 import type { Router, RequestHandler } from 'express';
 import type { LocalFilesystem } from '@mastra/core/workspace';
@@ -14,7 +14,7 @@ import {
 import type { IRoutineWritePolicy } from './routine-write-policy.js';
 import type { ToolHandlerFactory } from '../tool-helpers/index.js';
 import { requireInternalSource, requireExternalSource } from '../tool-auth/index.js';
-import { workspaceIdForBranch } from '../../shared/workspace-id.js';
+import { databaseSpaceIdOf, databaseSpaceRef, homeKeyOf, workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { ANSWERED_PATH_KEYS, SENTENCE_KEYS, toWorkspaceArgs, withOutwardPaths, type ISpaceDirectory } from '../spaces/index.js';
 import { parseNodeAddress, type AddressableKinds } from '../nodes/index.js';
 import { createNodeAddressTools } from './node-address-tools.js';
@@ -97,11 +97,13 @@ import {
 /**
  * Where the moves and deletes look at a branch: its workspace folder, and,
  * for a draft with no checkout, its files (its commit with its saves), read
- * in place of the disk.
+ * in place of the disk. `nodes` is the same for a space kept in the database,
+ * which has nothing on disk.
  */
 interface ToolPlace {
   readonly root: string;
   readonly files: StoreReadFiles | null;
+  readonly nodes: Pick<StoreReadFiles, 'lstatOrNull'> | null;
 }
 import { planZipEntries, type ZipPlanSkip } from './zip-entry-rules.js';
 
@@ -1445,18 +1447,16 @@ export function registerWorkspaceTools(
   /**
    * A listing of the root: the spaces, as folders, and nothing else. Every
    * file is in a space, so what a repository holds beside its spaces'
-   * folders is not listed. The spaces kept in a repository that the caller
-   * may read, as any folder; the caller's own spaces kept in the database
-   * and `Nodes/` are added by what follows this. On any branch: a space is
-   * listed whichever branch the call names.
+   * folders is not listed. The spaces the caller may read, as any folder;
+   * `Nodes/` is added by what follows this. On any branch: a space is listed
+   * whichever branch the call names.
    */
   const spacesAtRoot = async <T,>(result: T, named: Record<string, unknown>, ctx: ToolContext): Promise<T> => {
     const listing = result as { entries?: Array<{ name: string }> } | null;
     if (!spaces || !listing || !Array.isArray(listing.entries) || named.path !== kbDirName) return result;
     const entries: Array<{ name: string; type: 'directory'; canWrite: boolean }> = [];
     for (const space of spaces.spaces()) {
-      if (space.repositoryKey === null) continue;
-      const branch = kb.defaultBranchOfRepository(space.repositoryKey);
+      const branch = space.repositoryKey === null ? databaseSpaceRef(space.id) : kb.defaultBranchOfRepository(space.repositoryKey);
       if (!branch) continue;
       const workspaceId = workspaceIdForBranch(branch);
       // A space that cannot be judged (its repository is not on this disk yet) is left out, not guessed at.
@@ -1907,18 +1907,22 @@ export function registerWorkspaceTools(
   /**
    * Where `branch`'s workspace is looked at by the moves and deletes: its
    * folder (`root`), and, for a draft with no checkout, its files (its commit
-   * with its saves), read in place of the disk, with no checkout made. A
-   * branch with a checkout is looked at on disk, the checkout made if it is
-   * missing, as before.
+   * with its saves), read in place of the disk, with no checkout made. So is
+   * a space kept in the database, whose files are its nodes. A branch with a
+   * checkout is looked at on disk, the checkout made if it is missing, as
+   * before.
    */
   const workspaceRoot = async (branch: string, ctx: ToolContext): Promise<ToolPlace> => {
-    const place = await ctx.workspaceService.readPlaceOf(workspaceIdForBranch(branch));
-    return { root: pathDirname(place.repoDir), files: place.store?.files ?? null };
+    const workspaceId = workspaceIdForBranch(branch);
+    const place = await ctx.workspaceService.readPlaceOf(workspaceId);
+    const nodes = databaseSpaceIdOf(branch) === null ? null : ctx.workspaceService.defaultBranchFiles(workspaceId, place.repoDir);
+    return { root: pathDirname(place.repoDir), files: place.store?.files ?? null, nodes };
   };
 
   /** What is at `rel` (workspace-relative) of `place`, links not followed; null when nothing is. */
   const lstatAt = async (place: ToolPlace, rel: string): Promise<EntryStat | null> => {
-    if (place.files) return place.files.lstatOrNull(join(place.root, rel));
+    const files = place.files ?? place.nodes;
+    if (files) return files.lstatOrNull(join(place.root, rel));
     try {
       return await nodeFs.lstat(join(place.root, rel));
     } catch (err) {
@@ -2359,6 +2363,8 @@ export function registerWorkspaceTools(
           // write-denial wrapper below, which would otherwise offer to propose
           // a change to it.
           if (spec.fileTool !== false) await assertToolPathsNotGitInternals(normalized, ctx);
+          // With both ways between a space path and the handler's: for the links in a page, and for the name of a space's top.
+          const inSpace = placed ? { ...ctx, spacePaths: { inward: placed.inward, outward: placed.outward } } : ctx;
           if (!spec.proposable) {
             // The root is no place of any repository, and its listing is the
             // spaces. On a deployment with no repository from before spaces
@@ -2366,20 +2372,17 @@ export function registerWorkspaceTools(
             const rootWithNoRepository = spec.name === 'list_files' && named.path === kbDirName;
             const result = rootWithNoRepository
               ? { path: kbDirName, entries: [] }
-              : await Promise.resolve(spec.handler(normalized, ctx)).catch((err: unknown) => {
+              : await Promise.resolve(spec.handler(normalized, inSpace)).catch((err: unknown) => {
                   throw placed ? placed.refusal(err) : err;
                 });
             if (spec.name === 'list_files') {
-              const others = await spacesAtRoot(result, named, ctx);
-              const listed = databaseSpaces ? await databaseSpaces.withOwnSpaces(others, named, ctx) : others;
+              const listed = await spacesAtRoot(result, named, ctx);
               return answered(nodeAddresses ? await nodeAddresses.withNodesRoot(listed, named, ctx) : listed);
             }
             return answered(result);
           }
           try {
             // Awaited here so a refusal is caught; proposable tools never stream.
-            // With both ways between a space path and the handler's, for what it reads in a page (its links).
-            const inSpace = placed ? { ...ctx, spacePaths: { inward: placed.inward, outward: placed.outward } } : ctx;
             return answered(await spec.handler(normalized, inSpace));
           } catch (err) {
             // The write denial is made from the handler's refusal, its path
@@ -3024,6 +3027,8 @@ export function registerWorkspaceTools(
       const open = !decided && !truncated && writable && policyAllows;
       const out: Record<string, unknown> = {
         ...stat,
+        // The top of a space is named as the space, not as the folder its repository keeps it in.
+        name: posix.basename(ctx.spacePaths?.outward(p.replace(/\/+$/, '')) ?? p),
         managed,
         movable: open && !managed,
         // delete_folder also refuses a folder holding a link.
@@ -4756,14 +4761,11 @@ export function registerWorkspaceTools(
           continue;
         }
         const address = spaces.resolve(branch, toKbRelative(asked, kbDirName) ?? '');
-        if (address.space === null || address.repositoryKey === null) {
-          refusedSpelling.push({
-            path: p,
-            reason: address.space === null ? 'name a file or a folder of a space' : 'a personal space is kept in the database: read its files with read_file',
-          });
+        if (address.space === null) {
+          refusedSpelling.push({ path: p, reason: 'name a file or a folder of a space' });
           continue;
         }
-        const key = address.repositoryKey;
+        const key = homeKeyOf(address.space);
         const group = groups.get(address.branch) ?? {
           branch: address.branch,
           requested: [],

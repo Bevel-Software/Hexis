@@ -82,6 +82,8 @@ export interface DraftChange {
 }
 
 export interface DraftAuthor {
+  /** The account's id, kept beside a change to the nodes. Absent, or no account's: the change names nobody there. */
+  readonly id?: string;
   readonly email: string;
   readonly name: string;
   /** The person behind the author, when the author is a bot acting through their connection. */
@@ -94,7 +96,7 @@ export interface DraftAuthor {
  * spelling, so no writer names a bot and drops the person.
  */
 export function draftAuthorOf(user: DraftAuthor): DraftAuthor {
-  return { email: user.email, name: user.name, ...(user.madeBy ? { madeBy: user.madeBy } : {}) };
+  return { ...(user.id ? { id: user.id } : {}), email: user.email, name: user.name, ...(user.madeBy ? { madeBy: user.madeBy } : {}) };
 }
 
 export const FILE_MODE = '100644';

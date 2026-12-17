@@ -2446,7 +2446,7 @@ export function FileExplorer({
   // folder an app claims: that folder is the app's to show. With none (the
   // list is empty, or could not be read) everything below draws as it did
   // before spaces existed.
-  const { spaces: allSpaces, personal: personalSpaces, mayManage: mayManageSpaces, known: spacesKnown } = useSpaces();
+  const { spaces: allSpaces, mayManage: mayManageSpaces, known: spacesKnown } = useSpaces();
   const knowledgeSpaces = useMemo(
     () =>
       roots
@@ -2633,10 +2633,7 @@ export function FileExplorer({
         onLeave={() => setPickedSpace({ id: null, at: placeKey })}
         onSettings={(space) => spaceSettings.open(space.id)}
         onNew={() => setMakingSpace(true)}
-        personal={{
-          to: personalSpaceAddress('knowledge'),
-          name: personalSpaces.find((space) => space.app === 'knowledge')?.name ?? null,
-        }}
+        newPersonal={personalSpaceAddress('knowledge')}
         renderOpen={(space, parts) => {
           const at = spaceEntry(space);
           return at ? (

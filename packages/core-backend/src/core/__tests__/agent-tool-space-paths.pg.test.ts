@@ -153,17 +153,19 @@ describe.skipIf(!PG_ADMIN_URL)('2. request_file_download works for files of any 
     });
   }
 
-  it('builds one download per repository in one call, and refuses a path in no space and one in a personal space', async () => {
+  it('builds one download per repository in one call, a personal space included, and refuses a path in no space', async () => {
+    await p.ok('write_file', { branch: 'main', path: `${KB}/${personal}/Notes.md`, content: PAGE('my-notes', 'Notes') });
     const res = await p.tool('request_file_download', {
       branch: 'main',
       paths: [at(OWN, 'Pricing.md'), at(SHARED, 'Pricing.md'), `${KB}/Nowhere/x.md`, `${KB}/${personal}/Notes.md`],
     });
     expect(res.status, said(res)).toBe(200);
-    expect((res.body.files as Array<{ path: string }>).map((f) => f.path).sort()).toEqual([at(SHARED, 'Pricing.md'), at(OWN, 'Pricing.md')].sort());
+    expect((res.body.files as Array<{ path: string }>).map((f) => f.path).sort()).toEqual(
+      [at(SHARED, 'Pricing.md'), at(OWN, 'Pricing.md'), `${KB}/${personal}/Notes.md`].sort(),
+    );
     const refused = res.body.refused as Array<{ path: string; reason: string }>;
-    expect(refused.map((r) => r.path).sort()).toEqual([`${KB}/${personal}/Notes.md`, `${KB}/Nowhere/x.md`].sort());
-    for (const r of refused) expect(r.reason.length, JSON.stringify(r)).toBeGreaterThan(0);
-    expect(refused.find((r) => r.path.includes(personal))!.reason).toMatch(/personal space/);
+    expect(refused.map((r) => r.path)).toEqual([`${KB}/Nowhere/x.md`]);
+    expect(refused[0]!.reason.length).toBeGreaterThan(0);
   });
 
   const zipped = async (k: Kind): Promise<string[]> => {

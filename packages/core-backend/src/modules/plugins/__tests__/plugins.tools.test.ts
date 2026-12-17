@@ -80,7 +80,7 @@ describe('what my_knowledge_folder tells an agent', () => {
       expect(cut).toContain('without asking them where');
       expect(description).toContain('No drafts: a change applies at once, and the earlier text is kept as a version.');
       expect(description).toContain('Text files only.');
-      expect(description).toContain('Readable only by its owner, not even admins.');
+      expect(description).toContain('Readable only by its owner, not even admins, until the owner shares it.');
       expect(description).toContain("Returns `path` (the space's name: the first part of every path into it) and `created`.");
       expect(description).toContain('Skills and tools go in `my_plugin`, not here.');
       // The repository folder is no longer where it points.
@@ -135,7 +135,7 @@ describe('what my_plugin tells an agent about the personal space', () => {
     expect(description).toContain("Returns `path` (the space's name: the first part of every path into it) and `skillsDir` (the same)");
     expect(description).toContain('and a tool as a `.tool` file.');
     expect(description).toContain('No drafts: a change applies at once. No MCP servers: those need a plugin.');
-    expect(description).toContain('Readable only by its owner, not even admins.');
+    expect(description).toContain('Readable only by its owner, not even admins, until the owner shares it.');
     // It is no plugin folder in a repository any more.
     expect(description).not.toContain('personal plugin');
     expect(description).not.toContain('/personal/<email part>-<id>');
