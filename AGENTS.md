@@ -52,5 +52,6 @@ on every pull request, each as a check of its own.
 - Start with a unit test. Write a full-server test only for what shows when the
   parts meet, such as a tool call that has to end up in git. The cases of one
   rule belong in the unit tests, not in a server test each.
-- Wait for what the server does after it answered with `eventually`
-  (`src/__tests__/eventually.ts`), not with a fixed sleep.
+- To wait for something the server does after its answer, call
+  `eventually(what, check)` from `src/__tests__/eventually.ts`. Do not use a
+  fixed sleep.

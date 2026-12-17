@@ -29,9 +29,12 @@ jobs:
           - { name: unit tests, project: unit, shard: 1/1 }
           - { name: integration tests (1/2), project: integration, shard: 1/2 }
           - { name: integration tests (2/2), project: integration, shard: 2/2, app: true }
-          - { name: full server tests (1/3), project: server, shard: 1/3 }
-          - { name: full server tests (2/3), project: server, shard: 2/3 }
-          - { name: full server tests (3/3), project: server, shard: 3/3 }
+          # Five, because vitest deals the files out without knowing how long each takes: with three, one machine had half the work.
+          - { name: full server tests (1/5), project: server, shard: 1/5 }
+          - { name: full server tests (2/5), project: server, shard: 2/5 }
+          - { name: full server tests (3/5), project: server, shard: 3/5 }
+          - { name: full server tests (4/5), project: server, shard: 4/5 }
+          - { name: full server tests (5/5), project: server, shard: 5/5 }
     # A real Postgres for the tests that are about what the database ends up
     # holding (`*.pg.test.ts`): they skip without `TEST_DATABASE_URL`, so this
     # is what makes them run at all. The same major the compose file ships,
