@@ -194,6 +194,9 @@ describe('a change request is diffed once per pair of commits', () => {
     // One with no shared history and one this clone does not hold are left out, not in the way.
     await svc.readChangedPathsTogether(workspaceId, [...heads.slice(0, 2), 'unrelated', 'nowhere', ...heads.slice(2)].map(request));
     expect(spawnsOf('diff')).toBe(0);
+    // The fork points of all of them in one call; the branch not held here is looked up by name besides.
+    expect(spawnLog.filter((argv) => argv.includes('rev-parse') && argv.some((arg) => arg.includes('...'))).length).toBe(1);
+    expect(spawnsOf('merge-base')).toBe(0);
     expect(spawnsOf('diff-tree')).toBe(1);
 
     spawnLog.length = 0;
