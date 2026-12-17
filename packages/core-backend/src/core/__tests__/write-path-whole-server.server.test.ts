@@ -26,7 +26,7 @@ import { seedExistingDeployment } from '../../__tests__/existing-deployment.js';
  * runner commit it to git, one commit per change, in order, as the caller.
  * At the end the nodes and git hold the same files. HTTP, the agent tools,
  * real git and a scratch Postgres. The harness is that of
- * `spaces-whole-server.pg.test.ts`.
+ * `spaces-whole-server.server.test.ts`.
  */
 const stops: Array<() => Promise<void>> = [];
 afterEach(async () => {

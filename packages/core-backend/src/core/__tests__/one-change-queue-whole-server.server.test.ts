@@ -30,7 +30,7 @@ import { seedExistingDeployment } from '../../__tests__/existing-deployment.js';
  * production: the working copy it asks for (`checkoutDir`, through the
  * public `workspaceService.getOrCreateForBranch`) is answered only once the
  * test lets it go, or not at all. The harness is that of
- * `save-meets-git-whole-server.pg.test.ts`.
+ * `save-meets-git-whole-server.server.test.ts`.
  */
 const stops: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -62,7 +62,7 @@ async function eventually<T>(what: string, check: () => Promise<T | null | undef
 /**
  * A scratch database where the one-time copy of the agent description is
  * already done: the race that copy has with the startup phase is reported
- * by `save-meets-git-whole-server.pg.test.ts` and kept out of the way here.
+ * by `save-meets-git-whole-server.server.test.ts` and kept out of the way here.
  */
 async function bootableDatabase(): Promise<string> {
   const { db, url, close } = await openMigratedScratchDb('hexis_ocq_whole');

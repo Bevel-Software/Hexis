@@ -133,7 +133,7 @@ function errorText(err: unknown): string {
 /**
  * Nearest-rank percentiles: the smallest sample with at least p% of samples at
  * or below it. Same convention as the MCP latency measurement in
- * `mcp.e2e.test.ts`, so numbers from the two are comparable. An empty series
+ * `mcp.server.test.ts`, so numbers from the two are comparable. An empty series
  * (every attempt failed) reports zeros rather than NaN — a log full of NaN
  * hides the failure list underneath it.
  */

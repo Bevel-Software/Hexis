@@ -38,8 +38,11 @@
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run",
-    "test:live": "vitest run .live.test",
+    "test": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "test:server": "vitest run --project server",
+    "test:all": "vitest run",
+    "test:live": "vitest run --project integration .live.test",
     "probe:first-call": "tsx src/modules/mcp/first-call-probe.cli.ts",
     "measure:access-map": "pnpm --filter @bevel-software/platform-shared --filter @bevel-software/platform-mcp-core run build && node --expose-gc --import tsx src/modules/access/__tests__/access-map-measure.cli.ts",
     "db:generate": "drizzle-kit generate"

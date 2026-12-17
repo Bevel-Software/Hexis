@@ -29,7 +29,7 @@ import type { IBotDirectory } from '../../modules/bots/index.js';
  * `workspaceService.getOrCreateForBranch`) is answered only once the test
  * lets it go. While it is held, a commit is made directly in the server's
  * working copy, as a merge or a pull would make it. The harness is that of
- * `write-path-whole-server.pg.test.ts`.
+ * `write-path-whole-server.server.test.ts`.
  */
 const stops: Array<() => Promise<void>> = [];
 afterEach(async () => {
