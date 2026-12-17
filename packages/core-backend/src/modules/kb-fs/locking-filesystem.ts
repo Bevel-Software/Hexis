@@ -224,6 +224,13 @@ export interface LockingFilesystemContext {
    * right after (a roles change, the starter pack) keeps that.
    */
   queueBatchPush?: boolean;
+  /**
+   * The SSE event bus. A batch (and a folder delete) commits OUTSIDE the
+   * per-file save queue, so no `file-changed` reaches the browser on its own;
+   * with this set, the commit emits one `fs-tree-changed`, so an open
+   * explorer and the Library refresh without a reload. Optional.
+   */
+  events?: { emit(event: { kind: 'fs-tree-changed'; workspaceId: string; branch: string }): void };
 }
 
 export class LockingFilesystem extends GitGuardedFilesystem {
@@ -1179,10 +1186,13 @@ export class LockingFilesystem extends GitGuardedFilesystem {
     await releaseAll((p) =>
       failedSeedDiscards.has(p) ? 'discard' : committed.has(p) ? 'committed' : 'untouched',
     );
-    // The commit, if one landed, was reported by the git layer as it landed
-    // (`VersionControlHooks.onCommitLanded`) with the paths it committed —
-    // `touched` plus any creator-grant seed in the same commit. Nothing to
-    // announce here.
+    // The commit, if one landed, was reported to the access/catalog reactors
+    // by the git layer as it landed (`VersionControlHooks.onCommitLanded`),
+    // with the paths it committed: `touched` plus any creator-grant seed in
+    // the same commit. The BROWSER hears none of that, though: a batch lands
+    // outside the per-file queue that announces single saves, so whoever has
+    // the Library or an explorer open is told the tree moved, once, here.
+    if (change) this.lockContext.events?.emit({ kind: 'fs-tree-changed', workspaceId, branch });
     return change;
   }
 

@@ -61,7 +61,7 @@ async function start(): Promise<string> {
     authService,
     workspaceService,
     versionControlService,
-    events: {} as never,
+    events: { emit: () => {} } as never,
     kbDirName: KB,
     creatorAccess: { planForCreate: async () => null, grantInExtractedFile: async () => null, noteAccessFileWritten: () => {} },
     loadActiveGroups,

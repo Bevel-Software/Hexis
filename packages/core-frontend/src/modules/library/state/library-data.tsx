@@ -1,7 +1,8 @@
 import { subscribePrStale, TOOL_CREDENTIALS_STALE_EVENT } from '../../../core/events';
 import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode,  } from 'react';
 import { LibraryContext } from './library-context';
-import { SKILLS_DIR } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH, SKILLS_DIR, currentKbLayout } from '@bevel-software/platform-shared';
+import { canonicalizeWorkspaceId, useEventBus } from '../../version-control';
 import { pluginNameForPath, pluginsHoldingTool } from '../utils/plugin-summary';
 import type { PluginMembership } from '../services/library.api';
 
@@ -355,6 +356,41 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     window.addEventListener(TOOL_CREDENTIALS_STALE_EVENT, onCredentials);
     return () => window.removeEventListener(TOOL_CREDENTIALS_STALE_EVENT, onCredentials);
   }, [reloadAll]);
+
+  // A write on the default branch that lands under the skills or plugins
+  // root changes the catalog, whoever made it: an agent's MCP upload as much
+  // as a teammate's save. The Library is not the focused workspace, so it watches
+  // the default branch's workspace itself. A batch arrives as one
+  // `fs-tree-changed`, per-file saves as `file-changed`; a short wait turns a
+  // burst into one quiet reload.
+  const bus = useEventBus();
+  useEffect(() => {
+    if (!bus) return;
+    const workspaceId = encodeURIComponent(DEFAULT_BRANCH);
+    const canon = canonicalizeWorkspaceId(workspaceId);
+    const { skillsDir, pluginsDir } = currentKbLayout();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      clearTimeout(timer);
+      timer = setTimeout(reloadAll, 250);
+    };
+    const release = bus.watchWorkspace(workspaceId);
+    const offTree = bus.subscribe('fs-tree-changed', (event) => {
+      if (canonicalizeWorkspaceId(event.workspaceId) === canon) schedule();
+    });
+    const offFile = bus.subscribe('file-changed', (event) => {
+      if (canonicalizeWorkspaceId(event.workspaceId) !== canon) return;
+      // `<kbDirName>/<root>/…`
+      const root = event.path.split('/')[1];
+      if (root === skillsDir || root === pluginsDir) schedule();
+    });
+    return () => {
+      clearTimeout(timer);
+      offTree();
+      offFile();
+      release();
+    };
+  }, [bus, reloadAll]);
 
   const value = useMemo(
     (): LibraryContextValue => ({

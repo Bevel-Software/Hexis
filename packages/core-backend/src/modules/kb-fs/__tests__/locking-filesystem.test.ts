@@ -235,6 +235,7 @@ describe('LockingFilesystem.writeFiles — batch with deletes', () => {
     await fs.writeFile(path.join(root, 'knowledge-base/Tools/old.tool'), '{}');
 
     const versionControl = makeVersionControl();
+    const busEvents: unknown[] = [];
     const fsLayer = new LockingFilesystem(
       { basePath: root, contained: true },
       {
@@ -242,6 +243,7 @@ describe('LockingFilesystem.writeFiles — batch with deletes', () => {
         workspaceId: 'ws-feat',
         branch: 'feat',
         user: USER, kbDirName: KB,
+        events: { emit: (e: unknown) => busEvents.push(e) },
       },
     );
 
@@ -257,6 +259,8 @@ describe('LockingFilesystem.writeFiles — batch with deletes', () => {
     expect(await fs.readFile(path.join(root, 'knowledge-base/Tools/new.tool'), 'utf-8')).toContain('http');
     await expect(fs.access(path.join(root, 'knowledge-base/Tools/old.tool'))).rejects.toThrow();
     expect(change).toEqual({});
+    // And ONE bus event, so an open browser refreshes without a reload.
+    expect(busEvents).toEqual([{ kind: 'fs-tree-changed', workspaceId: 'ws-feat', branch: 'feat' }]);
   });
 
   it('a failing commit releases every lock WITHOUT committing', async () => {
@@ -265,6 +269,7 @@ describe('LockingFilesystem.writeFiles — batch with deletes', () => {
 
     const versionControl = makeVersionControl();
     (versionControl.commitChanges as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('push exploded'));
+    const busEvents: unknown[] = [];
     const fsLayer = new LockingFilesystem(
       { basePath: root, contained: true },
       {
@@ -272,6 +277,7 @@ describe('LockingFilesystem.writeFiles — batch with deletes', () => {
         workspaceId: 'ws-feat',
         branch: 'feat',
         user: USER, kbDirName: KB,
+        events: { emit: (e: unknown) => busEvents.push(e) },
       },
     );
 
@@ -290,6 +296,7 @@ describe('LockingFilesystem.writeFiles — batch with deletes', () => {
     expect(versionControl.releaseLockNoCommit).toHaveBeenCalledWith('ws-feat', 'feat', 'knowledge-base/Tools/new.tool', USER);
     expect(versionControl.releaseLockNoCommit).toHaveBeenCalledWith('ws-feat', 'feat', 'knowledge-base/Tools/old.tool', USER);
     expect(versionControl.releaseLock).not.toHaveBeenCalled();
+    expect(busEvents).toHaveLength(0);
   });
 
   it('a POST-commit push failure releases WITH commit-on-release (arms the worker retry), never the discard path', async () => {

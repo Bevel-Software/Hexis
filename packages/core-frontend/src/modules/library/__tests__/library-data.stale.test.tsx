@@ -16,6 +16,8 @@ vi.mock('../services/teams.api', () => ({ listTeams: vi.fn().mockResolvedValue([
 
 import { LibraryProvider, useLibrary } from '../state/library-data';
 import { PR_STALE_COALESCE_MS, PR_STALE_EVENT, TOOL_CREDENTIALS_STALE_EVENT } from '../../../core/events';
+import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
+import { EventBusContext, type EventBusContextValue } from '../../version-control/state/event-bus.context';
 
 /** Well past the window in which stale events are coalesced into one reload — for asserting that nothing more happens. */
 const settled = () => new Promise<void>((resolve) => setTimeout(resolve, PR_STALE_COALESCE_MS * 3));
@@ -93,6 +95,51 @@ describe('LibraryProvider', () => {
     });
     expect(reload).toHaveBeenCalledTimes(1);
     expect(listPlugins).toHaveBeenCalledTimes(2);
+  });
+
+  /**
+   * An agent's MCP upload, a teammate's save: a write on the default branch
+   * under the skills or plugins root shows in the catalog without a reload.
+   */
+  it('reloads the catalog on a bus write to skills or plugins on the default branch', async () => {
+    const reload = vi.fn();
+    dataMock.useLibraryData.mockReturnValue(emptyData(reload));
+    const handlers = new Map<string, (event: never) => void>();
+    const release = vi.fn();
+    const bus: EventBusContextValue = {
+      subscribe: (kind, handler) => {
+        handlers.set(kind, handler as (event: never) => void);
+        return () => handlers.delete(kind);
+      },
+      setFocus: vi.fn(),
+      watchWorkspace: vi.fn(() => release),
+    };
+    const fire = (kind: string, event: object) => act(() => handlers.get(kind)?.(event as never));
+    const view = render(
+      <EventBusContext.Provider value={bus}>
+        <LibraryProvider>x</LibraryProvider>
+      </EventBusContext.Provider>,
+    );
+    await act(async () => undefined);
+    // The Library is not the focused workspace: it watches the default branch itself.
+    expect(bus.watchWorkspace).toHaveBeenCalledWith(encodeURIComponent(DEFAULT_BRANCH));
+
+    // Another branch, and a file outside the skills and plugins roots: no reload.
+    fire('fs-tree-changed', { kind: 'fs-tree-changed', workspaceId: 'feat', branch: 'feat' });
+    fire('file-changed', { kind: 'file-changed', workspaceId: DEFAULT_BRANCH, path: 'knowledge-base/KnowledgeBase/a.md' });
+    await act(settled);
+    expect(reload).not.toHaveBeenCalled();
+
+    // An MCP batch (one tree event) and a save in a skill, in one burst: one reload.
+    fire('fs-tree-changed', { kind: 'fs-tree-changed', workspaceId: DEFAULT_BRANCH, branch: DEFAULT_BRANCH });
+    fire('file-changed', { kind: 'file-changed', workspaceId: DEFAULT_BRANCH, path: 'knowledge-base/Skills/x/SKILL.md' });
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    await act(settled);
+    expect(reload).toHaveBeenCalledTimes(1);
+
+    view.unmount();
+    expect(release).toHaveBeenCalled();
+    expect(handlers.size).toBe(0);
   });
 
   /**

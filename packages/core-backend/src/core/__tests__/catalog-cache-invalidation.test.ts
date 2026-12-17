@@ -67,6 +67,7 @@ describe('registerCatalogCacheInvalidation', () => {
       ['a plugin.json', `${KB_DIR}/Plugins/Everyone/plugin.json`],
       ['a SKILL.md under a plugin', `${KB_DIR}/Plugins/Everyone/skills/rfi/SKILL.md`],
       ['a SKILL.md under the shared root', `${KB_DIR}/Skills/Ops/rfi/SKILL.md`],
+      ['the MCP registry', `${KB_DIR}/configs/mcp/registry.json`],
     ])('drops the catalogs when a default-branch commit touches %s', (_what, path) => {
       const { fileChangeNotifier, drops } = setup();
       fileChangeNotifier.emit({ workspaceId: 'ws', branch: DEFAULT_BRANCH, paths: [path], byUser: USER });

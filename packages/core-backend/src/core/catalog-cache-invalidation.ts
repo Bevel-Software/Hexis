@@ -63,14 +63,17 @@ export function registerCatalogCacheInvalidation(deps: {
     // or `Skills/`, so one touch check drives every cache. An access grant
     // lands as a default-branch change to `Plugins/<plugin>/access.md` or a
     // skill folder's `access.md`, so this is also what makes a newly-granted
-    // plugin or link unlock within one round-trip instead of one TTL. Both
-    // names are read per event rather than captured: a deployment may rename
-    // the roots.
+    // plugin or link unlock within one round-trip instead of one TTL. The MCP
+    // registry under `configs/mcp/` decides which servers are approved, so a
+    // change there moves the catalogs too. Both names are read per event
+    // rather than captured: a deployment may rename the roots.
     const { kbDirName, layout } = kb;
     if (
       paths.some(
         (p) =>
-          p.startsWith(`${kbDirName}/${layout.pluginsDir}/`) || p.startsWith(`${kbDirName}/${layout.skillsDir}/`),
+          p.startsWith(`${kbDirName}/${layout.pluginsDir}/`) ||
+          p.startsWith(`${kbDirName}/${layout.skillsDir}/`) ||
+          p.startsWith(`${kbDirName}/configs/mcp/`),
       )
     ) {
       invalidateAll();

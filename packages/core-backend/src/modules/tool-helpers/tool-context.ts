@@ -211,6 +211,10 @@ export function createToolContextResolver(deps: ToolContextDeps): ResolveToolCon
                 creatorAccess: deps.creatorAccess,
                 // A batch answers once committed here, as a single file's write does; the commit queue pushes it.
                 queueBatchPush: true,
+                // A batch commits outside the per-file queue, which is what
+                // announces single saves. With the bus set, the batch emits
+                // one `fs-tree-changed`, as an upload in the app does.
+                events: deps.events,
               },
             )
           : new ReadOnlyFilesystem({ basePath, contained: true });
