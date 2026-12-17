@@ -4,7 +4,7 @@ import {
   type PullRequestSummary,
 } from '@bevel-software/platform-shared';
 import { createBranch, deleteBranch, GitApiError } from '../../git';
-import { getOrCreateWorkspace, writeFile } from '../../workspace';
+import { openBranch, writeFile } from '../../workspace';
 import { openChangeRequest, fetchPrDetail } from '../../pr';
 import { listMyChangeRequests } from './change-requests.api';
 import { siblingBranch } from '../../spaces';
@@ -160,7 +160,7 @@ async function ensureFresh(branch: string, homeBranch: string): Promise<Knowledg
     }
   }
 
-  const { workspace } = await getOrCreateWorkspace(branch);
+  const { workspace } = await openBranch(branch);
   return { branch, targetBranch: homeBranch, workspaceId: workspace.id, kbDirName: workspace.kbDirName, existingCr };
 }
 

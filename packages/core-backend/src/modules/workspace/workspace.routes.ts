@@ -488,7 +488,7 @@ export function createWorkspaceRoutes(
     res.status(500).json({ error: msg });
   }
 
-  // GET /api/workspace[?branch=<branch>]
+  // GET /api/workspace[?branch=<branch>][&tree=0]
   // Bootstrap (or fetch) the workspace for a branch. Defaults to the
   // platform's working branch when no `branch` query param is given —
   // matches the previous "just give me a workspace" behavior except now
@@ -519,6 +519,12 @@ export function createWorkspaceRoutes(
       // Opening a branch reads it: a draft with no checkout is read from the
       // repository, and gets none made for it here.
       const workspace = await workspaceService.openForReading(branch);
+      // `tree=0`: the caller goes on to one file of the branch. Building and
+      // sending the whole tree takes seconds on a large knowledge base.
+      if (req.query.tree === '0') {
+        res.json({ workspace });
+        return;
+      }
       // Bootstrap must use the same read-filtered tree as GET /workspace/:id/files.
       // Otherwise the first sidebar render can expose restricted nodes until the
       // next explicit tree refresh, and clicking one then correctly 403s.

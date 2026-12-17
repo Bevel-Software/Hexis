@@ -39,10 +39,10 @@ vi.mock('../../../lib/api', () => ({ authFetch: apiMock.authFetch }));
  * Only the bootstrap is stubbed — `rawFileUrl` stays REAL, so the URLs
  * asserted below are the ones the backend actually serves.
  */
-const workspaceMock = vi.hoisted(() => ({ getOrCreateWorkspace: vi.fn() }));
+const workspaceMock = vi.hoisted(() => ({ openBranch: vi.fn() }));
 vi.mock('../../workspace/services/workspace.api', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  getOrCreateWorkspace: workspaceMock.getOrCreateWorkspace,
+  openBranch: workspaceMock.openBranch,
 }));
 
 const accessMock = vi.hoisted(() => ({ fetchFileAccess: vi.fn() }));
@@ -86,7 +86,7 @@ const CR_BRANCH = 'ali.raza/the-brief';
 const TARGET = 'main';
 const KB = 'knowledge-base';
 
-/** What `getOrCreateWorkspace` answers with — the workspace id IS the branch. */
+/** What `openBranch` answers with — the workspace id IS the branch. */
 const wsId = (branch: string) => encodeURIComponent(branch);
 
 const CR: PullRequestSummary = {
@@ -155,10 +155,9 @@ beforeEach(() => {
     blob: async () => new Blob(['bytes']),
     arrayBuffer: async () => new ArrayBuffer(8),
   });
-  workspaceMock.getOrCreateWorkspace.mockReset();
-  workspaceMock.getOrCreateWorkspace.mockImplementation(async (branch: string) => ({
+  workspaceMock.openBranch.mockReset();
+  workspaceMock.openBranch.mockImplementation(async (branch: string) => ({
     workspace: { id: wsId(branch), kbDirName: KB },
-    fileTree: { name: KB, type: 'directory', children: [] },
   }));
   accessMock.fetchFileAccess.mockReset();
   accessMock.fetchFileAccess.mockResolvedValue({ canRead: true, canDownload: true });
@@ -378,7 +377,7 @@ describe('ChangeRequestDialog: a proposed document', () => {
    * button rather than as the branch problem it is.
    */
   it('says so when the branch cannot be opened for a no-viewer download', async () => {
-    workspaceMock.getOrCreateWorkspace.mockRejectedValue(new Error('no such branch'));
+    workspaceMock.openBranch.mockRejectedValue(new Error('no such branch'));
     detailMock.fetchPrDetail.mockResolvedValue(
       detailWith([{ path: 'Docs/minutes.odt', status: 'added' }]),
     );

@@ -6,10 +6,25 @@ vi.mock('../../../../lib/api', () => ({
   authFetch: vi.fn(),
 }));
 
-import { uploadFile, createDirectory, moveEntry, rawFileUrl, writeFile, WorkspaceApiError } from '../workspace.api';
+import { uploadFile, createDirectory, moveEntry, openBranch, rawFileUrl, writeFile, WorkspaceApiError } from '../workspace.api';
 import { authFetch } from '../../../../lib/api';
 
 const mockedFetch = vi.mocked(authFetch);
+
+describe('openBranch', () => {
+  it('opens the branch without asking for its file tree', async () => {
+    const workspace = { id: 'alice%2Fdraft', kbDirName: 'knowledge-base' };
+    mockedFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ workspace }) } as unknown as Response);
+
+    expect(await openBranch('alice/draft')).toEqual({ workspace });
+    expect(mockedFetch).toHaveBeenCalledWith('/api/workspace?branch=alice%2Fdraft&tree=0');
+  });
+
+  it('keeps the status of a branch that cannot be opened', async () => {
+    mockedFetch.mockResolvedValueOnce(notOk(410, {}));
+    await expect(openBranch('alice/draft')).rejects.toMatchObject({ name: 'WorkspaceApiError', status: 410 });
+  });
+});
 
 /** Build a minimal `Response`-shaped stub for the not-OK paths. */
 function notOk(status: number, body: unknown): Response {

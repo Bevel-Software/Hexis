@@ -42,10 +42,10 @@ vi.mock('../../pr/services/pr-cancel.api', () => ({
  * them is not: the point of these tests is that a 403 travels from the read
  * all the way to the sentence, folder and all.
  */
-const wsMock = vi.hoisted(() => ({ getOrCreateWorkspace: vi.fn() }));
+const wsMock = vi.hoisted(() => ({ openBranch: vi.fn() }));
 vi.mock('../../workspace/services/workspace.api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../workspace/services/workspace.api')>()),
-  getOrCreateWorkspace: wsMock.getOrCreateWorkspace,
+  openBranch: wsMock.openBranch,
 }));
 const accessMock = vi.hoisted(() => ({ fetchFileAccess: vi.fn() }));
 vi.mock('../../access/api', async (importOriginal) => ({
@@ -129,10 +129,9 @@ beforeEach(() => {
   detailMock.fetchPrDetail.mockReset();
   readMock.readFileOnBranch.mockReset();
   accessMock.fetchFileAccess.mockReset();
-  wsMock.getOrCreateWorkspace.mockReset();
-  wsMock.getOrCreateWorkspace.mockResolvedValue({
+  wsMock.openBranch.mockReset();
+  wsMock.openBranch.mockResolvedValue({
     workspace: { id: 'ws-1', kbDirName: 'knowledge-base' },
-    fileTree: null,
   });
   detailMock.fetchPrDetail.mockResolvedValue(detail);
 });
@@ -218,7 +217,7 @@ describe("ChangeRequestDialog: a file the viewer may not read", () => {
     // Nothing to retry: another read gets the same refusal.
     expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
     // The folder was resolved against the change request's own branch.
-    expect(wsMock.getOrCreateWorkspace).toHaveBeenCalledWith(CR_BRANCH);
+    expect(wsMock.openBranch).toHaveBeenCalledWith(CR_BRANCH);
     expect(accessMock.fetchFileAccess).toHaveBeenCalledWith('ws-1', PATH);
   });
 
@@ -264,7 +263,7 @@ describe("ChangeRequestDialog: a file the viewer may not read", () => {
 
     expect(await screen.findByText(DENIED_HERE)).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/honest/);
-    expect(wsMock.getOrCreateWorkspace).toHaveBeenCalledWith(MAIN);
+    expect(wsMock.openBranch).toHaveBeenCalledWith(MAIN);
   });
 
   /**

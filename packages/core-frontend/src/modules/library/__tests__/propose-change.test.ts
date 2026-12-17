@@ -9,7 +9,7 @@ vi.mock('../../git/services/git.api', () => ({
   handleApiResponse: vi.fn(),
 }));
 vi.mock('../../workspace/services/workspace.api', () => ({
-  getOrCreateWorkspace: vi.fn(),
+  openBranch: vi.fn(),
   writeFile: vi.fn(),
   deleteFile: vi.fn(),
 }));
@@ -26,7 +26,7 @@ import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { createEmptySkill, proposeChange, removeLibraryItem } from '../services/library.api';
 import { ensurePersonalSpace } from '../../spaces';
 import { createBranch } from '../../git/services/git.api';
-import { deleteFile, getOrCreateWorkspace, writeFile } from '../../workspace/services/workspace.api';
+import { deleteFile, openBranch, writeFile } from '../../workspace/services/workspace.api';
 import { configureSpaces, firstSpaces, spaceFixture } from '../../../__tests__/space-addresses';
 import { openChangeRequest } from '../../pr/services/pr-open.api';
 import { updateChangeRequest } from '../../pr/services/pr-edit.api';
@@ -44,9 +44,9 @@ const base = {
 describe('proposeChange', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(getOrCreateWorkspace).mockResolvedValue({
+    vi.mocked(openBranch).mockResolvedValue({
       workspace: { id: 'ws-branch', kbDirName: 'kb' },
-    } as Awaited<ReturnType<typeof getOrCreateWorkspace>>);
+    } as Awaited<ReturnType<typeof openBranch>>);
     vi.mocked(writeFile).mockResolvedValue({} as Awaited<ReturnType<typeof writeFile>>);
   });
 
@@ -61,7 +61,7 @@ describe('proposeChange', () => {
     expect(openChangeRequest).not.toHaveBeenCalled();
     expect(createBranch).not.toHaveBeenCalled();
     // The text is committed to the existing request's own branch.
-    expect(getOrCreateWorkspace).toHaveBeenCalledWith(primaryBranch('suggestions/alice/deploy'));
+    expect(openBranch).toHaveBeenCalledWith(primaryBranch('suggestions/alice/deploy'));
     expect(writeFile).toHaveBeenCalledWith('ws-branch', 'kb/Skills/deploy/SKILL.md', 'new text');
     expect(result.branch).toBe(primaryBranch('suggestions/alice/deploy'));
   });
@@ -88,7 +88,7 @@ describe('proposeChange', () => {
     // The suggestion branch is a sibling of the space's branch: in its repository.
     const branch = '~second~suggestions/alice/deploy';
     expect(createBranch).toHaveBeenCalledWith(encodeURIComponent(SECOND), branch, SECOND);
-    expect(getOrCreateWorkspace).toHaveBeenCalledWith(branch);
+    expect(openBranch).toHaveBeenCalledWith(branch);
     expect(writeFile).toHaveBeenCalledWith('ws-branch', 'kb/Kit/deploy/SKILL.md', 'new text');
     expect(openChangeRequest).toHaveBeenCalledWith(expect.objectContaining({ sourceBranch: branch, targetBranch: SECOND }));
   });
@@ -111,8 +111,8 @@ describe('a skill made and removed in its own space', () => {
       spaceFixture({ id: 'sp-team', app: 'skills', name: 'Team Skills', folder: 'Skills' }),
       spaceFixture({ id: 'sp-kit', app: 'skills', name: 'Kit', folder: 'Kit', source: 'hexis', repositoryKey: 'second', defaultBranch: SECOND }),
     ]);
-    vi.mocked(getOrCreateWorkspace).mockImplementation(
-      async (branch?: string) => ({ workspace: { id: `ws:${branch}`, kbDirName: 'kb' } }) as Awaited<ReturnType<typeof getOrCreateWorkspace>>,
+    vi.mocked(openBranch).mockImplementation(
+      async (branch?: string) => ({ workspace: { id: `ws:${branch}`, kbDirName: 'kb' } }) as Awaited<ReturnType<typeof openBranch>>,
     );
     vi.mocked(writeFile).mockResolvedValue({} as Awaited<ReturnType<typeof writeFile>>);
   });
@@ -133,7 +133,7 @@ describe('a skill made and removed in its own space', () => {
   it('lands a new skill of a second repository on its branch', async () => {
     const made = await createEmptySkill({ name: 'deploy', parentPath: 'Kit/ops', canWrite: true, ...who });
     expect(made).toMatchObject({ repoRelativePath: 'Kit/ops/deploy/SKILL.md', branch: SECOND, direct: true });
-    expect(getOrCreateWorkspace).toHaveBeenCalledWith(SECOND);
+    expect(openBranch).toHaveBeenCalledWith(SECOND);
   });
 
   it('proposes a new skill it may not write in its own repository', async () => {

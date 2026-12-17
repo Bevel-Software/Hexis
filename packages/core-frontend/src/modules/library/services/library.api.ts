@@ -3,7 +3,7 @@ import { authFetch } from '../../../lib/api';
 import { handleApiResponse, createBranch } from '../../git';
 import {
   deleteFile,
-  getOrCreateWorkspace,
+  openBranch,
   writeFile,
   type SkillToolWarning,
 } from '../../workspace';
@@ -235,7 +235,7 @@ export async function proposeChange(
     }
   }
 
-  const { workspace } = await getOrCreateWorkspace(branch);
+  const { workspace } = await openBranch(branch);
   const saved = await writeFile(
     workspace.id,
     `${workspace.kbDirName}/${input.repoRelativePath}`,
@@ -327,7 +327,7 @@ async function createPersonalSkill(name: string): Promise<CreatedSkill> {
 
 /** Write the new skill straight onto a default branch. */
 async function writeNewSkill(branch: string, repoRelativePath: string, name: string): Promise<CreatedSkill> {
-  const { workspace } = await getOrCreateWorkspace(branch);
+  const { workspace } = await openBranch(branch);
   const workspacePath = `${workspace.kbDirName}/${repoRelativePath}`;
   // Exclusive create: the panel's collision check runs against a skill list
   // that can be stale, so the backend must be the one to refuse a name that
@@ -389,6 +389,6 @@ export async function createEmptySkill(input: CreateSkillInput): Promise<Created
 export async function removeLibraryItem(cataloguePath: string): Promise<void> {
   const place = cataloguePlaceOf(cataloguePath);
   if (!place) throw new Error(`${cataloguePath} is in no space.`);
-  const { workspace } = await getOrCreateWorkspace(place.branch);
+  const { workspace } = await openBranch(place.branch);
   await deleteFile(workspace.id, `${workspace.kbDirName}/${place.path}`);
 }
