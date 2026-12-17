@@ -494,6 +494,39 @@ describe.skipIf(!PG_ADMIN_URL)('a merge into a default branch answers once the n
   );
 
   it(
+    'a merge while a save of the target is committed and not pushed yet: it waits for the push, and is not refused',
+    async () => {
+      const p = await startPlatform();
+      await eventually('an empty queue', async () => (await unsettled(p)) === 0);
+      const draft = await draftWith(p, 'admin/f-pushing', 'KnowledgeBase/F', 'Merged.md', page('Merged'));
+      // The push of the queue's commits stands still until it is let go.
+      const vcs = p.core.versionControlService as unknown as { pushWithRecovery: (...args: unknown[]) => Promise<unknown> };
+      const push = vcs.pushWithRecovery.bind(vcs);
+      let go = () => undefined as void;
+      const held = new Promise<void>((resolve) => (go = resolve));
+      let pushing = false;
+      vi.spyOn(vcs, 'pushWithRecovery').mockImplementation(async (...args) => {
+        if (args[2] === '(queued change)') {
+          pushing = true;
+          await held;
+        }
+        return push(...args);
+      });
+
+      ok(await p.tool('write_file', { branch: 'main', path: `${KB}/KnowledgeBase/F/Pushing.md`, content: page('Pushing') }));
+      await eventually('the push held', async () => pushing);
+      const merging = p.tool('merge_branch', { source: plain(draft), target: 'main' });
+      // Long enough for a merge that does not wait to come to its refusal.
+      await Promise.race([merging, new Promise((r) => setTimeout(r, 8_000))]);
+      go();
+      merged(await merging);
+      expect(await p.committed(p.repository, 'KnowledgeBase/F/Pushing.md')).toBe(page('Pushing'));
+      expect(await p.committed(p.repository, 'KnowledgeBase/F/Merged.md')).toBe(page('Merged'));
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
     'the nodes failing to take the merge does not fail the merge',
     async () => {
       const p = await startPlatform();
