@@ -92,6 +92,13 @@ export interface NodePage {
   readonly next: string | null;
 }
 
+/** What a tree of files and folders needs of a node: where it is and what it is, never its content. */
+export interface NodeOutline {
+  readonly path: string;
+  readonly name: string;
+  readonly kind: string;
+}
+
 /**
  * The nodes: the content of every space's default branch, and the nodes
  * outside any space. Reads answer live nodes only, except `get`. Every write
@@ -105,6 +112,12 @@ export interface INodeStore {
   byPath(spaceId: string, path: string, tx?: DbExecutor): Promise<NodeRecord | null>;
   /** The nodes of the folder `prefix` of a space (`''` is the space itself), by path. */
   listUnder(spaceId: string, prefix: string, options?: ListUnderOptions, tx?: DbExecutor): Promise<NodePage>;
+  /**
+   * The same nodes as `listUnder`, all of them in ONE query and without their
+   * content: what a listing or a tree reads, so that neither asks once per
+   * folder nor loads and decrypts text it does not show. In no order.
+   */
+  outlineUnder(spaceId: string, prefix: string, options?: Pick<ListUnderOptions, 'recursive'>, tx?: DbExecutor): Promise<NodeOutline[]>;
   /** The nodes of one kind that are in no space (a role, a group), in the order they were made; those made in one save, by name. */
   listOutsideSpaces(kind: string, tx?: DbExecutor): Promise<NodeRecord[]>;
   /** The names of the folders directly in the folder `prefix` of a space, sorted. */

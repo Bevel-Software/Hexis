@@ -44,7 +44,8 @@ describe('catFileBatchBytes', () => {
     expect(blob).toMatchObject({ kind: 'blob', objectId: stdout.trim() });
     expect(blob?.kind === 'blob' && blob.bytes.toString('utf-8')).toBe('héllo\n');
     expect(missing).toEqual({ kind: 'missing' });
-    expect(tree).toEqual({ kind: 'non-blob', type: 'tree' });
+    expect(tree).toMatchObject({ kind: 'non-blob', type: 'tree' });
+    expect(tree?.kind === 'non-blob' && tree.bytes.toString('latin1')).toMatch(/^100644 a b\.md\0/);
   });
 });
 

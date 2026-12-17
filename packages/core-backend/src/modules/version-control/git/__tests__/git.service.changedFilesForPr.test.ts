@@ -208,6 +208,98 @@ describe('GitService.changedFilesForPr / resolvePrShas', () => {
     ).rejects.toThrow(/invalid commit sha/);
   });
 
+  /** The service, and the git commands it ran, by their arguments. */
+  function countingGit(repo: string) {
+    const git = new GitService(stubWorkspaceService(workspaceId, repo), new VersionControlHooks(), testKbContext());
+    const runs: string[][] = [];
+    const inner = git as unknown as { git: (cwd: string, args: string[]) => Promise<unknown> };
+    const real = inner.git.bind(git);
+    inner.git = (cwd, args) => {
+      runs.push(args);
+      return real(cwd, args);
+    };
+    return { git, runs };
+  }
+
+  const ownPatch = async (repo: string, paths: string[]): Promise<string> =>
+    (await execFileAsync('git', ['diff', '-M', '--no-color', 'origin/current-company-state...origin/alice/feature', '--', ...paths], { cwd: repo })).stdout;
+
+  it('reads the patches of many files in a few diffs, each the patch the file has alone', async () => {
+    const { repo } = await seedWorkspace(root, workspaceId);
+    const lines = (name: string) => Array.from({ length: 12 }, (_, i) => `${name} line ${i}`).join('\n') + '\n';
+    for (const name of ['old name.md', 'gone.md', "café 'q'.md", 'no-end.md']) await fs.writeFile(path.join(repo, name), lines(name));
+    await runGit(repo, ['add', '-A']);
+    await runGit(repo, ['commit', '-m', 'more files']);
+    await runGit(repo, ['push', 'origin', 'current-company-state']);
+    await runGit(repo, ['checkout', '-b', 'alice/feature']);
+    for (let i = 0; i < 110; i++) await fs.writeFile(path.join(repo, `page-${i}.md`), `page ${i}\ndiff --git a/x b/x\n`);
+    await fs.rename(path.join(repo, 'old name.md'), path.join(repo, 'renamed.md'));
+    await fs.rm(path.join(repo, 'gone.md'));
+    await fs.appendFile(path.join(repo, "café 'q'.md"), 'one more\n');
+    await fs.appendFile(path.join(repo, 'no-end.md'), 'no line end');
+    await fs.writeFile(path.join(repo, 'empty.md'), '');
+    await fs.writeFile(path.join(repo, 'logo.bin'), Buffer.from([0, 1, 2, 0]));
+    await runGit(repo, ['add', '-A']);
+    await runGit(repo, ['commit', '-m', 'feature work']);
+    await runGit(repo, ['push', '-u', 'origin', 'alice/feature']);
+
+    const { git, runs } = countingGit(repo);
+    const files = await git.changedFilesForPr(workspaceId, 'current-company-state', 'alice/feature');
+    expect(files).toHaveLength(116);
+    const diffs = runs.filter((args) => args[0] === 'diff');
+    // The two lists, and 115 patches in three reads.
+    expect(diffs).toHaveLength(5);
+
+    expect(files.find((f) => f.path === 'renamed.md')).toMatchObject({ status: 'renamed', previousPath: 'old name.md' });
+    expect(files.find((f) => f.path === 'logo.bin')?.patch).toBeUndefined();
+    const checked = ['renamed.md', 'gone.md', "café 'q'.md", 'no-end.md', 'empty.md', 'base.md', 'page-0.md', 'page-99.md', files.at(-1)!.path];
+    for (const f of files.filter((file) => checked.includes(file.path))) {
+      expect(f.patch, f.path).toBe(await ownPatch(repo, f.previousPath ? [f.previousPath, f.path] : [f.path]));
+    }
+  }, 60_000);
+
+  it('reads the patches file by file when one diff does not answer one patch for each', async () => {
+    const { repo } = await seedWorkspace(root, workspaceId);
+    await runGit(repo, ['checkout', '-b', 'alice/feature']);
+    await fs.writeFile(path.join(repo, 'added.md'), 'hello\n');
+    await runGit(repo, ['add', '-A']);
+    // `base.md` becomes a link: git writes that as two patches, a removal and an addition.
+    const { stdout: blob } = await execFileAsync('git', ['rev-parse', 'HEAD:base.md'], { cwd: repo });
+    await runGit(repo, ['update-index', '--cacheinfo', `120000,${blob.trim()},base.md`]);
+    await runGit(repo, ['commit', '-m', 'type change']);
+    await runGit(repo, ['push', '-u', 'origin', 'alice/feature']);
+
+    const { git } = countingGit(repo);
+    const files = await git.changedFilesForPr(workspaceId, 'current-company-state', 'alice/feature');
+    expect(files.map((f) => f.path)).toEqual(['added.md', 'base.md']);
+    for (const f of files) expect(f.patch, f.path).toBe(await ownPatch(repo, [f.path]));
+    expect(files[1]!.patch!.match(/^diff --git /gm)).toHaveLength(2);
+  });
+
+  it('`fetch: false` reads the branches as the clone has them, and fetches only for one it does not know', async () => {
+    const { upstream, repo } = await seedWorkspace(root, workspaceId);
+    const other = path.join(root, 'other');
+    await runGit(root, ['clone', upstream, other]);
+    await runGit(other, ['checkout', '-b', 'alice/feature']);
+    const push = async (name: string): Promise<string> => {
+      await fs.writeFile(path.join(other, name), 'hello\n');
+      await runGit(other, ['add', '-A']);
+      await runGit(other, ['commit', '-m', name]);
+      await runGit(other, ['push', 'origin', 'alice/feature']);
+      return (await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: other })).stdout.trim();
+    };
+    const first = await push('one.md');
+    const { git, runs } = countingGit(repo);
+    const look = async () => (await git.resolvePrShas(workspaceId, 'current-company-state', 'alice/feature', { fetch: false })).headSha;
+
+    expect(await look()).toBe(first);
+    const second = await push('two.md');
+    runs.length = 0;
+    expect(await look()).toBe(first);
+    expect(runs).toEqual([]);
+    expect((await git.resolvePrShas(workspaceId, 'current-company-state', 'alice/feature')).headSha).toBe(second);
+  });
+
   /**
    * Roles are not a file of the repository. A file of that old name is an
    * ordinary file: a request that changes it lists it, and it is reviewed

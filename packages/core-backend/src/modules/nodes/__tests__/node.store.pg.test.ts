@@ -137,6 +137,13 @@ describe.skipIf(!PG_ADMIN_URL)('DbNodeStore', () => {
     expect(await list('a%', true)).toEqual(['a%/7.md']);
     expect(await list('none', true)).toEqual([]);
 
+    // The outline names the same nodes, and nothing else of them.
+    for (const [prefix, recursive] of [['', true], ['', false], ['a', false], ['a/', true], ['a_b', true], ['a%', true], ['none', true]] as const) {
+      const outline = await store.outlineUnder(space, prefix, { recursive });
+      expect(outline.map((n) => n.path).sort(), prefix).toEqual((await list(prefix, recursive)).sort());
+    }
+    expect(await store.outlineUnder(space, 'a/b')).toEqual([{ path: 'a/b/3.md', name: '3.md', kind: 'file' }]);
+
     expect(await store.foldersUnder(space, '')).toEqual(['a', 'a%', 'a_b', 'ab']);
     expect(await store.foldersUnder(space, 'a')).toEqual(['b']);
     expect(await store.foldersUnder(space, 'a/b')).toEqual(['c']);

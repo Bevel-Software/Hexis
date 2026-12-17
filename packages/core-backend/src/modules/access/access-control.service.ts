@@ -249,7 +249,28 @@ export class AccessControlService implements IAccessControl {
     const rules = await this.rules();
     const repositoryKey = repositoryKeyOfWorkspaceId(workspaceId);
     const result = new Map<string, boolean>();
-    for (const p of relativePaths) result.set(p, this.allowed(rules, repositoryKey, userEmail, verb, p));
+    // A path with no rules of its own has the verdict of the folder it is
+    // in: the scopes that decide it are the folder's. So a folder of many
+    // files is judged once.
+    const byFolder = new Map<AccessModel, Map<string, boolean>>();
+    for (const p of relativePaths) {
+      const at = this.placeOf(rules, repositoryKey, p);
+      const ruled = at.path === '' || at.model.ownByPath.has(at.path) || at.model.accessFilesByDir.has(at.path);
+      // A path not in its one form (`a//b`) is judged by itself, which reads it part by part.
+      if (!at.space || ruled || at.path.includes('//')) {
+        result.set(p, this.allowed(rules, repositoryKey, userEmail, verb, p));
+        continue;
+      }
+      const folder = at.path.slice(0, Math.max(0, at.path.lastIndexOf('/')));
+      let folders = byFolder.get(at.model);
+      if (!folders) byFolder.set(at.model, (folders = new Map()));
+      let verdict = folders.get(folder);
+      if (verdict === undefined) {
+        verdict = hasPermissionResolved(at.model, verb, userEmail, folder, null);
+        folders.set(folder, verdict);
+      }
+      result.set(p, verdict);
+    }
     return result;
   }
 

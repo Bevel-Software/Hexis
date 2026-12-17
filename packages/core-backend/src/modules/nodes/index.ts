@@ -10,6 +10,7 @@ export type {
   INodeStore,
   INodeVersionStore,
   ListUnderOptions,
+  NodeOutline,
   NodePage,
   NodePatch,
   NodeRecord,

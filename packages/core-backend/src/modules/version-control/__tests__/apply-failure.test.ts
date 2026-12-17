@@ -820,7 +820,7 @@ describe('PullRequestService — a read the refusal overtook is not cached', () 
     } as unknown as Database;
     const svc = new RealPullRequestService(
       db,
-      { findAnyWorkspaceId: async () => 'ws' } as unknown as WorkspaceService,
+      { findAnyWorkspaceId: async () => 'ws', ensureRemotesFetched: async () => undefined } as unknown as WorkspaceService,
       { canWriteAtRef: async () => false } as unknown as IAccessControl,
       {
         resolvePrShas: async () => ({ baseSha: 'b', headSha: 'h' }),

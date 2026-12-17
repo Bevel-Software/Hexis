@@ -2348,9 +2348,13 @@ async function buildCoreServices(
             return node === null ? null : node.kind === FOLDER_NODE_KIND ? 'dir' : 'file';
           },
           list: async (inside) => {
-            if (inside !== '' && (await spaces.files.at(space.id, inside))?.kind !== FOLDER_NODE_KIND) return null;
-            return (await spaces.files.list(space.id, inside)).map((node) => ({ name: node.name, folder: node.kind === FOLDER_NODE_KIND }));
+            const entries = await spaces.files.outline(space.id, inside, false);
+            // Something is in it, so it is a folder; with nothing in it, its own node says whether it is one.
+            if (entries.length === 0 && inside !== '' && (await spaces.files.at(space.id, inside))?.kind !== FOLDER_NODE_KIND) return null;
+            return entries.map((node) => ({ name: node.name, folder: node.kind === FOLDER_NODE_KIND }));
           },
+          below: async (inside) =>
+            (await spaces.files.outline(space.id, inside, true)).map((node) => ({ path: node.path, folder: node.kind === FOLDER_NODE_KIND })),
           text: async (inside) => (await spaces.files.at(space.id, inside))?.content ?? null,
           size: async (inside) => (await spaces.files.at(space.id, inside))?.sizeBytes ?? null,
           bytes: async (inside) => {

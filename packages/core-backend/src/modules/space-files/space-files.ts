@@ -10,6 +10,7 @@ import {
   assertNodePath,
   type INodeStore,
   type INodeVersionStore,
+  type NodeOutline,
   type NodeRecord,
 } from '../nodes/index.js';
 
@@ -165,6 +166,15 @@ export class SpaceFiles {
    */
   async list(spaceId: string, folder: string): Promise<NodeRecord[]> {
     return (await this.pages(spaceId, folder, false)).filter((node) => !isFolderPlaceholder(node.name));
+  }
+
+  /**
+   * What is in `folder`, named and not read: in one query, and without any
+   * text. `recursive`: everything below it, else only what is directly in it.
+   */
+  async outline(spaceId: string, folder: string, recursive: boolean): Promise<NodeOutline[]> {
+    const found = await this.deps.nodes.outlineUnder(spaceId, folder, { recursive }, this.open.getStore()?.tx ?? undefined);
+    return found.filter((node) => !isFolderPlaceholder(node.name));
   }
 
   /** Every file below `folder`, folders left out, by path. */

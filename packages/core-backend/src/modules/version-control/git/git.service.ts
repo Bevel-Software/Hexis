@@ -101,6 +101,9 @@ const crLog = logger('cr');
 const BOT_NAME = 'Bevel Workflow';
 const BOT_EMAIL = 'bevel-workflow@bevel.software';
 
+/** How many files' patches one `git diff` of a change request answers. */
+const PATCH_BATCH_FILES = 50;
+
 /**
  * Git parses `--author="Name <email>"` by scanning for the last `<` and `>` and
  * taking everything before the `<` as the name. Stray angle brackets, newlines, or
@@ -4169,27 +4172,29 @@ export class GitService implements IGitService {
    * API. `head` is the source branch tip, `base` the target branch tip, both
    * resolved on `origin/*` after a fetch so a force-push is reflected. These are
    * what approvals pin against and what the diff range is built from.
+   *
+   * `fetch: false` is for a caller that has just made sure the clone is recent
+   * (`ensureRemotesFetched`) and only shows the request: the branches are read
+   * as the clone has them, and fetched only when it does not know one.
    */
   async resolvePrShas(
     workspaceId: string,
     baseBranch: string,
     headBranch: string,
+    opts: { fetch?: boolean } = {},
   ): Promise<{ baseSha: string; headSha: string }> {
     assertValidBranchName(baseBranch);
     assertValidBranchName(headBranch);
     // Fetch (a network round-trip) BEFORE taking the mutex so a slow origin can't
     // block unrelated local git ops on this workspace; the lock guards only the
-    // local ref resolution + rev-parse below.
+    // local ref resolution below.
     const cwd = await this.refsCwd(workspaceId);
+    const known = opts.fetch === false ? await this.publishedPrCommits(cwd, baseBranch, headBranch) : null;
+    if (known) return { baseSha: known.base, headSha: known.head };
     await this.fetchPrRefs(cwd, baseBranch, headBranch);
     return this.mutex.run(workspaceId, async () => {
-      const baseRef = await this.resolvePublishedBranchRef(cwd, baseBranch);
-      const headRef = await this.resolvePublishedBranchRef(cwd, headBranch);
-      const [{ stdout: baseSha }, { stdout: headSha }] = await Promise.all([
-        this.git(cwd, ['rev-parse', baseRef]),
-        this.git(cwd, ['rev-parse', headRef]),
-      ]);
-      return { baseSha: baseSha.trim(), headSha: headSha.trim() };
+      const { base, head } = await this.publishedPrEnds(cwd, baseBranch, headBranch);
+      return { baseSha: base, headSha: head };
     });
   }
 
@@ -4203,7 +4208,7 @@ export class GitService implements IGitService {
    * `patchCap` files (default 400) — beyond that `patch` is left undefined,
    * exactly like the old API's binary/oversized files (the UI renders those with
    * no inline diff). Patch generation is skipped for binary files; `patchCap: 0`
-   * skips it entirely, which is one git subprocess per changed file saved.
+   * skips it entirely. One git subprocess reads {@link PATCH_BATCH_FILES} of them.
    *
    * `at` pins the diff to two commits the caller has ALREADY resolved (the
    * change-request detail resolves its SHAs first, which fetches both refs):
@@ -4310,12 +4315,13 @@ export class GitService implements IGitService {
     });
 
     // Generate per-file patches for the first `patchCap` non-binary files.
-    let generated = 0;
-    for (const f of files) {
-      if (generated >= patchCap) break;
-      if (f.isBinary) continue;
-      f.patch = await this.filePatchForPr(cwd, range, f);
-      generated += 1;
+    const withPatch = files.filter((f) => !f.isBinary).slice(0, Math.max(0, patchCap));
+    for (let start = 0; start < withPatch.length; start += PATCH_BATCH_FILES) {
+      const batch = withPatch.slice(start, start + PATCH_BATCH_FILES);
+      const patches = await this.filePatchesForPr(cwd, range, batch);
+      for (const [i, f] of batch.entries()) {
+        f.patch = patches ? patches[i] : await this.filePatchForPr(cwd, range, f);
+      }
     }
     return files;
   }
@@ -4983,6 +4989,48 @@ export class GitService implements IGitService {
         'a branch it has not seen will be reported as unknown, though it may be on the remote.',
       { detail: redactGitToken(message, this.tokens) },
     );
+  }
+
+  /**
+   * The patches {@link filePatchForPr} answers for each of `files`, in their
+   * order, from ONE `git diff`. The same output lists the files it compared
+   * (`--raw`), and null is answered unless that list is exactly `files`, one
+   * patch each: git pairing a rename otherwise, a file that changed its type
+   * (two patches) or a path another one matches. The caller then asks file by file.
+   */
+  private async filePatchesForPr(
+    cwd: string,
+    range: string,
+    files: readonly PullRequestFile[],
+  ): Promise<string[] | null> {
+    const paths = files.flatMap((f) => (f.previousPath && f.previousPath !== f.path ? [f.previousPath, f.path] : [f.path]));
+    let out: string;
+    try {
+      ({ stdout: out } = await this.git(cwd, ['diff', '-M', '-z', '--raw', '-p', '--no-color', range, '--', ...paths]));
+    } catch {
+      // Together they may be too much for one read; each alone may not be.
+      return null;
+    }
+    // The list ends with an empty record, and the patches follow.
+    const listEnd = out.indexOf('\0\0');
+    if (listEnd < 0) return null;
+    const listed = parseNameStatusZ(
+      out
+        .slice(0, listEnd)
+        .split('\0')
+        .map((token) => token.replace(/^:\d+ \d+ [0-9a-f.]+ [0-9a-f.]+ /, ''))
+        .join('\0'),
+    );
+    // Every line of a file's content is prefixed in a patch, so only a file's header starts this way.
+    const patches = out.slice(listEnd + 2).split(/\n(?=diff --git )/);
+    if (listed.length !== files.length || patches.length !== files.length) return null;
+    const same = files.every((f, i) => {
+      const entry = listed[i]!;
+      return entry.path === f.path && entry.previousPath === f.previousPath && entry.status === f.status;
+    });
+    if (!same) return null;
+    // The split took the line end of every patch but the last.
+    return patches.map((patch, i) => (i < patches.length - 1 ? `${patch}\n` : patch));
   }
 
   /** Unified-diff patch for one file across the CR range (rename-aware). */

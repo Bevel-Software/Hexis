@@ -440,11 +440,15 @@ export interface IGitService {
    * Head and base commit SHAs of a change request, resolved on `origin/*`
    * after a fetch so a force-push is reflected. These are what approvals
    * pin against, and what `changedFilesForPr`'s `at` option takes.
+   * `fetch: false`, for a caller that only shows the request and has just
+   * made sure the clone is recent: no fetch, unless the clone does not know
+   * one of the branches.
    */
   resolvePrShas(
     workspaceId: string,
     baseBranch: string,
     headBranch: string,
+    opts?: { fetch?: boolean },
   ): Promise<{ baseSha: string; headSha: string }>;
 
   /**

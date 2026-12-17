@@ -11,6 +11,7 @@ import type { WalkedEntry } from '../../../../shared/fs.contract.js';
 import { GitStoreObjects, StoreTree } from '../store-tree.js';
 import { StartupFs } from '../startup-fs.js';
 import { GitDraftStore } from '../../draft-store.js';
+import { StoreWorkspaceView } from '../../store-workspace-view.js';
 
 /**
  * A branch read from the repository answers as the disk answers for a
@@ -151,6 +152,80 @@ describe('StoreTree reads as the disk reads a checkout of the same commit', () =
     expect(await tree.walkFiles(storeRoot(), (n) => n.endsWith('.json'))).toEqual(await disk.walkFiles(checkout, (n) => n.endsWith('.json')));
     // A root that is not there is an empty walk, as on disk.
     expect(await walkOf(tree, path.join(storeRoot(), 'Nope'), false)).toEqual([]);
+  });
+
+  it('reads the folders of a walk level by level, not one git process for each', async () => {
+    let processes = 0;
+    const counting = new Proxy(runner, {
+      get(target, name) {
+        const value = Reflect.get(target, name) as unknown;
+        if (typeof value !== 'function') return value;
+        return (...args: unknown[]) => {
+          processes++;
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+    // 60 folders, each with one below it and a name git does not print as it is: three levels under the root.
+    const wide = path.join(root, 'wide');
+    await fs.mkdir(wide);
+    await git(wide, ['init', '-q', '-b', 'main']);
+    for (let i = 0; i < 60; i++) {
+      await fs.mkdir(path.join(wide, 'Spaces', `café ${i}`, 'below'), { recursive: true });
+      await fs.writeFile(path.join(wide, 'Spaces', `café ${i}`, 'below', 'page.md'), `page ${i}`);
+    }
+    await git(wide, ['add', '-A']);
+    await git(wide, ['commit', '-qm', 'wide']);
+    const at = (rev: string) => git(wide, ['rev-parse', rev]).then((out) => out.trim());
+    const store = () => new GitStoreObjects(counting, path.join(wide, '.git'));
+    const openFrom = async (objects: GitStoreObjects) => new StoreTree(storeRoot(), await at('main^{commit}'), await at('main^{tree}'), objects);
+    const objects = store();
+    const open = () => openFrom(objects);
+
+    const walked = await walkOf(await open(), storeRoot(), false);
+    expect(walked).toEqual(await walkOf(disk, wide, false));
+    expect(walked).toHaveLength(1 + 1 + 60 * 3);
+    // The root, `Spaces`, its folders, and theirs.
+    expect(processes).toBe(4);
+
+    // As the app opens a draft: through the workspace's view of it, from the repository or the workspace folder.
+    for (const from of [storeRoot(), path.dirname(storeRoot())]) {
+      const view = new StoreWorkspaceView(await openFrom(store()), disk);
+      processes = 0;
+      expect((await walkOf(view, from, false)).filter((line) => line.endsWith('/page.md'))).toHaveLength(60);
+      expect(processes, from).toBe(4);
+    }
+
+    // A walk that stops early reads only what it came to.
+    const stopping = await openFrom(store());
+    processes = 0;
+    let listed = 0;
+    await stopping.walk(storeRoot(), { until: () => listed >= 2 }, [{ onDir: () => void listed++ }]);
+    expect(processes).toBe(2);
+
+    // A later commit: only the folders it changed, one for each level.
+    await fs.writeFile(path.join(wide, 'Spaces', 'café 7', 'below', 'page.md'), 'changed');
+    await fs.writeFile(path.join(wide, 'Spaces', 'café 7', 'below', 'new.md'), 'new');
+    await git(wide, ['add', '-A']);
+    await git(wide, ['commit', '-qm', 'later']);
+    processes = 0;
+    expect(await walkOf(await open(), storeRoot(), false)).toEqual(await walkOf(disk, wide, false));
+    expect(processes).toBe(4);
+    processes = 0;
+    await walkOf(await open(), storeRoot(), false);
+    expect(processes).toBe(0);
+  });
+
+  it('walks folder by folder when the folders cannot be read together', async () => {
+    const objects = new GitStoreObjects(runner, repo);
+    let asked = 0;
+    objects.readTreesBelow = () => {
+      asked++;
+      return Promise.reject(new Error('git gave up'));
+    };
+    const tree = new StoreTree(storeRoot(), commit, rootTree, objects);
+    expect(await walkOf(tree, storeRoot(), false)).toEqual(await walkOf(disk, checkout, false));
+    expect(asked).toBe(1);
   });
 
   it('answers nothing outside its root, and a branch with no commit is an empty folder', async () => {

@@ -744,6 +744,13 @@ export class PullRequestService implements IPullRequestService {
     };
     /** Did the target change, since the fork point, a file this request changes? */
     let targetChangedShared = false;
+    /** The answer given a moment ago, while both commits are still the ones it was built from. */
+    const recentAnswer = (): PullRequestDetail | null => {
+      const cached = this.detailCache.get(cacheKey);
+      if (opts.fresh || !cached || now - cached.at >= DETAIL_CACHE_TTL_MS) return null;
+      // The target moving on changes `behind` without touching the head.
+      return cached.headSha === headSha && cached.baseSha === baseSha ? cached.value : null;
+    };
     // The SAME routing the list takes, from the same function, so the two
     // surfaces cannot disagree about which files a request has — see
     // {@link changeSourceFor} for why each state reads from what it does.
@@ -771,6 +778,8 @@ export class PullRequestService implements IPullRequestService {
         const ends = await this.gitService.appliedChangeShas(workspaceId, source.applied);
         baseSha = ends.baseSha;
         headSha = ends.headSha;
+        const recent = recentAnswer();
+        if (recent) return recent;
         files = await this.gitService.changedFilesOfAppliedChange(workspaceId, source.applied, {
           ...(opts.patches === false ? { patchCap: 0 } : {}),
         });
@@ -780,20 +789,27 @@ export class PullRequestService implements IPullRequestService {
         // has no answer to give and reports none (`behind` and `needsUpdate` are
         // gated on `state === 'open'` downstream anyway).
       } else if (workspaceId && source.kind === 'branches') {
+        // Looking at a request reads refs no older than the shared fetch's
+        // window, as the list does. A `fresh` read (every approve, merge and
+        // update) fetches both branches itself.
+        if (!opts.fresh) await this.workspaceService.ensureRemotesFetched(workspaceId).catch(() => undefined);
         const shas = await this.gitService.resolvePrShas(
           workspaceId,
           row.targetBranch,
           row.sourceBranch,
+          { fetch: opts.fresh === true },
         );
         baseSha = shas.baseSha;
         headSha = shas.headSha;
+        const recent = recentAnswer();
+        if (recent) return recent;
         // The file list is pinned to the SHAs just resolved (`at`), so it and
         // the `headSha` approvals pin against describe the same commits even if
         // another fetch lands on this workspace in between, and the second
         // fetch of the same two refs is gone. `patches: false` is for the
         // internal detail an approve / withdraw / revert fetches to pin its
-        // work: those never read `files[].patch`, and generating it cost one git
-        // subprocess per changed file per click. The detail served to clients
+        // work: those never read `files[].patch`, and generating it is the
+        // dearest part of the read. The detail served to clients
         // keeps its patches, so the published payload is unchanged.
         files = await this.gitService.changedFilesForPr(
           workspaceId,
@@ -854,18 +870,9 @@ export class PullRequestService implements IPullRequestService {
       targetChangedShared = false;
     }
 
-    // Validated cache hit: TTL fresh AND head SHA unchanged since we cached.
-    const cached = this.detailCache.get(cacheKey);
-    if (
-      !opts.fresh &&
-      cached &&
-      now - cached.at < DETAIL_CACHE_TTL_MS &&
-      cached.headSha === headSha &&
-      // The target moving on changes `behind` without touching the head.
-      cached.baseSha === baseSha
-    ) {
-      return cached.value;
-    }
+    // A request answered from its row alone has no commits to ask about above.
+    const recent = recentAnswer();
+    if (recent) return recent;
 
     // The detail has the real file list, so its pairs come straight off it —
     // the same shape the list builds from its own diff, so a reader gating on
