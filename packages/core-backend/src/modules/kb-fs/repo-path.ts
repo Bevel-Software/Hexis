@@ -359,7 +359,8 @@ const PATH_ARG_KEYS = ['path', 'src', 'dest', 'destination'] as const;
 
 /**
  * {@link normalizeWorkspacePath} over a tool call's arguments: every
- * path-shaped input, including each `files[].path` of a batch write. Returns a
+ * path-shaped input, including each `files[].path` of a batch write and each
+ * `paths[]` entry of a batch delete. Returns a
  * copy. This is where the MCP surface meets the normaliser — one call, before
  * any handler runs, so no tool keeps a resolver of its own.
  *
@@ -403,5 +404,6 @@ export function normalizePathArgs(
         : f,
     );
   }
+  if (Array.isArray(out.paths)) out.paths = out.paths.map(one);
   return out;
 }

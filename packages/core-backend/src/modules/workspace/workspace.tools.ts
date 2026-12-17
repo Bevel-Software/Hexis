@@ -1,5 +1,5 @@
 import nodeFs from 'node:fs/promises';
-import { dirname as pathDirname, isAbsolute, join, relative, sep } from 'node:path';
+import { dirname as pathDirname, isAbsolute, join, posix, relative, sep } from 'node:path';
 import AdmZip from 'adm-zip';
 import type { Router, RequestHandler } from 'express';
 import type { LocalFilesystem } from '@mastra/core/workspace';
@@ -272,6 +272,35 @@ async function keepFolderOf(
 const int = (description: string): JsonSchema => ({ type: 'integer', description });
 
 const str = (description: string): JsonSchema => ({ type: 'string', description });
+
+/** Git commit subjects are capped at 200 characters (`GitService.commitChanges`). */
+const MAX_COMMIT_SUMMARY = 200;
+
+/**
+ * The commit summary of one tool call's change to several files: `<Verb> <path>`
+ * for one file, else `<Verb> <n> files to|in <deepest common folder>`, in
+ * repository paths, cut to the summary limit. `Update` and `Delete` happened
+ * `in` place; `Upload` landed `to` a folder.
+ */
+function batchCommitSummary(verb: 'Upload' | 'Update' | 'Delete', wsPaths: readonly string[], kbDirName: string): string {
+  // Every path is already normalised, so each one starts with the checkout folder.
+  const repoPaths = wsPaths.map((p) => posix.relative(kbDirName, p));
+  let summary: string;
+  if (repoPaths.length === 1) {
+    summary = `${verb} ${repoPaths[0]}`;
+  } else {
+    let common = repoPaths[0].split('/').slice(0, -1);
+    for (const p of repoPaths.slice(1)) {
+      const dirs = p.split('/').slice(0, -1);
+      let n = 0;
+      while (n < common.length && n < dirs.length && common[n] === dirs[n]) n++;
+      common = common.slice(0, n);
+    }
+    const into = verb === 'Upload' ? 'to' : 'in';
+    summary = `${verb} ${repoPaths.length} files${common.length > 0 ? ` ${into} ${common.join('/')}` : ''}`;
+  }
+  return summary.length <= MAX_COMMIT_SUMMARY ? summary : `${summary.slice(0, MAX_COMMIT_SUMMARY - 1)}…`;
+}
 
 /**
  * A write to the default branch is live at once, so it is only what the person asked for. Said
@@ -3258,7 +3287,7 @@ export function registerWorkspaceTools(
     refusesItself: ['mode'],
     gated: true,
     description:
-      'Write a workspace TEXT file. The change is committed + pushed as you. Returns `{ path, bytes, outcome }`, where `outcome` is ' +
+      'Write a workspace TEXT file. The change is committed + pushed as you. To write several files, call `write_files` instead: one commit for all of them. Returns `{ path, bytes, outcome }`, where `outcome` is ' +
       '`created`, `replaced` or `updated`.' +
       DEFAULT_BRANCH_IS_LIVE +
       UPLOAD_ROUTE_NOTE,
@@ -3483,7 +3512,12 @@ export function registerWorkspaceTools(
         return kept;
       };
       if (writes.length > 0) {
-        await batching.writeFiles(writes, `Write ${writes.length} file(s)`, [], recheck);
+        await batching.writeFiles(
+          writes,
+          batchCommitSummary('Update', writes.map((w) => w.path), kbDirName),
+          [],
+          recheck,
+        );
       }
       // Only the content that actually landed is checked: a refused entry wrote
       // nothing, and a path the batch names twice (which `overwrite` allows) is
@@ -3601,50 +3635,78 @@ export function registerWorkspaceTools(
     name: 'delete_file',
     gated: true,
     description:
-      'Delete ONE workspace file. Committed + pushed as you. Its folder stays, even when this was its last file. Files only: a folder is refused with a pointer to `delete_folder`.' +
+      'Delete one workspace file (`path`), or several files in ONE commit (`paths`). Committed + pushed as you. Its folder stays, even when this was its last file. Files only: a folder is refused with a pointer to `delete_folder`. ' +
+      'With `paths`, all of them go or none: one refused or missing path refuses the call and deletes nothing.' +
       DEFAULT_BRANCH_IS_LIVE,
     inputs: {
       type: 'object',
       properties: {
         branch: BRANCH_INPUT,
         path: wsPath(kbDirName, 'Path to the file'),
+        paths: {
+          type: 'array',
+          items: wsPath(kbDirName, 'Path to a file'),
+          minItems: 1,
+          description: 'Several files to delete in one commit. Give `path` or `paths`, not both.',
+        },
         sessionId: SESSION_ID_INPUT,
       },
-      required: ['branch', 'path'],
+      required: ['branch'],
       additionalProperties: false,
     },
     outputs: {
       type: 'object',
-      properties: { path: str('The path deleted (echoes the input).'), deleted: { type: 'boolean', description: 'Always true on success.' } },
-      required: ['path', 'deleted'],
+      properties: {
+        path: str('The path deleted (echoes the input), when the call gave `path`.'),
+        paths: { type: 'array', items: { type: 'string' }, description: 'The paths deleted, when the call gave `paths`.' },
+        deleted: { type: 'boolean', description: 'Always true on success.' },
+      },
+      required: ['deleted'],
     },
     write: true,
     proposable: true,
     handler: async (a, ctx: ToolContext) => {
-      // A delete carries no bytes from anywhere else — it removes a node — so
+      const branch = a.branch as string;
+      const many = Array.isArray(a.paths);
+      if (many === (typeof a.path === 'string')) {
+        throw new ToolError('Give `path` or `paths`, not both and not neither.', 400);
+      }
+      const paths = [...new Set(many ? (a.paths as string[]) : [a.path as string])];
+      if (paths.length === 0) throw new ToolError('`paths` takes at least one path.', 400);
+      const fs = await ctx.getFilesystem(branch);
+      const root = await workspaceRoot(branch, ctx);
+      // A delete carries no bytes from anywhere else: it removes a node, so
       // it goes to the READ hook, like a read, not the write hook. The
       // extension policy DOES apply though: a dashboard-only run must not
-      // delete graph `.md` nodes.
-      const path = a.path as string;
-      const branch = a.branch as string;
-      writePolicy.assertPathWritable(ctx.sessionId, path);
-      await notifyAgentRead(agentAccessGate, ctx, branch, path);
-      const fs = await ctx.getFilesystem(branch);
-      assertPlainPath(path);
-      const root = await workspaceRoot(branch, ctx);
-      if (await isSymlinkAt(root, path)) throw new ToolError(linkRefusal(path), 400);
-      if ((await kindOf(fs, path)) === 'folder') {
-        throw new ToolError(`"${path}" is a folder, not a file — use delete_folder to delete it and the files under it.`, 400);
+      // delete graph `.md` nodes. Every path is judged before any goes.
+      for (const path of paths) {
+        writePolicy.assertPathWritable(ctx.sessionId, path);
+        await notifyAgentRead(agentAccessGate, ctx, branch, path);
+        assertPlainPath(path);
+        if (await isSymlinkAt(root, path)) throw new ToolError(linkRefusal(path), 400);
+        const kind = await kindOf(fs, path);
+        if (kind === 'folder') {
+          throw new ToolError(`"${path}" is a folder, not a file, so use delete_folder to delete it and the files under it.`, 400);
+        }
+        if (many && kind === null) throw notFound(path, 'Nothing to delete');
+        const onDisk = await onDiskSpelling(root, path);
+        const refused = fileDeleteRefusal(onDisk);
+        if (refused !== undefined) throw new ToolError(refused, 400);
+        await assertNoSymlinkOnPath(root, path, true);
       }
-      const onDisk = await onDiskSpelling(root, path);
-      const refused = fileDeleteRefusal(onDisk);
-      if (refused !== undefined) throw new ToolError(refused, 400);
-      await assertNoSymlinkOnPath(root, path, true);
-      if ((await writeBlocked(branch, ctx, [path])).length > 0) throw await writeRefusal(branch, ctx, path);
-      await orNotFound(path, () => fs.deleteFile(path), 'Nothing to delete');
+      if ((await writeBlocked(branch, ctx, paths)).length > 0) throw await writeRefusal(branch, ctx, paths[0]);
+      if (many) {
+        // ONE commit for the set, as `delete_folder` lands its files:
+        // `write: true` guarantees a LockingFilesystem here, and its
+        // `writeFiles` takes every lock first and commits nothing on a refusal.
+        const batch = await batchLandingOf(ctx, branch);
+        await batch.writeFiles([], batchCommitSummary('Delete', paths, kbDirName), paths);
+      } else {
+        await orNotFound(paths[0], () => fs.deleteFile(paths[0]), 'Nothing to delete');
+      }
       // Deleting content is not deleting structure: an emptied folder stays.
-      await keepFolderOf(fs, ctx, branch, path, kbDirName);
-      return { path, deleted: true };
+      for (const path of paths) await keepFolderOf(fs, ctx, branch, path, kbDirName);
+      return many ? { paths, deleted: true } : { path: paths[0], deleted: true };
     },
   });
 
@@ -4478,7 +4540,13 @@ export function registerWorkspaceTools(
         // what keeps two callers from waiting on each other's half.
         try {
           await ctx.workspaceService.withFolderTurn(workspaceIdForBranch(branch), destination, async () => {
-            await batching.writeFiles(writes, `Apply upload of ${writes.length} file(s)`, [], recheck, refusedAtLock);
+            await batching.writeFiles(
+              writes,
+              batchCommitSummary('Upload', writes.map((w) => w.path), kbDirName),
+              [],
+              recheck,
+              refusedAtLock,
+            );
           });
         } catch (err) {
           // The commit landed and only its push needs resolution, as

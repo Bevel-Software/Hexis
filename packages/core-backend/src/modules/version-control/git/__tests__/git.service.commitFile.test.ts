@@ -213,6 +213,21 @@ describe('GitService.commitFile — skipValidator', () => {
     expect(change?.subject.length).toBeLessThanOrEqual(200);
   });
 
+  it('names a delete "Delete <path>" in the default subject, not "Update"', async () => {
+    const { workspaceDir, repo } = await seedWorkspace(root, workspaceId);
+    const { hooks } = makeValidator();
+    const svc = new GitService(
+      stubWorkspaceService(workspaceId, workspaceDir),
+      hooks,
+      testKbContext(),
+    );
+
+    await fs.rm(path.join(repo, 'seed.md'));
+    const change = await svc.commitFile(workspaceId, USER, 'seed.md');
+
+    expect(change?.subject).toBe('Delete seed.md');
+  });
+
   // Regression: pathspec literal handling. `git checkout HEAD -- '[Approved] x.md'`
   // and `git ls-files --error-unmatch -- '[Approved] x.md'` would interpret the
   // brackets as a character-class glob, so discardPath would either silently

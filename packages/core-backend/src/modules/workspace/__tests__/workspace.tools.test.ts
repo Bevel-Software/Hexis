@@ -115,6 +115,8 @@ let unzipEntries: string[] = [];
  * per call: how `unzip` lands an archive, as one batch.
  */
 let batches: string[][] = [];
+/** Every commit summary a batch was handed with, in the order the batches landed. */
+let batchSummaries: string[] = [];
 /**
  * The lock's own gates as the batch stand-in meets them: asked once per write,
  * in lock order, where the real `LockingFilesystem.writeFiles` takes each
@@ -257,7 +259,7 @@ async function start(
   };
   (fs as unknown as Record<string, unknown>).writeFiles = async (
     writes: { path: string; content: string }[],
-    _summary: string,
+    summary: string,
     deletes: string[] = [],
     check?: (
       pending: readonly { path: string; content: string }[],
@@ -279,6 +281,7 @@ async function start(
       }
     }
     batches.push(locked.map((w) => w.path));
+    batchSummaries.push(summary);
     const landing = check ? await check(locked) : locked;
     for (const w of landing) await plainWriteFile(w.path, w.content);
     for (const p of deletes) await fs.deleteFile(p);
@@ -288,6 +291,7 @@ async function start(
   unzipCalls = [];
   unzipEntries = [];
   batches = [];
+  batchSummaries = [];
   lockGate = null;
   folderTurns = [];
   writePolicy = new RoutineWritePolicyService();
@@ -826,6 +830,20 @@ describe('write modes and per-path outcomes', () => {
     expect(await onDisk(`${KB_DIR}/one.md`)).toBe('first');
     expect(await onDisk(`${KB_DIR}/two.md`)).toBe('second');
     expect(await onDisk(`${KB_DIR}/a.md`)).toBe('hello\nworld\n');
+  });
+
+  it('names the batch in its commit summary: the verb, the count, and the folder they land in', async () => {
+    const base = await start();
+    const res = await writeFiles(base, {
+      files: [
+        { path: `${KB_DIR}/skills/demo/assets/a.md`, content: 'A' },
+        { path: `${KB_DIR}/skills/demo/assets/b.md`, content: 'B' },
+      ],
+    });
+    expect(res.status).toBe(200);
+    // Repository paths, so the checkout folder's own name does not lead; and
+    // one commit, so the subject names the change the commit makes.
+    expect(batchSummaries).toEqual(['Update 2 files in skills/demo/assets']);
   });
 
   it('write_files takes the same three modes', async () => {

@@ -98,6 +98,8 @@ let sweeper: JobRunner | undefined;
 let toolRegistry: ToolRegistry;
 /** One entry per `writeFiles` batch the tools landed: the paths it carried. */
 let batches: string[][] = [];
+/** One entry per `writeFiles` batch the tools landed: the commit summary it named. */
+let batchSummaries: string[] = [];
 /** One entry per folder turn a tool took: the folder it named. */
 let folderTurns: string[] = [];
 /** How many folder turns are held right now — a batch reads it to prove it ran inside one. */
@@ -155,6 +157,7 @@ async function start(options: StartOptions = {}): Promise<string> {
     uploadsDir = await mkdtemp(join(tmpdir(), 'agent-uploads-'));
     docCacheDir = await mkdtemp(join(tmpdir(), 'ws-upload-doc-'));
     batches = [];
+    batchSummaries = [];
     folderTurns = [];
     batchTurnDepth = [];
     turnsHeld = 0;
@@ -191,7 +194,7 @@ async function start(options: StartOptions = {}): Promise<string> {
    */
   const batchOn = (branch: string) => async (
     writes: { path: string; content: string | Buffer }[],
-    _summary: string,
+    summary: string,
     deletes: string[] = [],
     check?: (
       pending: readonly { path: string; content: string | Buffer }[],
@@ -199,6 +202,7 @@ async function start(options: StartOptions = {}): Promise<string> {
     refused?: (path: string, err: unknown) => void,
   ) => {
     const ws = encodeURIComponent(branch);
+    batchSummaries.push(summary);
     /** The refusal the gates give `wsPath`'s lock, or null when they give it. */
     const lockRefusal = async (wsPath: string): Promise<AccessDeniedError | null> => {
       const rel = toKbRelative(wsPath, KB_DIR);
@@ -880,6 +884,9 @@ describe('apply_file_upload', () => {
     // One batch, so one commit for the whole upload.
     expect(batches).toHaveLength(1);
     expect(batches[0]).toHaveLength(3);
+    // The commit's subject names what the change did: the verb, the count, and
+    // the folder they land in (repository paths, the checkout folder cut off).
+    expect(batchSummaries).toEqual(['Upload 3 files to Skills/my-skill']);
     expect(await readFile(join(tempDir, KB_DIR, 'Skills/my-skill/references/guide.md'), 'utf8')).toBe('guide\n');
   });
 
@@ -890,6 +897,8 @@ describe('apply_file_upload', () => {
     const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Pages` });
     expect(answer.files).toEqual([{ path: `${KB_DIR}/Pages/page.html`, outcome: 'created' }]);
     expect(await readFile(join(tempDir, KB_DIR, 'Pages/page.html'), 'utf8')).toBe('<p>hi</p>');
+    // One file, so the subject names it, not a count.
+    expect(batchSummaries).toEqual(['Upload Pages/page.html']);
   });
 
   // Scenario: the zip holds SKILL.md and SKILL.md already exists, `mode` left out.

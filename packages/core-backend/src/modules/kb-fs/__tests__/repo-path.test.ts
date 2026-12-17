@@ -389,6 +389,7 @@ describe('normalizePathArgs', () => {
           dest: 'knowledge-base/c.md',
           destination: '/knowledge-base/d',
           files: [{ path: 'e.md', content: '/x' }],
+          paths: ['/knowledge-base/f.md', 'g.md'],
         },
         KB,
         T,
@@ -400,6 +401,7 @@ describe('normalizePathArgs', () => {
       dest: 'knowledge-base/c.md',
       destination: 'knowledge-base/d',
       files: [{ path: 'knowledge-base/e.md', content: '/x' }],
+      paths: ['knowledge-base/f.md', 'knowledge-base/g.md'],
     });
   });
 

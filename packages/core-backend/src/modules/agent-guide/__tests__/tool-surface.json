@@ -110,7 +110,8 @@
     ],
     "arguments": [
       "body.branch (required)",
-      "body.path (required)",
+      "body.path",
+      "body.paths",
       "body.sessionId"
     ]
   },

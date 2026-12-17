@@ -140,13 +140,15 @@ export function parsePorcelainZDetailed(stdout: string): {
  * char subject limit enforced just below — deep KB paths can themselves exceed
  * 200 chars, so a naive `Update <path>` would trip the validator and the
  * release would propagate the error back to the agent's tool call. Fall back
- * to the basename, then hard-truncate as a last resort.
+ * to the basename, then hard-truncate as a last resort. A path the working
+ * tree no longer has is a delete, and says so.
  */
-function buildDefaultCommitSummary(repoRelativePath: string): string {
-  const full = `Update ${repoRelativePath}`;
+function buildDefaultCommitSummary(repoRelativePath: string, deleted = false): string {
+  const verb = deleted ? 'Delete' : 'Update';
+  const full = `${verb} ${repoRelativePath}`;
   if (full.length <= 200) return full;
   const basename = repoRelativePath.split('/').pop() ?? repoRelativePath;
-  const basenameSummary = `Update ${basename}`;
+  const basenameSummary = `${verb} ${basename}`;
   if (basenameSummary.length <= 200) return basenameSummary;
   return basenameSummary.slice(0, 199) + '…';
 }
@@ -1448,7 +1450,8 @@ export class GitService implements IGitService {
 
       await this.git(cwd, ['add', '--', repoRelativePath]);
 
-      const subject = summary?.trim() || buildDefaultCommitSummary(repoRelativePath);
+      // Porcelain v1 is `XY path`: a `D` in either column is a delete.
+      const subject = summary?.trim() || buildDefaultCommitSummary(repoRelativePath, /^(?:D.|.D) /.test(scoped));
       if (subject.length > 200) {
         throw new VersionControlValidationError('commit summary must be ≤ 200 characters');
       }
