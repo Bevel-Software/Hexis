@@ -17,13 +17,19 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
  * survived in the one request. The damage was the 409 alone.
  */
 
-const gitApi = vi.hoisted(() => ({ createBranch: vi.fn(), deleteBranch: vi.fn() }));
-// The REAL module, with only the two verbs replaced: `propose.api` narrows the
-// refusal with `err instanceof GitApiError`, so the class has to be the real one.
+const gitApi = vi.hoisted(() => ({
+  createBranch: vi.fn(),
+  deleteBranch: vi.fn(),
+  catchUpSuggestionsBranch: vi.fn(async () => ({ kind: 'merged' })),
+}));
+// The REAL module, with only the three verbs replaced: `propose.api` narrows
+// the refusal with `err instanceof GitApiError`, so the class has to be the
+// real one.
 vi.mock('../../git/services/git.api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../git/services/git.api')>()),
   createBranch: gitApi.createBranch,
   deleteBranch: gitApi.deleteBranch,
+  catchUpSuggestionsBranch: gitApi.catchUpSuggestionsBranch,
 }));
 
 const wsApi = vi.hoisted(() => ({
@@ -78,6 +84,7 @@ const duplicate409 = (existingNumber: number) =>
 beforeEach(() => {
   gitApi.createBranch.mockReset().mockResolvedValue(undefined);
   gitApi.deleteBranch.mockReset().mockResolvedValue(undefined);
+  gitApi.catchUpSuggestionsBranch.mockReset().mockResolvedValue({ kind: 'merged' });
   openApi.openChangeRequest.mockReset();
   wsApi.writeFile.mockClear();
   wsApi.getOrCreateWorkspace.mockClear();

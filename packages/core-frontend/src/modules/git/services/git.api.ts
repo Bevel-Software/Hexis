@@ -70,6 +70,17 @@ export async function createBranch(
 }
 
 /**
+ * Merge the default branch into the caller's own suggestions branch, so a
+ * reused branch sees what landed on the default branch since it was made
+ * (for example a personal save). The server refuses any other branch.
+ */
+export async function catchUpSuggestionsBranch(name: string): Promise<{ kind: string }> {
+  return handleApiResponse(
+    await authFetch(`/api/workflow/branches/${encodeURIComponent(name)}/catch-up`, { method: 'POST' }),
+  );
+}
+
+/**
  * Delete a local branch. With `onlyIfNoRemote: true` the backend refuses if
  * `origin/<name>` still exists — use that variant when auto-pruning after a
  * change request lands so you can't accidentally drop a branch still in use.

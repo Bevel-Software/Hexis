@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const gitApi = vi.hoisted(() => ({
   createBranch: vi.fn(),
   deleteBranch: vi.fn(),
+  catchUpSuggestionsBranch: vi.fn(),
 }));
 vi.mock('../../git/services/git.api', () => gitApi);
 const wsApi = vi.hoisted(() => ({
@@ -24,6 +25,7 @@ describe('ensureKnowledgeSuggestionWorkspace: branch reuse', () => {
   beforeEach(() => {
     gitApi.createBranch.mockReset();
     gitApi.deleteBranch.mockReset();
+    gitApi.catchUpSuggestionsBranch.mockReset().mockResolvedValue({ kind: 'merged' });
     listMine.mockReset().mockResolvedValue([]);
   });
 
@@ -81,7 +83,7 @@ describe('ensureKnowledgeSuggestionWorkspace: branch reuse', () => {
     expect(target.workspaceId).toBe('sugg-ws');
   });
 
-  it('never touches the branch when the caller already has an open request on it', async () => {
+  it('never resets the branch when the caller already has an open request on it, but brings it up to date', async () => {
     listMine.mockResolvedValue([
       { number: 12, state: 'open', branch: 'suggestions/reader-u9-1234-/knowledge' },
     ]);
@@ -89,5 +91,38 @@ describe('ensureKnowledgeSuggestionWorkspace: branch reuse', () => {
     expect(target.existingCr).not.toBeNull();
     expect(gitApi.createBranch).not.toHaveBeenCalled();
     expect(gitApi.deleteBranch).not.toHaveBeenCalled();
+    // A personal save landed on the default branch meanwhile; a later move
+    // of that file must find it on this branch.
+    expect(gitApi.catchUpSuggestionsBranch).toHaveBeenCalledWith(
+      'suggestions/reader-u9-1234-/knowledge',
+    );
+  });
+
+  it('resets a leftover branch whose push is refused as non-fast-forward', async () => {
+    gitApi.createBranch
+      .mockRejectedValueOnce(new Error('git push failed: ! [rejected] x -> x (non-fast-forward)'))
+      .mockResolvedValueOnce(undefined);
+    gitApi.deleteBranch.mockResolvedValue(undefined);
+    await ensureKnowledgeSuggestionWorkspace(rae);
+    expect(gitApi.deleteBranch).toHaveBeenCalled();
+    expect(gitApi.catchUpSuggestionsBranch).not.toHaveBeenCalled();
+  });
+
+  it('brings a reused branch up to date when its reset is refused', async () => {
+    gitApi.createBranch.mockRejectedValue(new Error("a branch named 'x' already exists"));
+    gitApi.deleteBranch.mockRejectedValue(new Error('refused'));
+    await ensureKnowledgeSuggestionWorkspace(rae);
+    expect(gitApi.catchUpSuggestionsBranch).toHaveBeenCalledWith(
+      'suggestions/reader-u9-1234-/knowledge',
+    );
+  });
+
+  it('still answers the workspace when the catch-up is refused', async () => {
+    listMine.mockResolvedValue([
+      { number: 12, state: 'open', branch: 'suggestions/reader-u9-1234-/knowledge' },
+    ]);
+    gitApi.catchUpSuggestionsBranch.mockRejectedValue(new Error('conflict'));
+    const target = await ensureKnowledgeSuggestionWorkspace(rae);
+    expect(target.workspaceId).toBe('sugg-ws');
   });
 });

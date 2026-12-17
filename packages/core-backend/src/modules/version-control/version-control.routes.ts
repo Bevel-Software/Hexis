@@ -31,6 +31,7 @@ import type {
   IVersionControlService,
   OpenChangeRequestInput,
 } from '@bevel-software/platform-shared';
+import { isOwnSuggestionsBranch } from '@bevel-software/platform-shared';
 import type { AuthService } from '../auth/index.js';
 import type { IAccessControl } from '../access/index.js';
 import { canReadWorkspacePath, toKbRelative } from '../access-model/index.js';
@@ -42,6 +43,7 @@ import { assertReadableAtCommits } from './read-on-branch.js';
 import { assertValidRelativePath } from '../kb-fs/index.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
 import { canonicalFileIdentity } from '../../shared/canonical-file-identity.js';
+import type { KbContext } from '../../shared/kb-context.js';
 import '../auth/index.js'; // Express Request augmentation
 
 function toHttpError(
@@ -79,6 +81,8 @@ export function createVersionControlRoutes(
   events: VersionControlEventBus,
   accessControl: IAccessControl,
   kbDirName: string,
+  /** The knowledge-base context, read per request. Omitted → the catch-up route refuses. */
+  kb?: Pick<KbContext, 'defaultBranch'>,
 ): express.Router {
   const router = express.Router({ mergeParams: true });
 
@@ -292,6 +296,37 @@ export function createVersionControlRoutes(
   // destination branch's per-branch workspace dir. There is no separate
   // server-side "switch" step on the source workspace's clone, which was
   // the only place a dirty working tree could leak as a user-facing 409.
+
+  /**
+   * Bring the caller's own suggestions branch up to date with the default
+   * branch. A suggestions branch with an open request is reused for every
+   * next proposal, and the caller's personal saves land on the default
+   * branch directly, without this, a move of a personal file proposed later
+   * finds no source on the stale branch. Merges default → suggestions only
+   * (the direction `mergeBranch` keeps open while the request is open). Any
+   * outcome other than an error is answered as is; the caller treats a
+   * conflict as "stay as it was".
+   */
+  router.post('/workflow/branches/:name/catch-up', async (req, res) => {
+    const user = await requireUser(req, res);
+    if (!user) return;
+    const branch = req.params.name;
+    if (!isOwnSuggestionsBranch(branch, user)) {
+      res.status(403).json({ error: 'Only your own suggestions branch can be brought up to date.' });
+      return;
+    }
+    const base = kb?.defaultBranch;
+    if (!base) {
+      res.status(409).json({ error: 'No default branch is configured.' });
+      return;
+    }
+    try {
+      res.json(await versionControl.mergeBranch(user, base, branch));
+    } catch (err) {
+      const { status, body } = toHttpError(err);
+      res.status(status).json(body);
+    }
+  });
 
   // `POST /workspace/:id/workflow/fork-draft` removed: the dirty-tree
   // carry-along escape hatch has no callers under save=share + per-branch

@@ -4,7 +4,7 @@ import {
   suggestionsBranchPrefixFor,
   type PullRequestSummary,
 } from '@bevel-software/platform-shared';
-import { createBranch, deleteBranch, GitApiError } from '../../git';
+import { catchUpSuggestionsBranch, createBranch, deleteBranch, GitApiError } from '../../git';
 import { getOrCreateWorkspace, writeFile } from '../../workspace';
 import { openChangeRequest, fetchPrDetail } from '../../pr';
 import { listMyChangeRequests } from './change-requests.api';
@@ -126,9 +126,13 @@ async function ensureFresh(branch: string): Promise<KnowledgeSuggestionTarget> {
   const mine = await listMyChangeRequests({ fresh: true });
   const existingCr = mine.find((c) => c.state === 'open' && c.branch === branch) ?? null;
 
+  // Whether the branch was made fresh from the default branch just now.
+  // Any other outcome reuses a branch that can be behind it.
+  let fresh = false;
   if (!existingCr) {
     try {
       await createBranch(defaultWorkspaceId(), branch, DEFAULT_BRANCH);
+      fresh = true;
     } catch (err) {
       // ONLY an already-exists refusal is evidence of a leftover branch (a
       // withdrawn round, a merge whose retirement failed) worth resetting —
@@ -136,8 +140,10 @@ async function ensureFresh(branch: string): Promise<KnowledgeSuggestionTarget> {
       // down a branch the failure said nothing about. The server refuses the
       // delete outright while the branch carries an open request, so a race
       // with a concurrent proposal cannot wipe an active branch either.
+      // A push refused as non-fast-forward is the same case: the server's
+      // clone did not know the leftover, the shared repository did.
       const alreadyExists =
-        err instanceof Error && /already exists/i.test(err.message);
+        err instanceof Error && /already exists|non-fast-forward/i.test(err.message);
       if (alreadyExists) {
         // TRY a reset: delete the leftover (the server also retires its
         // stale workspace clone) and recreate fresh from the default branch.
@@ -146,6 +152,7 @@ async function ensureFresh(branch: string): Promise<KnowledgeSuggestionTarget> {
         try {
           await deleteBranch(defaultWorkspaceId(), branch);
           await createBranch(defaultWorkspaceId(), branch, DEFAULT_BRANCH);
+          fresh = true;
         } catch {
           // Strictly best-effort: on any refusal fall back to plain reuse —
           // the change request is what makes the branch reviewable either way.
@@ -154,6 +161,14 @@ async function ensureFresh(branch: string): Promise<KnowledgeSuggestionTarget> {
       // Non-exists failures fall through to the write below, which surfaces
       // anything real with its own error.
     }
+  }
+  if (!fresh) {
+    // A reused branch (an open request, or a reset that was refused) can be
+    // behind the default branch: personal saves land there directly. Bring
+    // it up to date, or a move of such a file finds no source here.
+    // Best-effort: a conflict or a refusal leaves the branch as it was, and
+    // the write reports anything real.
+    await catchUpSuggestionsBranch(branch).catch(() => undefined);
   }
 
   const { workspace } = await getOrCreateWorkspace(branch);
