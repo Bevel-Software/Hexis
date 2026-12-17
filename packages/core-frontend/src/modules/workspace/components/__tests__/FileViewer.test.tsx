@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, waitFor, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Routes, Route, useLocation, useNavigationType } from 'react-router-dom';
+import { MemoryRouter, Routes, Route, useLocation, useNavigationType, useNavigate, type Location } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { PAGE_HEADER_TESTID } from '../../../../shared/theme/header';
 import type {
@@ -150,13 +150,15 @@ import {
   SELF_HOLD_MESSAGE,
 } from '../../../version-control/services/lock.api';
 import { WorkspaceContext, type WorkspaceContextValue } from '../../state/workspace.context';
+import { UnsavedTabsUnloadBinder } from '../../state/UnsavedTabsUnloadBinder';
 import { GitContext, type GitContextValue } from '../../../git/state/git.context';
 import { ReviewContext, type ReviewContextValue } from '../../../review/state/review.context';
 import { AuthContext, type AuthContextValue } from '../../../auth/state/auth.context';
 import { OpenChangeRequestsContext } from '../../state/open-change-requests.context';
 import { OPEN_COMPARISON_EVENT } from '../../../../core/events';
 import { AppRegistryContext, makeRegistry, type FileRendererDef } from '../../../../core/registry';
-import { Dialog } from '../../../../shared/components';
+import { ConfirmProvider, Dialog } from '../../../../shared/components';
+import { UnsavedNavigationProvider } from '../../../../core/unsaved-navigation';
 import type { FileRendererProps } from '../renderers';
 
 let injectPendingFromTest: ((value?: string) => void) | null = null;
@@ -207,6 +209,12 @@ function makeGit(
  * navigation — the URL is the observable contract, and this makes it
  * assertable without a route tree.
  */
+/** The in-app leave that the unsaved-changes guard asks about. */
+function GuardNavButton({ to }: { to: string }) {
+  const navigate = useNavigate();
+  return <button type="button" onClick={() => navigate(to)}>leave-page</button>;
+}
+
 function LocationEcho() {
   const location = useLocation();
   const navigationType = useNavigationType();
@@ -239,6 +247,18 @@ function ViewerHarness({
   onSaveFile,
   routeSearch,
   renderers,
+  /**
+   * When set, wrap the tree in the confirm dialog the unsaved-changes guard
+   * asks through, and add a button that navigates to this path: the in-app
+   * leave the guard holds while the editor has unsaved text.
+   */
+  unsavedGuardNav,
+  /** Filenames of dirty tabs behind the one on screen: the workspace-wide
+   *  unsaved state the guard must also cover. */
+  backgroundDirtyFilenames,
+  /** Adds a button that unmounts the viewer while the providers stay: the
+   *  shell replacing the Knowledge surface around live workspace state. */
+  surfaceSwap,
 }: {
   initialContent?: string;
   /** What git reports about itself; the history views need `'ready'`. */
@@ -283,10 +303,16 @@ function ViewerHarness({
   routeSearch?: string;
   /** Renderers a deployment registers, as the enterprise overlay's `.html` one. */
   renderers?: FileRendererDef[];
+  backgroundDirtyFilenames?: string[];
+  /** See `surfaceSwap` above. */
+  surfaceSwap?: boolean;
+  /** See `unsavedGuardNav` above. */
+  unsavedGuardNav?: string;
 }) {
   const [openFileContent, setOpenFileContent] = useState(initialContent);
   const [savedContent, setSavedContent] = useState(initialContent);
   const [pendingFileContent, setPendingFileContent] = useState<string | null>(null);
+  const [viewerMounted, setViewerMounted] = useState(true);
 
   useEffect(() => {
     injectPendingFromTest = (value?: string) => {
@@ -298,6 +324,16 @@ function ViewerHarness({
   }, [pendingValue]);
 
   const effectiveSaved = captureTyped ? savedContent : openFileContent;
+  // What the real workspace derives per tab: the on-screen tab is dirty when
+  // its live content drifted from the saved bytes, and the workspace reports
+  // EVERY dirty tab. Both lists stand together, so a combined case can assert
+  // the whole set and a dropped background name cannot hide behind the
+  // visible one.
+  const typedDirty = filePath != null && captureTyped && openFileContent !== effectiveSaved;
+  const dirtyTabFilenames: string[] = [
+    ...(typedDirty ? [filePath.split('/').pop() ?? filePath] : []),
+    ...(backgroundDirtyFilenames ?? []),
+  ];
   const tab = filePath
     ? {
         path: filePath,
@@ -316,11 +352,11 @@ function ViewerHarness({
     retryBootstrap: () => {},
     openTabs: tab ? [tab] : [],
     activeTab: tab,
-    dirtyTabFilenames: [],
+    dirtyTabFilenames,
     openFilePath: filePath,
     openFileContent,
     openFileSavedContent: effectiveSaved,
-    hasUnsavedFileChanges: false,
+    hasUnsavedFileChanges: dirtyTabFilenames.length > 0,
     pendingFileContent,
     setActiveTabContent: captureTyped ? (v: string) => setOpenFileContent(v) : () => {},
     uploadErrors: new Map(),
@@ -394,6 +430,7 @@ function ViewerHarness({
   const tree = (
       <AuthContext.Provider value={auth}>
         <WorkspaceContext.Provider value={workspace}>
+          <UnsavedTabsUnloadBinder />
           <GitContext.Provider value={makeGit(branch ? makeStatus(branch) : null, gitAvailability)}>
             <ReviewContext.Provider value={review}>
                 <OpenChangeRequestsContext.Provider
@@ -418,13 +455,36 @@ function ViewerHarness({
                   <button type="button" onClick={() => setPendingFileContent(pendingValue)}>
                     Inject pending
                   </button>
-                  <FileViewer />
+                  {unsavedGuardNav && <GuardNavButton to={unsavedGuardNav} />}
+                  {surfaceSwap && (
+                    <button type="button" onClick={() => setViewerMounted(false)}>
+                      leave-surface
+                    </button>
+                  )}
+                  {viewerMounted && <FileViewer />}
                   <LocationEcho />
                 </OpenChangeRequestsContext.Provider>
             </ReviewContext.Provider>
           </GitContext.Provider>
         </WorkspaceContext.Provider>
       </AuthContext.Provider>
+  );
+  // The wiring test asks through the real confirm dialog, under the real
+  // hold provider, in the shell's shape: router, then the providers, then
+  // <Routes location={routeLocation}>. Above Routes is what lets the provider
+  // hold the route while the question is open; inside the route element it
+  // would unmount with it.
+  const routes = (routeLocation?: Location) => (
+    <Routes location={routeLocation}>
+      <Route path="/workspace/:branch/*" element={tree} />
+    </Routes>
+  );
+  const wired = unsavedGuardNav ? (
+    <ConfirmProvider>
+      <UnsavedNavigationProvider>{routes}</UnsavedNavigationProvider>
+    </ConfirmProvider>
+  ) : (
+    routes()
   );
   const routed = (
     <MemoryRouter
@@ -446,9 +506,7 @@ function ViewerHarness({
           : `/workspace/${encodeURIComponent(urlBranch)}`,
       ]}
     >
-      <Routes>
-        <Route path="/workspace/:branch/*" element={tree} />
-      </Routes>
+      {wired}
     </MemoryRouter>
   );
   return renderers ? (
@@ -874,6 +932,100 @@ describe('FileViewer', () => {
     );
     // No write of the unsaved text happened on the way out.
     expect(saved).toEqual([]);
+  });
+
+  // A background tab's draft must arm the browser's unload guard too: the
+  // visible tab can be clean while the workspace still holds unsaved text,
+  // and a refresh or close would discard that draft without a warning.
+  it('warns before closing while a background tab holds unsaved text', async () => {
+    const tryToClose = () => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    // The visible tab is clean; the draft lives in Bar.md.
+    const withBackground = render(
+      <ViewerHarness initialContent="Base content" backgroundDirtyFilenames={['Bar.md']} />,
+    );
+    await withBackground.findByRole('button', { name: 'Edit' });
+    expect(tryToClose()).toBe(true);
+    withBackground.unmount();
+
+    // With no dirty tab anywhere, the page still closes without asking.
+    render(<ViewerHarness initialContent="Base content" />);
+    await screen.findByRole('button', { name: 'Edit' });
+    expect(tryToClose()).toBe(false);
+  });
+
+  // The workspace state outlives the viewer pane: the shell replaces the
+  // Knowledge surface (an app switch, an app's own page) while dirty tabs
+  // stay in the strip. The browser's unload warning is those drafts' last
+  // protection, so it must survive the viewer's unmount.
+  it('keeps the unload warning while the surface is replaced around dirty tabs', async () => {
+    const user = userEvent.setup();
+    const tryToClose = () => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    render(
+      <ViewerHarness
+        initialContent="Base content"
+        backgroundDirtyFilenames={['Bar.md']}
+        surfaceSwap
+      />,
+    );
+    await screen.findByRole('button', { name: 'Edit' });
+    expect(tryToClose()).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: 'leave-surface' }));
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    // The viewer is gone; the draft in Bar.md is not. The warning stays.
+    expect(tryToClose()).toBe(true);
+  });
+
+  // The unsaved-changes guard (core/unsaved-navigation) hooks the same dirty
+  // state the beforeunload test above arms: with unsaved text in the editor,
+  // an in-app navigation asks first, and staying keeps the typed text.
+  it('asks before an in-app navigation leaves unsaved text, and staying keeps it', async () => {
+    const user = userEvent.setup();
+    render(
+      <ViewerHarness initialContent="Base content" captureTyped unsavedGuardNav="/elsewhere" />,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const textarea = await screen.findByRole('textbox');
+    await user.type(textarea, ' and more');
+
+    await user.click(screen.getByRole('button', { name: 'leave-page' }));
+    // The question names the file, and the file page is still the one shown.
+    expect(await screen.findByText(/Foo\.md are not saved/)).toBeInTheDocument();
+    expect(screen.getByTestId('location').textContent).toBe('/workspace/alice%2Fdraft');
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    // Staying: the address is back on the file page and the text survives.
+    await waitFor(() => expect(screen.queryByText(/are not saved/)).toBeNull());
+    expect(screen.getByTestId('location').textContent).toBe('/workspace/alice%2Fdraft');
+    expect(screen.getByRole('textbox')).toHaveValue('Base content and more');
+  });
+
+  // The guard covers the whole workspace, not just the tab on screen: a
+  // draft in a background tab must hold a navigation from a clean tab too,
+  // and the question names the tab that holds the draft.
+  it('asks when a background tab holds unsaved text, naming that tab', async () => {
+    const user = userEvent.setup();
+    render(
+      <ViewerHarness
+        initialContent="Base content"
+        unsavedGuardNav="/elsewhere"
+        backgroundDirtyFilenames={['Bar.md']}
+      />,
+    );
+    await screen.findByRole('button', { name: 'leave-page' });
+
+    await user.click(screen.getByRole('button', { name: 'leave-page' }));
+    expect(await screen.findByText(/Bar\.md are not saved/)).toBeInTheDocument();
+    expect(screen.getByTestId('location').textContent).toBe('/workspace/alice%2Fdraft');
   });
 
   // WP1 regression. The document column moved: the viewer pane used to be

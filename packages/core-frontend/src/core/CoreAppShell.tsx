@@ -12,6 +12,7 @@ import { useAuthState } from '../modules/auth/hooks/useAuthState';
 import { LoginScreen } from '../modules/auth/components/LoginScreen';
 import { SetupGate } from '../modules/setup/components/SetupGate';
 import { WorkspaceContext, useWorkspace } from '../modules/workspace/state/workspace.context';
+import { UnsavedTabsUnloadBinder } from '../modules/workspace/state/UnsavedTabsUnloadBinder';
 import { useWorkspaceState } from '../modules/workspace/hooks/useWorkspaceState';
 import { GitContext } from '../modules/git/state/git.context';
 import { AutoUpdateContext } from '../modules/git/state/auto-update.context';
@@ -80,6 +81,7 @@ import { isLibraryLocation } from '../modules/library/routes/library-paths';
 import { EmbedView } from '../modules/embed/components/EmbedView';
 import { EmbedLinkPage } from '../modules/embed/components/EmbedLinkPage';
 import { ConfirmProvider } from '../shared/components';
+import { UnsavedNavigationProvider } from './unsaved-navigation';
 
 /**
  * The registry-driven application shell for the core modules (workspace, git,
@@ -167,6 +169,10 @@ function AuthenticatedAppInner() {
     <WorkspaceContext.Provider value={workspaceState}>
       <EventBusFocusBinder />
       <ChangeRequestStaleBinder />
+      {/* The unload warning for dirty tabs rides the workspace state, not the
+          viewer pane: the strip's drafts outlive the Knowledge surface, so
+          the warning must too (see UnsavedTabsUnloadBinder). */}
+      <UnsavedTabsUnloadBinder />
       <GitContext.Provider value={gitState}>
         <AutoUpdateContext.Provider value={autoUpdateState}>
           <AdminProvider>
@@ -615,10 +621,19 @@ export function CoreAppShell({ registry }: { registry: AppRegistry }) {
             which the browser can silence. Above the state hooks
             (`useWorkspaceState` asks before closing an unsaved tab). */}
         <ConfirmProvider>
-          {/* Sits above every route (including /embed) — backend downtime during
-              a redeploy affects them all equally. */}
-          <MaintenanceOverlay />
-          <Routes>
+          {/* Holds the rendered route while a dirty editor asks "leave
+              anyway?". A held location rather than a router blocker: the app
+              mounts a BrowserRouter, and useBlocker needs a data router. See
+              unsaved-navigation.tsx. */}
+          <UnsavedNavigationProvider>
+            {(routeLocation) => (
+              <>
+                {/* Sits above every route (including /embed): backend downtime during
+                    a redeploy affects them all equally. */}
+                <MaintenanceOverlay />
+                {/* The location is passed ALWAYS (live when nothing is held):
+                    flipping the prop would remount the whole routed tree. */}
+                <Routes location={routeLocation}>
             {/* The embed surface, OUTSIDE `AppShell` and its auth gate — like
                 the registry routes below, it owns its own auth story. `/embed`
                 authenticates by the embed token in its query and by nothing
@@ -635,6 +650,9 @@ export function CoreAppShell({ registry }: { registry: AppRegistry }) {
             ))}
             <Route path="*" element={<AppShell />} />
           </Routes>
+              </>
+            )}
+          </UnsavedNavigationProvider>
         </ConfirmProvider>
       </BrowserRouter>
     </AppRegistryContext.Provider>

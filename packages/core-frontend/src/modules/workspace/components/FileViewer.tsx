@@ -13,6 +13,7 @@ import { KbPageHeader } from './KbPageHeader';
 import { useOpenChangeRequests } from '../hooks/useOpenChangeRequests';
 import { Banner, Button, IconButton, Surface, useFocusHandoff } from '../../../shared/components';
 import { displayFileName, fileNameTooltip, isAccessRulesFile } from '../utils/display-file-name';
+import { useUnsavedNavigationGuardSetter } from '../../../core/unsaved-navigation-context';
 import { useGit } from '../../git';
 import { LayoutContext } from '../../layout';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -99,6 +100,11 @@ export function FileViewer() {
     openFilePath,
     openFileContent,
     openFileSavedContent,
+    // The workspace-wide unsaved state: any open tab, including tabs in the
+    // background. The guard must cover those too: switching to a clean tab
+    // keeps their drafts alive, and leaving the page would lose them.
+    hasUnsavedFileChanges,
+    dirtyTabFilenames,
     setHasUnsavedFileChanges,
     setActiveTabContent,
     pendingFileContent,
@@ -296,6 +302,11 @@ export function FileViewer() {
   }, [setHasUnsavedFileChanges]);
 
   useEffect(() => {
+    // This editor's in-flight state only: a deleted page's keystrokes, which
+    // the tab's dirty flag no longer carries, and the save in flight. The
+    // workspace-wide arming (every dirty tab, including the ones this pane
+    // does not show, and past this component's unmount) lives with the
+    // workspace state, in UnsavedTabsUnloadBinder.
     if (!hasUnsavedWork) return;
     const handler = (event: BeforeUnloadEvent) => {
       event.preventDefault();
@@ -304,6 +315,28 @@ export function FileViewer() {
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
   }, [hasUnsavedWork]);
+
+  // The workspace-wide signal the beforeunload handler arms across ALL open
+  // tabs, held for in-app navigation too: while any open tab has unsaved
+  // work, leaving the page asks first. `describe` reads the dirty tabs
+  // through the ref the contract in unsaved-navigation-context asks for
+  // (the provider keeps the first guard object while the editor stays
+  // dirty), and names the tabs that actually hold the drafts.
+  const setUnsavedGuard = useUnsavedNavigationGuardSetter();
+  const dirtyTabsRef = useRef<string[]>(dirtyTabFilenames);
+  useEffect(() => {
+    dirtyTabsRef.current = dirtyTabFilenames;
+  }, [dirtyTabFilenames]);
+  useEffect(() => {
+    if (!hasUnsavedFileChanges) return;
+    setUnsavedGuard({
+      describe: () => {
+        const tabs = dirtyTabsRef.current;
+        return tabs.length > 0 ? tabs.join(', ') : 'this page';
+      },
+    });
+    return () => setUnsavedGuard(null);
+  }, [hasUnsavedFileChanges, setUnsavedGuard]);
 
   // If the agent writes while the user has unsaved edits, keep the manual buffer
   // intact and defer the pending preview until the user explicitly reviews it.

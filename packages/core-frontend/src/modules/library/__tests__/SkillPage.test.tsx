@@ -463,13 +463,13 @@ function harness(
                 leave the one assertion that matters unmakeable. */}
             <LibraryToastProvider>
               <Routes>
-                <Route
-                  path="/skills-and-tools/skills/:name"
-                  element={<SkillPage {...(pageProps ?? {})} />}
-                />
-                <Route path="/workspace/*" element={<NavigatedTo />} />
-                <Route path="/skills-and-tools/connect" element={<NavigatedTo />} />
-                <Route path="/skills-and-tools" element={<NavigatedTo />} />
+                    <Route
+                      path="/skills-and-tools/skills/:name"
+                      element={<SkillPage {...(pageProps ?? {})} />}
+                    />
+                    <Route path="/workspace/*" element={<NavigatedTo />} />
+                    <Route path="/skills-and-tools/connect" element={<NavigatedTo />} />
+                    <Route path="/skills-and-tools" element={<NavigatedTo />} />
               </Routes>
             </LibraryToastProvider>
           </GitContext.Provider>
