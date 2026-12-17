@@ -118,8 +118,9 @@ describe.skipIf(!PG_ADMIN_URL)('NodeProjection', () => {
       content: '---\nid: intro\ntitle: Intro\ndate: 2026-01-02\n---\n# Intro\n',
       mode: '100644',
       sizeBytes: 56,
-      meta: { frontmatter: { id: 'intro', title: 'Intro' } },
     });
+    // What the page says is in its text alone: `meta` is not encrypted.
+    expect(intro!.meta).toEqual({});
     expect(intro!.blobId).toMatch(/^[0-9a-f]{40}$/);
     // A binary file is a node with its blob and size, and no text.
     expect(await nodes.byPath(space.id, 'logo.png')).toMatchObject({ content: null, sizeBytes: 6 });

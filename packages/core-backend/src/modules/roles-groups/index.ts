@@ -24,6 +24,7 @@ export {
 } from './roles-groups.contract.js';
 export { RolesGroups, RolesGroupsRefusedError } from './roles-groups.service.js';
 export { DbRolesGroupsStore, GROUPS_SOURCE_SETTING } from './db-roles-groups.store.js';
+export { principalHistoryErasure } from './principal-history-erasure.js';
 // The store without a database: what a suite builds `RolesGroups` over.
 export { MemoryRolesGroupsStore, type KeptVersion } from './memory-roles-groups.store.js';
 export { emitGroupContent, emitRoleContent, parseGroupContent, parseRoleContent } from './principal-content.js';

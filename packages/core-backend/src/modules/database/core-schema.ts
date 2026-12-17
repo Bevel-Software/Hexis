@@ -10,8 +10,8 @@
  * `externalApiKeys`) from here. `schema.ts` re-exports both, so existing
  * imports keep working unchanged.
  *
- * PII columns (emails, display names, change-request text) are
- * `encryptedText` — AES-256-GCM ciphertext in the database, transparently
+ * PII columns (emails, display names, change-request text, the content of
+ * nodes) are `encryptedText` — AES-256-GCM ciphertext in the database, transparently
  * decrypted on read (see `shared/column-crypto.ts`). Because the ciphertext is
  * randomized, equality lookups and unique constraints on those columns go
  * through their deterministic `*_bidx` companions (HMAC-SHA256 blind indexes,
@@ -891,8 +891,9 @@ export const repositories = pgTable('repositories', {
   /**
    * The name git presents with the token, when the host needs a particular
    * one. Null: the name the host's address implies (`gitUsernameForUrl`).
+   * Encrypted: it can be a person's account.
    */
-  username: text('username'),
+  username: encryptedText('username'),
   defaultBranch: text('default_branch').notNull(),
   /** `hexis`: changes are made in Hexis and pushed. `both`: commits made on the host are taken in too. */
   syncDirection: text('sync_direction').notNull().default('hexis'),
@@ -970,6 +971,10 @@ export const changeRequestMirrors = pgTable('change_request_mirrors', {
  * and its history stays readable. The unique indexes cover live rows only,
  * so a new file can take the path of a removed one. `version` goes up with
  * every change of the row.
+ *
+ * `content` and `extracted_text` are encrypted: a role's and a group's content
+ * is its members' addresses, and any page can name a person. So SQL cannot
+ * look inside them. `meta` and `name` are not: nothing a page says is put there.
  */
 export const nodes = pgTable('nodes', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -978,13 +983,13 @@ export const nodes = pgTable('nodes', {
   name: text('name').notNull(),
   spaceId: uuid('space_id').references((): AnyPgColumn => spaces.id, { onDelete: 'restrict' }),
   path: text('path'),
-  content: text('content'),
+  content: encryptedText('content'),
   /** The content's object id in the space's repository; null for a node with no repository. */
   blobId: text('blob_id'),
   /** The file's git mode (`100644`, `100755`, `120000`); null for a node that is not a file. */
   mode: text('mode'),
   storageUrl: text('storage_url'),
-  extractedText: text('extracted_text'),
+  extractedText: encryptedText('extracted_text'),
   meta: jsonb('meta').notNull().default({}).$type<Record<string, unknown>>(),
   sizeBytes: integer('size_bytes'),
   version: integer('version').notNull().default(1),
@@ -1079,7 +1084,7 @@ export const nodeVersions = pgTable('node_versions', {
   nodeId: uuid('node_id').notNull().references(() => nodes.id, { onDelete: 'cascade' }),
   version: integer('version').notNull(),
   name: text('name').notNull(),
-  content: text('content'),
+  content: encryptedText('content'), // as in `nodes`
   meta: jsonb('meta').notNull().default({}).$type<Record<string, unknown>>(),
   deleted: boolean('deleted').notNull().default(false),
   savedBy: uuid('saved_by').references(() => users.id, { onDelete: 'set null' }),
@@ -1117,7 +1122,7 @@ export const changeQueue = pgTable('change_queue', {
   crNumber: integer('cr_number'),
   /** For a merge or an incoming entry: the commits it brings, as the runner needs them. */
   commits: text('commits'),
-  message: text('message'),
+  message: encryptedText('message'), // a person's own words, as a change request's title is
   authorEmail: encryptedText('author_email').notNull(), // lowercased at insert
   /** Blind index of `author_email`, for the erasure lookup. */
   authorEmailBidx: blindIndexText('author_email_bidx').notNull(),
@@ -1168,7 +1173,7 @@ export const changeQueueItems = pgTable('change_queue_items', {
   path: text('path').notNull(),
   newPath: text('new_path'),
   nodeId: uuid('node_id').references(() => nodes.id, { onDelete: 'set null' }),
-  content: text('content'),
+  content: encryptedText('content'), // as in `nodes`
   blobId: text('blob_id'),
   mode: text('mode'),
   /**

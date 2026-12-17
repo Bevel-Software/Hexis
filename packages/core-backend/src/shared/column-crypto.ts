@@ -81,8 +81,14 @@ export function derivePiiKeys(secretsEncKey: string): PiiKeys {
     seal: (plain) => (plain === '' ? '' : PII_CIPHERTEXT_PREFIX + crypto.encrypt(plain)),
     open,
     read: (value) => {
-      const opened = open(value);
-      return opened.ok ? opened.plain : value;
+      // The head only: matching the whole shape of a page's text costs three
+      // times what decrypting it does, and the tag vouches for the rest.
+      if (!PII_SEALED_HEAD.test(value)) return value;
+      try {
+        return crypto.decrypt(value.slice(PII_CIPHERTEXT_PREFIX.length));
+      } catch {
+        return value;
+      }
     },
     index: (value) => createHmac('sha256', bidxKey).update(value.trim().toLowerCase()).digest('hex'),
   };
@@ -97,6 +103,10 @@ export function derivePiiKeys(secretsEncKey: string): PiiKeys {
  * segment if the format ever changes.
  */
 export const PII_CIPHERTEXT_PREFIX = 'pii:v1:';
+
+/** The prefix, the IV and a whole tag: how every blob starts, whatever its length. */
+const PII_SEALED_HEAD_PATTERN = `^${PII_CIPHERTEXT_PREFIX}[A-Za-z0-9+/]{16}:[A-Za-z0-9+/]{22}==:`;
+const PII_SEALED_HEAD = new RegExp(PII_SEALED_HEAD_PATTERN);
 
 /**
  * The shape of a PII ciphertext blob, as ONE pattern both Postgres and this
@@ -113,7 +123,7 @@ export const PII_CIPHERTEXT_PREFIX = 'pii:v1:';
  * JavaScript as sealed, on every start, and stayed in clear for good. The
  * pattern uses nothing POSIX and JavaScript read differently.
  */
-export const PII_SEALED_SHAPE_SQL_REGEX = `^${PII_CIPHERTEXT_PREFIX}[A-Za-z0-9+/]{16}:[A-Za-z0-9+/]{22}==:[A-Za-z0-9+/]+={0,2}$`;
+export const PII_SEALED_SHAPE_SQL_REGEX = `${PII_SEALED_HEAD_PATTERN}[A-Za-z0-9+/]+={0,2}$`;
 
 const PII_SEALED_SHAPE = new RegExp(PII_SEALED_SHAPE_SQL_REGEX);
 

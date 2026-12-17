@@ -159,7 +159,7 @@ import { CreatorAccessService } from '../modules/access/creator-access.js';
 import { ChangeReadGate } from '../modules/access/change-read-gate.js';
 import { GroupsAdminService } from '../modules/access/groups-admin.service.js';
 import { UserAccessRemovalService } from '../modules/access/user-access-removal.service.js';
-import { DbRolesGroupsStore, GROUP_KIND, ROLE_KIND, RolesGroups, type IRolesGroups } from '../modules/roles-groups/index.js';
+import { DbRolesGroupsStore, GROUP_KIND, ROLE_KIND, RolesGroups, principalHistoryErasure, type IRolesGroups } from '../modules/roles-groups/index.js';
 // The implementations, from their files: the module entries offer them as
 // types only, so nothing that imports an entry loads a service.
 import { SkillService } from '../modules/skills/skills.service.js';
@@ -2670,6 +2670,8 @@ async function buildCoreServices(
     managedSignInErasure(secretsVaultService),
     // Files in transit: their records are in the shared state and name the account.
     agentTransferErasure([agentUploadStore, agentDownloadStore]),
+    // The earlier versions of roles and groups, which list their members.
+    principalHistoryErasure(),
     // Their personal spaces, with everything in them.
     personalSpaceErasure({ spaces: spaceStore, principals: principalStore, gone: spacesGone }),
   ]);

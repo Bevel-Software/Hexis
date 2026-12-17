@@ -105,7 +105,7 @@ function foldersOf(path: string): string[] {
 function idOfFile(input: UpsertFileInput): string {
   if (input.kind === 'skill') {
     const parts = input.path.split('/');
-    const frontmatter = (input.meta?.frontmatter as Record<string, unknown> | undefined) ?? {};
+    const frontmatter = frontmatterOf(input.content ?? '') ?? {};
     return resolveDeclaredId(frontmatter, parts.length > 1 ? parts[parts.length - 2]! : 'skill');
   }
   const id = baseName(input.path).replace(/\.md$/i, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
@@ -123,15 +123,14 @@ export function fileNodeKind(path: string): string {
   return 'file';
 }
 
-/** What a file's frontmatter says, as plain JSON; null when it has none or it does not parse to a mapping. */
+/** What a file's frontmatter says; null when it has none or it does not parse to a mapping. */
 function frontmatterOf(text: string): Record<string, unknown> | null {
   const split = extractFrontmatter(text);
   if (!split) return null;
   try {
     const parsed: unknown = parseYaml(split.frontmatter);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    // Through JSON, so a date reads the same before and after the database holds it.
-    return JSON.parse(JSON.stringify(parsed)) as Record<string, unknown>;
+    return parsed as Record<string, unknown>;
   } catch {
     return null;
   }
@@ -140,12 +139,12 @@ function frontmatterOf(text: string): Record<string, unknown> | null {
 /**
  * What the node of the file at `path` of a space holds, from the file's name
  * and its text (null for a file whose text is not kept): its kind, its name,
- * the id it declares and its frontmatter. One shaping for a file read from a
- * repository and for one saved to a space kept in the database.
+ * and the id it declares. One shaping for a file read from a repository and
+ * for one saved to a space kept in the database. The frontmatter is not kept
+ * beside the text: it can name people, and only the text is encrypted.
  */
 export function fileNodeInput(spaceId: string, path: string, content: string | null): UpsertFileInput {
   const markdown = content !== null && path.toLowerCase().endsWith('.md');
-  const frontmatter = markdown ? frontmatterOf(content) : null;
   return {
     spaceId,
     path,
@@ -153,7 +152,6 @@ export function fileNodeInput(spaceId: string, path: string, content: string | n
     name: baseName(path),
     content,
     publicId: markdown ? extractFrontmatterId(content) : null,
-    meta: frontmatter ? { frontmatter } : {},
   };
 }
 
@@ -192,7 +190,7 @@ function folderClaimsOf(inputs: readonly UpsertFileInput[]): FolderClaim[] {
   const claims: FolderClaim[] = [];
   for (const input of inputs) {
     if (input.kind !== ACCESS_FILE_NODE_KIND || !input.path.includes('/')) continue;
-    const folderId = (input.meta?.frontmatter as Record<string, unknown> | undefined)?.folder;
+    const folderId = frontmatterOf(input.content ?? '')?.folder;
     if (typeof folderId === 'string' && UUID.test(folderId)) claims.push({ path: input.path.slice(0, input.path.lastIndexOf('/')), folderId });
   }
   return claims;

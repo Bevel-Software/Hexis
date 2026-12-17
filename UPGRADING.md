@@ -47,6 +47,26 @@ steps, but the first start after an upgrade can take a little longer.
   cannot mirror a change request as a pull request on GitHub. An App
   made from the Deployment page after the upgrade has it.
 
+### What spaces keep in the database is encrypted (next release)
+
+Content moves into the database with this release, and it is encrypted there
+with the key derived from `SECRETS_ENC_KEY`, as names and addresses already
+are: the text of every page and file, its earlier versions, changes waiting
+to be committed, the members of roles and groups, and the people named in
+access rules and access requests.
+
+- **Keep a copy of `SECRETS_ENC_KEY`, and not beside the backups.** Without
+  it a database backup gives back no page text; whoever has both can read
+  everything. Content in a space with a repository is in git
+  too; a personal space is in the database only.
+- **The database takes more room**, about a third more than the text itself,
+  and encrypted text does not compress.
+- **Names of places are not encrypted**, as before: file paths, branch names,
+  and the names of spaces, roles and groups. A personal space is named after
+  its owner.
+- **Erasing an account** also takes the person out of the earlier versions of
+  roles and groups.
+
 ### No repository is the default one (next release)
 
 A deployment set up before spaces has one repository that everything used
