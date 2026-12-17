@@ -4896,9 +4896,9 @@ export class GitService implements IGitService {
     const repoRelativePath = this.stripRepoPrefix(relativePath);
     // Published history and one commit of it: no turn at the workspace (see `changedFilesForPr`).
     const cwd = await this.repoDir(workspaceId);
-    const baseRef = await this.resolvePublishedBranchRef(cwd, baseBranch);
+    const { sha: baseSha } = await this.resolvePublishedBranch(cwd, baseBranch);
     try {
-      await this.git(cwd, ['merge-base', '--is-ancestor', sha, baseRef]);
+      await this.git(cwd, ['merge-base', '--is-ancestor', sha, baseSha]);
     } catch (err) {
       if ((err as { exitCode?: number }).exitCode === 1) {
         throw new VersionControlDomainError(
