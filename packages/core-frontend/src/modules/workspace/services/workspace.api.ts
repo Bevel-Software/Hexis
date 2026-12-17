@@ -39,12 +39,26 @@ export class WorkspaceApiError extends Error {
  * forces the backend to bootstrap (clone) the workspace if it's the
  * first access, so it's the safer choice on initial load and on branch
  * switches.
+ *
+ * The answer carries the branch's whole file tree, which takes seconds on a
+ * large knowledge base: a caller that goes on to one file uses
+ * {@link openBranch}.
  */
 export async function getOrCreateWorkspace(
   branch?: string,
 ): Promise<{ workspace: WorkspaceInfo; fileTree: FileTreeEntry }> {
   const qs = branch ? `?branch=${encodeURIComponent(branch)}` : '';
   const res = await authFetch(`/api/workspace${qs}`);
+  if (!res.ok) throw new WorkspaceApiError(res.status);
+  return res.json();
+}
+
+/**
+ * {@link getOrCreateWorkspace} without the file tree, for a caller that reads
+ * or writes files it already has the paths of.
+ */
+export async function openBranch(branch: string): Promise<{ workspace: WorkspaceInfo }> {
+  const res = await authFetch(`/api/workspace?branch=${encodeURIComponent(branch)}&tree=0`);
   if (!res.ok) throw new WorkspaceApiError(res.status);
   return res.json();
 }

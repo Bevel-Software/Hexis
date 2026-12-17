@@ -25,7 +25,7 @@ import { cancelPullRequest } from '../../../pr';
 import { useFileAccess, offersManageAccess } from '../../../access';
 import { proposeChange, suggestionBranchFor, listSkillAccessRequests, answerSkillAccessRequest } from '../../services/library.api';
 import {
-  getOrCreateWorkspace,
+  openBranch,
   writeFile,
   type SkillToolWarning,
 } from '../../../workspace';
@@ -589,7 +589,7 @@ export function SkillPage({
    * save the Knowledge editor performs, minus the app switch.
    */
   async function saveDirect(content: string) {
-    const { workspace } = await getOrCreateWorkspace(homeBranch);
+    const { workspace } = await openBranch(homeBranch);
     const saved = await writeFile(workspace.id, `${workspace.kbDirName}/${fileRepoPath}`, content);
     // Only a SKILL.md save has a say: a bundled file's answer carries no
     // warnings, and taking it as "none" would hide the loaded skill's.

@@ -9,7 +9,7 @@ const gitApi = vi.hoisted(() => ({
 }));
 vi.mock('../../git/services/git.api', () => gitApi);
 const wsApi = vi.hoisted(() => ({
-  getOrCreateWorkspace: vi.fn(async () => ({
+  openBranch: vi.fn(async () => ({
     workspace: { id: 'sugg-ws', kbDirName: 'knowledge-base' },
   })),
   writeFile: vi.fn(async () => {}),

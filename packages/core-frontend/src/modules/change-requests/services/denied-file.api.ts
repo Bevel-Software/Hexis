@@ -1,5 +1,5 @@
 import { fetchFileAccess } from '../../access';
-import { getOrCreateWorkspace } from '../../workspace';
+import { openBranch } from '../../workspace';
 import { failureReason, isDenial, nearestRuleFolder, type ReadFailure } from '../utils/readFailure';
 
 /**
@@ -26,7 +26,7 @@ export async function governingRuleFolder(
   repoRelativePath: string,
 ): Promise<string | null> {
   try {
-    const { workspace } = await getOrCreateWorkspace(branch);
+    const { workspace } = await openBranch(branch);
     const access = await fetchFileAccess(workspace.id, repoRelativePath);
     // Grants AND denials: a 403 is as often a `deny` written nearer the file
     // as it is a grant the reader is missing, and the folder worth asking
