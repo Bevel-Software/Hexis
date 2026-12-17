@@ -175,7 +175,7 @@ describe.skipIf(!PG_ADMIN_URL)('DbNodeStore', () => {
     expect(await store.byPath(space, 'archive/2026/sub/b.md')).toMatchObject({ id: before.id, version: before.version, content: before.content });
 
     // Another name and the kind it says make none either; another kind alone does.
-    const top = file(space, 'moved/top.md');
+    const top = file(space, 'moved/top.md', (await store.byPath(space, 'moved/top.md'))!.content!);
     const renamed = (await store.upsertFile({ ...top, name: 'top.txt', kind: 'renamed-kind' })).node;
     expect(renamed).toMatchObject({ name: 'top.txt', kind: 'renamed-kind', version: 1 });
     expect((await store.upsertFile({ ...top, name: 'top.txt', kind: 'other-kind' })).node).toMatchObject({ kind: 'other-kind', version: 2 });

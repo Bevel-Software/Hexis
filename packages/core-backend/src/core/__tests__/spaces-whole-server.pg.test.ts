@@ -310,8 +310,8 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
       expect((await p.tool('read_file', { branch: 'main', path })).body.content).toBe(WELCOME);
       expect((await p.tool('get_access', { path: String(made.body.path) })).body).toMatchObject({ mayChange: true });
       // The same refusals as in the app.
-      expect((await p.tool('create_space', { name: 'made by agent', app: 'skills' })).body.kind).toBe('space-name-taken');
-      expect((await p.tool('create_space', { name: 'Other', app: 'knowledge', repository: 'acme/kb' })).body.kind).toBe('repository-not-connected');
+      expect(await p.tool('create_space', { name: 'made by agent', app: 'skills' })).toMatchObject({ status: 409, body: { kind: 'space-name-taken' } });
+      expect(await p.tool('create_space', { name: 'Other', app: 'knowledge', repository: 'acme/kb' })).toMatchObject({ status: 404, body: { kind: 'repository-not-connected' } });
     },
     PG_TEST_TIMEOUT,
   );
