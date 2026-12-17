@@ -540,10 +540,10 @@ export function commitMessage(paths: readonly string[]): string {
 
 /**
  * Runs {@link DraftBundler.bundleDue} every `everyMs` while started: the
- * window's end for every draft. At least once a window, so that a window
- * shorter than thirty seconds is kept, and at most once a second. Started and
- * stopped with the commit worker, so only the process holding its lease
- * bundles on a schedule.
+ * window's end for every draft. By default every thirty seconds, or twice a
+ * window when the window is shorter than a minute, so that a short window is
+ * kept too; never more than once a second. Started and stopped with the commit
+ * worker, so only the process holding its lease bundles on a schedule.
  */
 export class DraftBundleWorker {
   private timer: NodeJS.Timeout | null = null;
@@ -552,7 +552,7 @@ export class DraftBundleWorker {
   constructor(
     private readonly bundler: Pick<DraftBundler, 'bundleDue'>,
     private readonly windowMs: number,
-    private readonly everyMs = Math.max(1_000, Math.min(30_000, windowMs)),
+    private readonly everyMs = Math.max(1_000, Math.min(30_000, windowMs / 2)),
   ) {}
 
   start(): void {

@@ -187,7 +187,7 @@ export const fileToolsOverNodes = (kind: SpaceUnderTest, setup: Setup = SPACES[k
     const nodes = await p.core.spaces.files.filesBelow(s.id, '');
     // Each file by the id git gives its content: one git call, however many files there are.
     const inGit = new Map(
-      (await git(s.remote, 'ls-tree', '-r', '-z', '--format=%(objectname) %(path)', 'main'))
+      (await git(s.remote, '-c', 'core.quotePath=false', 'ls-tree', '-r', '-z', '--format=%(objectname) %(path)', 'main'))
         .split('\0')
         .filter((line) => line !== '')
         .map((line) => [line.slice(line.indexOf(' ') + 1), line.slice(0, line.indexOf(' '))] as const)

@@ -323,10 +323,10 @@ describe('the bundling window and its worker', () => {
     }
   });
 
-  it('looks every thirty seconds, and every window when the window is shorter', async () => {
+  it('looks every thirty seconds, twice a window when the window is short, and never more than once a second', async () => {
     vi.useFakeTimers();
     try {
-      for (const [windowMs, everyMs] of [[180_000, 30_000], [5_000, 5_000], [10, 1_000]] as const) {
+      for (const [windowMs, everyMs] of [[180_000, 30_000], [10_000, 5_000], [10, 1_000]] as const) {
         let passes = 0;
         const worker = new DraftBundleWorker({ bundleDue: async () => void (passes += 1) }, windowMs);
         worker.start();

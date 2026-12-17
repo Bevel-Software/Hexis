@@ -44,6 +44,7 @@ on every pull request, each as a check of its own.
 | --- | --- | --- |
 | `*.test.ts` | One rule or one part. No database, no git, no server. | `pnpm test` |
 | `*.git.test.ts`, `*.pg.test.ts` | One part against real git or a real Postgres. | `pnpm test:integration` |
+| `*.live.test.ts` | One part against a real third-party API. Skipped without an API key, so never in CI. | `pnpm test:live` |
 | `*.server.test.ts` | A whole Hexis: HTTP, the agent tools, git and Postgres. | `pnpm test:server` |
 
 - Run these in `packages/core-backend`. The tests that need Postgres skip
@@ -51,3 +52,5 @@ on every pull request, each as a check of its own.
 - Start with a unit test. Write a full-server test only for what shows when the
   parts meet, such as a tool call that has to end up in git. The cases of one
   rule belong in the unit tests, not in a server test each.
+- Wait for what the server does after it answered with `eventually`
+  (`src/__tests__/eventually.ts`), not with a fixed sleep.

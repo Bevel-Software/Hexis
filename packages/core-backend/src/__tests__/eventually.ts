@@ -10,7 +10,7 @@ export async function eventually<T>(
   ms = 60_000,
   everyMs = 50,
 ): Promise<T> {
-  const until = Date.now() + ms;
+  const until = performance.now() + ms;
   let last: unknown;
   for (;;) {
     try {
@@ -20,7 +20,7 @@ export async function eventually<T>(
     } catch (err) {
       last = err;
     }
-    if (Date.now() > until) throw new Error(`${what} did not happen within ${ms} ms${last ? `: ${String(last)}` : ''}`);
+    if (performance.now() > until) throw new Error(`${what} did not happen within ${ms} ms${last ? `: ${String(last)}` : ''}`);
     await new Promise((resolve) => setTimeout(resolve, everyMs));
   }
 }

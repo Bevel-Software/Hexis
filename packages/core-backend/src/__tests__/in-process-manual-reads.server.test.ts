@@ -318,8 +318,9 @@ describe.skipIf(!PG_ADMIN_URL)('in-process manual reads core services offer a de
     expect((await core.readExternalManualForBearer(key)).tools.length).toBeGreaterThan(0);
   });
 
-  // Both reads are held to the limit of `shared/loop-time-limit.ts`, whose own
-  // tests hold it to what it does when the event loop is held busy.
+  // The event loop keeps turning here, so the limit runs on the clock. That a
+  // stretch the loop is held for does not use it up is tested where the limit
+  // is made (`shared/__tests__/loop-time-limit.test.ts`).
   it('gives up on a read that never settles once the 15 second limit is spent, by throwing', async () => {
     const { core } = platform;
     const key = (await core.externalApiKeyService.mint(platform.adminId, 'never')).plaintext;

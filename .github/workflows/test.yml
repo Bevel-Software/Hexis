@@ -73,7 +73,8 @@ jobs:
 
       - run: pnpm --filter @bevel-software/platform-core-backend exec vitest run --project ${{ matrix.project }} --shard=${{ matrix.shard }}
         env:
-          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+          # Not for the unit tests: they need no database, and one that does belongs in another group.
+          TEST_DATABASE_URL: ${{ matrix.project != 'unit' && 'postgres://postgres:postgres@localhost:5432/postgres' || '' }}
 
       # The server application's own suites need the database too. They are few, and go with the second half of the integration tests.
       - if: matrix.app
