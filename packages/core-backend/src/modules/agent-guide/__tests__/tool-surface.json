@@ -95,6 +95,20 @@
       "body.name (required)"
     ]
   },
+  "create_space": {
+    "servedTo": [
+      "MCP",
+      "in-app agent"
+    ],
+    "arguments": [
+      "body.app (required): knowledge | skills",
+      "body.folder",
+      "body.name (required)",
+      "body.repository",
+      "body.repositoryBranch",
+      "body.syncDirection: hexis | both"
+    ]
+  },
   "delete_branch": {
     "servedTo": [
       "MCP",

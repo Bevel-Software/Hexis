@@ -27,6 +27,11 @@ A space may be kept in a git repository of its own. Its paths read the same
 on the default branch. One call takes paths in the spaces of one repository;
 a call that mixes two is refused (`space-branch-mismatch`), so make two calls.
 
+`create_space` makes a shared space, empty or from a GitHub repository. Use it
+when the person asks for a space, not to find a place for a file. It needs the
+"Create Spaces" role, and nobody but the person and admins sees the new space
+until you share it with `set_access`.
+
 In a Knowledge space, subfolders, naming and whether a topic is one file or
 twenty are yours to decide. A Skills & Tools space holds shared skills at any
 depth: the folder that holds a `SKILL.md` is the skill, and the folders above

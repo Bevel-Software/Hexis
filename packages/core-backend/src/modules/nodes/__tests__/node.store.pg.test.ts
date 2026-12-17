@@ -174,6 +174,12 @@ describe.skipIf(!PG_ADMIN_URL)('DbNodeStore', () => {
     // The same node, at the same version: a move makes none.
     expect(await store.byPath(space, 'archive/2026/sub/b.md')).toMatchObject({ id: before.id, version: before.version, content: before.content });
 
+    // Another name and the kind it says make none either; another kind alone does.
+    const top = file(space, 'moved/top.md');
+    const renamed = (await store.upsertFile({ ...top, name: 'top.txt', kind: 'renamed-kind' })).node;
+    expect(renamed).toMatchObject({ name: 'top.txt', kind: 'renamed-kind', version: 1 });
+    expect((await store.upsertFile({ ...top, name: 'top.txt', kind: 'other-kind' })).node).toMatchObject({ kind: 'other-kind', version: 2 });
+
     expect(await store.move(space, 'nothing/here', 'somewhere')).toBe(0);
     expect(await store.move(space, 'docsx.md', 'docsx.md')).toBe(0);
   });

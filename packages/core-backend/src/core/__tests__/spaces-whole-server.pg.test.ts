@@ -298,6 +298,25 @@ describe.skipIf(!PG_ADMIN_URL)('spaces through the whole server', () => {
   );
 
   it(
+    'an agent makes a space with create_space and writes into it at once',
+    async () => {
+      const p = await startPlatform();
+      const made = await p.tool('create_space', { name: 'Made By Agent', app: 'knowledge' });
+      expect(made.status, JSON.stringify(made.body)).toBe(200);
+      expect(made.body).toMatchObject({ path: `${KB}/Made By Agent`, repository: null });
+      const path = `${String(made.body.path)}/Welcome.md`;
+      const written = await p.tool('write_file', { branch: 'main', path, content: WELCOME });
+      expect(written.status, JSON.stringify(written.body)).toBe(200);
+      expect((await p.tool('read_file', { branch: 'main', path })).body.content).toBe(WELCOME);
+      expect((await p.tool('get_access', { path: String(made.body.path) })).body).toMatchObject({ mayChange: true });
+      // The same refusals as in the app.
+      expect((await p.tool('create_space', { name: 'made by agent', app: 'skills' })).body.kind).toBe('space-name-taken');
+      expect((await p.tool('create_space', { name: 'Other', app: 'knowledge', repository: 'acme/kb' })).body.kind).toBe('repository-not-connected');
+    },
+    PG_TEST_TIMEOUT,
+  );
+
+  it(
     'lists and serves a skill kept in a Skills & Tools space of another repository, wherever in the space it is',
     async () => {
       const p = await startPlatform();

@@ -19,6 +19,7 @@ import { registerChangeRequestReadTools } from '../../version-control/agent-tool
 import { registerWorkspaceTools } from '../../workspace/workspace.tools.js';
 import { registerSkillsTools } from '../../skills/index.js';
 import { registerPluginsTools } from '../../plugins/index.js';
+import { registerSpacesTools } from '../../spaces/index.js';
 import { registerToolManualsTools } from '../../tool-manuals/index.js';
 import { registerEmbedTools } from '../../embed/embed.tools.js';
 import { registerAgentGuideTool } from '../../agent-guide/index.js';
@@ -89,6 +90,7 @@ const WRITERS = [
   'open_change_request',
   'update_change_request',
   'create_plugin',
+  'create_space',
   'my_plugin',
 ];
 
@@ -124,6 +126,7 @@ function platformRegistry(): ToolRegistry {
   );
   registerSkillsTools(registry, express.Router(), pass, handler, nothing);
   registerPluginsTools(registry, kb);
+  registerSpacesTools(registry, express.Router(), pass, handler, { spaces: nothing, mayManage: nothing, kbDirName: kb.kbDirName, publicFrontendUrl: 'https://kb.example' });
   registerEmbedTools(registry, express.Router(), pass, handler, {
     embedService: nothing,
     kb,
