@@ -1082,7 +1082,6 @@ export class McpService {
       // probe's verdict rides below, so a hidden invalid skill costs one read
       // and its refusal stands even where a reissued read would no longer
       // find the skill and would downgrade it to "Unknown skill".
-      const started = performance.now();
       let probed: { skill: LoadedSkill } | { invalid: { field: string; message: string }[] } | null | undefined;
       if (offerOnboard && request.params.name === ONBOARD_PROMPT.name) {
         const released = await this.skillListOf(loopbackBearer);
@@ -1097,6 +1096,9 @@ export class McpService {
           probed = held;
         }
       }
+      // The recorded duration covers the read that answers the prompt, not the
+      // onboard probe that may run before it.
+      const started = performance.now();
       const read = probed ?? (await this.skillOf(loopbackBearer, request.params.name));
       const served = read !== null && 'skill' in read ? read.skill : null;
       // A prompt IS a skill read, the same event `get_skill` produces. A
