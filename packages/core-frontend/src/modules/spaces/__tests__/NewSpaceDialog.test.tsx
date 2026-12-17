@@ -7,6 +7,7 @@ vi.mock('../../../lib/api', () => ({
   authFetch: (...args: unknown[]) => mockAuthFetch(...args),
 }));
 
+import { AdminContext, type AdminContextValue } from '../../admin';
 import { NewSpaceDialog } from '../components/NewSpaceDialog';
 import type { ConnectedRepositories, SpaceApp } from '..';
 import type { RepositoryContents } from '../services/spaces.api';
@@ -19,14 +20,16 @@ import { SpacesHarness } from './SpacesHarness';
  * the request the server reads for both kinds of space, and that a refusal
  * is shown in the server's words.
  */
-function renderDialog(server: ReturnType<typeof spacesServer>, app: SpaceApp = 'knowledge') {
+function renderDialog(server: ReturnType<typeof spacesServer>, app: SpaceApp = 'knowledge', isAdmin = false) {
   mockAuthFetch.mockImplementation(server.fetch);
   const onCreated = vi.fn();
   const onClose = vi.fn();
   render(
-    <SpacesHarness>
-      <NewSpaceDialog app={app} onCreated={onCreated} onClose={onClose} />
-    </SpacesHarness>,
+    <AdminContext.Provider value={{ isAdmin } as AdminContextValue}>
+      <SpacesHarness>
+        <NewSpaceDialog app={app} onCreated={onCreated} onClose={onClose} />
+      </SpacesHarness>
+    </AdminContext.Provider>,
   );
   return { onCreated, onClose };
 }
@@ -161,6 +164,24 @@ describe('NewSpaceDialog', () => {
       expect(button('Back')).toBeInTheDocument();
       // Nothing to continue with until a repository is picked.
       expect(within(dialog()).queryByRole('button', { name: 'Continue' })).toBeNull();
+    });
+
+    it('leads an admin to where the connected repositories are changed, also when there is none', async () => {
+      const { onClose } = renderDialog(spacesServer({ mayManage: true, repositories: { connected: true, repositories: [] } }), 'knowledge', true);
+      await git();
+      expect(await screen.findByText('The GitHub connection reaches no repository yet.')).toBeInTheDocument();
+      const link = within(dialog()).getByRole('link', { name: 'Change which repositories are connected' });
+      expect(link).toHaveAttribute('href', '/deployment#github');
+      await userEvent.click(link);
+      expect(onClose).toHaveBeenCalled();
+      expect(screen.getByLabelText('address')).toHaveTextContent('/deployment');
+    });
+
+    it('tells anyone else that an admin can change them', async () => {
+      renderDialog(spacesServer({ mayManage: true, repositories: ORGANISATION }));
+      await git();
+      expect(await screen.findByText(/An admin can connect more repositories on the Deployment page/)).toBeInTheDocument();
+      expect(within(dialog()).queryByRole('link')).toBeNull();
     });
 
     it('connects the picked repository with no token, named after the repository', async () => {

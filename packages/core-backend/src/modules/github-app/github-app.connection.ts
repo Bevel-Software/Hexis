@@ -238,8 +238,7 @@ export class GitHubAppConnection {
     if (!this.permits(repository)) return null;
     const reached = (await this.repositories()).repositories.find((r) => r.fullName.toLowerCase() === repository.trim().toLowerCase());
     const token = this.token();
-    // Hexis saves into a mirror: a repository it may only read is not one to pick from.
-    if (!reached || !reached.writable || !token) return null;
+    if (!reached || !token) return null;
     const branches = await this.client.branchesOf(token, reached.fullName);
     const read = branch && branches.includes(branch) ? branch : reached.defaultBranch || branches[0] || '';
     return {

@@ -1773,10 +1773,8 @@ async function buildCoreServices(
     connectedRepositories: async () => {
       if (!githubApp.credentials() || !githubApp.installationId()) return null;
       const { repositories } = await githubApp.repositories();
-      // Hexis saves into a mirror: one it may only read is not offered.
-      return repositories
-        .filter((repository) => repository.writable)
-        .map((repository) => ({ fullName: repository.fullName, url: `https://github.com/${repository.fullName}.git` }));
+      // Whether Hexis may save into one is proven when a space is made from it (`connectedMirror`).
+      return repositories.map((repository) => ({ fullName: repository.fullName, url: `https://github.com/${repository.fullName}.git` }));
     },
     connectedRepositoryInside: (fullName, branch) => githubApp.insideOf(fullName, branch),
     first: {

@@ -105,9 +105,12 @@ function github(
       const names = covered();
       return json(200, {
         total_count: names.length,
-        repositories: names.map((full_name) => ({ full_name, private: true, default_branch: 'main', permissions: { push: true } })),
+        // An app is no person: GitHub may say false of every permission here, whatever the app may do.
+        repositories: names.map((full_name) => ({ full_name, private: true, default_branch: 'main', permissions: { admin: false, push: false, pull: false } })),
       });
     }
+    if (url.includes('/branches?')) return json(200, [{ name: 'main' }, { name: 'next' }]);
+    if (url.includes('/contents?')) return json(200, [{ name: 'Sales', type: 'dir' }, { name: 'README.md', type: 'file' }]);
     return json(404, { message: 'Not Found' });
   }) as typeof fetch;
   return { client: new GitHubAppClient(impl, Date.now, 150), calls, tokensIssued: () => issued };
@@ -736,14 +739,20 @@ describe('installing the app, and whose installation it is', () => {
 describe('the repositories an installation reaches', () => {
   it('lists them by name, with the installation token', async () => {
     const d = deployment({ env: { ...APP_ENV, GITHUB_APP_INSTALLATION_ID: '77' }, world: { repositories: ['acme/zeta', 'acme/kb'] } });
-    expect(await d.connection.repositories()).toEqual({
+    expect(await d.connection.repositories()).toMatchObject({
       repositories: [
-        { fullName: 'acme/kb', private: true, defaultBranch: 'main', writable: true },
-        { fullName: 'acme/zeta', private: true, defaultBranch: 'main', writable: true },
+        { fullName: 'acme/kb', private: true, defaultBranch: 'main' },
+        { fullName: 'acme/zeta', private: true, defaultBranch: 'main' },
       ],
       more: false,
     });
     expect(d.hub.calls.at(-1)!.authorization).toBe('Bearer installation-token-1');
+  });
+
+  it('shows what is inside one, whatever permissions GitHub lists with it', async () => {
+    const d = deployment({ env: { ...APP_ENV, GITHUB_APP_INSTALLATION_ID: '77' }, world: { repositories: ['acme/kb'] } });
+    expect(await d.connection.insideOf('acme/kb')).toEqual({ defaultBranch: 'main', branch: 'main', branches: ['main', 'next'], folders: ['Sales'] });
+    expect(await d.connection.insideOf('acme/other')).toBeNull();
   });
 
   it('lists none, and asks GitHub nothing, on a deployment that has no connection', async () => {
