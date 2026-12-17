@@ -1929,6 +1929,7 @@ class BranchHandle extends BufferedBranch {
         const to = await containedPath(repoDir, op.to);
         await fs.mkdir(path.dirname(to), { recursive: true });
         await fs.rename(from, to);
+        await pruneEmptyDirs(repoDir, path.dirname(from));
         // Recorded AFTER the rename, unlike a write's pre-record: rename
         // cannot leave a partial destination (it either happened or errored
         // with the target untouched), and pre-recording would let the
@@ -1940,6 +1941,7 @@ class BranchHandle extends BufferedBranch {
         this.applied.add(op.path);
         const abs = await containedPath(repoDir, op.path);
         await fs.rm(abs, { force: true });
+        await pruneEmptyDirs(repoDir, path.dirname(abs));
       }
     }
   }
@@ -2043,6 +2045,20 @@ type PhaseBranch = BranchHandle | StoreBranchHandle;
 function lazyOnce<T>(fn: () => Promise<T>): () => Promise<T> {
   let p: Promise<T> | undefined;
   return () => (p ??= fn());
+}
+
+/**
+ * Remove `dir` and then each parent while it is empty, stopping below the
+ * repo root. Git does not track an empty folder, so only the working clone
+ * keeps one, and a later boot would read it as content (an empty `skills/`
+ * makes a legacy plugin).
+ */
+async function pruneEmptyDirs(repoDir: string, dir: string): Promise<void> {
+  const root = path.resolve(repoDir);
+  for (let d = path.resolve(dir); d.startsWith(root + path.sep); d = path.dirname(d)) {
+    // Fails on a folder that still holds anything: that ends the walk.
+    if (!(await fs.rmdir(d).then(() => true, () => false))) return;
+  }
 }
 
 /**

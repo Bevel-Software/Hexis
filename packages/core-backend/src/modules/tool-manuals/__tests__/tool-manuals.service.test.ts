@@ -112,6 +112,31 @@ describe('ToolManualService', () => {
     expect(target?.healthCheck?.headers).toEqual({ 'X-Key': '${PROBE_ONLY_KEY}' });
   });
 
+  test('a stdio server naming the plugin placeholders has no variable to set up', async () => {
+    // ${PLUGIN_ROOT}, ${PLUGIN_DATA} and ${CLAUDE_PLUGIN_ROOT} are expanded by
+    // the local runtime against its plugin copy. They are not secrets, so a
+    // stdio server that names them must not show an admin variable.
+    const dir = join(root, wsId, KB_DIR, 'Plugins', 'ops');
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, 'mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          my_skill: {
+            type: 'stdio',
+            command: 'node',
+            args: ['${PLUGIN_ROOT}/mcp-server/index.mjs', '${CLAUDE_PLUGIN_ROOT}/x'],
+            env: { DATA: '${PLUGIN_DATA}' },
+          },
+        },
+      }),
+    );
+    await writeFile(join(dir, 'plugin.json'), JSON.stringify({ name: 'ops' }));
+
+    const summary = (await svc().listAccessible('user@x.eu')).find((m) => m.name === 'my_skill')!;
+    expect(summary.variables ?? []).toEqual([]);
+  });
+
   test('builds a call template only for the probe that actually dials one', async () => {
     // The template is dialled by exactly one probe: an `mcp` manual, reachable
     // from this process, that declared no health check. Building it for the

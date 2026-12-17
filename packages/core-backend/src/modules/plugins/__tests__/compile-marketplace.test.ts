@@ -451,6 +451,20 @@ describe('compileMarketplace', () => {
     expect(tree.plugins).toEqual(['gtm', 'skills-and-knowledge', 'hexis-all']);
   });
 
+  it('wraps a flat hooks.json in `hooks`, as Claude Code requires', async () => {
+    const flat = { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo hi' }] }] };
+    await write('Plugins/GTM/hooks/hooks.json', JSON.stringify(flat));
+    const tree = await compiler.compileFor({ userEmail: 'sam@x.io' });
+    expect(json(tree, 'plugins/gtm/hooks/hooks.json')).toEqual({ hooks: flat });
+  });
+
+  it('ships a hooks.json that already has `hooks` as it is', async () => {
+    const wrapped = JSON.stringify({ description: 'x', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'true' }] }] } });
+    await write('Plugins/GTM/hooks/hooks.json', wrapped);
+    const tree = await compiler.compileFor({ userEmail: 'sam@x.io' });
+    expect(text(tree, 'plugins/gtm/hooks/hooks.json')).toBe(wrapped);
+  });
+
   it('a manifest name that is no identifier is ignored, with a warning — the folder names the plugin', async () => {
     // A hostile or mistaken manifest name must never become a path segment
     // that escapes the compiled tree, nor an identity grants could spell.

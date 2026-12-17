@@ -402,6 +402,37 @@ it('tells the workspace layer about every working copy it deletes', async () => 
 });
 
 describe('KbStartupRunner', () => {
+  it('removes the folders a move or a remove leaves empty, up to but not including the KB root', async () => {
+    await populatedUpstream();
+    const there = (repo: string, rel: string) => fs.access(path.join(repo, rel)).then(() => true, () => false);
+    await makeRunner([
+      step('seed', async (ctx) => {
+        const b = await ctx.defaultBranch();
+        b.write('a/b/one.md', 'one');
+        b.write('a/keep.md', 'keep');
+        b.write('c/d/two.md', 'two');
+        b.write('top.md', 'top');
+        return { outcome: 'ok' };
+      }),
+      step('tidy', async (ctx) => {
+        const b = await ctx.defaultBranch();
+        b.move('a/b/one.md', 'x/one.md');
+        b.remove('c/d/two.md');
+        b.remove('top.md');
+        return { outcome: 'ok' };
+      }),
+      step('check', async (ctx) => {
+        const repo = await (await ctx.defaultBranch()).repoDir();
+        expect(await there(repo, 'a/b')).toBe(false); // emptied by the move
+        expect(await there(repo, 'a/keep.md')).toBe(true); // a parent that still holds a file stays
+        expect(await there(repo, 'c')).toBe(false); // emptied by the remove, walked up
+        expect(await there(repo, 'x/one.md')).toBe(true);
+        expect(await there(repo, '.git')).toBe(true); // the KB root stays
+        return { outcome: 'ok' };
+      }),
+    ]).runAll();
+  });
+
   it('seeds an empty remote with every protected branch before any step runs', async () => {
     const seen: string[] = [];
     await makeRunner([

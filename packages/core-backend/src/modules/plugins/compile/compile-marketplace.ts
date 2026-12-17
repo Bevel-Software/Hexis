@@ -136,11 +136,16 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
   // under `folder` that `ships`, only when the caller may read it, asked by
   // its own repo path. A skill's reference files go through it exactly as a
   // plugin's CONVENTIONS.md does.
-  const copyReadable = async (folder: string, dest: string, ships: (rel: string) => boolean = () => true) => {
+  const copyReadable = async (
+    folder: string,
+    dest: string,
+    ships: (rel: string) => boolean = () => true,
+    ship: (rel: string, content: Buffer) => Buffer = (_rel, content) => content,
+  ) => {
     const abs = path.join(kbRoot, folder);
     for (const rel of await disk.walkFiles(abs, (name) => !NEVER_SHIPPED.has(name))) {
       if (!ships(rel) || !(await readable(`${folder}/${rel}`))) continue;
-      put(`${dest}/${rel}`, await fs.readFile(path.join(abs, rel)));
+      put(`${dest}/${rel}`, ship(rel, await fs.readFile(path.join(abs, rel))));
     }
   };
 
@@ -278,7 +283,7 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
     // the platform's own files (rules, the source manifests, `mcp.json`, all
     // rewritten below), the inline skills (copied by name below), and the
     // hexis-only `.tool` manuals under their extension folder.
-    if (p.folder) await copyReadable(p.folder, base, isPluginOwnFile);
+    if (p.folder) await copyReadable(p.folder, base, isPluginOwnFile, (rel, bytes) => (rel === HOOKS_FILE ? wrappedHooks(bytes) : bytes));
     for (const s of p.skills) {
       await copyReadable(s.path, `${base}/skills/${s.name}`);
     }
@@ -422,6 +427,26 @@ function isPluginOwnFile(rel: string): boolean {
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** Where Claude Code reads a plugin's hooks. */
+const HOOKS_FILE = 'hooks/hooks.json';
+
+/**
+ * A `hooks.json` in the flat format (the event names at the top level, as in
+ * `{"PreToolUse": [...]}`) wrapped as `{"hooks": {...}}`: Claude Code refuses
+ * the file without a top-level `hooks`. A file that has one, or that is no
+ * JSON object, ships as it is.
+ */
+function wrappedHooks(bytes: Buffer): Buffer {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bytes.toString('utf-8'));
+  } catch {
+    return bytes;
+  }
+  if (!isRecord(parsed) || 'hooks' in parsed) return bytes;
+  return Buffer.from(`${JSON.stringify({ hooks: parsed }, null, 2)}\n`, 'utf-8');
 }
 
 /** First by (name, path) order wins; the loser is reported to `onClash`. */

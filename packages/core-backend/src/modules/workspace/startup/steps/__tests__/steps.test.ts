@@ -1063,6 +1063,22 @@ describe('PluginManifestsStep', () => {
     const again = await checkout(DEFAULT_BRANCH);
     expect((await git(again, ['rev-list', '--count', 'HEAD'])).trim()).toBe('2'); // init + one migration commit
   });
+
+  it('writes no manifest for a folder whose skills/ holds only placeholders, and still one for real skills', async () => {
+    // An empty `skills/` (or one with only placeholder files) is what a move
+    // leaves behind, not a plugin.
+    await seedUpstream({
+      'Plugins/Leftover/skills/.gitkeep': '',
+      'Plugins/Leftover/skills/old/.DS_Store': '',
+      'Plugins/Real/skills/deploy/SKILL.md': '---\ndescription: y\n---\n',
+    });
+
+    await makeRunner([new PluginManifestsStep(realDisk(), kbContext)]).runAll();
+
+    const dir = await checkout(DEFAULT_BRANCH);
+    expect(await exists(dir, 'Plugins/Leftover/plugin.json')).toBe(false);
+    expect(await exists(dir, 'Plugins/Real/plugin.json')).toBe(true);
+  });
 });
 
 describe('PluginDisplayNamesStep', () => {
@@ -1599,6 +1615,18 @@ describe('GroupsToPluginsStep — migration edge cases', () => {
       .filter((line) => line.includes('groups-to-plugins: partial'))
       .join(' ');
   }
+
+  it('writes no manifest for a group whose skills/ holds only placeholders, and still one for real skills', async () => {
+    await seedUpstream({
+      'Groups/Leftover/skills/.gitkeep': '',
+      'Groups/Real/skills/deploy/SKILL.md': '---\ndescription: y\n---\n',
+    });
+    await migrate();
+    const dir = await checkout(DEFAULT_BRANCH);
+    expect(await exists(dir, 'Plugins/Leftover/plugin.json')).toBe(false);
+    expect(await exists(dir, 'Plugins/Real/plugin.json')).toBe(true);
+    expect(await exists(dir, 'Plugins/Real/skills/deploy/SKILL.md')).toBe(true);
+  });
 
   it('merges into an existing mcp.json without clobbering what is already there', async () => {
     await seedUpstream({

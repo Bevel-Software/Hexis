@@ -855,6 +855,9 @@ export class ToolManualService implements IToolManualService {
       const name = ref.slice(prefix.length);
       // Reserved names are seeded by the proxy per session — not credentials.
       if (name === 'API_URL' || name === 'CONNECTION_KEY' || declared.has(name)) continue;
+      // Plugin placeholders, expanded by the local runtime against its plugin
+      // copy, are not credentials: no variable for anyone to fill in.
+      if (name === 'PLUGIN_ROOT' || name === 'PLUGIN_DATA' || name === 'CLAUDE_PLUGIN_ROOT') continue;
       m.variables = [...(m.variables ?? []), { name, scope: 'admin' }];
     }
   }

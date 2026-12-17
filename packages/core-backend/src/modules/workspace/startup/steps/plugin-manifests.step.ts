@@ -12,11 +12,11 @@ import type { KbBranch, OnServerStart, ServerStartContext, StepResult } from '..
  * A plugin IS a folder carrying `plugin.json` (or a `plugin.bundle.json`, the
  * read-only customer dialect) — discovery reads nothing else, at any depth.
  * Folders from before the manifest existed have `access.md`, an `mcp.json`,
- * a `skills/` tree or `.tool` manuals and no `plugin.json` beside them; the
- * old scanners read those by position (directly under the plugins root),
- * and this step is what retires that rule: it writes the minimal manifest
- * into each such folder, once, so the position never has to mean anything
- * again.
+ * a non-empty `skills/` tree or `.tool` manuals and no `plugin.json` beside
+ * them; the old scanners read those by position (directly under the plugins
+ * root), and this step is what retires that rule: it writes the minimal
+ * manifest into each such folder, once, so the position never has to mean
+ * anything again.
  *
  * WHICH folders: walk the plugins root; a folder holding either file is a
  * plugin and is not entered. Any other folder is entered first. A folder

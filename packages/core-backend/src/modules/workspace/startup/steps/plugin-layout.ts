@@ -1,3 +1,4 @@
+import path from 'node:path';
 import {
   HEXIS_EXTENSION_NS,
   PLUGIN_MANIFEST_FILE,
@@ -57,7 +58,12 @@ export class PluginLayout {
       ) {
         return true;
       }
-      if (entry.isDirectory() && (entry.name === PLUGIN_SKILLS_DIR || entry.name === HEXIS_EXTENSION_NS)) return true;
+      if (entry.isDirectory() && entry.name === HEXIS_EXTENSION_NS) return true;
+      // An empty `skills/` (or one with only placeholders) is what a move
+      // leaves behind, not a plugin.
+      if (entry.isDirectory() && entry.name === PLUGIN_SKILLS_DIR && (await this.holdsFileIn(path.join(dir, entry.name)))) {
+        return true;
+      }
     }
     return this.hasSkillBeneath(dir);
   }
@@ -75,6 +81,11 @@ export class PluginLayout {
    */
   async hasPluginBeneath(dir: string): Promise<boolean> {
     return this.anyFolderIn(dir, (rel, entries) => rel !== '' && hasManifestEntry(entries));
+  }
+
+  /** Whether a file the walk does not skip sits at any depth under `dir`. */
+  private async holdsFileIn(dir: string): Promise<boolean> {
+    return this.anyFolderIn(dir, (_rel, entries) => entries.some((e) => e.isFile() && !isSkippedEntry(e.name)));
   }
 
   /** The pre-`skills/` shape: `Plugins/<Plugin>/<skill>/SKILL.md`, at any depth (`dir` itself included). */
