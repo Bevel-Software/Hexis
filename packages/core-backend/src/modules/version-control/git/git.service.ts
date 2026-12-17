@@ -4242,11 +4242,17 @@ export class GitService implements IGitService {
     // Fetch outside the mutex (network round-trip) so origin latency can't hold
     // the workspace lock; the lock guards only the local diff work below.
     const cwd = await this.refsCwd(workspaceId);
-    if (!opts.at) await this.fetchPrRefs(cwd, baseBranch, headBranch);
+    // three-dot = changes on head since merge-base
+    if (opts.at) {
+      // Two commits, which nothing changes: read without a turn at the
+      // workspace. A merge holds it through its push, and a request opened to
+      // be read would wait behind every merge, once for each of its reads.
+      return this.prFilesForRange(cwd, `${opts.at.baseSha}...${opts.at.headSha}`, patchCap);
+    }
+    await this.fetchPrRefs(cwd, baseBranch, headBranch);
     return this.mutex.run(workspaceId, async () => {
-      const baseRef = opts.at ? opts.at.baseSha : await this.resolvePublishedBranchRef(cwd, baseBranch);
-      const headRef = opts.at ? opts.at.headSha : await this.resolvePublishedBranchRef(cwd, headBranch);
-      // three-dot = changes on head since merge-base
+      const baseRef = await this.resolvePublishedBranchRef(cwd, baseBranch);
+      const headRef = await this.resolvePublishedBranchRef(cwd, headBranch);
       return this.prFilesForRange(cwd, `${baseRef}...${headRef}`, patchCap);
     });
   }
@@ -4452,8 +4458,8 @@ export class GitService implements IGitService {
     workspaceId: string,
     applied: AppliedChangeRef,
   ): Promise<{ baseSha: string; headSha: string }> {
-    const cwd = await this.refsCwd(workspaceId);
-    return this.mutex.run(workspaceId, async () => this.appliedEnds(cwd, applied));
+    // Commits alone, as in the two reads below: no turn at the workspace (see `changedFilesForPr`).
+    return this.appliedEnds(await this.refsCwd(workspaceId), applied);
   }
 
   /**
@@ -4476,10 +4482,8 @@ export class GitService implements IGitService {
     opts: { patchCap?: number } = {},
   ): Promise<PullRequestFile[]> {
     const cwd = await this.refsCwd(workspaceId);
-    return this.mutex.run(workspaceId, async () => {
-      const { baseSha } = await this.appliedEnds(cwd, applied);
-      return this.prFilesForRange(cwd, `${baseSha}..${applied.mergeSha}`, opts.patchCap ?? 400);
-    });
+    const { baseSha } = await this.appliedEnds(cwd, applied);
+    return this.prFilesForRange(cwd, `${baseSha}..${applied.mergeSha}`, opts.patchCap ?? 400);
   }
 
   /**
@@ -4493,14 +4497,9 @@ export class GitService implements IGitService {
     applied: AppliedChangeRef,
   ): Promise<{ paths: string[]; pairs: ChangedPathPair[] }> {
     const cwd = await this.repoDir(workspaceId);
-    return this.mutex.run(workspaceId, async () => {
-      const { baseSha } = await this.appliedEnds(cwd, applied);
-      const entries = await this.prChangedEntriesForRange(
-        cwd,
-        `${baseSha}..${applied.mergeSha}`,
-      );
-      return { paths: flattenChangedPaths(entries, {}), pairs: changedPathPairs(entries) };
-    });
+    const { baseSha } = await this.appliedEnds(cwd, applied);
+    const entries = await this.prChangedEntriesForRange(cwd, `${baseSha}..${applied.mergeSha}`);
+    return { paths: flattenChangedPaths(entries, {}), pairs: changedPathPairs(entries) };
   }
 
   /**
@@ -4557,15 +4556,11 @@ export class GitService implements IGitService {
     // against. The commits stay readable whatever happens to the ref names.
     const pinned =
       opts.fetch === false ? await this.publishedPrCommits(cwd, baseBranch, headBranch) : null;
-    // What is remembered needs no turn at the workspace: a merge holds it
-    // through its push, and a list would wait behind every merge for nothing.
-    const known = pinned && this.changedEntriesByCommits.get(commitPairKey(pinned.base, pinned.head));
-    if (known) return flattenChangedPaths(known, opts);
-    if (!pinned) {
-      await this.fetchPrRefs(cwd, baseBranch, headBranch);
-    }
+    // Two commits need no turn at the workspace (see `changedFilesForPr`).
+    if (pinned) return flattenChangedPaths(await this.prChangedEntriesBetweenCommits(cwd, pinned.base, pinned.head), opts);
+    await this.fetchPrRefs(cwd, baseBranch, headBranch);
     return this.mutex.run(workspaceId, async () => {
-      const at = pinned ?? (await this.publishedPrEnds(cwd, baseBranch, headBranch));
+      const at = await this.publishedPrEnds(cwd, baseBranch, headBranch);
       return flattenChangedPaths(await this.prChangedEntriesBetweenCommits(cwd, at.base, at.head), opts);
     });
   }
@@ -4590,9 +4585,7 @@ export class GitService implements IGitService {
       }
     }
     const cwd = await this.repoDir(workspaceId);
-    return this.mutex.run(workspaceId, async () =>
-      flattenChangedPaths(await this.prChangedEntriesBetweenCommits(cwd, baseSha, headSha), { forAccessCheck: true }),
-    );
+    return flattenChangedPaths(await this.prChangedEntriesBetweenCommits(cwd, baseSha, headSha), { forAccessCheck: true });
   }
 
   /**
@@ -4663,14 +4656,10 @@ export class GitService implements IGitService {
     const pinned =
       opts.fetch === false ? await this.publishedPrCommits(cwd, baseBranch, headBranch) : null;
     const answer = (entries: NameStatusEntry[]) => ({ paths: flattenChangedPaths(entries, {}), pairs: changedPathPairs(entries) });
-    // Answered without a turn at the workspace, as `changedPathsForPr` does.
-    const known = pinned && this.changedEntriesByCommits.get(commitPairKey(pinned.base, pinned.head));
-    if (known) return answer(known);
-    if (!pinned) {
-      await this.fetchPrRefs(cwd, baseBranch, headBranch);
-    }
+    if (pinned) return answer(await this.prChangedEntriesBetweenCommits(cwd, pinned.base, pinned.head));
+    await this.fetchPrRefs(cwd, baseBranch, headBranch);
     return this.mutex.run(workspaceId, async () => {
-      const at = pinned ?? (await this.publishedPrEnds(cwd, baseBranch, headBranch));
+      const at = await this.publishedPrEnds(cwd, baseBranch, headBranch);
       return answer(await this.prChangedEntriesBetweenCommits(cwd, at.base, at.head));
     });
   }
@@ -4734,8 +4723,8 @@ export class GitService implements IGitService {
 
   /**
    * {@link prChangedEntriesAt} for a pair of COMMITS, read once per pair
-   * (see `changedEntriesByCommits`). The caller holds the reservation, as for
-   * `prChangedEntriesAt`.
+   * (see `changedEntriesByCommits`), whether or not the caller holds the
+   * workspace: what lies between two commits does not change.
    */
   private async prChangedEntriesBetweenCommits(
     cwd: string,
@@ -4818,21 +4807,20 @@ export class GitService implements IGitService {
         throw new VersionControlValidationError(`invalid commit sha: ${sha}`);
       }
     }
+    // No turn at the workspace, as `changedFilesForPr` with `at` takes none.
     const cwd = await this.refsCwd(workspaceId);
-    return this.mutex.run(workspaceId, async () => {
-      let mergeBaseSha: string | null = null;
-      try {
-        const { stdout } = await this.git(cwd, ['merge-base', at.baseSha, at.headSha]);
-        mergeBaseSha = stdout.trim() || null;
-      } catch (err) {
-        // Exit 1 is git's "no common ancestor"; anything else is infra.
-        if ((err as { exitCode?: number }).exitCode !== 1) throw err;
-      }
-      const { stdout: count } = await this.git(cwd, [
-        'rev-list', '--count', `${at.headSha}..${at.baseSha}`,
-      ]);
-      return { mergeBaseSha, behind: Number.parseInt(count.trim(), 10) > 0 };
-    });
+    let mergeBaseSha: string | null = null;
+    try {
+      const { stdout } = await this.git(cwd, ['merge-base', at.baseSha, at.headSha]);
+      mergeBaseSha = stdout.trim() || null;
+    } catch (err) {
+      // Exit 1 is git's "no common ancestor"; anything else is infra.
+      if ((err as { exitCode?: number }).exitCode !== 1) throw err;
+    }
+    const { stdout: count } = await this.git(cwd, [
+      'rev-list', '--count', `${at.headSha}..${at.baseSha}`,
+    ]);
+    return { mergeBaseSha, behind: Number.parseInt(count.trim(), 10) > 0 };
   }
 
   /**
@@ -4877,15 +4865,14 @@ export class GitService implements IGitService {
     return this.namesChanged(workspaceId, `${sha}^1`, sha);
   }
 
+  /** Between two commits given by id, so without a turn at the workspace (see `changedFilesForPr`). */
   private async namesChanged(workspaceId: string, from: string, to: string): Promise<string[]> {
     const cwd = await this.refsCwd(workspaceId);
-    return this.mutex.run(workspaceId, async () => {
-      const { stdout } = await this.git(cwd, ['diff', '--no-renames', '-z', '--name-only', from, to]);
-      // `-z` terminates each name with NUL, so the trailing field is empty —
-      // and a tracked name may legally carry leading or trailing spaces, so
-      // nothing is trimmed here.
-      return [...new Set(stdout.split('\0').filter((name) => name !== ''))];
-    });
+    const { stdout } = await this.git(cwd, ['diff', '--no-renames', '-z', '--name-only', from, to]);
+    // `-z` terminates each name with NUL, so the trailing field is empty —
+    // and a tracked name may legally carry leading or trailing spaces, so
+    // nothing is trimmed here.
+    return [...new Set(stdout.split('\0').filter((name) => name !== ''))];
   }
 
   /**
@@ -4907,23 +4894,22 @@ export class GitService implements IGitService {
       throw new VersionControlValidationError(`invalid commit sha: ${sha}`);
     }
     const repoRelativePath = this.stripRepoPrefix(relativePath);
-    return this.mutex.run(workspaceId, async () => {
-      const cwd = await this.repoDir(workspaceId);
-      const baseRef = await this.resolvePublishedBranchRef(cwd, baseBranch);
-      try {
-        await this.git(cwd, ['merge-base', '--is-ancestor', sha, baseRef]);
-      } catch (err) {
-        if ((err as { exitCode?: number }).exitCode === 1) {
-          throw new VersionControlDomainError(
-            `That commit is not part of "${baseBranch}" — it is not this request's fork point.`,
-            404,
-          );
-        }
-        throw err;
+    // Published history and one commit of it: no turn at the workspace (see `changedFilesForPr`).
+    const cwd = await this.repoDir(workspaceId);
+    const baseRef = await this.resolvePublishedBranchRef(cwd, baseBranch);
+    try {
+      await this.git(cwd, ['merge-base', '--is-ancestor', sha, baseRef]);
+    } catch (err) {
+      if ((err as { exitCode?: number }).exitCode === 1) {
+        throw new VersionControlDomainError(
+          `That commit is not part of "${baseBranch}" — it is not this request's fork point.`,
+          404,
+        );
       }
-      await this.assertNotTreeAtRef(cwd, sha, repoRelativePath, relativePath);
-      return this.readFileAtRef(workspaceId, sha, repoRelativePath);
-    });
+      throw err;
+    }
+    await this.assertNotTreeAtRef(cwd, sha, repoRelativePath, relativePath);
+    return this.readFileAtRef(workspaceId, sha, repoRelativePath);
   }
 
   /**
