@@ -12,6 +12,7 @@ import { useAuthState } from '../modules/auth/hooks/useAuthState';
 import { LoginScreen } from '../modules/auth/components/LoginScreen';
 import { SetupGate } from '../modules/setup/components/SetupGate';
 import { WorkspaceContext, useWorkspace } from '../modules/workspace/state/workspace.context';
+import { UnsavedTabsUnloadBinder } from '../modules/workspace/state/UnsavedTabsUnloadBinder';
 import { useWorkspaceState } from '../modules/workspace/hooks/useWorkspaceState';
 import { GitContext } from '../modules/git/state/git.context';
 import { AutoUpdateContext } from '../modules/git/state/auto-update.context';
@@ -168,6 +169,10 @@ function AuthenticatedAppInner() {
     <WorkspaceContext.Provider value={workspaceState}>
       <EventBusFocusBinder />
       <ChangeRequestStaleBinder />
+      {/* The unload warning for dirty tabs rides the workspace state, not the
+          viewer pane: the strip's drafts outlive the Knowledge surface, so
+          the warning must too (see UnsavedTabsUnloadBinder). */}
+      <UnsavedTabsUnloadBinder />
       <GitContext.Provider value={gitState}>
         <AutoUpdateContext.Provider value={autoUpdateState}>
           <AdminProvider>

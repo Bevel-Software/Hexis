@@ -302,16 +302,19 @@ export function FileViewer() {
   }, [setHasUnsavedFileChanges]);
 
   useEffect(() => {
-    // Any dirty tab arms this, not only the one on screen: a background tab's
-    // draft dies with the page just the same.
-    if (!hasUnsavedWork && !hasUnsavedFileChanges) return;
+    // This editor's in-flight state only: a deleted page's keystrokes, which
+    // the tab's dirty flag no longer carries, and the save in flight. The
+    // workspace-wide arming (every dirty tab, including the ones this pane
+    // does not show, and past this component's unmount) lives with the
+    // workspace state, in UnsavedTabsUnloadBinder.
+    if (!hasUnsavedWork) return;
     const handler = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = '';
     };
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
-  }, [hasUnsavedWork, hasUnsavedFileChanges]);
+  }, [hasUnsavedWork]);
 
   // The workspace-wide signal the beforeunload handler arms across ALL open
   // tabs, held for in-app navigation too: while any open tab has unsaved

@@ -150,6 +150,7 @@ import {
   SELF_HOLD_MESSAGE,
 } from '../../../version-control/services/lock.api';
 import { WorkspaceContext, type WorkspaceContextValue } from '../../state/workspace.context';
+import { UnsavedTabsUnloadBinder } from '../../state/UnsavedTabsUnloadBinder';
 import { GitContext, type GitContextValue } from '../../../git/state/git.context';
 import { ReviewContext, type ReviewContextValue } from '../../../review/state/review.context';
 import { AuthContext, type AuthContextValue } from '../../../auth/state/auth.context';
@@ -429,6 +430,7 @@ function ViewerHarness({
   const tree = (
       <AuthContext.Provider value={auth}>
         <WorkspaceContext.Provider value={workspace}>
+          <UnsavedTabsUnloadBinder />
           <GitContext.Provider value={makeGit(branch ? makeStatus(branch) : null, gitAvailability)}>
             <ReviewContext.Provider value={review}>
                 <OpenChangeRequestsContext.Provider
