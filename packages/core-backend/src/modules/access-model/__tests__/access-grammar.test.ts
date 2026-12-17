@@ -5,6 +5,7 @@ import {
   registerAccessFrontmatterExtensions,
   accessFrontmatterExtensionList,
   parseOwnAccessEntries,
+  parseAccessFile,
   parseRolesYaml,
   parseAccessEntry,
   mergeGroupsIntoRoles,
@@ -280,5 +281,39 @@ describe('parseOwnAccessEntries — quoted and flow-sequence verb values', () =>
       read: [],
       write: [{ kind: 'role', role: 'developer' }],
     });
+  });
+});
+
+describe('quoted list entries: both parse paths name the unquoted principal', () => {
+  // A hand-edited entry such as `- "Team A"`. The subset parser keeps the
+  // quotes, so the grant would name `"team a"`, a principal that does not
+  // exist. Full YAML removes a pair of matching outer quotes, and every
+  // entry loop must do the same, so the parse paths cannot disagree.
+
+  it('parseAccessFile unquotes an access.md entry, and keeps an unmatched quote as written', () => {
+    const file = parseAccessFile(
+      `---\nread:\n  - "Team A"\n  - "deny Team B"\n  - "Team C'\n---\n`,
+      'Hub/access.md',
+    );
+    if (!file.ok) throw new Error(file.errors.join('; '));
+    expect(file.file.entries.read).toEqual([
+      { kind: 'role', role: 'team a', displayRole: 'Team A', deny: false },
+      { kind: 'role', role: 'team b', displayRole: 'Team B', deny: true },
+      // One quote is not YAML quoting: the name stays as it was written.
+      { kind: 'role', role: `"team c'`, displayRole: `"Team C'`, deny: false },
+    ]);
+  });
+
+  it('parseOwnAccessEntries unquotes a node-frontmatter entry the same way', () => {
+    // A quoted value normally sends the frontmatter to the full parser,
+    // which unquotes it itself. The reserved '@' below breaks that parser,
+    // so the subset answer survives, quotes and all. It must be unquoted
+    // like on the access.md path, and the plain entry beside it must not
+    // change.
+    const own = parseOwnAccessEntries(`---\nread:\n  - "Team A"\n  - @host\n---\n`);
+    expect(own!.read).toEqual([
+      { kind: 'role', role: 'team a', displayRole: 'Team A', deny: false },
+      { kind: 'role', role: '@host', displayRole: '@host', deny: false },
+    ]);
   });
 });
