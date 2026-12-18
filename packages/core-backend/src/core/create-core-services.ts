@@ -71,6 +71,7 @@ import {
   storedFileMinBytesFromEnv,
   storedFileOf,
   storedFileText,
+  StoredFileError,
   type StoredFileReads,
 } from '../modules/file-storage/index.js';
 import { isTextBytes } from '../shared/utf8-text.js';
@@ -1702,13 +1703,20 @@ async function buildCoreServices(
   versionControlService.readStoredFilesWith(storedFileReads);
   /** What a save to a draft holds in the repository: the address of a file the file storage took, else the bytes. */
   const storedForDraft = fileStorage
-    ? async (workspaceId: string, repositoryPath: string, bytes: Buffer, before: Buffer | null): Promise<Buffer> => {
-        // An address the writer let through: a file that is staying, or one moved here. Moved from
-        // another space, it becomes a file of this one, where its address is followed.
-        const moved = storedFileOf(bytes);
+    ? async (workspaceId: string, repositoryPath: string, bytes: Buffer, before: Buffer | null, movedFrom?: string): Promise<Buffer> => {
+        // An address moved here from another path of the draft.
+        const moved = movedFrom === undefined ? null : storedFileOf(bytes);
         if (moved) {
+          const from = spaceIdAt(workspaceId, movedFrom!);
           const into = spaceIdAt(workspaceId, repositoryPath);
-          if (into === null || fileStorage.isOf(into, moved)) return bytes;
+          // Where it stood it was only text (the address of another space's file): it stays text,
+          // and never moves to where it would be followed, which would hand over a file its mover may not read.
+          if (from === null || !fileStorage.isOf(from, moved)) {
+            if (into === null || !fileStorage.isOf(into, moved)) return bytes;
+            throw new StoredFileError(`"${repositoryPath}" would hold the address of a stored file, which only Hexis writes. Copy the file itself.`, 400, 'stored-file-address');
+          }
+          // The mover read it where it stood. In another space it becomes a file of that one, where its address is followed.
+          if (into === null || into === from) return bytes;
           return Buffer.from(storedFileText(await fileStorage.keep(into, await fileStorage.bytesOf(moved), null, false)), 'utf-8');
         }
         if (!fileStorage.takes(bytes.byteLength, true)) return bytes;

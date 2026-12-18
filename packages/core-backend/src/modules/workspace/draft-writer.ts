@@ -59,9 +59,10 @@ export interface DraftWriteDeps {
    * What a save of `bytes` at a path (from the repository's root) holds in
    * the repository: the address of the file, when the deployment's file
    * storage took it (D15), else the bytes. `before` is what the repository
-   * holds there now. Absent: always the bytes.
+   * holds there now. Absent: always the bytes. `movedFrom`: `bytes` are an
+   * address, moved here from that path by the same change.
    */
-  readonly stored?: (workspaceId: string, repositoryPath: string, bytes: Buffer, before: Buffer | null) => Promise<Buffer>;
+  readonly stored?: (workspaceId: string, repositoryPath: string, bytes: Buffer, before: Buffer | null, movedFrom?: string) => Promise<Buffer>;
 }
 
 /** The one draft a writer writes to. */
@@ -272,9 +273,10 @@ export class DraftWriter {
    */
   private async kept(key: string, bytes: Buffer, before: Buffer | null, changes: ReadonlyArray<DraftChange>): Promise<Buffer> {
     if (storedFileOf(bytes)) {
-      // A move into another space makes the file one of that space (`stored` sees to it).
-      const mayStay = before?.equals(bytes) || changes.some((other) => other.bytes === null && other.before?.equals(bytes));
-      if (mayStay) return this.deps.stored ? this.deps.stored(this.place.workspaceId, key, bytes, before) : bytes;
+      if (before?.equals(bytes)) return bytes;
+      // A move: `stored` says what the file is at its new place (one of that space, when it changes space).
+      const from = changes.find((other) => other.bytes === null && other.before?.equals(bytes));
+      if (from) return this.deps.stored ? this.deps.stored(this.place.workspaceId, key, bytes, before, this.keyOf(from.abs, from.abs)) : bytes;
       throw new StoredFileError(`"${key}" would hold the address of a stored file, which only Hexis writes. Copy the file itself.`, 400, 'stored-file-address');
     }
     return this.deps.stored ? this.deps.stored(this.place.workspaceId, key, bytes, before) : bytes;

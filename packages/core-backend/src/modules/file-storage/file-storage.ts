@@ -53,11 +53,11 @@ export class FileStorage {
   }
 
   /**
-   * The stored file was replaced in a space kept in the database, and the
-   * change is saved: nothing names it any more. In a bucket that keeps no
-   * versions its object goes. One with a version stays, as the bucket's
-   * rules decide. Never asked of a space in a repository, where git's
-   * history and its drafts still name the file.
+   * Nothing names the stored file: it was replaced in a space kept in the
+   * database and the change is saved, or the write it was put for was
+   * refused. In a bucket that keeps no versions its object goes. One with a
+   * version stays, as the bucket's rules decide. Never asked of a file a
+   * repository has held: git's history and its drafts still name it.
    */
   async forget(spaceId: string, file: StoredFile): Promise<void> {
     if (file.version !== null || !this.isOf(spaceId, file)) return;
