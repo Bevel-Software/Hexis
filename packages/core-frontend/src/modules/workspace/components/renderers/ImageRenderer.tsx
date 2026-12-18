@@ -3,7 +3,7 @@ import { useRendererWorkspaceId } from './rendererWorkspace';
 import { RetryReadButton } from './RetryReadButton';
 import { useReadRetry } from './useReadRetry';
 import { useImageRevision } from '../../hooks/useImageRevision';
-import { useRendererRawRead } from './rendererRawRead';
+import { readFailure, useRendererRawRead } from './rendererRawRead';
 import type { FileRendererProps } from './types';
 
 /** How the read of one image ended. */
@@ -63,7 +63,8 @@ export function ImageRenderer({ filePath }: FileRendererProps) {
         const res = await rawRead.fetch(filePath, { version: revisionKey ?? undefined });
         if (revoked) return;
         if (!res.ok) {
-          setRead({ objectUrl: null, error: `Couldn't load this image (HTTP ${res.status}).` });
+          const error = await readFailure(res, `Couldn't load this image (HTTP ${res.status}).`);
+          if (!revoked) setRead({ objectUrl: null, error });
           return;
         }
         const blob = await res.blob();

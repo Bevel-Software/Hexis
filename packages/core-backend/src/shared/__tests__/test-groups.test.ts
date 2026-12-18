@@ -15,6 +15,7 @@ const SELF = path.basename(fileURLToPath(import.meta.url));
 
 /** What a file that needs each thing has in its text. The last one that matches is its group. */
 const NEEDS = [
+  { name: 's3', says: /\bS3_TEST_ENDPOINT\b/ },
   { name: 'git', says: /\bNodeGitRunner\b|\bexecFile(?:Async|Sync)?\(|promisify\(execFile\)|git-test-helpers/ },
   { name: 'pg', says: /\bPG_ADMIN_URL\b/ },
   { name: 'server', says: /\bcreateCoreServer\(|\bstartP(?:ersonalP)?latform\(|agent-tool-space-paths-platform|tools-over-nodes\.suite/ },

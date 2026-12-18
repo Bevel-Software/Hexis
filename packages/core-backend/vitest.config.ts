@@ -62,12 +62,12 @@ export default defineConfig({
       {
         // One rule or one part, with no database, no git and no server: `*.test.ts`.
         extends: true,
-        test: { name: 'unit', include: [files('')], exclude: ['**/node_modules/**', files('{git,pg,server,live}.')] },
+        test: { name: 'unit', include: [files('')], exclude: ['**/node_modules/**', files('{git,pg,s3,server,live}.')] },
       },
       {
-        // One part against the real thing: git (`*.git.test.ts`), Postgres (`*.pg.test.ts`), an API (`*.live.test.ts`).
+        // One part against the real thing: git (`*.git.test.ts`), Postgres (`*.pg.test.ts`), an S3 bucket (`*.s3.test.ts`), an API (`*.live.test.ts`).
         extends: true,
-        test: { name: 'integration', include: [files('{git,pg}.'), ...(liveTestsEnabled ? [files('live.')] : [])] },
+        test: { name: 'integration', include: [files('{git,pg,s3}.'), ...(liveTestsEnabled ? [files('live.')] : [])] },
       },
       {
         // A whole Hexis: HTTP, the agent tools, real git and Postgres. What only shows when the parts meet: `*.server.test.ts`.

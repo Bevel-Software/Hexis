@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { NotDirectoryError, PermissionError } from '@mastra/core/workspace';
 import type { DraftStore } from './draft-store.js';
+import { StoredFileError, storedFileOf } from '../file-storage/index.js';
 import { gitBlobSha, objectFormatOf } from '../../shared/git-blob-sha.js';
 import type { StoreReadFiles } from './workspace.service.js';
 import type { StoreReadFilesystem } from './store-read-filesystem.js';
@@ -54,6 +55,14 @@ export interface DraftWriteDeps {
   readonly saves: DraftSaveSink;
   /** Absent, no change is noted for review (a harness about the saves alone). */
   readonly review?: DraftReviewSink;
+  /**
+   * What a save of `bytes` at a path (from the repository's root) holds in
+   * the repository: the address of the file, when the deployment's file
+   * storage took it (D15), else the bytes. `before` is what the repository
+   * holds there now. Absent: always the bytes. `movedFrom`: `bytes` are an
+   * address, moved here from that path by the same change.
+   */
+  readonly stored?: (workspaceId: string, repositoryPath: string, bytes: Buffer, before: Buffer | null, movedFrom?: string) => Promise<Buffer>;
 }
 
 /** The one draft a writer writes to. */
@@ -146,7 +155,14 @@ export class DraftWriter {
     const entry = await files.lstatOrNull(abs);
     if (entry === null) return { kind: null, bytes: null, mode: null };
     if (entry.isDirectory()) return { kind: 'dir', bytes: null, mode: null };
-    return { kind: 'file', bytes: await files.readBytes(abs), mode: await files.modeOf(abs) };
+    // As the repository holds them: a save is made over these, and a move takes them along as they are.
+    return { kind: 'file', bytes: await files.keptBytes(abs), mode: await files.modeOf(abs) };
+  }
+
+  /** What a reader is shown for the file at `abs`, whose `bytes` are as {@link at} answers them: the file itself, where they are its address. */
+  async shown(abs: string, bytes: Buffer | null): Promise<Buffer | null> {
+    if (bytes === null || storedFileOf(bytes) === null) return bytes;
+    return (await this.place.read.files()).readBytes(abs);
   }
 
   /** Refuse `abs` when a file stands where one of its folders would be: nothing is below a file, as on a disk (`ENOTDIR`). */
@@ -189,7 +205,7 @@ export class DraftWriter {
     const out: DraftChange[] = [];
     for (const file of entry.isDirectory() ? await this.filesBelow(abs) : [abs]) {
       const at = await files.lstatOrNull(file);
-      out.push({ abs: file, bytes: null, mode: null, before: at?.isFile() ? await files.readBytes(file) : null });
+      out.push({ abs: file, bytes: null, mode: null, before: at?.isFile() ? await files.keptBytes(file) : null });
     }
     return out;
   }
@@ -210,7 +226,7 @@ export class DraftWriter {
     for (const change of changes) {
       const key = this.keyOf(change.abs, change.abs);
       if (wantPrior(key) && !priors.has(key)) priors.set(key, await this.deps.saves.saveAt(workspaceId, key));
-      const blobId = change.bytes === null ? null : await this.deps.store.putContent(change.bytes);
+      const blobId = change.bytes === null ? null : await this.deps.store.putContent(await this.kept(key, change.bytes, change.before, changes));
       // What the save was made over. Its id is worked out here where the new content's id says which
       // hash the repository uses; a removal has none to say it, so the repository is asked (the content is in it already).
       const baseBlobId =
@@ -247,6 +263,24 @@ export class DraftWriter {
     }
     if (this.by === 'person') await this.deps.review?.confirm(workspaceId, rows.map((r) => r.path));
     return priors;
+  }
+
+  /**
+   * What the repository holds for a save of `bytes` at `key`: the bytes, or
+   * the address of the file when the file storage took it. An address is
+   * saved only where it is there already, unchanged, or where the same
+   * change takes it away elsewhere (a move): one written by hand could name
+   * a file its writer may not read.
+   */
+  private async kept(key: string, bytes: Buffer, before: Buffer | null, changes: ReadonlyArray<DraftChange>): Promise<Buffer> {
+    if (storedFileOf(bytes)) {
+      if (before?.equals(bytes)) return bytes;
+      // A move: `stored` says what the file is at its new place (one of that space, when it changes space).
+      const from = changes.find((other) => other.bytes === null && other.before?.equals(bytes));
+      if (from) return this.deps.stored ? this.deps.stored(this.place.workspaceId, key, bytes, before, this.keyOf(from.abs, from.abs)) : bytes;
+      throw new StoredFileError(`"${key}" would hold the address of a stored file, which only Hexis writes. Copy the file itself.`, 400, 'stored-file-address');
+    }
+    return this.deps.stored ? this.deps.stored(this.place.workspaceId, key, bytes, before) : bytes;
   }
 
   /** Put back `key`'s earlier save, or none (the commit holds the file as it was). */

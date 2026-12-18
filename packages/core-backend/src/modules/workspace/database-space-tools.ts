@@ -23,11 +23,15 @@ import { ACCESS_FILE_REFUSAL, PathHeldError, isAccessFile } from '../kb-fs/index
 import { FOLDER_NODE_KIND } from '../node-projection/index.js';
 import { NODE_ADDRESS_ROOT, type NodeRecord } from '../nodes/index.js';
 import { needsFileStorage, type SpaceFiles } from '../space-files/index.js';
+import { notInObjectStorage } from '../file-storage/index.js';
 import type { ISpaceDirectory, SpaceView } from '../spaces/index.js';
 import { ToolError, type ToolContext } from '../tool-helpers/index.js';
 import { sliceContent } from './content-slice.js';
 import { MISSING_LEAD, notFound } from './not-found.js';
 import { planMoveLinks } from './move-links.js';
+
+/** The most bytes of files that are not text one copy into a space kept in the database carries: what a folder download carries. */
+const COPY_NOT_TEXT_MAX_BYTES = 500 * 1024 * 1024;
 
 /** The tool inputs that carry a path (the ones `tool-space-paths.ts` translates). */
 const PATH_INPUTS = ['path', 'src', 'dest', 'destination'] as const;
@@ -76,6 +80,8 @@ export interface DatabaseSpaceToolsDeps {
    * make, ran out. `path` starts with `kbDirName` and is the repository's.
    */
   documentText?(ctx: ToolContext, branch: string, path: string, budget: { left: number }): Promise<string | null | 'later'>;
+  /** The bytes of the file at `path` (it starts with `kbDirName` and is the repository's), as a reader of `branch` gets them, wherever they are kept. */
+  fileBytes?(ctx: ToolContext, branch: string, path: string): Promise<Buffer>;
   /** Whether a file of this name is a document (a Word, PDF or email file): read and searched as its extraction. */
   isDocument?(path: string): boolean;
 }
@@ -413,8 +419,12 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     await assertMayWrite(at, ctx);
     await fileAt(at, MISSING_LEAD.delete_file);
     await guardWrite(ctx, args.branch as string, at);
+    // Asked for before the delete (afterwards nothing is at the path), run after it.
+    const forGood = args.permanently === true ? await files.permanentRemovalOf(at.space.id, at.path) : null;
+    if (args.permanently === true && forGood === null) throw new ToolError(notInObjectStorage(at.value), 400, { kind: 'not-in-object-storage', path: at.value });
     await files.remove(at.space.id, at.path, changeBy(ctx));
-    return { path: at.value, deleted: true, ...noteOf(at) };
+    await forGood?.();
+    return { path: at.value, deleted: true, ...(forGood ? { permanently: true } : {}), ...noteOf(at) };
   };
 
   /** Every file of a folder must be the caller's to write, or none of it goes. */
@@ -650,21 +660,42 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     if (notText && !inDatabase(to)) return IN_GIT;
     if (!folder) assertNotAccessFile(to);
     const found = { kind: folder ? 'folder' : 'file', descendants: sources.length };
-    if (notText) return refused(needsFileStorage(to.value), 400, { kind: 'space-needs-file-storage' }, found);
+    // A file that is not text is copied as its bytes, which a space kept in the database holds only in the object storage.
+    if (notText && !(deps.fileBytes && files.keepsFilesThatAreNotText(to.space.id))) {
+      return refused(needsFileStorage(to.value), 400, { kind: 'space-needs-file-storage' }, found);
+    }
     if ((await files.at(to.space.id, to.path)) !== null) {
       return refused(`"${to.value}" already exists. A copy never overwrites: choose another destination.`, 409, { code: 'exists', path: to.value }, found);
+    }
+    // The files that are not text are all held in memory until the last is read, so one copy carries only so much.
+    // Judged on the sizes the nodes keep, before anything is read, so a preview says the same.
+    const destOf = (node: NodeRecord): string => (folder ? `${to.path}${node.path!.slice(from.path.length)}` : to.path);
+    // A folder's access.md is written by Hexis from the rules: it is not copied (git never takes one from a person).
+    const notTextSources = sources.filter((source) => source.content === null && !(folder && isAccessFile(destOf(source))));
+    if (notTextSources.reduce((sum, node) => sum + (node.sizeBytes ?? 0), 0) > COPY_NOT_TEXT_MAX_BYTES) {
+      return refused(
+        `The files in "${from.value}" that are not text total more than ${COPY_NOT_TEXT_MAX_BYTES / (1024 * 1024)} MB, the most one copy carries. Nothing was copied: copy its folders or files one at a time.`,
+        413,
+        { kind: 'copy-too-large', maxBytes: COPY_NOT_TEXT_MAX_BYTES },
+        found,
+      );
     }
     if (dryRun) return { ...(await preview()), ...found, allowed: true };
     await deps.beforeRead(ctx, args.branch as string, from.value);
     await guardWrite(ctx, args.branch as string, to);
     const writes = sources
-      .map((node) => ({
-        path: folder ? `${to.path}${node.path!.slice(from.path.length)}` : to.path,
-        content: node.content!,
-      }))
-      // A folder's access.md is written by Hexis from the rules: it is not copied (git never takes one from a person).
+      .filter((node) => node.content !== null)
+      .map((node) => ({ path: destOf(node), content: node.content! }))
       .filter((write) => !(folder && isAccessFile(write.path)));
+    // The files that are not text: each is read as any reader gets it, wherever its bytes are kept.
+    // All are read before anything is written, so a file that cannot be read leaves no part of the copy.
+    const notTextFiles: Array<{ path: string; bytes: Buffer }> = [];
+    for (const node of notTextSources) {
+      const bytes = await deps.fileBytes!(ctx, branchForWorkspaceId(from.home.workspaceId), `${kbDirName}/${repoPathOf(from, node)}`);
+      notTextFiles.push({ path: destOf(node), bytes });
+    }
     await files.writeMany(to.space.id, writes, ctx.user.id, changeBy(ctx));
+    for (const file of notTextFiles) await files.writeBytes(to.space.id, file.path, file.bytes, ctx.user.id, changeBy(ctx));
     return { src: from.value, dest: to.value, copied: true };
   };
 

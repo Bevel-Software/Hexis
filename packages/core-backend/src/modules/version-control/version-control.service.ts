@@ -113,6 +113,7 @@ import {
 import { ApprovalCarryPendingError } from './approval-carry-pending-error.js';
 import { EVERYONE_CANONICAL, PushAccessRefusedError, listingUnchangedBy, pushAccessRefusalSentence, toKbRelative, unwritableRefusal, type IChangeReadGate } from '../access-model/index.js';
 import { printable } from '../../shared/printable.js';
+import type { StoredFileReads } from '../file-storage/index.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -1699,9 +1700,24 @@ export class VersionControlService implements IVersionControlService {
     if (at) {
       const sides = (await at.history.sides(at.spaceId, at.inside, sha)) ?? this.noSuchVersion();
       const text = side === 'before' ? sides.baseline : sides.current;
-      return text === null ? null : { bytes: Buffer.from(text, 'utf-8'), blobId: gitBlobIdOf(text) };
+      if (text === null) return null;
+      const held = Buffer.from(text, 'utf-8');
+      // A file the file storage holds is kept as its address: the version asked for is the file that address named.
+      return { bytes: this.storedFiles ? await this.storedFiles.resolved(workspaceId, at.inside, held) : held, blobId: gitBlobIdOf(text) };
     }
-    return this.git.fileBytesAtCommit(workspaceId, path, sha, side);
+    const kept = await this.git.fileBytesAtCommit(workspaceId, path, sha, side);
+    if (kept === null || !this.storedFiles) return kept;
+    // A file the file storage holds is its address in git: the version asked for is the file that address named.
+    const prefix = `${this.kbDirName}/`;
+    const bytes = await this.storedFiles.resolved(workspaceId, path.startsWith(prefix) ? path.slice(prefix.length) : path, kept.bytes);
+    return { bytes, blobId: kept.blobId };
+  }
+
+  private storedFiles: StoredFileReads | null = null;
+
+  /** With this set, an earlier version of a file kept in the file storage is read from there (`fileBytesAtChange`). */
+  readStoredFilesWith(reads: StoredFileReads): void {
+    this.storedFiles = reads;
   }
 
   /**

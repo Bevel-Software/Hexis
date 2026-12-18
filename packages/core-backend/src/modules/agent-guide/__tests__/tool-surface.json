@@ -128,6 +128,7 @@
     "arguments": [
       "body.branch (required)",
       "body.path (required)",
+      "body.permanently",
       "body.sessionId"
     ]
   },

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, ExternalLink, Mail, Paperclip } from 'lucide-react';
 import { RetryReadButton } from './RetryReadButton';
 import { useReadRetry } from './useReadRetry';
-import { useRendererRawRead } from './rendererRawRead';
+import { readFailure, useRendererRawRead } from './rendererRawRead';
 import { copyToClipboard } from '../../../../lib/clipboard';
 import { DownloadFileButton } from './DownloadFileButton';
 import { MAX_EMAIL_BYTES, attachmentLine, type EmailMessageView } from './emailMessage';
@@ -73,7 +73,8 @@ export function EmailRenderer({ filePath }: FileRendererProps) {
         const res = await rawRead.fetch(filePath, { signal: controller.signal });
         if (cancelled) return;
         if (!res.ok) {
-          setError(`Failed to load email (HTTP ${res.status})`);
+          const failure = await readFailure(res, `Failed to load email (HTTP ${res.status})`);
+          if (!cancelled) setError(failure);
           return;
         }
         // The size bound belongs BEFORE the buffer, not after it: the parsers

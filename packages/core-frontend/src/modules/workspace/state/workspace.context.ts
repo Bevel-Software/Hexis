@@ -364,7 +364,7 @@ export interface WorkspaceContextValue {
    * when there is no workspace or it moved to another branch meanwhile.
    * Rejects when the delete failed.
    */
-  deleteEntry: (relativePath: string) => Promise<DeleteLanded | false | void>;
+  deleteEntry: (relativePath: string, options?: { permanently?: boolean }) => Promise<DeleteLanded | false | void>;
   /**
    * Whether `path` is in, or under, a delete this page is running in
    * `workspaceId`. A page that watches for files deleted by someone else

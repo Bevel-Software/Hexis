@@ -54,6 +54,7 @@ async function makeHarness(opts: { extracted?: string[]; changeGate?: IChangeRea
   });
   const unzipFileMock = vi.fn(async () => ({ extracted: opts.extracted ?? [] }));
   const workspaceService = {
+    maxUploadBytes: () => 50 * 1024 * 1024,
     writeFile: writeFileMock,
     writeFileBinary: vi.fn(async (_id: string, p: string, data: Uint8Array) => {
       writes.push({ path: p, content: Buffer.from(data).toString('utf8') });

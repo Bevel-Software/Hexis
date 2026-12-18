@@ -4,6 +4,7 @@ import { FOLDER_PLACEHOLDER, isFolderPlaceholder, setFrontmatterField } from '@b
 import type { ChangeAuthor, ChangeQueueItem, IChangeQueue } from '../change-queue/index.js';
 import { gitBlobIdOf } from '../../shared/git-blob-id.js';
 import type { DbExecutor } from '../database/index.js';
+import { storedFileAddress, storedFileOf, storedFileText, type FileStorage } from '../file-storage/index.js';
 import { FOLDER_NODE_KIND, fileNodeInput, withItsId } from '../node-projection/index.js';
 import {
   NodeRefusedError,
@@ -34,7 +35,10 @@ import {
  * stays in git when it is not too large (D29, D51): its bytes go into the
  * repository's objects, the node names them (`blobId`), and the queue's
  * entry carries that name (`writeBytes`). A space kept in the database has
- * no repository to put them in, and refuses such a file (D52).
+ * no repository to put them in, and refuses such a file (D52), unless the
+ * deployment has a file storage: then the bytes go to its bucket, as those
+ * of a large file in a repository do, and the node keeps their address
+ * (`storageUrl`, D15).
  *
  * Who may read or change a space is the caller's to have asked: this is the
  * storage, and it trusts its caller.
@@ -95,6 +99,8 @@ export interface SpaceFilesDeps {
    * file that is not text.
    */
   keepBytes?: (at: SpaceRepository, bytes: Buffer) => Promise<string>;
+  /** The deployment's file storage, when it has one: where a file that is not text goes instead of git (D15, D23). */
+  storage?: FileStorage | null;
 }
 
 /** Where a space's default branch is kept in git. */
@@ -227,6 +233,8 @@ export class SpaceFiles {
       // The limit is on what the caller sent: the id added below is the platform's, and must not turn a page within the limit away.
       if (Buffer.byteLength(text, 'utf-8') > SPACE_FILE_MAX_BYTES) refuse(`"${path}" is larger than ${SPACE_FILE_MAX_BYTES / (1024 * 1024)} MiB.`, 'space-file-too-large', 413);
       if (text.includes('\0')) refuse(`"${path}" is not text: it holds a NUL character.`, 'space-file-not-text');
+      // Only a save of the file itself puts an address there: one written by hand could name a file its writer may not read.
+      if (storedFileOf(text)) refuse(`"${path}" would hold the address of a stored file, which only Hexis writes. Copy the file itself.`, 'space-file-is-address');
       // A Markdown file carries its id from its first save (D87), so no commit of its own follows to give it one.
       const content = withItsId(path, text);
       return { path, content, size: Buffer.byteLength(content, 'utf-8'), expect, moved };
@@ -317,14 +325,15 @@ export class SpaceFiles {
     if (text !== null) return this.write(spaceId, path, text, by, as);
     assertNodePath(path);
     const kept = this.keptIn(spaceId, as);
-    if (kept === null) refuse(needsFileStorage(path), 'space-needs-file-storage');
-    if (bytes.byteLength > SPACE_BINARY_MAX_BYTES) {
-      refuse(
-        `"${path}" is larger than ${SPACE_BINARY_MAX_BYTES / (1024 * 1024)} MB. An S3 bucket must be configured for this deployment to keep a file that large.`,
-        'space-file-too-large',
-        413,
-      );
+    const storage = this.deps.storage ?? null;
+    if (kept === null && !storage) refuse(needsFileStorage(path), 'space-needs-file-storage');
+    // The limit of one file: the object storage's own for a file it takes, git's (D51) for one git keeps.
+    const stored = storage?.takes(bytes.byteLength, kept !== null) ?? false;
+    const most = stored ? storage!.maxBytes : SPACE_BINARY_MAX_BYTES;
+    if (bytes.byteLength > most) {
+      refuse(`"${path}" is larger than ${Number((most / (1024 * 1024)).toFixed(2))} MB, the most one file may be.`, 'space-file-too-large', 413);
     }
+    if (stored) return this.writeStored(storage!, spaceId, path, bytes, by, kept);
     if (!this.deps.keepBytes) throw new Error(`a file that is not text is kept in the repository of the space ${spaceId}, and needs its objects`);
     // Before the transaction: the bytes are in the repository before anything names them.
     const blobId = await this.deps.keepBytes(kept!.at, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
@@ -345,6 +354,72 @@ export class SpaceFiles {
     });
     if (written.changed) this.told(spaceId, kept, [path]);
     return written;
+  }
+
+  /**
+   * `writeBytes` of a file the file storage takes (D15, D23): the bytes go
+   * to the bucket, and the node keeps their address. In a space kept in a
+   * repository git is given the address as the file's one line, so the
+   * repository never holds the bytes.
+   */
+  private async writeStored(
+    storage: FileStorage,
+    spaceId: string,
+    path: string,
+    bytes: Uint8Array,
+    by: string | null,
+    kept: { at: SpaceRepository; as: ChangeBy } | null,
+  ): Promise<SpaceFileWrite> {
+    const now = await this.at(spaceId, path);
+    if (now?.kind === FOLDER_NODE_KIND) refuse(`"${path}" is a folder.`, 'space-path-is-folder', 409);
+    // Before the transaction: the bytes are in the bucket before anything names them.
+    const file = await storage.keep(spaceId, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), storedFileOf(now?.storageUrl), true);
+    const address = storedFileAddress(file);
+    const line = storedFileText(file);
+    // Whether the bytes were put now. Not put: they are the ones the file held when this write began.
+    const put = now?.storageUrl !== address;
+    const written = await this.changing(kept, async (tx) => {
+      const before = await this.deps.nodes.byPath(spaceId, path, tx);
+      if (before?.kind === FOLDER_NODE_KIND) refuse(`"${path}" is a folder.`, 'space-path-is-folder', 409);
+      await this.ensureFolders(spaceId, path, by, tx);
+      if (before !== null && before.storageUrl === address) return { created: false, changed: false, replaced: null };
+      // Another write replaced the file meanwhile, and its object may be gone with it.
+      if (!put) refuse(`"${path}" changed since it was read.`, 'space-file-stale', 409);
+      const replaced = storedFileOf(before?.storageUrl);
+      // Its text, or the address of an earlier state the bucket still holds (`keepVersion`).
+      if (before && (before.content !== null || (replaced !== null && replaced.version !== null))) await this.keepVersion(before, false, tx);
+      const result = await this.deps.nodes.upsertFile(
+        {
+          ...fileNodeInput(spaceId, path, null),
+          storageUrl: address,
+          blobId: kept ? gitBlobIdOf(line) : null,
+          sizeBytes: file.size,
+          updatedBy: by,
+        },
+        tx,
+      );
+      await this.queue(
+        kept,
+        [{ operation: 'write', path, content: line, nodeId: result.node.id, ...(kept ? { baseBlobId: blobIdOfNode(before) } : {}) }],
+        `${result.created ? 'Add' : 'Update'} ${path}`,
+        tx,
+      );
+      return { created: result.created, changed: true, replaced };
+    }).catch(async (err: unknown) => {
+      // Refused or failed: nothing names the object put for it. One with a version stays, as every version does.
+      if (put && file.key !== storedFileOf(now?.storageUrl)?.key) await storage.forget(spaceId, file).catch(() => undefined);
+      throw err;
+    });
+    if (written.changed) this.told(spaceId, kept, [path]);
+    // In a space kept in the database nothing names what the file held before, so in a bucket that
+    // keeps no versions its object goes. In a repository git's history and the drafts made before
+    // this save still name it, as they name every earlier state of a file git holds: it stays.
+    // Not inside a grouped change, which may still be undone (its replaced objects stay); and
+    // never the object the file is in now.
+    if (kept === null && written.replaced && written.replaced.key !== file.key && !this.open.getStore()) {
+      await storage.forget(spaceId, written.replaced).catch(() => undefined);
+    }
+    return { created: written.created, changed: written.changed };
   }
 
   /**
@@ -502,6 +577,25 @@ export class SpaceFiles {
     return [{ operation: 'write', path, content: '', nodeId: node.id }];
   }
 
+  /** Whether a file that is not text can be kept in this space: in its repository, or in the object storage. */
+  keepsFilesThatAreNotText(spaceId: string): boolean {
+    return (this.deps.repositoryOf?.(spaceId) ?? null) !== null || (this.deps.storage ?? null) !== null;
+  }
+
+  /**
+   * The permanent removal of the file at `path` from the object storage, to
+   * run once the file's own removal (`remove`) is saved: every state of it
+   * the bucket holds goes, on any branch and in any version, and nothing
+   * brings it back. Null when the file is not one the object storage holds.
+   * Asked BEFORE the file is removed: afterwards nothing is at the path.
+   */
+  async permanentRemovalOf(spaceId: string, path: string): Promise<(() => Promise<void>) | null> {
+    const storage = this.deps.storage ?? null;
+    const file = storedFileOf((await this.at(spaceId, path))?.storageUrl);
+    if (!storage || file === null || !storage.canPurge(spaceId, file)) return null;
+    return () => storage.purge(spaceId, file);
+  }
+
   /**
    * Remove the file at `path`, or the folder there with everything in it.
    * Each removed file keeps a last version, so it can be brought back.
@@ -588,7 +682,14 @@ export class SpaceFiles {
         // A file that is not text keeps the name of its bytes. Whoever saved
         // the text stays its author: the history names them for it.
         await this.deps.nodes.upsertFile(
-          { ...fileNodeInput(spaceId, toPath, node!.content), blobId: node!.blobId, mode: node!.mode, sizeBytes: node!.sizeBytes, updatedBy: node!.updatedBy },
+          {
+            ...fileNodeInput(spaceId, toPath, node!.content),
+            blobId: node!.blobId,
+            mode: node!.mode,
+            storageUrl: node!.storageUrl,
+            sizeBytes: node!.sizeBytes,
+            updatedBy: node!.updatedBy,
+          },
           tx,
         );
       }
@@ -615,9 +716,11 @@ export class SpaceFiles {
 
   /** Keep what `node` is now as a version: before a change of its text, or as the last one of a removed file. */
   private async keepVersion(node: NodeRecord, deleted: boolean, tx: DbExecutor): Promise<void> {
+    // A file the file storage holds is kept by its address, where the bucket keeps that state (it has a version).
+    const address = node.content === null && storedFileOf(node.storageUrl)?.version != null ? node.storageUrl : null;
     await this.deps.versions.record(
       node.id,
-      { version: node.version, name: node.name, content: node.content, meta: node.meta, deleted, savedBy: node.updatedBy },
+      { version: node.version, name: node.name, content: node.content ?? address, meta: node.meta, deleted, savedBy: node.updatedBy },
       tx,
     );
   }

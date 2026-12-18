@@ -4,7 +4,8 @@ import { logger } from '../../shared/logging.js';
 
 const log = logger('setup');
 import type { DeploymentSettingsService } from './deployment-settings.service.js';
-import { SettingsValidationError, type OidcCredentials, type SettingsBatch } from './deployment-settings.service.js';
+import { SettingsValidationError, objectStorageEnv, type OidcCredentials, type SettingsBatch } from './deployment-settings.service.js';
+import { S3ObjectStore, s3ConfigFromEnv, storedFileSizesFromEnv } from '../file-storage/index.js';
 import {
   checkOidcConfiguration,
   checkOidcIssuer,
@@ -41,6 +42,48 @@ export interface LastSyncStatus {
   results: Array<{ branch: string; outcome: string; error?: string }>;
 }
 
+/** How long the check of a bucket may take: a service that accepts the connection and never answers must not hold every later save. */
+const OBJECT_STORAGE_CHECK_TIMEOUT_MS = 20_000;
+
+/** What is wrong with an object storage setting, and the setting it is said against. */
+export interface ObjectStorageProblem {
+  key: string;
+  message: string;
+}
+
+/**
+ * What is wrong with the object storage `env` names, found by putting, reading and removing one
+ * object; null when it works or no bucket is named. A wrong file size is told whether or not a
+ * bucket is named.
+ */
+async function objectStorageProblem(env: Record<string, string>): Promise<ObjectStorageProblem | null> {
+  try {
+    // A size entered on the screen was checked against its own field already; one set in the
+    // environment is checked here, as a wrong one keeps the storage off.
+    try {
+      storedFileSizesFromEnv(env);
+    } catch (err) {
+      const message = (err as Error).message;
+      return { key: message.startsWith('S3_MIN_FILE_MB') ? 'objectStorageMinFileMb' : 'objectStorageMaxFileMb', message };
+    }
+    const config = s3ConfigFromEnv(env);
+    if (config === null) return null;
+    const hasKeyId = (env.S3_ACCESS_KEY_ID ?? '') !== '';
+    const hasSecret = (env.S3_SECRET_ACCESS_KEY ?? '') !== '';
+    if (hasKeyId !== hasSecret) {
+      return { key: 'objectStorageAccessKeyId', message: 'Enter the access key ID and the secret access key together, or neither.' };
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<string>((resolve) => {
+      timer = setTimeout(() => resolve('The service did not answer in time.'), OBJECT_STORAGE_CHECK_TIMEOUT_MS);
+    });
+    const problem = await Promise.race([new S3ObjectStore(config).problem(), late]).finally(() => clearTimeout(timer));
+    return problem === null ? null : { key: 'objectStorageBucket', message: `The bucket could not be used. ${problem}` };
+  } catch (err) {
+    return { key: 'objectStorageBucket', message: (err as Error).message };
+  }
+}
+
 export function createSetupRoutes(
   settings: DeploymentSettingsService,
   adminAccess: IAdminAccessService,
@@ -72,6 +115,8 @@ export function createSetupRoutes(
   checkIssuer: (issuerUrl: string) => Promise<IssuerCheck> = (url) => checkOidcIssuer(url),
   /** Run one save at a time across the server-workers. Absent: one at a time in this process only. */
   oneSaveAtATime?: <T>(work: () => Promise<T>) => Promise<T>,
+  /** Whether the object storage these settings name can be used: null, or what is wrong. */
+  checkObjectStorage: (env: Record<string, string>) => Promise<ObjectStorageProblem | null> = objectStorageProblem,
 ): express.Router {
   const router = express.Router();
 
@@ -139,6 +184,16 @@ export function createSetupRoutes(
     try {
       const oidc = await signInHoldsFor(entries, res);
       if (!oidc) return;
+      // A SAVED OBJECT STORAGE IS ONE THAT TOOK A FILE. Checked on what the save would put in
+      // effect, when it changes one of those settings and a bucket is named: a wrong key or
+      // address is told here, against the bucket's field, and not by the first upload that fails.
+      if (Object.keys(entries).some((key) => key.startsWith('objectStorage'))) {
+        const problem = await checkObjectStorage(objectStorageEnv(settings.resolveAfter(entries)));
+        if (problem) {
+          res.status(400).json({ error: problem.message, problems: { [problem.key]: problem.message } });
+          return;
+        }
+      }
       if (oidc.record) await settings.recordOidcVerification(oidc.record.state, oidc.record.credentials);
       const saved = await settings.save(entries, req.userId ?? null);
       res.json({

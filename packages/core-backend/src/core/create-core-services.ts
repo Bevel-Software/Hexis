@@ -16,6 +16,7 @@ import { KbContext } from '../shared/kb-context.js';
 import {
   PRIMARY_REPOSITORY_KEY,
   branchForWorkspaceId,
+  databaseSpaceIdOf,
   databaseSpaceRef,
   gitBranchOf,
   homeKeyOf,
@@ -59,8 +60,22 @@ import {
   versionRetentionDaysFrom,
   type INodeStore,
   type INodeVersionStore,
+  type NodeRecord,
 } from '../modules/nodes/index.js';
-import { SpaceFileHistory, SpaceFiles } from '../modules/space-files/index.js';
+import { SPACE_FILE_MAX_BYTES, SpaceFileHistory, SpaceFiles } from '../modules/space-files/index.js';
+import {
+  FileStorage,
+  S3ObjectStore,
+  followed,
+  s3ConfigFromEnv,
+  storedFileSizesFromEnv,
+  storedFileOf,
+  storedFileText,
+  StoredFileError,
+  type StoredFileReads,
+} from '../modules/file-storage/index.js';
+import { isTextBytes } from '../shared/utf8-text.js';
+import { MAX_UPLOAD_BYTES } from '../modules/workspace/upload-limits.js';
 import { users } from '../modules/database/index.js';
 import type { DraftAuthor } from '../modules/workspace/draft-writer.js';
 import { ChangeRunner, DbChangeQueue, mergeTexts } from '../modules/change-queue/index.js';
@@ -94,6 +109,7 @@ import { beforeFirstSpaces } from '../modules/workspace/startup/steps/before-fir
 import { isUuid } from '../modules/audit/audit.contract.js';
 import {
   DeploymentSettingsService,
+  objectStorageEnv,
   retireMergedBranchesOn,
   validateHttpsRemote,
 } from '../modules/settings/deployment-settings.service.js';
@@ -1287,6 +1303,8 @@ async function buildCoreServices(
     root: config.agentUploadsRoot,
     publicBaseUrl: config.publicBackendUrl,
     tokenPrefix: config.uploadTokenPrefix,
+    // Read at each upload: the object storage, and its limit, are built further down.
+    maxBytes: () => maxFileBytes(),
   });
   // The way OUT: bytes `request_file_download` captured, held beside the
   // upload root — outside every workspace, for the same reason — until their
@@ -1666,6 +1684,75 @@ async function buildCoreServices(
     defaults: kb,
     signal: state.signal,
   });
+  // The deployment's file storage, when it names a bucket (D15, D23): files
+  // that are not text go there, and git and the node keep their address.
+  // Read from the settings in effect each time it is asked for (the environment first, then
+  // what an admin saved under Deployment), so a save there applies at once on every
+  // server-worker. It is built again only when one of those settings changed.
+  let fileStorageBuilt: { from: string; storage: FileStorage | null } | null = null;
+  const fileStorageNow = (): FileStorage | null => {
+    const env = objectStorageEnv((key) => settings.resolve(key));
+    const from = JSON.stringify(env);
+    if (fileStorageBuilt?.from === from) return fileStorageBuilt.storage;
+    let storage: FileStorage | null = null;
+    try {
+      const s3 = ports.objectStore ? null : s3ConfigFromEnv(env);
+      const objectStore = ports.objectStore ?? (s3 ? new S3ObjectStore(s3) : null);
+      const sizes = storedFileSizesFromEnv(env);
+      storage = objectStore ? new FileStorage(objectStore, sizes.minBytes, sizes.maxBytes) : null;
+    } catch (err) {
+      // Settings that name no usable storage: the deployment runs without one, and says why.
+      logger('file-storage').error('the object storage settings cannot be used; the deployment runs without an object storage:', { err });
+    }
+    fileStorageBuilt = { from, storage };
+    return storage;
+  };
+  /** The most one uploaded file may be: the object storage's limit, or the deployment's own without one. */
+  const maxFileBytes = (): number => fileStorageNow()?.maxBytes ?? MAX_UPLOAD_BYTES;
+  workspaceService.limitUploadsBy(maxFileBytes);
+  /** The space a path of a branch's repository is in, or null. */
+  const spaceIdAt = (workspaceId: string, repositoryPath: string): string | null => {
+    const branch = branchForWorkspaceId(workspaceId);
+    return databaseSpaceIdOf(branch) ?? spaceDirectory.spaceHolding(repositoryKeyOfBranch(branch), repositoryPath)?.id ?? null;
+  };
+  // What a reader of a branch is given for a file whose bytes are an address. With no
+  // file storage the address is still known for what it is, and the read says what is missing.
+  const storedFileReads: StoredFileReads = {
+    resolved: async (workspaceId, repositoryPath, bytes, first) => {
+      if (storedFileOf(bytes) === null) return bytes;
+      const fileStorage = fileStorageNow();
+      const file = followed(fileStorage, spaceIdAt(workspaceId, repositoryPath), bytes);
+      return file ? fileStorage!.bytesOf(file, first) : bytes;
+    },
+  };
+  workspaceService.readStoredFilesWith(storedFileReads);
+  versionControlService.readStoredFilesWith(storedFileReads);
+  /** What a save to a draft holds in the repository: the address of a file the file storage took, else the bytes. */
+  const storedForDraft = async (workspaceId: string, repositoryPath: string, bytes: Buffer, before: Buffer | null, movedFrom?: string): Promise<Buffer> => {
+        const fileStorage = fileStorageNow();
+        if (!fileStorage) return bytes;
+        // An address moved here from another path of the draft.
+        const moved = movedFrom === undefined ? null : storedFileOf(bytes);
+        if (moved) {
+          const from = spaceIdAt(workspaceId, movedFrom!);
+          const into = spaceIdAt(workspaceId, repositoryPath);
+          // Where it stood it was only text (the address of another space's file): it stays text,
+          // and never moves to where it would be followed, which would hand over a file its mover may not read.
+          if (from === null || !fileStorage.isOf(from, moved)) {
+            if (into === null || !fileStorage.isOf(into, moved)) return bytes;
+            throw new StoredFileError(`"${repositoryPath}" would hold the address of a stored file, which only Hexis writes. Copy the file itself.`, 400, 'stored-file-address');
+          }
+          // The mover read it where it stood. In another space it becomes a file of that one, where its address is followed.
+          if (into === null || into === from) return bytes;
+          return Buffer.from(storedFileText(await fileStorage.keep(into, await fileStorage.bytesOf(moved), null, false)), 'utf-8');
+        }
+        if (!fileStorage.takes(bytes.byteLength, true)) return bytes;
+        // Text a node can keep stays text, as on the default branch.
+        if (bytes.byteLength <= SPACE_FILE_MAX_BYTES && isTextBytes(bytes)) return bytes;
+        const spaceId = spaceIdAt(workspaceId, repositoryPath);
+        if (spaceId === null) return bytes;
+        return Buffer.from(storedFileText(await fileStorage.keep(spaceId, bytes, storedFileOf(before), false)), 'utf-8');
+      };
   // As the setup screen asks of the first repository's address, and never a host inside the deployment's own network.
   const spaceAddressProblem = (url: string): string | null => {
     const problem = validateHttpsRemote(url);
@@ -2219,6 +2306,10 @@ async function buildCoreServices(
       queue: changeQueue,
       queued: (workspaceId) => changeRunner.wake(workspaceId),
       keepBytes: (at, bytes) => draftStoreOf(at.branch).putContent(bytes),
+      // Asked for at each write: the storage follows the settings in effect.
+      get storage() {
+        return fileStorageNow();
+      },
     }),
     versions: nodeVersions,
     mayManage: (email) => managesSpaces(email),
@@ -2331,6 +2422,12 @@ async function buildCoreServices(
     author.id && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(author.id) ? author.id : null;
   // Such a write is committed by the queue's runner: a lock released over it asks for no commit of its own.
   versionControlService.changesFollowTheQueue((workspaceId, wsPath) => placeOnDefaultBranch(workspaceId, wsPath) !== null);
+  /** The bytes of a node's file when the file storage holds them (the node keeps their address); null for any other node. */
+  const storedBytesOf = async (node: NodeRecord | null, first?: number): Promise<Buffer | null> => {
+    const fileStorage = fileStorageNow();
+    const file = node?.spaceId ? followed(fileStorage, node.spaceId, Buffer.from(node.storageUrl ?? '', 'utf-8')) : null;
+    return file ? fileStorage!.bytesOf(file, first) : null;
+  };
   workspaceService.useDefaultBranchContent({
     place: placeOnDefaultBranch,
     spacesOf: (workspaceId) => {
@@ -2357,8 +2454,20 @@ async function buildCoreServices(
             (await spaces.files.outline(space.id, inside, true)).map((node) => ({ path: node.path, folder: node.kind === FOLDER_NODE_KIND })),
           text: async (inside) => (await spaces.files.at(space.id, inside))?.content ?? null,
           size: async (inside) => (await spaces.files.at(space.id, inside))?.sizeBytes ?? null,
+          // One byte of a stored file is asked for: a download leaves out one that can no longer be had.
+          gone: async (inside) =>
+            storedBytesOf(await spaces.files.at(space.id, inside), 1).then(
+              () => false,
+              (err: unknown) => {
+                if (err instanceof StoredFileError) return true;
+                throw err;
+              },
+            ),
           bytes: async (inside) => {
-            const blobId = (await spaces.files.at(space.id, inside))?.blobId ?? null;
+            const node = await spaces.files.at(space.id, inside);
+            const stored = await storedBytesOf(node);
+            if (stored !== null) return stored;
+            const blobId = node?.blobId ?? null;
             return blobId === null ? null : storeObjectsOf(branch).blob(blobId);
           },
         }));
@@ -2367,6 +2476,8 @@ async function buildCoreServices(
       const node = place.path === '' ? null : await spaces.files.at(place.spaceId, place.path);
       if (!node || node.kind === FOLDER_NODE_KIND) return 'absent';
       if (node.content !== null) return Buffer.from(node.content, 'utf-8');
+      const stored = await storedBytesOf(node);
+      if (stored !== null) return stored;
       const key = spaceDirectory.byId(place.spaceId)?.repositoryKey ?? null;
       return node.blobId === null || key === null ? null : storeObjectsOf(kb.defaultBranchOfRepository(key)).blob(node.blobId);
     },
@@ -2407,6 +2518,7 @@ async function buildCoreServices(
     remove: async (place, author) => {
       await spaces.files.remove(place.spaceId, place.path, changeBy(author));
     },
+    permanentRemoval: (place) => spaces.files.permanentRemovalOf(place.spaceId, place.path),
   });
   // The history of a file of a space kept in the database is its versions.
   versionControlService.setDatabaseHistory(
@@ -3021,6 +3133,7 @@ async function buildCoreServices(
           saves: draftSaves,
           read: place.read,
           review: draftReview,
+          stored: storedForDraft,
           by,
         });
       }
@@ -3272,7 +3385,7 @@ async function buildCoreServices(
   // And searched there: the default branch's folder, with the files the draft reads differently kept beside the repository, outside the workspaces root.
   workspaceService.searchDraftsIn(new DraftSearchFolders(path.join(config.backupsRoot, '.draft-search')));
   // A person's writes to a draft with no checkout (the app's routes) are saves too, as the agent's are.
-  workspaceService.writeDraftsToStoreWith({ store: draftStoreOf, saves: draftSaves, review: draftReview });
+  workspaceService.writeDraftsToStoreWith({ store: draftStoreOf, saves: draftSaves, review: draftReview, stored: storedForDraft });
   workspaceService.bundleSavesBeforeCheckoutWith(async (workspaceId, branch) => {
     // A checkout reads no save: every one becomes a commit now (`settle`).
     await draftBundler.bundle(workspaceId, branch, { settle: true });

@@ -76,7 +76,7 @@ import {
 } from '../../spaces';
 import { SpaceList } from '../../spaces/components/SpaceList';
 import { NewSpaceDialog } from '../../spaces/components/NewSpaceDialog';
-import { rawFileUrl } from '../services/workspace.api';
+import { isInObjectStorage, rawFileUrl } from '../services/workspace.api';
 import { downloadViaBlob } from './renderers/downloadFile';
 import { cn } from '../../../lib/utils';
 import { Banner, MenuPanel, MenuItem, TextField, IconButton, useDismissableMenu, usePointerMenuPosition } from '../../../shared/components';
@@ -662,13 +662,15 @@ function ContextMenu({
       : null;
   const handleDelete = () => {
     onClose();
-    const deleteOnBranch = async (): Promise<boolean> => {
+    const deleteOnBranch = async (options: { permanently?: boolean } = {}): Promise<boolean> => {
       // A folder only proposed files put in the tree is not on this branch:
       // nothing to delete here, and asking the server would only queue a
       // commit for a path that does not exist.
       if (fileTree && !pathExistsInTree(fileTree, entry.relativePath)) return true;
       try {
-        const landed = await deleteEntry(entry.relativePath);
+        const landed = options.permanently
+          ? await deleteEntry(entry.relativePath, { permanently: true })
+          : await deleteEntry(entry.relativePath);
         if (landed === false) return false;
         if (landed) nav.leave?.(entry.relativePath, landed);
         return true;
@@ -682,6 +684,12 @@ function ContextMenu({
     confirm({
       kind: 'delete',
       entry,
+      // Offered by the dialog once the server says this file is kept in the object storage.
+      ...(entry.type === 'file' && {
+        runPermanently: async () => {
+          await deleteOnBranch({ permanently: true });
+        },
+      }),
       returnFocusTo: () => returnFocusTo?.current ?? null,
       // The folder it was in — the row itself is gone once the delete lands.
       focusAfterRun: () => rowForPath(entry.relativePath.split('/').slice(0, -1).join('/')),
@@ -2143,6 +2151,24 @@ export function TreeChrome({
       });
     return () => { cancelled = true; };
   }, [deleteFolder, kbDirName]);
+  // A file kept in the object storage can also be deleted permanently: the server says
+  // whether the one being asked about is. Unanswered, the dialog does not offer it.
+  const [storedAnswer, setStoredAnswer] = useState<TreeConfirmRequest | null>(null);
+  const deleteFile =
+    confirmRequest?.kind === 'delete' && confirmRequest.runPermanently ? confirmRequest : null;
+  useEffect(() => {
+    if (!deleteFile || !workspaceId) return;
+    let cancelled = false;
+    isInObjectStorage(workspaceId, deleteFile.entry.relativePath)
+      .then((stored) => {
+        if (!cancelled && stored) setStoredAnswer(deleteFile);
+      })
+      .catch((err: unknown) => {
+        // The dialog then offers the normal delete only.
+        console.warn('Could not learn whether the file is kept in the object storage:', err);
+      });
+    return () => { cancelled = true; };
+  }, [deleteFile, workspaceId]);
   const closeConfirm = (andRun: boolean, mode: DeleteMode = 'folder-only') => {
     if (!confirmRequest) return;
     focusAfterConfirm.current = andRun ? confirmRequest.focusAfterRun : confirmRequest.returnFocusTo;
@@ -2150,6 +2176,8 @@ export function TreeChrome({
     if (!andRun) return;
     if (mode === 'with-proposals' && confirmRequest.kind === 'delete' && confirmRequest.runWithProposals) {
       void confirmRequest.runWithProposals();
+    } else if (mode === 'permanently' && confirmRequest.kind === 'delete' && confirmRequest.runPermanently) {
+      void confirmRequest.runPermanently();
     } else {
       void confirmRequest.run();
     }
@@ -2187,6 +2215,7 @@ export function TreeChrome({
           }
           accessChange={moveAccessChange}
           proposals={folderProposals}
+          inObjectStorage={storedAnswer !== null && storedAnswer === confirmRequest}
           onCancel={() => closeConfirm(false)}
           onConfirm={(mode) => closeConfirm(true, mode)}
         />

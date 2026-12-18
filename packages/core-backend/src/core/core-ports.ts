@@ -14,6 +14,7 @@ import type { IAccessControl } from '../modules/access/index.js';
 import type { KbContext } from '../shared/kb-context.js';
 import type { ITreeWalker } from '../shared/fs.contract.js';
 import type { IPluginLinkIndex } from '../modules/plugins/index.js';
+import type { ObjectStore } from '../modules/file-storage/index.js';
 
 /**
  * The core services a distribution's bot directory reads through, handed to
@@ -71,6 +72,13 @@ export interface BotDirectoryCollaborators {
  * `modules/version-control/version-control-hooks.ts`.)
  */
 export interface CorePorts {
+  /**
+   * The bucket of the deployment's file storage (D15, D23). Core default:
+   * the S3 bucket the environment names (`S3_BUCKET`), or no file storage
+   * when it names none. A distribution, or a test, hands its own. Read once,
+   * while core services are constructed: one assigned later has no effect.
+   */
+  objectStore?: ObjectStore;
   /**
    * Backs the `start_session` tool. Core default: {@link UuidSessionSink}
    * (a bare random id). Enterprise substitutes a sink that mints a real chat

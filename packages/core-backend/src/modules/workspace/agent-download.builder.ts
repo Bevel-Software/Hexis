@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import AdmZip from 'adm-zip';
 import { hasHttpStatus, ToolError } from '../tool-helpers/index.js';
 import { isAbsence } from '../../shared/fs.contract.js';
+import { StoredFileError } from '../file-storage/index.js';
 import type { DownloadArtifact } from './agent-download.store.js';
 
 /** Why a requested path was left out. The first two are the only verdicts the access rules give. */
@@ -266,7 +267,8 @@ export async function buildDownload(requested: string[], deps: DownloadBuildDeps
     } catch (err) {
       // Gone between the walk and the read: what a read a moment later says.
       if (isAbsence(err) || hasHttpStatus(err)) {
-        refuse(wsPath, NOT_FOUND);
+        // A file the object storage can no longer give is left out with its own sentence; the rest is still handed over.
+        refuse(wsPath, err instanceof StoredFileError ? err.message : NOT_FOUND);
         continue;
       }
       throw err;

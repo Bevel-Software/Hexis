@@ -19,6 +19,7 @@ import { BevelIgnoreStack, PathHeldError, WorkspaceMutex, assertRepoRootNameFree
 import type { IKeyedLock, ISignal, JobDeclaration } from '../../contracts/state/index.js';
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import { LOCKS } from '../../contracts/locks.js';
+import { MAX_UPLOAD_BYTES } from './upload-limits.js';
 import {
   DestinationTakenError,
   inspectDestination,
@@ -56,6 +57,7 @@ import {
 import { repositoryKeyOfDir } from '../../shared/repository-dirs.js';
 import { StoreTree, type StoreObjects } from './startup/store-tree.js';
 import { StoreWorkspaceView } from './store-workspace-view.js';
+import { StoredFileError, type StoredFileReads } from '../file-storage/index.js';
 import { DefaultBranchTree, type WalkedSpace } from './default-branch-tree.js';
 import type { FloatingReads } from './floating-reads.js';
 import type { DraftStore } from './draft-store.js';
@@ -477,6 +479,8 @@ export interface DefaultBranchContent {
   ): Promise<'written' | 'exists' | 'stale'>;
   /** Remove the file, or the folder with what is in it. Git follows. */
   remove(place: DefaultBranchPlace, author: DraftAuthor): Promise<void>;
+  /** The permanent removal of the file there from the object storage, to run once the file is removed; null when the object storage does not hold it. */
+  permanentRemoval(place: DefaultBranchPlace): Promise<(() => Promise<void>) | null>;
   /**
    * The spaces of the repository whose default branch the workspace is, each
    * with the folder it shows and its nodes; none for a draft.
@@ -491,8 +495,10 @@ export interface DefaultBranchPlace {
 }
 
 export interface StoreReadFiles extends IFsProbe, ITreeWalker {
-  /** The bytes of a file below the repository folder. */
+  /** The bytes of a file below the repository folder: the file itself, for one the file storage holds. */
   readBytes(p: string): Promise<Buffer>;
+  /** The bytes as the repository holds them: the address, for a file the file storage holds. What a save is made over. */
+  keptBytes(p: string): Promise<Buffer>;
   /** At most the first `n` bytes of a file below the repository folder, never holding more of it. */
   readHead(p: string, n: number): Promise<Buffer>;
   /** `readHead` of many files below the repository folder, in order, read together: one git process for the small ones. */
@@ -1124,7 +1130,18 @@ export class WorkspaceService implements IWorkspaceService {
       inSpace: (repositoryPath: string): boolean => !this.inSpace || this.inSpace(workspaceId, repositoryPath),
       leadsToSpace: (repositoryFolder: string): boolean => !this.leadsToSpace || this.leadsToSpace(workspaceId, repositoryFolder),
     };
-    return { workspaceDir, view: new StoreWorkspaceView(saved.tree, besideDisk, saved.savesKey, commit, spaces) };
+    const stored = this.storedFiles;
+    return {
+      workspaceDir,
+      view: new StoreWorkspaceView(
+        saved.tree,
+        besideDisk,
+        saved.savesKey,
+        commit,
+        spaces,
+        stored ? (repositoryPath, bytes, first) => stored.resolved(workspaceId, repositoryPath, bytes, first) : null,
+      ),
+    };
   }
 
   /**
@@ -1266,6 +1283,36 @@ export class WorkspaceService implements IWorkspaceService {
    */
   useDefaultBranchContent(content: DefaultBranchContent): void {
     this.defaultContent = content;
+  }
+
+  private storedFiles: StoredFileReads | null = null;
+
+  /**
+   * A file kept in the file storage is its address in git (D15). With this
+   * set, a read of a branch from the repository, or from a checkout, gives
+   * the file the address stands for.
+   */
+  readStoredFilesWith(reads: StoredFileReads): void {
+    this.storedFiles = reads;
+  }
+
+  /** What bytes read from a checkout at `relativePath` (from the workspace folder) stand for. */
+  private async fromCheckout(workspaceId: string, relativePath: string, bytes: Buffer, first?: number): Promise<Buffer> {
+    const rel = relativePath.split(path.sep).join('/');
+    if (!this.storedFiles || !rel.startsWith(`${this.kbDirName}/`)) return bytes;
+    return this.storedFiles.resolved(workspaceId, rel.slice(this.kbDirName.length + 1), bytes, first);
+  }
+
+  private uploadLimit: () => number = () => MAX_UPLOAD_BYTES;
+
+  /** Where the most one uploaded file may be is read from: the object storage's limit, when the deployment has one. */
+  limitUploadsBy(limit: () => number): void {
+    this.uploadLimit = limit;
+  }
+
+  /** The most one uploaded file may be, in bytes, as it is now. */
+  maxUploadBytes(): number {
+    return this.uploadLimit();
   }
 
   setWorkspaceClonedListener(listener: (workspaceId: string) => void): void {
@@ -2652,14 +2699,18 @@ export class WorkspaceService implements IWorkspaceService {
     // A space's default branch: the node is what the file holds, before git has it.
     const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
     if (inNodes) {
-      // A node with no text (git holds its bytes) is read from the working copy, as before.
+      // A node with no text is read where the node names its bytes (below); the working copy is what is left.
       const now = await this.defaultContent!.read(inNodes);
       if (now === 'absent') throw Object.assign(new Error(`ENOENT: no such file or directory, open '${wsPath}'`), { code: 'ENOENT' });
       if (now !== 'not-text') return now.text;
+      // What the node names (git's objects, the file storage) is read where it is: git's working copy may not have it yet.
+      const named = await this.defaultContent!.bytes(inNodes);
+      if (named !== 'absent' && named !== null) return named.toString('utf-8');
     }
     const at = await this.readLocated(workspaceId, wsPath);
     await this.guardRead(at);
-    return at.view ? at.view.readTextFile(at.absolutePath) : fs.readFile(at.absolutePath, 'utf-8');
+    if (at.view) return at.view.readTextFile(at.absolutePath);
+    return (await this.fromCheckout(workspaceId, at.relativePath, await fs.readFile(at.absolutePath))).toString('utf-8');
   }
 
   /** At most the first `n` bytes of a file, never holding more of it: for a reader that decides from a file's start. */
@@ -2687,7 +2738,7 @@ export class WorkspaceService implements IWorkspaceService {
     }
     const at = await this.readLocated(workspaceId, wsPath);
     await this.guardRead(at);
-    return at.view ? at.view.readBytes(at.absolutePath) : fs.readFile(at.absolutePath);
+    return at.view ? at.view.readBytes(at.absolutePath) : this.fromCheckout(workspaceId, at.relativePath, await fs.readFile(at.absolutePath));
   }
 
   /**
@@ -2872,11 +2923,19 @@ export class WorkspaceService implements IWorkspaceService {
       // buffer before the throw — defeating the cap as a peak-heap
       // bound. `stat.size` is an upper bound that we re-verify after
       // the read in case the file grew between stat and readFile.
-      const size = view ? ((await view.sizeOf(childAbs)) ?? 0) : (await fs.stat(childAbs)).size;
+      // A stored file that can no longer be had is left out below, so it takes no room here.
+      const size = view ? ((await view.sizeInDownload(childAbs)) ?? 0) : (await fs.stat(childAbs)).size;
       if (totalBytes + size > ZIP_DOWNLOAD_MAX_BYTES) {
         throw new FolderTooLargeError(ZIP_DOWNLOAD_MAX_BYTES);
       }
-      const data = view ? await view.readBytes(childAbs) : await fs.readFile(childAbs);
+      let data: Buffer;
+      try {
+        data = view ? await view.readBytes(childAbs) : await fs.readFile(childAbs);
+      } catch (err) {
+        // A file the object storage held and can no longer give is left out: the rest of the folder is still the download.
+        if (err instanceof StoredFileError) continue;
+        throw err;
+      }
       if (totalBytes + data.byteLength > ZIP_DOWNLOAD_MAX_BYTES) {
         throw new FolderTooLargeError(ZIP_DOWNLOAD_MAX_BYTES);
       }
@@ -2934,7 +2993,8 @@ export class WorkspaceService implements IWorkspaceService {
         throw err;
       }
     }
-    const sizeAt = async (abs: string): Promise<number> => (view ? ((await view.sizeOf(abs)) ?? 0) : (await fs.lstat(abs)).size);
+    // A stored file that can no longer be had counts as nothing: the download leaves it out and says so.
+    const sizeAt = async (abs: string): Promise<number> => (view ? ((await view.sizeInDownload(abs)) ?? 0) : (await fs.lstat(abs)).size);
     const inRepo = (relativePath === this.kbDirName ? '' : relativePath.slice(this.kbDirName.length + 1)).replace(/\/+$/, '');
     if (stat.isFile()) return { kind: 'file', files: [{ path: inRepo, bytes: await sizeAt(absolutePath) }] };
     if (!stat.isDirectory()) return { kind: 'missing' };
@@ -3086,6 +3146,18 @@ export class WorkspaceService implements IWorkspaceService {
     if (relativePath.startsWith('-') || relativePath.includes('\0')) {
       throw new Error('Invalid repo-relative path');
     }
+  }
+
+  /**
+   * What removes the file at `wsPath` from the object storage for good,
+   * every state and version of it: asked before the file is deleted, run
+   * after. Null when there is nothing of the kind to do: the file is not
+   * kept in the object storage, or the branch is a draft. A draft's file is
+   * still the default branch's, and is deleted for good there.
+   */
+  async permanentRemovalOf(workspaceId: string, wsPath: string): Promise<(() => Promise<void>) | null> {
+    const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
+    return inNodes && inNodes.path !== '' ? this.defaultContent!.permanentRemoval(inNodes) : null;
   }
 
   async deleteFile(workspaceId: string, wsPath: string, author?: DraftAuthor): Promise<void> {
@@ -3289,7 +3361,8 @@ export class WorkspaceService implements IWorkspaceService {
       await this.guardStoreWrite(inStore, 'path');
       const now = await inStore.writer.at(inStore.absolutePath, inStore.relativePath);
       if (now.kind === 'dir') throw directoryNotFile(inStore.relativePath);
-      if ((now.bytes?.toString('utf-8') ?? '') !== expectedContent) throw staleConditionalWrite(inStore.relativePath);
+      const held = await inStore.writer.shown(inStore.absolutePath, now.bytes);
+      if ((held?.toString('utf-8') ?? '') !== expectedContent) throw staleConditionalWrite(inStore.relativePath);
       return;
     }
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
@@ -3826,8 +3899,9 @@ export class WorkspaceService implements IWorkspaceService {
       await this.guardStoreWrite(at, 'path');
       const now = await writer.at(absolutePath, relativePath);
       if (now.kind === 'dir') throw directoryNotFile(relativePath);
-      if (options?.expectedContent !== undefined && (now.bytes?.toString('utf-8') ?? '') !== options.expectedContent) {
-        throw staleConditionalWrite(relativePath);
+      if (options?.expectedContent !== undefined) {
+        const held = await writer.shown(absolutePath, now.bytes);
+        if ((held?.toString('utf-8') ?? '') !== options.expectedContent) throw staleConditionalWrite(relativePath);
       }
       if (options?.failIfExists && now.kind === 'file') throw alreadyThere(relativePath);
       // A file that was executable stays so, as a write over it on disk keeps its mode.

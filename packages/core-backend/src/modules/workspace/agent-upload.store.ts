@@ -173,7 +173,8 @@ export interface AgentUploadStoreOptions {
   /** Token prefix, so a leaked credential can be recognised by shape. */
   tokenPrefix?: string;
   ttlMs?: number;
-  maxBytes?: number;
+  /** The most one upload may be: a number, or where it is read from when it can change (the object storage's limit). */
+  maxBytes?: number | (() => number);
   /** How many tokens one user may hold open at once. Defaults to {@link MAX_OPEN_UPLOADS_PER_USER}. */
   maxOpenPerUser?: number;
   /**
@@ -241,8 +242,13 @@ export class AgentUploadStore {
   private readonly tokenPrefix: string;
   private readonly ttlMs: number;
   private readonly listRoot: (root: string) => Promise<string[]>;
-  readonly maxBytes: number;
+  private readonly limit: () => number;
   private readonly maxOpenPerUser: number;
+
+  /** The most one upload may be, in bytes, as it is now. */
+  get maxBytes(): number {
+    return this.limit();
+  }
 
   /** One user's count-and-mint at a time, across server-workers. Key: the user. */
   private readonly slots: WorkspaceMutex;
@@ -255,7 +261,8 @@ export class AgentUploadStore {
     this.tokenPrefix = options.tokenPrefix ?? '';
     this.ttlMs = options.ttlMs ?? UPLOAD_TOKEN_TTL_MS;
     this.listRoot = options.listRoot ?? ((root) => fs.readdir(root));
-    this.maxBytes = options.maxBytes ?? MAX_UPLOAD_BYTES;
+    const most = options.maxBytes ?? MAX_UPLOAD_BYTES;
+    this.limit = typeof most === 'function' ? most : () => most;
     this.maxOpenPerUser = options.maxOpenPerUser ?? MAX_OPEN_UPLOADS_PER_USER;
     this.accountExists = options.accountExists;
   }

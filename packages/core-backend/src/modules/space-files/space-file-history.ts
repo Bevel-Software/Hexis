@@ -40,7 +40,8 @@ export class SpaceFileHistory {
 
   /** The states of the file, newest first; empty when no file is there. */
   private async states(node: NodeRecord | null): Promise<State[]> {
-    if (!node || node.content === null) return [];
+    // A file the file storage holds has a history too: each state is the address of the file as it was (`SpaceFiles.writeStored`).
+    if (!node || (node.content === null && node.storageUrl === null)) return [];
     // The last state of a removed file that came back is the one it has again: it is no save of its own.
     const kept = (await this.deps.versions.list(node.id)).filter((version) => !version.deleted);
     const savedAfter = (n: number): Date => {
@@ -84,7 +85,7 @@ export class SpaceFileHistory {
     if (n < 0) return null;
     const textOf = async (state: State | undefined): Promise<string | null> => {
       if (!state) return null;
-      return state.kept === null ? node!.content : ((await this.deps.versions.get(node!.id, state.kept))?.content ?? null);
+      return state.kept === null ? (node!.content ?? node!.storageUrl) : ((await this.deps.versions.get(node!.id, state.kept))?.content ?? null);
     };
     return { baseline: await textOf(states[n + 1]), current: await textOf(states[n]) };
   }

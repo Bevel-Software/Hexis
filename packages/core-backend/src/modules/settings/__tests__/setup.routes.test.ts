@@ -211,6 +211,14 @@ describe('POST /setup/settings: what is left to save', () => {
     const res = await fetch(`${base}/api/setup/test-connection`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
     expect(res.status).toBe(404);
   });
+
+  it('refuses an object storage save while a file size in the environment is wrong, and says it against that size', async () => {
+    const { base, settings } = listen({ env: { S3_MAX_FILE_MB: '0' } });
+    const res = await save(base, { objectStorageRegion: 'eu-central' });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { problems: Record<string, string> }).problems).toEqual({ objectStorageMaxFileMb: expect.stringContaining('S3_MAX_FILE_MB') });
+    expect(settings.sourceOf('objectStorageRegion')).toBe('unset');
+  });
 });
 
 describe('POST /setup/settings: one save at a time', () => {

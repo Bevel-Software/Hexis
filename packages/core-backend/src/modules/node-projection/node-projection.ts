@@ -7,6 +7,7 @@ import type { IGitRunner } from '../../shared/git.contract.js';
 import { logger } from '../../shared/logging.js';
 import { isTextBytes } from '../../shared/utf8-text.js';
 import type { DbExecutor } from '../database/index.js';
+import { storedFileAddress, storedFileOf } from '../file-storage/index.js';
 import { NodeRefusedError, type INodeStore, type NodeRecord, type UpsertFileInput } from '../nodes/index.js';
 import { changesBetween, filesAt, hasCommit, headOf, sizesOf, type TreeChange, type TreeFile } from './git-tree-reads.js';
 import type { TakenId } from './id-repair.js';
@@ -152,6 +153,8 @@ export function fileNodeInput(spaceId: string, path: string, content: string | n
     name: baseName(path),
     content,
     publicId: markdown ? extractFrontmatterId(content) : null,
+    // Said every time: a file saved as text or kept in git is no longer one the file storage holds.
+    storageUrl: null,
   };
 }
 
@@ -362,8 +365,19 @@ export class NodeProjection {
   private async inputsFor(space: ProjectedSpace, dir: string, files: readonly TreeFile[]): Promise<UpsertFileInput[]> {
     const texts = await this.textsOf(dir, files);
     return files.map((file) => {
-      const input = fileNodeInput(space.id, this.inSpace(space, file.path), texts.get(file.blobId) ?? null);
-      return { ...input, blobId: file.blobId, mode: file.mode, sizeBytes: file.size };
+      const text = texts.get(file.blobId) ?? null;
+      // A file the file storage holds is its address in git (D15): the node keeps the address and
+      // the file's own size, and no text. An address of another space's file is text like any other.
+      const address = storedFileOf(text);
+      const stored = address !== null && address.key.startsWith(`${space.id}/`) ? address : null;
+      const input = fileNodeInput(space.id, this.inSpace(space, file.path), stored ? null : text);
+      return {
+        ...input,
+        blobId: file.blobId,
+        mode: file.mode,
+        sizeBytes: stored ? stored.size : file.size,
+        storageUrl: stored ? storedFileAddress(stored) : null,
+      };
     });
   }
 

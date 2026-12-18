@@ -27,6 +27,7 @@ import type { ICreatorAccess, IChangeReadGate } from '../access-model/index.js';
 import type { VersionControlEventBus } from '../version-control/index.js';
 import { PathTraversalError, PushNeedsAgentResolutionError, VersionControlDomainError } from '../../shared/domain-errors.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
+import { StoredFileError } from '../file-storage/index.js';
 import { assertWithinDirectory } from '../../shared/path-containment.js';
 import { AccessFileNotEditedError, isAccessFile, normalizeWorkspacePath } from '../kb-fs/index.js';
 import { RuledMoveInDraftError, ruledMoveInDraft } from './ruled-move.js';
@@ -35,7 +36,6 @@ import { createGitInternalsRouteGuard } from './git-internals.middleware.js';
 import { removeEmptyDirs } from './empty-dirs.js';
 import '../auth/index.js'; // Express Request augmentation
 import { archiveEntryJudge, type SkillSaveCheck } from './workspace.tools.js';
-import { MAX_UPLOAD_BYTES } from './upload-limits.js';
 import { OCTET_STREAM, rawExtensionOf, rawMimeFor } from './file-readers/raw-mime.js';
 
 /**
@@ -900,8 +900,8 @@ export function createWorkspaceRoutes(
       // save from another branch is answered with
       // `VERSION_NOT_ON_BRANCH_MESSAGE`, and flattening it into the generic
       // "File not found" would tell a reader their file had vanished. Only
-      // the ref branch can raise one, so the working-tree read keeps the
-      // blanket 404 it has always answered with.
+      // the ref branch can raise one. A working-tree read answers a blanket
+      // 404, except for a file the object storage can no longer give (below).
       if (ref !== null && error instanceof VersionControlDomainError) {
         sendError(res, error);
         return;
@@ -919,6 +919,11 @@ export function createWorkspaceRoutes(
           )}`,
         );
         res.status(500).json({ error: 'Could not read this version of the file' });
+        return;
+      }
+      // A file the object storage held and can no longer give is there, and says why it cannot be shown.
+      if (error instanceof StoredFileError) {
+        sendError(res, error);
         return;
       }
       res.status(404).json({ error: 'File not found' });
@@ -1075,6 +1080,26 @@ export function createWorkspaceRoutes(
     }
   });
 
+  // Whether the file can be deleted permanently (`DELETE …/file?permanently=true`): it is one
+  // the object storage holds, on a default branch. Asked by the app before it offers that.
+  router.get('/workspace/:id/file/in-object-storage', async (req, res) => {
+    const id = authenticated(req, res);
+    if (id === null) return;
+    const requested = requestPath(req.query.path);
+    if (requested === null) {
+      res.status(400).json({ error: 'path query parameter is required' });
+      return;
+    }
+    const filePath = inRepo(res, requested);
+    if (filePath === null) return;
+    if (!(await requireReadPermission(req, res, id, filePath))) return;
+    try {
+      res.json({ inObjectStorage: (await workspaceService.permanentRemovalOf(id, filePath)) !== null });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+
   router.delete('/workspace/:id/file', async (req, res) => {
     const id = authenticated(req, res);
     if (id === null) return;
@@ -1118,6 +1143,10 @@ export function createWorkspaceRoutes(
         }
       }
       if (stat?.isDirectory()) {
+        if (req.query.permanently === 'true') {
+          res.status(400).json({ error: 'Only a file can be deleted permanently, one at a time. Nothing was deleted.' });
+          return;
+        }
         // A platform folder — the repository root, or one of the reserved
         // top-level folders that hold a whole section of the knowledge base —
         // is refused here as `delete_folder` refuses it, by the same rule.
@@ -1208,10 +1237,17 @@ export function createWorkspaceRoutes(
         res.json({ status: 'deleted', count: filesInDir.length });
         return;
       }
+      // `?permanently=true`: a file the object storage holds also goes from there for good, every
+      // state and version of it. What does that is asked for before the delete (afterwards nothing
+      // is at the path) and run after it. Any other file is deleted as always, and the answer says so.
+      const permanently = req.query.permanently === 'true';
+      const forGood = permanently ? await workspaceService.permanentRemovalOf(id, filePath) : null;
       await withLock(id, user, filePath, () => workspaceService.deleteFile(id, filePath, user));
+      // At once: once the file is deleted nothing else finds what to remove from the storage.
+      await forGood?.();
       // Deleting content is not deleting structure: an emptied folder stays.
       await keepFolderOf(id, user, filePath);
-      res.json({ status: 'deleted' });
+      res.json({ status: 'deleted', ...(permanently ? { permanently: forGood !== null } : {}) });
     } catch (err) {
       sendError(res, err);
     }
@@ -1509,6 +1545,8 @@ export function createWorkspaceRoutes(
     // row and the worker drains commits + pushes out of band.
     const defer = req.query.defer === 'true';
     const declaredSize = parseInt(req.headers['content-length'] ?? '', 10);
+    // As it is when the upload starts: an admin may change it under Deployment, Object storage.
+    const MAX_UPLOAD_BYTES = workspaceService.maxUploadBytes();
     if (declaredSize > MAX_UPLOAD_BYTES) {
       res.status(413).json({ error: `File exceeds ${MAX_UPLOAD_BYTES} byte limit` });
       return;
