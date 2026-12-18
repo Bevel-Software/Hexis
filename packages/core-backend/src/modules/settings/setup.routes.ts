@@ -5,7 +5,7 @@ import { logger } from '../../shared/logging.js';
 const log = logger('setup');
 import type { DeploymentSettingsService } from './deployment-settings.service.js';
 import { SettingsValidationError, objectStorageEnv, type OidcCredentials, type SettingsBatch } from './deployment-settings.service.js';
-import { S3ObjectStore, s3ConfigFromEnv } from '../file-storage/index.js';
+import { S3ObjectStore, s3ConfigFromEnv, storedFileSizesFromEnv } from '../file-storage/index.js';
 import {
   checkOidcConfiguration,
   checkOidcIssuer,
@@ -54,7 +54,14 @@ export interface ObjectStorageProblem {
 /** What is wrong with the object storage `env` names, found by putting, reading and removing one object; null when it works or none is named. */
 async function objectStorageProblem(env: Record<string, string>): Promise<ObjectStorageProblem | null> {
   try {
-    // The sizes are checked against their own fields when the settings are saved.
+    // A size entered on the screen was checked against its own field already; one set in the
+    // environment is checked here, as a wrong one keeps the storage off.
+    try {
+      storedFileSizesFromEnv(env);
+    } catch (err) {
+      const message = (err as Error).message;
+      return { key: message.startsWith('S3_MIN_FILE_MB') ? 'objectStorageMinFileMb' : 'objectStorageMaxFileMb', message };
+    }
     const config = s3ConfigFromEnv(env);
     if (config === null) return null;
     const hasKeyId = (env.S3_ACCESS_KEY_ID ?? '') !== '';

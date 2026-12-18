@@ -667,6 +667,17 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     if ((await files.at(to.space.id, to.path)) !== null) {
       return refused(`"${to.value}" already exists. A copy never overwrites: choose another destination.`, 409, { code: 'exists', path: to.value }, found);
     }
+    // The files that are not text are all held in memory until the last is read, so one copy carries only so much.
+    // Judged on the sizes the nodes keep, before anything is read, so a preview says the same.
+    const notTextBytes = sources.reduce((sum, node) => sum + (node.content === null ? (node.sizeBytes ?? 0) : 0), 0);
+    if (notTextBytes > COPY_NOT_TEXT_MAX_BYTES) {
+      return refused(
+        `The files in "${from.value}" that are not text total more than ${COPY_NOT_TEXT_MAX_BYTES / (1024 * 1024)} MB, the most one copy carries. Nothing was copied: copy its folders or files one at a time.`,
+        413,
+        { kind: 'copy-too-large', maxBytes: COPY_NOT_TEXT_MAX_BYTES },
+        found,
+      );
+    }
     if (dryRun) return { ...(await preview()), ...found, allowed: true };
     await deps.beforeRead(ctx, args.branch as string, from.value);
     await guardWrite(ctx, args.branch as string, to);
@@ -679,19 +690,8 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     // The files that are not text: each is read as any reader gets it, wherever its bytes are kept.
     // All are read before anything is written, so a file that cannot be read leaves no part of the copy.
     const notTextFiles: Array<{ path: string; bytes: Buffer }> = [];
-    let held = 0;
     for (const node of sources.filter((source) => source.content === null && !(folder && isAccessFile(destOf(source))))) {
       const bytes = await deps.fileBytes!(ctx, branchForWorkspaceId(from.home.workspaceId), `${kbDirName}/${repoPathOf(from, node)}`);
-      held += bytes.byteLength;
-      // They are all held in memory until the last is read, so one copy carries only so much.
-      if (held > COPY_NOT_TEXT_MAX_BYTES) {
-        return refused(
-          `The files in "${from.value}" that are not text total more than ${COPY_NOT_TEXT_MAX_BYTES / (1024 * 1024)} MB, the most one copy carries. Nothing was copied: copy its folders or files one at a time.`,
-          413,
-          { kind: 'copy-too-large', maxBytes: COPY_NOT_TEXT_MAX_BYTES },
-          found,
-        );
-      }
       notTextFiles.push({ path: destOf(node), bytes });
     }
     await files.writeMany(to.space.id, writes, ctx.user.id, changeBy(ctx));

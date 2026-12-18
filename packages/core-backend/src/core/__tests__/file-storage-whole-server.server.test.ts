@@ -27,7 +27,7 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
     p = await startPersonalPlatform({
       objectStore: bucket,
       env: { S3_MIN_FILE_MB: '0.001' },
-      // The root access file lets the admin download, which the folder zip asks for.
+      // An existing deployment's root access.md, as the old template seeded it: Admin may download (the zip route).
       seeded: { 'access.md': '---\n# The access a new knowledge base starts with.\n---\nwrite:\n  - role/Admin\ndownload:\n  - role/Admin\n' },
     });
   }, PG_TEST_TIMEOUT);
