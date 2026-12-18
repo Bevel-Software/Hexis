@@ -51,7 +51,11 @@ export interface ObjectStorageProblem {
   message: string;
 }
 
-/** What is wrong with the object storage `env` names, found by putting, reading and removing one object; null when it works or none is named. */
+/**
+ * What is wrong with the object storage `env` names, found by putting, reading and removing one
+ * object; null when it works or no bucket is named. A wrong file size is told whether or not a
+ * bucket is named.
+ */
 async function objectStorageProblem(env: Record<string, string>): Promise<ObjectStorageProblem | null> {
   try {
     // A size entered on the screen was checked against its own field already; one set in the

@@ -669,8 +669,10 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     }
     // The files that are not text are all held in memory until the last is read, so one copy carries only so much.
     // Judged on the sizes the nodes keep, before anything is read, so a preview says the same.
-    const notTextBytes = sources.reduce((sum, node) => sum + (node.content === null ? (node.sizeBytes ?? 0) : 0), 0);
-    if (notTextBytes > COPY_NOT_TEXT_MAX_BYTES) {
+    const destOf = (node: NodeRecord): string => (folder ? `${to.path}${node.path!.slice(from.path.length)}` : to.path);
+    // A folder's access.md is written by Hexis from the rules: it is not copied (git never takes one from a person).
+    const notTextSources = sources.filter((source) => source.content === null && !(folder && isAccessFile(destOf(source))));
+    if (notTextSources.reduce((sum, node) => sum + (node.sizeBytes ?? 0), 0) > COPY_NOT_TEXT_MAX_BYTES) {
       return refused(
         `The files in "${from.value}" that are not text total more than ${COPY_NOT_TEXT_MAX_BYTES / (1024 * 1024)} MB, the most one copy carries. Nothing was copied: copy its folders or files one at a time.`,
         413,
@@ -681,16 +683,14 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     if (dryRun) return { ...(await preview()), ...found, allowed: true };
     await deps.beforeRead(ctx, args.branch as string, from.value);
     await guardWrite(ctx, args.branch as string, to);
-    const destOf = (node: NodeRecord): string => (folder ? `${to.path}${node.path!.slice(from.path.length)}` : to.path);
     const writes = sources
       .filter((node) => node.content !== null)
       .map((node) => ({ path: destOf(node), content: node.content! }))
-      // A folder's access.md is written by Hexis from the rules: it is not copied (git never takes one from a person).
       .filter((write) => !(folder && isAccessFile(write.path)));
     // The files that are not text: each is read as any reader gets it, wherever its bytes are kept.
     // All are read before anything is written, so a file that cannot be read leaves no part of the copy.
     const notTextFiles: Array<{ path: string; bytes: Buffer }> = [];
-    for (const node of sources.filter((source) => source.content === null && !(folder && isAccessFile(destOf(source))))) {
+    for (const node of notTextSources) {
       const bytes = await deps.fileBytes!(ctx, branchForWorkspaceId(from.home.workspaceId), `${kbDirName}/${repoPathOf(from, node)}`);
       notTextFiles.push({ path: destOf(node), bytes });
     }
