@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type DragEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, ChevronRight, GitBranch, Plus, Settings } from 'lucide-react';
 import { IconButton } from '../../../shared/components';
@@ -67,6 +67,10 @@ export interface SpaceListProps {
   onLeave?(space: ReachableSpace): void;
   onSettings(space: ReachableSpace): void;
   onNew(): void;
+  /** A space the host draws no tree for was right-clicked, at this point of the window. */
+  onMenu?(space: ReachableSpace, at: { x: number; y: number }): void;
+  /** Files were dropped on a space the host draws no tree for. Read the drop before returning. */
+  onFilesDropped?(space: ReachableSpace, e: DragEvent): void;
   /**
    * The open space as the host draws it: its row and its tree. The host puts
    * `parts` on the row. Answer null when there is no tree to draw, and the
@@ -86,7 +90,8 @@ const ROW_TONE = (on: boolean) =>
  * time. Opening a space closes the one that was open, so the tree stays as
  * short as one space while the person still sees which spaces exist.
  *
- * It holds no state. The host says which space is open and answers a click.
+ * The host says which space is open and answers a click, a right-click and
+ * a drop of files. All the list keeps is which row files are held over.
  */
 export function SpaceList({
   spaces,
@@ -98,9 +103,14 @@ export function SpaceList({
   onLeave,
   onSettings,
   onNew,
+  onMenu,
+  onFilesDropped,
   renderOpen,
   newPersonal,
 }: SpaceListProps) {
+  const [filesOver, setFilesOver] = useState<string | null>(null);
+  /** Files from the person's computer, not a row of the tree being moved. */
+  const carriesFiles = (e: DragEvent) => Array.from(e.dataTransfer.types).includes('Files');
   const partsOf = (space: ReachableSpace): SpaceRowParts => ({
     mark: <SpaceMark name={space.name} />,
     current: settingsId === space.id,
@@ -158,7 +168,35 @@ export function SpaceList({
             key={space.id}
             data-space-row={space.id}
             data-space-open={open ? 'true' : 'false'}
-            className={cn(ROW, ROW_TONE(parts.current))}
+            className={cn(ROW, ROW_TONE(parts.current), filesOver === space.id && 'bg-hover text-ink ring-1 ring-accent/40')}
+            onContextMenu={
+              onMenu &&
+              ((e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onMenu(space, { x: e.clientX, y: e.clientY });
+              })
+            }
+            onDragOver={
+              onFilesDropped &&
+              ((e) => {
+                if (!carriesFiles(e)) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'copy';
+                setFilesOver(space.id);
+              })
+            }
+            onDragLeave={onFilesDropped && (() => setFilesOver(null))}
+            onDrop={
+              onFilesDropped &&
+              ((e) => {
+                if (!carriesFiles(e)) return;
+                e.preventDefault();
+                e.stopPropagation();
+                setFilesOver(null);
+                onFilesDropped(space, e);
+              })
+            }
           >
             <button
               type="button"

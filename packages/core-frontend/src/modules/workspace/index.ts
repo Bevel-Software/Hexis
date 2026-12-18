@@ -80,6 +80,7 @@ export { useCreatePage } from './hooks/useCreatePage';
 // deleted what it shows. The notice it shows is composed from its own file.
 export { useDeletedElsewhere } from './hooks/useDeletedElsewhere';
 export { useMergedWorkspaceTree } from './hooks/useMergedWorkspaceTree';
+export { useSpaceArrival, type SpaceArrival } from './hooks/useSpaceArrival';
 export { useOpenChangeRequests } from './hooks/useOpenChangeRequests';
 export { useWorkspaceImageResolver } from './hooks/useWorkspaceImageResolver';
 // What the explorer's `lead` (a hosting app's navigation) may be: a node

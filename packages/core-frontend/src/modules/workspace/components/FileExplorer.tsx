@@ -58,6 +58,7 @@ import {
 } from '../../change-requests';
 import { cancelPullRequest } from '../../pr';
 import { snapshotEntries } from '../utils/readDroppedEntries';
+import { useSpaceArrival, type SpaceArrival } from '../hooks/useSpaceArrival';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { CR_FILE_PARAM, CR_PARAM, fileHasAddress, useFileNav } from '../routing/kb-routes';
 import {
@@ -1106,9 +1107,16 @@ export function FileTreeNode({
   mark,
   actions,
   current = false,
+  arrival,
 }: {
   entry: FileTreeEntry;
   depth: number;
+  /**
+   * For a row that stands for a space: what the person did on the space's
+   * row while it was closed (`useSpaceArrival`). This row opens its menu
+   * there, or takes the files, once.
+   */
+  arrival?: SpaceArrival;
   /** For a row that stands for a space: its settings are on screen, so the row is drawn as the current one. */
   current?: boolean;
   /**
@@ -1308,7 +1316,18 @@ export function FileTreeNode({
     uploadAfterGate({ kind: 'paths', items }, pickTarget);
   }, [uploadAfterGate, pickTarget]);
   const [dragging, setDragging] = useState(false);
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+  // A space's row is first drawn when the space opens, so a menu asked for
+  // on the closed row is this row's first state.
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(
+    arrival?.gesture.kind === 'menu' ? { x: arrival.gesture.x, y: arrival.gesture.y } : null,
+  );
+  const arrived = useRef(false);
+  useEffect(() => {
+    if (!arrival || arrived.current) return;
+    arrived.current = true;
+    if (arrival.gesture.kind === 'upload') uploadAfterGate(arrival.gesture.input, pickTarget);
+    arrival.done();
+  }, [arrival, uploadAfterGate, pickTarget]);
 
   const paddingLeft = indentFor(depth);
   const isRoot = root ?? entry.relativePath === '.';
@@ -2636,6 +2655,8 @@ export function FileExplorer({
     },
     [workspaceBranch, placeKey, listedSpaces, navigate],
   );
+  // A right-click or a drop of files on a closed space opens it, and its row acts on it.
+  const spaceArrival = useSpaceArrival(enterSpace);
   /** The folder a space is in this tree, under the space's name. Null for a space kept in another repository. */
   const spaceEntry = useCallback(
     (space: ReachableSpace): { entry: FileTreeEntry; absent: boolean } | null => {
@@ -2662,6 +2683,8 @@ export function FileExplorer({
         onLeave={() => setPickedSpace({ id: null, at: placeKey })}
         onSettings={(space) => spaceSettings.open(space.id)}
         onNew={() => setMakingSpace(true)}
+        onMenu={spaceArrival.onMenu}
+        onFilesDropped={spaceArrival.onFilesDropped}
         newPersonal={personalSpaceAddress('knowledge')}
         renderOpen={(space, parts) => {
           const at = spaceEntry(space);
@@ -2676,6 +2699,7 @@ export function FileExplorer({
               mark={parts.mark}
               actions={parts.actions}
               current={parts.current}
+              arrival={spaceArrival.arrivalFor(space.id)}
             />
           ) : null;
         }}
