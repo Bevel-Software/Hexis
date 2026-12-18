@@ -1,0 +1,11 @@
+---
+"@bevel-software/platform-core-backend": minor
+---
+
+Optional file storage in a bucket of any service that speaks S3 (AWS, MinIO, Cloudflare R2, Hetzner, Backblaze). Set `S3_BUCKET`, and where needed `S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`.
+
+With it, a file that is not text is kept in the bucket and not in git or the database: from 1 MiB on in a space kept in a git repository (`S3_MIN_FILE_BYTES`), and at any size in a space kept in the database, such as a personal space, which took text only before. Git holds one line in the file's place, its address. Everybody who reads the file through Hexis gets the file: the app, an agent, a download, a page that shows it as an image.
+
+When the bucket keeps versions, each save of a file is a version of the same object, and the file's history opens its earlier versions. A bucket without versioning keeps the current file only.
+
+A deployment without `S3_BUCKET` works as before. See "File storage" in `docs/configuration.md`.

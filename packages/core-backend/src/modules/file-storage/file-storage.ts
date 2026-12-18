@@ -1,0 +1,109 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { ObjectStore } from './object-store.contract.js';
+import { StoredFileError, storedFileOf, type StoredFile } from './stored-file.js';
+
+/** A file that is not text goes to the file storage from this size on, in a space kept in a repository. */
+export const DEFAULT_STORED_FILE_MIN_BYTES = 1024 * 1024;
+
+/**
+ * The files a deployment keeps in its bucket and not in git or the database
+ * (D15, D23): which files go there, where each is put, and how one is read
+ * back. Optional: a deployment with no bucket has none of this, and keeps
+ * what it kept before.
+ *
+ * Which files: one that is not text. In a space kept in a repository, only
+ * from `minBytes` on, since git holds a small one well (D29). In a space kept
+ * in the database, every one, since nothing else there can hold it (D52).
+ *
+ * Where: each file has an object of its own, under the id of its space.
+ * When the bucket keeps versions, a new save of the file on the default
+ * branch is a new version of the same object, so the bucket holds the file's
+ * versions and its own rules decide how long. A bucket that keeps none gets a
+ * new object for each save, and the one it replaces is removed
+ * (`forget`): no object is ever written over, so what an address names is
+ * what it named when it was written, or nothing.
+ *
+ * A save in a draft always gets a new object. A draft's save into the
+ * object of the default branch would make that one the bucket's latest
+ * version while the default branch still shows the one before it.
+ */
+export class FileStorage {
+  constructor(
+    private readonly store: ObjectStore,
+    private readonly minBytes: number = DEFAULT_STORED_FILE_MIN_BYTES,
+  ) {}
+
+  /** Whether a file of `size` bytes that is not text is kept here. */
+  takes(size: number, inRepository: boolean): boolean {
+    return !inRepository || size >= this.minBytes;
+  }
+
+  /**
+   * Keep `bytes` as a file of the space. `replaces`: the stored file that is
+   * at the path now, if one is. The same bytes as that one are not put again.
+   */
+  async keep(spaceId: string, bytes: Buffer, replaces: StoredFile | null, onDefaultBranch: boolean): Promise<StoredFile> {
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    if (replaces && replaces.sha256 === sha256 && replaces.size === bytes.byteLength && this.isOf(spaceId, replaces)) return replaces;
+    // The same object only where its earlier state stays readable, and only from the branch whose file it is.
+    const sameObject = onDefaultBranch && replaces !== null && replaces.version !== null && this.isOf(spaceId, replaces);
+    const key = sameObject ? replaces.key : `${spaceId}/${randomUUID()}`;
+    const { version } = await this.store.put(key, bytes);
+    return { key, version, sha256, size: bytes.byteLength };
+  }
+
+  /**
+   * The stored file was replaced or removed on the default branch, and the
+   * change is saved. In a bucket that keeps no versions its object goes: the
+   * file has no earlier state there. One with a version stays, as the
+   * bucket's rules decide.
+   */
+  async forget(spaceId: string, file: StoredFile): Promise<void> {
+    if (file.version !== null || !this.isOf(spaceId, file)) return;
+    await this.store.remove(file.key);
+  }
+
+  /** Whether the address is one of this space: an address is followed only where it stands in the space it was saved in. */
+  isOf(spaceId: string, file: StoredFile): boolean {
+    return file.key.startsWith(`${spaceId}/`);
+  }
+
+  /** The file's bytes; `first`: at most that many from its start. */
+  async bytesOf(file: StoredFile, first?: number): Promise<Buffer> {
+    const bytes = await this.store.get(file.key, file.version, first);
+    if (bytes === null) throw storedFileGone();
+    return bytes;
+  }
+}
+
+export const storedFileGone = (): StoredFileError =>
+  new StoredFileError('This version of the file is no longer kept in the file storage.', 410, 'stored-file-gone');
+
+export const fileStorageNotSetUp = (): StoredFileError =>
+  new StoredFileError(
+    'This file is kept in a file storage (an S3 bucket), and this deployment has none set up. An administrator sets it with S3_BUCKET.',
+    503,
+    'file-storage-not-set-up',
+  );
+
+/**
+ * What a reader of a branch does with bytes it read from git or a disk: a
+ * stored file's address is followed, anything else is what it is.
+ */
+export interface StoredFileReads {
+  /**
+   * The file `bytes` are the address of, when the path is in a space that
+   * address is of; else `bytes`. `first`: at most that many bytes of the file.
+   */
+  resolved(workspaceId: string, repositoryPath: string, bytes: Buffer, first?: number): Promise<Buffer>;
+}
+
+/** The stored file an address stands for, when `bytes` are one a reader in `spaceId` follows. */
+export function followed(storage: FileStorage | null, spaceId: string | null, bytes: Uint8Array): StoredFile | null {
+  const file = storedFileOf(bytes);
+  if (file === null || spaceId === null) return null;
+  // An address copied here from another space is text like any other.
+  if (!file.key.startsWith(`${spaceId}/`)) return null;
+  if (storage === null) throw fileStorageNotSetUp();
+  return file;
+}

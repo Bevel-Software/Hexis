@@ -56,6 +56,7 @@ import {
 import { repositoryKeyOfDir } from '../../shared/repository-dirs.js';
 import { StoreTree, type StoreObjects } from './startup/store-tree.js';
 import { StoreWorkspaceView } from './store-workspace-view.js';
+import type { StoredFileReads } from '../file-storage/index.js';
 import { DefaultBranchTree, type WalkedSpace } from './default-branch-tree.js';
 import type { FloatingReads } from './floating-reads.js';
 import type { DraftStore } from './draft-store.js';
@@ -491,8 +492,10 @@ export interface DefaultBranchPlace {
 }
 
 export interface StoreReadFiles extends IFsProbe, ITreeWalker {
-  /** The bytes of a file below the repository folder. */
+  /** The bytes of a file below the repository folder: the file itself, for one the file storage holds. */
   readBytes(p: string): Promise<Buffer>;
+  /** The bytes as the repository holds them: the address, for a file the file storage holds. What a save is made over. */
+  keptBytes(p: string): Promise<Buffer>;
   /** At most the first `n` bytes of a file below the repository folder, never holding more of it. */
   readHead(p: string, n: number): Promise<Buffer>;
   /** `readHead` of many files below the repository folder, in order, read together: one git process for the small ones. */
@@ -1124,7 +1127,18 @@ export class WorkspaceService implements IWorkspaceService {
       inSpace: (repositoryPath: string): boolean => !this.inSpace || this.inSpace(workspaceId, repositoryPath),
       leadsToSpace: (repositoryFolder: string): boolean => !this.leadsToSpace || this.leadsToSpace(workspaceId, repositoryFolder),
     };
-    return { workspaceDir, view: new StoreWorkspaceView(saved.tree, besideDisk, saved.savesKey, commit, spaces) };
+    const stored = this.storedFiles;
+    return {
+      workspaceDir,
+      view: new StoreWorkspaceView(
+        saved.tree,
+        besideDisk,
+        saved.savesKey,
+        commit,
+        spaces,
+        stored ? (repositoryPath, bytes, first) => stored.resolved(workspaceId, repositoryPath, bytes, first) : null,
+      ),
+    };
   }
 
   /**
@@ -1266,6 +1280,24 @@ export class WorkspaceService implements IWorkspaceService {
    */
   useDefaultBranchContent(content: DefaultBranchContent): void {
     this.defaultContent = content;
+  }
+
+  private storedFiles: StoredFileReads | null = null;
+
+  /**
+   * A file kept in the file storage is its address in git (D15). With this
+   * set, a read of a branch from the repository, or from a checkout, gives
+   * the file the address stands for.
+   */
+  readStoredFilesWith(reads: StoredFileReads): void {
+    this.storedFiles = reads;
+  }
+
+  /** What bytes read from a checkout at `relativePath` (from the workspace folder) stand for. */
+  private async fromCheckout(workspaceId: string, relativePath: string, bytes: Buffer, first?: number): Promise<Buffer> {
+    const rel = relativePath.split(path.sep).join('/');
+    if (!this.storedFiles || !rel.startsWith(`${this.kbDirName}/`)) return bytes;
+    return this.storedFiles.resolved(workspaceId, rel.slice(this.kbDirName.length + 1), bytes, first);
   }
 
   setWorkspaceClonedListener(listener: (workspaceId: string) => void): void {
@@ -2656,10 +2688,14 @@ export class WorkspaceService implements IWorkspaceService {
       const now = await this.defaultContent!.read(inNodes);
       if (now === 'absent') throw Object.assign(new Error(`ENOENT: no such file or directory, open '${wsPath}'`), { code: 'ENOENT' });
       if (now !== 'not-text') return now.text;
+      // What the node names (git's objects, the file storage) is read where it is: git's working copy may not have it yet.
+      const named = await this.defaultContent!.bytes(inNodes);
+      if (named !== 'absent' && named !== null) return named.toString('utf-8');
     }
     const at = await this.readLocated(workspaceId, wsPath);
     await this.guardRead(at);
-    return at.view ? at.view.readTextFile(at.absolutePath) : fs.readFile(at.absolutePath, 'utf-8');
+    if (at.view) return at.view.readTextFile(at.absolutePath);
+    return (await this.fromCheckout(workspaceId, at.relativePath, await fs.readFile(at.absolutePath))).toString('utf-8');
   }
 
   /** At most the first `n` bytes of a file, never holding more of it: for a reader that decides from a file's start. */
@@ -2687,7 +2723,7 @@ export class WorkspaceService implements IWorkspaceService {
     }
     const at = await this.readLocated(workspaceId, wsPath);
     await this.guardRead(at);
-    return at.view ? at.view.readBytes(at.absolutePath) : fs.readFile(at.absolutePath);
+    return at.view ? at.view.readBytes(at.absolutePath) : this.fromCheckout(workspaceId, at.relativePath, await fs.readFile(at.absolutePath));
   }
 
   /**

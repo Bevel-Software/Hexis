@@ -42,6 +42,13 @@ deployment that was set up with one repository before spaces.
 | `KB_DRAFT_MIRROR_INTERVAL_MS` | no | Push such drafts' commits to the git host in the background, on this interval in milliseconds (a whole number, `1000` or more). Unset (the default), each commit is pushed inside the request that made it. See [git-sync.md](git-sync.md#5-drafts-and-changes-hexis-has-not-pushed-yet) |
 | `KB_KNOWLEDGE_BASE_DIR` / `KB_SKILLS_DIR` / `KB_PLUGINS_DIR` | retired | The three top-level folders are entered on the Deployment page only. A deployment that still sets one has its value imported into the saved setting on the first start after upgrading (with a log line naming the variable to delete); a saved value that differs wins, and the variable is ignored |
 | `VERSION_RETENTION_DAYS` | no | How many days earlier versions and deleted files are kept in spaces that are kept in the database, such as personal spaces (default `365`). `0` keeps them for ever. A file that is not deleted always keeps what it holds now |
+| `S3_BUCKET` | no | Turns on the file storage — see [File storage](#file-storage). Unset (the default), Hexis keeps every file in git or the database, as before |
+| `S3_ENDPOINT` | no | The address of the service, for one that is not AWS (MinIO, Cloudflare R2, Hetzner, Backblaze, …). Unset: AWS |
+| `S3_REGION` | no | The bucket's region (default `us-east-1`, which most services that are not AWS accept) |
+| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | no | The keys Hexis signs in to the bucket with. Set both, or neither: with neither, the AWS SDK's own search applies (an instance role, the shared credentials file) |
+| `S3_FORCE_PATH_STYLE` | no | `true` puts the bucket in the path (`https://host/bucket/key`), `false` in the host name. Default: `true` when `S3_ENDPOINT` is set, else `false` |
+| `S3_PREFIX` | no | Put before every object's key, so one bucket can serve several deployments |
+| `S3_MIN_FILE_BYTES` | no | From what size a file that is not text goes to the bucket in a space kept in a git repository (default `1048576`, 1 MiB). Smaller ones stay in git |
 | `TENANT_ID` | no | Slug branding credential prefixes (default `bevel`) |
 | `DB_SCHEMA` | no | The Postgres schema this deployment's tables live in (default `public`). Set it to keep several knowledge bases in one database, each on a schema of its own. Applied as a connection startup parameter, so a non-default schema needs a direct connection or session-mode pooling; the process refuses to start on a connection that lost it |
 | `TENANTS_FILE` / `TENANT_MASTER_KEY` / `TENANT_IDLE_MINUTES` | multi-tenant | Serve several knowledge bases from one process, one per host name — see [multi-tenant.md](multi-tenant.md) |
@@ -53,6 +60,35 @@ deployment that was set up with one repository before spaces.
 | `SERVER_WORKERS` | no | How many server processes answer requests (default `1`, at most `64`). See [Several server-workers](#several-server-workers) |
 | `STATE_BACKEND` | no | Where the server keeps what its processes must agree on: `memory` or `postgres`. Unset, it is `memory` for one worker and `postgres` for several; `memory` with several is refused |
 | `DB_POOL_MAX` | no | The most database connections each server-worker opens (default `10`, lowered automatically above eight workers) |
+
+## File storage
+
+Optional. Set `S3_BUCKET` and Hexis keeps large files in a bucket of any service that speaks S3, and not in git or the database.
+
+**What goes there.** Only a file that is not text (an image, a PDF, a video, an archive):
+
+- In a space kept in a git repository, from `S3_MIN_FILE_BYTES` on. Smaller ones stay in git.
+- In a space kept in the database, such as a personal space, every one. Without a file storage such a space takes text only.
+
+**What git holds.** One line in place of the file, its address: `hexis-file://<key>?sha256=…&size=…`. It names no bucket and holds no secret. A clone made outside Hexis shows that line. Everybody who reads the file through Hexis (the app, an agent, a download, a page that shows the image) gets the file, under the access rules of its path.
+
+**Earlier versions.** Turn on versioning for the bucket and Hexis keeps each save of a file as a version of the same object, so a file's history shows and opens its earlier versions. How long they are kept is the bucket's own lifecycle rule. In a bucket without versioning only the current file is kept: an earlier version in the history says it is no longer kept.
+
+**Example**, for a MinIO or another S3-compatible server:
+
+```
+S3_BUCKET=hexis-files
+S3_ENDPOINT=https://s3.example.com
+S3_ACCESS_KEY_ID=…
+S3_SECRET_ACCESS_KEY=…
+```
+
+The keys need to put, get and delete objects in that bucket, and nothing else. Hexis never deletes a version, and never lists the bucket.
+
+Two things to know:
+
+- One file is at most 50 MB, with or without a file storage.
+- Do not turn the file storage off again once files are in it: their addresses stay in git, and Hexis can no longer follow them.
 
 ## Generating the two secrets
 

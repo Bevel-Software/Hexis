@@ -12,6 +12,7 @@ import { isSkippedEntry } from '../../shared/fs.contract.js';
 import { comparePathComponents } from '../../shared/path-order.js';
 import type { GitInternalsLinks } from '../../shared/git-internals.js';
 import { BevelIgnoreStack, walkFiles, walkTree } from '../kb-fs/index.js';
+import { startsLikeStoredFile } from '../file-storage/index.js';
 import type { StoreTree } from './startup/store-tree.js';
 
 /**
@@ -48,6 +49,12 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
       /** Whether a folder in no space has a space somewhere below it. */
       leadsToSpace(repositoryFolder: string): boolean;
     } | null = null,
+    /**
+     * What a file's bytes stand for, by its path from the repository's root:
+     * a file kept in the file storage is its address in git, and a reader is
+     * given the file (`StoredFileReads`). Absent: the bytes are what they are.
+     */
+    private readonly stored: ((repositoryPath: string, bytes: Buffer, first?: number) => Promise<Buffer>) | null = null,
   ) {
     this.workspaceDir = path.dirname(tree.root);
     this.repoName = path.basename(tree.root);
@@ -81,19 +88,39 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
     return this.tree.sizeOf(p);
   }
 
-  /** The bytes of a file below the repository folder, as the repository holds them. */
-  readBytes(p: string): Promise<Buffer> {
+  /** The bytes of a file below the repository folder: the file itself, for one the file storage holds. */
+  async readBytes(p: string): Promise<Buffer> {
+    const kept = await this.tree.readBytes(p);
+    return this.stored ? this.stored(this.fromRoot(p), kept) : kept;
+  }
+
+  /** The bytes of a file below the repository folder as the repository holds them: the address, for a file the file storage holds. */
+  keptBytes(p: string): Promise<Buffer> {
     return this.tree.readBytes(p);
   }
 
+  /** `p` from the repository's root, `/`-separated. */
+  private fromRoot(p: string): string {
+    return path.relative(this.tree.root, p).split(path.sep).join('/');
+  }
+
+  /** The start of the file a head read from the repository stands for: of the stored file, when the head starts an address. */
+  private async headOf(p: string, head: Buffer, n: number): Promise<Buffer> {
+    if (!this.stored || !startsLikeStoredFile(head)) return head;
+    const kept = await this.tree.readBytes(p);
+    const file = await this.stored(this.fromRoot(p), kept, n);
+    return file === kept ? head : file;
+  }
+
   /** At most the first `n` bytes of a file below the repository folder, never holding more of it (`StoreTree.readHead`). */
-  readHead(p: string, n: number): Promise<Buffer> {
-    return this.tree.readHead(p, n);
+  async readHead(p: string, n: number): Promise<Buffer> {
+    return this.headOf(p, await this.tree.readHead(p, n), n);
   }
 
   /** {@link readHead} of many files below the repository folder, in order, read together (`StoreTree.readHeads`). */
-  readHeads(paths: readonly string[], n: number): Promise<Buffer[]> {
-    return this.tree.readHeads(paths, n);
+  async readHeads(paths: readonly string[], n: number): Promise<Buffer[]> {
+    const heads = await this.tree.readHeads(paths, n);
+    return this.stored ? Promise.all(heads.map((head, i) => this.headOf(paths[i]!, head, n))) : heads;
   }
 
   /** Every regular file of the repository folder with its content id, by repo-relative path (`StoreTree.regularFiles`). */
@@ -166,7 +193,8 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
     return (await this.lstatOrNull(p))?.isDirectory() ?? false;
   }
 
-  readTextFile(p: string): Promise<string> {
+  async readTextFile(p: string): Promise<string> {
+    if (this.stored && this.tree.holds(p)) return (await this.readBytes(p)).toString('utf-8');
     return this.source(p).readTextFile(p);
   }
 

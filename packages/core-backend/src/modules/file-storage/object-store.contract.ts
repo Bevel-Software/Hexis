@@ -1,0 +1,19 @@
+/**
+ * The bucket the file storage keeps its objects in, as the file storage uses
+ * it. One implementation speaks S3 (`S3ObjectStore`).
+ */
+export interface ObjectStore {
+  /**
+   * Put `bytes` at `key`, over what is there. Answers the version the bucket
+   * gave the object, or null when the bucket keeps no versions.
+   */
+  put(key: string, bytes: Buffer): Promise<{ version: string | null }>;
+  /**
+   * The bytes at `key`: of that `version`, or of what is there now when
+   * `version` is null. `first`: at most that many bytes from the start.
+   * Null when the bucket holds no such object or version.
+   */
+  get(key: string, version: string | null, first?: number): Promise<Buffer | null>;
+  /** Remove what is at `key` now. Nothing when nothing is there. */
+  remove(key: string): Promise<void>;
+}

@@ -71,7 +71,7 @@ export class StoreLockingFilesystem extends LockingFilesystem {
     super({ basePath: workspaceDir, contained: true }, lock);
     this.writer = new DraftWriter(
       { workspaceId: lock.workspaceId, branch: lock.branch, repoDir: opts.repoDir, read: opts.read },
-      { store: opts.store, saves: opts.saves, review: opts.review },
+      { store: opts.store, saves: opts.saves, review: opts.review, stored: opts.stored },
       // An agent's filesystem, unless its maker says a person writes through it (the app's archive landing).
       opts.by ?? 'agent',
     );
@@ -197,7 +197,9 @@ export class StoreLockingFilesystem extends LockingFilesystem {
     const to = await this.writable(dest);
     if (to.kind === 'dir') throw new DestinationTakenError('folder', dest);
     if (to.kind === 'file' && options?.overwrite !== true) throw new DestinationTakenError('file', dest);
-    await this.record([{ inputPath: dest, bytes: from.bytes!, mode: from.mode ?? FILE_MODE, before: to.bytes }]);
+    // The file itself, where the repository holds its address: a copy is a file of its own in the file storage.
+    const bytes = await (await this.opts.read.files()).readBytes(this.inRepo(src)!);
+    await this.record([{ inputPath: dest, bytes, mode: from.mode ?? FILE_MODE, before: to.bytes }]);
   }
 
   protected override async rawMove(src: string, dest: string, options?: CopyOptions): Promise<void> {

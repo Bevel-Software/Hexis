@@ -13,6 +13,7 @@ import {
   defaultStarterPacksDir,
   type TenantConfig,
 } from '../../index.js';
+import type { ObjectStore } from '../../modules/file-storage/index.js';
 import { scratchDatabaseUrl } from '../../__tests__/pg-scratch.js';
 import { seedExistingDeployment, seedNewDeployment } from '../../__tests__/existing-deployment.js';
 
@@ -80,6 +81,8 @@ export async function startPersonalPlatform(opts: {
   seeded?: Record<string, string | Buffer>;
   /** A database to start on, made (and filled) by the suite; a fresh scratch database otherwise. */
   databaseUrl?: string;
+  /** The bucket of the deployment's file storage; none otherwise. */
+  objectStore?: ObjectStore;
 } = {}) {
   const stops: Array<() => Promise<void>> = [];
   const root = await mkdtemp(join(tmpdir(), 'personal-spaces-'));
@@ -121,7 +124,7 @@ export async function startPersonalPlatform(opts: {
     publicBackendUrl: baseUrl, publicFrontendUrl: baseUrl, configuredPublicFrontendUrl: baseUrl,
     settingsEnv: { KB_REPO_URL: repository, DEFAULT_BRANCH: 'main', ...opts.env },
   };
-  const core = await createCoreServices(config, { mirrorSharedBindings: false });
+  const core = await createCoreServices(config, { mirrorSharedBindings: false, ...(opts.objectStore ? { objectStore: opts.objectStore } : {}) });
   stops.push(() => stopCore(core));
   const app = await createCoreServer(core, {});
   server.on('request', app);
