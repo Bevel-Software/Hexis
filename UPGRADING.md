@@ -25,7 +25,7 @@ compose file, take the release's.
 Database migrations run automatically while the app boots — no manual
 steps, but the first start after an upgrade can take a little longer.
 
-### Before you upgrade to spaces (next release)
+### Before you upgrade to spaces (1.0.0)
 
 - **Back up the database and the backups volume first** (see
   [Backups](#backups)). This release moves the content into the database and
@@ -47,7 +47,7 @@ steps, but the first start after an upgrade can take a little longer.
   cannot mirror a change request as a pull request on GitHub. An App
   made from the Deployment page after the upgrade has it.
 
-### What spaces keep in the database is encrypted (next release)
+### What spaces keep in the database is encrypted (1.0.0)
 
 Content moves into the database with this release, and it is encrypted there
 with the key derived from `SECRETS_ENC_KEY`, as names and addresses already
@@ -70,7 +70,7 @@ backups volume are not encrypted by this.
 - **Erasing an account** also takes the person out of the earlier versions of
   roles and groups.
 
-### No repository is the default one (next release)
+### No repository is the default one (1.0.0)
 
 A deployment set up before spaces has one repository that everything used
 to fall back on. It is now a repository like any other.
@@ -88,7 +88,7 @@ to fall back on. It is now a repository like any other.
   database are removed after 365 days. Set `VERSION_RETENTION_DAYS` to
   change that; `0` keeps them for ever.
 
-### The start no longer maintains a repository (next release)
+### The start no longer maintains a repository (1.0.0)
 
 You can upgrade from any earlier release. At its first start on this release
 a deployment's repository is brought to the current layout once, as earlier
@@ -113,7 +113,7 @@ Apart from that, the start no longer writes files into a repository:
   empty repository gets one empty commit, so its default branch exists.
 - `KB_TEMPLATE_DIR` is no longer read. Remove it from your `.env`.
 
-### The repository moves from the settings into its space (next release)
+### The repository moves from the settings into its space (1.0.0)
 
 Content lives in spaces now, and a repository belongs to its space. A
 deployment that was set up with one repository keeps it, with no step for
@@ -141,7 +141,7 @@ connection are on the admin's **Deployment** page.
 If you copied a compose file from an earlier release, take this release's:
 it still passes the variables above through, which the first start needs.
 
-### Agent changes are reviewed on drafts only (next release)
+### Agent changes are reviewed on drafts only (1.0.0)
 
 The panel that lists what an agent changed, with accept and revert, works on
 a draft. On a default branch a change is live at once and there is nothing to
@@ -149,7 +149,7 @@ review; the panel stays empty there. Earlier releases kept a copy of every
 page of each branch under the backups volume to compare against. Those copies
 are no longer read or written.
 
-### A change that cannot be merged becomes a change request (next release)
+### A change that cannot be merged becomes a change request (1.0.0)
 
 When a change saved in Hexis and a change on the git host touch the same
 file and cannot be merged, the branch keeps the host's version. The Hexis
@@ -157,7 +157,7 @@ change is put on a draft, and a change request into the default branch is
 opened as its author, where the conflict is resolved. Nobody is notified:
 look for it in the list of change requests. The server log names it too.
 
-### Ignore rules start at a space's root (next release)
+### Ignore rules start at a space's root (1.0.0)
 
 A `.bevelignore` applies from the folder it is in, down. The first one that
 counts is at the root of a space. A `.bevelignore` above the spaces, such as
@@ -168,7 +168,7 @@ If you added rules of your own to the root file, copy them into a
 `.bevelignore` at the root of each space they should hide files in. A space
 that is the whole repository keeps its root file as before.
 
-### A draft has no working copy on disk (next release)
+### A draft has no working copy on disk (1.0.0)
 
 A draft is read from the repository, and a change to it is saved in the
 database until it is committed. Earlier releases also kept one working copy
@@ -185,7 +185,7 @@ again. Until it succeeds the draft shows without those changes.
 
 `KB_REMOVE_DRAFT_CHECKOUTS` is no longer read. Remove it from your `.env`.
 
-### One queue of changes (next release)
+### One queue of changes (1.0.0)
 
 Every change is written to the database and then committed to git from one
 queue. The separate queue of commits that earlier releases kept for saves
@@ -202,7 +202,7 @@ queue. The separate queue of commits that earlier releases kept for saves
   A change that cannot be committed stays in the queue, is tried again every
   minute, and is named in the log.
 
-### The description for agents moves out of the repository (next release)
+### The description for agents moves out of the repository (1.0.0)
 
 What an admin tells every connected agent about the deployment was kept in
 `mcp-description.md` at the root of the repository. It is kept in the
@@ -213,7 +213,7 @@ At the first start the file's text is copied over, once. After that the
 file is no longer read: editing it in git changes nothing, and you can
 delete it.
 
-### Staged files move to the backups volume (next release)
+### Staged files move to the backups volume (1.0.0)
 
 Chat attachments and saved tool results belong to the person who staged
 them, not to a branch. They are kept in `staged-files/` on the **backups**

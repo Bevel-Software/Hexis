@@ -36,4 +36,4 @@
 - **Access rules**: who may `read`, `write`, `download` or be `owner` of a
   file or a folder. A folder inherits from the folders above it, and the
   nearest rule that names you decides. Read with `get_access`, changed with
-  `set_access`. Each folder's `access.md` is a copy Hexis writes.
+  `set_access`. A folder with rules has an `access.md`, a copy Hexis writes.

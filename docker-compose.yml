@@ -141,8 +141,9 @@ services:
       - ALLOWED_EMAIL_DOMAINS
       # As GIT_TOKEN above: read once at the upgrade, then ignored.
       - KB_REPO_URL
-      - KB_DIR_NAME
       - DEFAULT_BRANCH
+      # Still read at every start: the name of the folder the content is in. Keep it as it is.
+      - KB_DIR_NAME
       # Lets a git host's webhook or a pipeline tell this deployment the
       # repository changed (docs/git-sync.md). A pass-through, so a value
       # pinned in .env reaches the app and wins over the Deployment page.
