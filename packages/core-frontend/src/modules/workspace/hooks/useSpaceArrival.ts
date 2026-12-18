@@ -60,8 +60,12 @@ export function useSpaceArrival<S extends { id: string }>(enter: (space: S) => v
   );
 
   const arrivalFor = useCallback(
-    (spaceId: string): SpaceArrival | undefined =>
-      pending?.spaceId === spaceId ? { gesture: pending.gesture, done: () => setPending(null) } : undefined,
+    (spaceId: string): SpaceArrival | undefined => {
+      if (pending?.spaceId !== spaceId) return undefined;
+      const { gesture } = pending;
+      // Only this gesture: a newer one, made since on another space, stays.
+      return { gesture, done: () => setPending((now) => (now?.gesture === gesture ? null : now)) };
+    },
     [pending],
   );
 

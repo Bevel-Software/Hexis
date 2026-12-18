@@ -134,10 +134,10 @@ export function LibraryLayout() {
   useEffect(() => {
     if (moveWorkspace) setPersistenceBranch(openSpaceBranch);
   }, [moveWorkspace, openSpaceBranch, setPersistenceBranch]);
-  /** The open space's tree. */
   const enterSpace = useCallback((space: ReachableSpace) => navigate(pathForSpace(space)), [navigate]);
   // A right-click or a drop of files on a closed space opens it, and its row acts on it.
   const spaceArrival = useSpaceArrival(enterSpace);
+  /** The open space's tree. */
   const spaceTree = (space: ReachableSpace, parts: SpaceRowParts) => {
     // Until the workspace is there (it is on its way, or unsaved text holds
     // it back), the space is read on its own branch, and only read.

@@ -4429,7 +4429,7 @@ describe('FileExplorer: Knowledge is its spaces', () => {
   });
 
   describe('a closed space takes what its open row takes', () => {
-    it('opens the space with its menu at the pointer on a right-click', async () => {
+    it('opens the space with its menu on a right-click', async () => {
       renderExplorer({ fileTree: CHECKOUT_TREE, spaces: [KB_SPACE, SALES_TEAM] });
       const closed = spaceRow(SALES_TEAM.id)!;
       expect(closed).toHaveAttribute('data-space-open', 'false');
