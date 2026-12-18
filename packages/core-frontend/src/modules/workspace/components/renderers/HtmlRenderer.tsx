@@ -135,9 +135,9 @@ export function HtmlRenderer({
   // and had the new one swapped in mid-load, and Chromium leaves a sandboxed
   // frame whose srcdoc is replaced that early unpainted — blank on every
   // Refresh.
-  const imageSources = usePageImageSources(toolBridge.tools !== null);
+  const imageSources = usePageImageSources(toolBridge.tools);
   // The frame is mounted once, with its own document: so not before the image sources are known.
-  const awaitingImageSources = toolBridge.tools !== null && imageSources === null;
+  const awaitingImageSources = toolBridge.tools && imageSources === null;
   const preview = useMemo((): { srcdoc: string; error: null } | { srcdoc: null; error: string } | null => {
     if (mode !== 'preview' || awaitingImageSources) return null;
     try {

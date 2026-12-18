@@ -3,6 +3,7 @@ import cors from 'cors';
 import path from 'node:path';
 import { createHmac } from 'node:crypto';
 import type { Router, RequestHandler } from 'express';
+import { logger } from '../shared/logging.js';
 import { createAuthRoutes } from '../modules/auth/auth.routes.js';
 import { authCookieSecure } from '../modules/auth/auth.middleware.js';
 import { createWorkspaceRoutes } from '../modules/workspace/workspace.routes.js';
@@ -358,8 +359,14 @@ export async function createCoreServer(
    * else. Signed in only: the second names the deployment's bucket.
    */
   app.get('/api/page-image-sources', core.authMiddleware, async (_req, res) => {
-    const storage = await core.workspaceService.storedFileLinkBase();
-    res.json({ sources: [core.agentDownloadStore.downloadUrlFor(''), ...(storage === null ? [] : [storage])] });
+    // The server's own links work whatever the object storage says: a storage that cannot name its address is left out.
+    const storage = await core.workspaceService.storedFileLinkBase().catch((err: unknown) => {
+      logger('page-images').error('the object storage could not name the address its links start with:', { err });
+      return null;
+    });
+    // Each as a browser writes an address (the host in small letters, no default port), which is how the app compares them.
+    const sources = [core.agentDownloadStore.downloadUrlFor(''), ...(storage === null ? [] : [storage])].map((source) => new URL(source).href);
+    res.json({ sources });
   });
 
   // The per-user marketplace as a git remote. Outside `/api` and ahead of

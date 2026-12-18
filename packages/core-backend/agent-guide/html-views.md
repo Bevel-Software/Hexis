@@ -127,9 +127,10 @@ the page's path as the agent; a denied call is recorded as refused.
 `files[0].downloadUrl` of its answer, for a file the viewer may read and
 download. This is the one way a page shows an image file, wherever it is
 kept; the browser loads it from where it is kept, so a large one is fine. A
-link lasts 15 minutes and may work only once: ask for it when the image
-comes near the screen, never for all at once, and give each image a `width`
-and `height` so the ones further down are not near it:
+link lasts 15 minutes, and one to a file that is not kept in the object
+storage works once: ask for it when the image comes near the screen, never
+for all at once, and give each image a `width` and `height` so the ones
+further down are not near it:
 
 ```js
 // <img data-file="{{knowledgeBaseDir}}/Charts/q3.png" width="640" height="360">
