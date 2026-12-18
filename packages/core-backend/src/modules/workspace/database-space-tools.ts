@@ -30,6 +30,9 @@ import { sliceContent } from './content-slice.js';
 import { MISSING_LEAD, notFound } from './not-found.js';
 import { planMoveLinks } from './move-links.js';
 
+/** The most bytes of files that are not text one copy into a space kept in the database carries: what a folder download carries. */
+const COPY_NOT_TEXT_MAX_BYTES = 500 * 1024 * 1024;
+
 /** The tool inputs that carry a path (the ones `tool-space-paths.ts` translates). */
 const PATH_INPUTS = ['path', 'src', 'dest', 'destination'] as const;
 
@@ -676,8 +679,19 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     // The files that are not text: each is read as any reader gets it, wherever its bytes are kept.
     // All are read before anything is written, so a file that cannot be read leaves no part of the copy.
     const notTextFiles: Array<{ path: string; bytes: Buffer }> = [];
+    let held = 0;
     for (const node of sources.filter((source) => source.content === null && !(folder && isAccessFile(destOf(source))))) {
       const bytes = await deps.fileBytes!(ctx, branchForWorkspaceId(from.home.workspaceId), `${kbDirName}/${repoPathOf(from, node)}`);
+      held += bytes.byteLength;
+      // They are all held in memory until the last is read, so one copy carries only so much.
+      if (held > COPY_NOT_TEXT_MAX_BYTES) {
+        return refused(
+          `The files in "${from.value}" that are not text total more than ${COPY_NOT_TEXT_MAX_BYTES / (1024 * 1024)} MB, the most one copy carries. Nothing was copied: copy its folders or files one at a time.`,
+          413,
+          { kind: 'copy-too-large', maxBytes: COPY_NOT_TEXT_MAX_BYTES },
+          found,
+        );
+      }
       notTextFiles.push({ path: destOf(node), bytes });
     }
     await files.writeMany(to.space.id, writes, ctx.user.id, changeBy(ctx));

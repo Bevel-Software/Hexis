@@ -24,7 +24,12 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
 
   beforeAll(async () => {
     // A little over 1,000 bytes.
-    p = await startPersonalPlatform({ objectStore: bucket, env: { S3_MIN_FILE_MB: '0.001' } });
+    p = await startPersonalPlatform({
+      objectStore: bucket,
+      env: { S3_MIN_FILE_MB: '0.001' },
+      // The root access file lets the admin download, which the folder zip asks for.
+      seeded: { 'access.md': '---\n# The access a new knowledge base starts with.\n---\nwrite:\n  - role/Admin\ndownload:\n  - role/Admin\n' },
+    });
   }, PG_TEST_TIMEOUT);
   afterAll(async () => {
     await p?.stop();

@@ -2163,7 +2163,10 @@ export function TreeChrome({
       .then((stored) => {
         if (!cancelled && stored) setStoredAnswer(deleteFile);
       })
-      .catch(() => undefined);
+      .catch((err: unknown) => {
+        // The dialog then offers the normal delete only.
+        console.warn('Could not learn whether the file is kept in the object storage:', err);
+      });
     return () => { cancelled = true; };
   }, [deleteFile, workspaceId]);
   const closeConfirm = (andRun: boolean, mode: DeleteMode = 'folder-only') => {

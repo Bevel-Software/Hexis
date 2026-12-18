@@ -900,8 +900,8 @@ export function createWorkspaceRoutes(
       // save from another branch is answered with
       // `VERSION_NOT_ON_BRANCH_MESSAGE`, and flattening it into the generic
       // "File not found" would tell a reader their file had vanished. Only
-      // the ref branch can raise one, so the working-tree read keeps the
-      // blanket 404 it has always answered with.
+      // the ref branch can raise one. A working-tree read answers a blanket
+      // 404, except for a file the object storage can no longer give (below).
       if (ref !== null && error instanceof VersionControlDomainError) {
         sendError(res, error);
         return;

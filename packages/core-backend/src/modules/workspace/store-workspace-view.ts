@@ -91,6 +91,28 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
     return storedFileOf(await this.tree.readBytes(p))?.size ?? size;
   }
 
+  /**
+   * The room the file at `p` takes in a download: {@link sizeOf}, and nothing
+   * for a stored file that can no longer be had, which a download leaves out.
+   * One byte of a stored file is asked for to learn that.
+   */
+  async sizeInDownload(p: string): Promise<number | null> {
+    const stored = this.stored;
+    const size = await this.tree.sizeOf(p);
+    // As in `sizeOf`: only a file that may be an address is read.
+    if (!stored || size === null || size < STORED_FILE_ADDRESS_MIN_BYTES || size > STORED_FILE_ADDRESS_MAX_BYTES) return size;
+    const kept = await this.tree.readBytes(p);
+    const file = storedFileOf(kept);
+    if (file === null) return size;
+    return stored(this.fromRoot(p), kept, 1).then(
+      () => file.size,
+      (err: unknown) => {
+        if (err instanceof StoredFileError) return 0;
+        throw err;
+      },
+    );
+  }
+
   /** The bytes of a file below the repository folder: the file itself, for one the file storage holds. */
   async readBytes(p: string): Promise<Buffer> {
     const kept = await this.tree.readBytes(p);

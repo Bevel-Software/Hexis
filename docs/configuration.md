@@ -93,7 +93,7 @@ S3_SECRET_ACCESS_KEY=…
 
 The keys need to put, get, list and delete objects in that bucket and to list its object versions (on AWS, `s3:ListBucketVersions`; the check on save and a permanent delete ask for that list whether or not the bucket keeps versions). With versioning on they also need to read and delete object versions (on AWS, `s3:GetObjectVersion` and `s3:DeleteObjectVersion`). Nothing else.
 
-**Deleting a file permanently.** A normal delete leaves the file's earlier states in the bucket, as git's history and open drafts still name them. Whoever may delete the file can also delete it permanently: in the app, Delete on a file kept in the bucket offers "Delete permanently"; an agent passes `permanently: true` to `delete_file`. Every state and version of that file then leaves the bucket, on every branch, and nothing brings it back. Its entries in the history stay and say the file is no longer available. This works on the default branch only. Listing and deleting versions is used for this and for nothing else.
+**Deleting a file permanently.** A normal delete leaves the file's earlier states in the bucket, as git's history and open drafts still name them. Whoever may delete the file can also delete it permanently: in the app, Delete on a file kept in the bucket offers "Delete permanently"; an agent passes `permanently: true` to `delete_file`. Every state and version of that file then leaves the bucket, on every branch, and nothing brings it back. Its entries in the history stay and say the file is no longer available. This works on the default branch only. Listing and deleting versions is used for this and for the check when the settings are saved, which removes its own test object.
 
 Three things to know:
 

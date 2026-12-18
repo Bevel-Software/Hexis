@@ -2923,7 +2923,8 @@ export class WorkspaceService implements IWorkspaceService {
       // buffer before the throw — defeating the cap as a peak-heap
       // bound. `stat.size` is an upper bound that we re-verify after
       // the read in case the file grew between stat and readFile.
-      const size = view ? ((await view.sizeOf(childAbs)) ?? 0) : (await fs.stat(childAbs)).size;
+      // A stored file that can no longer be had is left out below, so it takes no room here.
+      const size = view ? ((await view.sizeInDownload(childAbs)) ?? 0) : (await fs.stat(childAbs)).size;
       if (totalBytes + size > ZIP_DOWNLOAD_MAX_BYTES) {
         throw new FolderTooLargeError(ZIP_DOWNLOAD_MAX_BYTES);
       }
@@ -2992,7 +2993,8 @@ export class WorkspaceService implements IWorkspaceService {
         throw err;
       }
     }
-    const sizeAt = async (abs: string): Promise<number> => (view ? ((await view.sizeOf(abs)) ?? 0) : (await fs.lstat(abs)).size);
+    // A stored file that can no longer be had counts as nothing: the download leaves it out and says so.
+    const sizeAt = async (abs: string): Promise<number> => (view ? ((await view.sizeInDownload(abs)) ?? 0) : (await fs.lstat(abs)).size);
     const inRepo = (relativePath === this.kbDirName ? '' : relativePath.slice(this.kbDirName.length + 1)).replace(/\/+$/, '');
     if (stat.isFile()) return { kind: 'file', files: [{ path: inRepo, bytes: await sizeAt(absolutePath) }] };
     if (!stat.isDirectory()) return { kind: 'missing' };

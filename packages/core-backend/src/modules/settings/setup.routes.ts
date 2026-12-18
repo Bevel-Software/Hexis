@@ -5,7 +5,7 @@ import { logger } from '../../shared/logging.js';
 const log = logger('setup');
 import type { DeploymentSettingsService } from './deployment-settings.service.js';
 import { SettingsValidationError, objectStorageEnv, type OidcCredentials, type SettingsBatch } from './deployment-settings.service.js';
-import { S3ObjectStore, s3ConfigFromEnv, storedFileSizesFromEnv } from '../file-storage/index.js';
+import { S3ObjectStore, s3ConfigFromEnv } from '../file-storage/index.js';
 import {
   checkOidcConfiguration,
   checkOidcIssuer,
@@ -53,13 +53,15 @@ export interface ObjectStorageProblem {
 
 /** What is wrong with the object storage `env` names, found by putting, reading and removing one object; null when it works or none is named. */
 async function objectStorageProblem(env: Record<string, string>): Promise<ObjectStorageProblem | null> {
-  if ((env.S3_ACCESS_KEY_ID ?? '') === '' !== ((env.S3_SECRET_ACCESS_KEY ?? '') === '')) {
-    return { key: 'objectStorageAccessKeyId', message: 'Enter the access key ID and the secret access key together, or neither.' };
-  }
   try {
+    // The sizes are checked against their own fields when the settings are saved.
     const config = s3ConfigFromEnv(env);
-    storedFileSizesFromEnv(env);
     if (config === null) return null;
+    const hasKeyId = (env.S3_ACCESS_KEY_ID ?? '') !== '';
+    const hasSecret = (env.S3_SECRET_ACCESS_KEY ?? '') !== '';
+    if (hasKeyId !== hasSecret) {
+      return { key: 'objectStorageAccessKeyId', message: 'Enter the access key ID and the secret access key together, or neither.' };
+    }
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<string>((resolve) => {
       timer = setTimeout(() => resolve('The service did not answer in time.'), OBJECT_STORAGE_CHECK_TIMEOUT_MS);

@@ -2423,10 +2423,10 @@ async function buildCoreServices(
   // Such a write is committed by the queue's runner: a lock released over it asks for no commit of its own.
   versionControlService.changesFollowTheQueue((workspaceId, wsPath) => placeOnDefaultBranch(workspaceId, wsPath) !== null);
   /** The bytes of a node's file when the file storage holds them (the node keeps their address); null for any other node. */
-  const storedBytesOf = async (node: NodeRecord | null): Promise<Buffer | null> => {
+  const storedBytesOf = async (node: NodeRecord | null, first?: number): Promise<Buffer | null> => {
     const fileStorage = fileStorageNow();
     const file = node?.spaceId ? followed(fileStorage, node.spaceId, Buffer.from(node.storageUrl ?? '', 'utf-8')) : null;
-    return file ? fileStorage!.bytesOf(file) : null;
+    return file ? fileStorage!.bytesOf(file, first) : null;
   };
   workspaceService.useDefaultBranchContent({
     place: placeOnDefaultBranch,
@@ -2454,6 +2454,15 @@ async function buildCoreServices(
             (await spaces.files.outline(space.id, inside, true)).map((node) => ({ path: node.path, folder: node.kind === FOLDER_NODE_KIND })),
           text: async (inside) => (await spaces.files.at(space.id, inside))?.content ?? null,
           size: async (inside) => (await spaces.files.at(space.id, inside))?.sizeBytes ?? null,
+          // One byte of a stored file is asked for: a download leaves out one that can no longer be had.
+          gone: async (inside) =>
+            storedBytesOf(await spaces.files.at(space.id, inside), 1).then(
+              () => false,
+              (err: unknown) => {
+                if (err instanceof StoredFileError) return true;
+                throw err;
+              },
+            ),
           bytes: async (inside) => {
             const node = await spaces.files.at(space.id, inside);
             const stored = await storedBytesOf(node);
