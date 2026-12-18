@@ -272,7 +272,9 @@ export class DraftWriter {
    */
   private async kept(key: string, bytes: Buffer, before: Buffer | null, changes: ReadonlyArray<DraftChange>): Promise<Buffer> {
     if (storedFileOf(bytes)) {
-      if (before?.equals(bytes) || changes.some((other) => other.bytes === null && other.before?.equals(bytes))) return bytes;
+      // A move into another space makes the file one of that space (`stored` sees to it).
+      const mayStay = before?.equals(bytes) || changes.some((other) => other.bytes === null && other.before?.equals(bytes));
+      if (mayStay) return this.deps.stored ? this.deps.stored(this.place.workspaceId, key, bytes, before) : bytes;
       throw new StoredFileError(`"${key}" would hold the address of a stored file, which only Hexis writes. Copy the file itself.`, 400, 'stored-file-address');
     }
     return this.deps.stored ? this.deps.stored(this.place.workspaceId, key, bytes, before) : bytes;

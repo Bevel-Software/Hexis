@@ -75,7 +75,8 @@ export interface CorePorts {
   /**
    * The bucket of the deployment's file storage (D15, D23). Core default:
    * the S3 bucket the environment names (`S3_BUCKET`), or no file storage
-   * when it names none. A distribution, or a test, hands its own.
+   * when it names none. A distribution, or a test, hands its own. Read once,
+   * while core services are constructed: one assigned later has no effect.
    */
   objectStore?: ObjectStore;
   /**

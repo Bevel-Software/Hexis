@@ -32,6 +32,8 @@ const SCHEME = 'hexis-file://';
 
 /** No address is longer than this; a longer file is never one. */
 export const STORED_FILE_ADDRESS_MAX_BYTES = 2048;
+/** No address is shorter than this (the scheme, a key of two parts, the hash and a size). */
+export const STORED_FILE_ADDRESS_MIN_BYTES = 95;
 
 const ADDRESS = /^hexis-file:\/\/([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+)\?sha256=([0-9a-f]{64})&size=(\d{1,15})(?:&version=([A-Za-z0-9._~!'()*%-]{1,1024}))?\n?$/;
 
@@ -56,6 +58,8 @@ export function storedFileOf(content: string | Uint8Array | null | undefined): S
   if (content.length > STORED_FILE_ADDRESS_MAX_BYTES || !content.startsWith(SCHEME)) return null;
   const found = ADDRESS.exec(content);
   if (!found) return null;
+  // A key never walks: a service that resolved `..` would be led out of the space the key starts with.
+  if (found[1]!.split('/').some((part) => part === '.' || part === '..')) return null;
   let version: string | null = null;
   if (found[4] !== undefined) {
     try {

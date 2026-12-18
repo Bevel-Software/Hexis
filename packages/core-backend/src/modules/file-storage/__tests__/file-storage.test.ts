@@ -37,6 +37,9 @@ describe('the address of a stored file', () => {
     for (const not of ['', '# A page\n', ` ${address}`, `${address}\n\n`, `${address}\nmore`, address.replace('a'.repeat(64), 'a'.repeat(63)), 'hexis-file://nokey?sha256=x&size=1']) {
       expect(storedFileOf(not), not).toBeNull();
     }
+    // A key that walks out of its space is no key.
+    expect(storedFileOf(address.replace(`${SPACE}/abc`, `${SPACE}/../other/abc`))).toBeNull();
+    expect(storedFileOf(address.replace(`${SPACE}/abc`, `${SPACE}/./abc`))).toBeNull();
     expect(storedFileOf(null)).toBeNull();
     expect(storedFileOf(Buffer.alloc(5000, 'h'))).toBeNull();
   });

@@ -14,6 +14,9 @@ export interface ObjectStore {
    * Null when the bucket holds no such object or version.
    */
   get(key: string, version: string | null, first?: number): Promise<Buffer | null>;
-  /** Remove what is at `key` now. Nothing when nothing is there. */
+  /**
+   * Remove what is at `key` now. Nothing when nothing is there. A bucket
+   * that keeps versions keeps the earlier ones: they still answer by their id.
+   */
   remove(key: string): Promise<void>;
 }

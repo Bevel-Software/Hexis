@@ -1703,6 +1703,14 @@ async function buildCoreServices(
   /** What a save to a draft holds in the repository: the address of a file the file storage took, else the bytes. */
   const storedForDraft = fileStorage
     ? async (workspaceId: string, repositoryPath: string, bytes: Buffer, before: Buffer | null): Promise<Buffer> => {
+        // An address the writer let through: a file that is staying, or one moved here. Moved from
+        // another space, it becomes a file of this one, where its address is followed.
+        const moved = storedFileOf(bytes);
+        if (moved) {
+          const into = spaceIdAt(workspaceId, repositoryPath);
+          if (into === null || fileStorage.isOf(into, moved)) return bytes;
+          return Buffer.from(storedFileText(await fileStorage.keep(into, await fileStorage.bytesOf(moved), null, false)), 'utf-8');
+        }
         if (!fileStorage.takes(bytes.byteLength, true)) return bytes;
         // Text a node can keep stays text, as on the default branch.
         if (bytes.byteLength <= SPACE_FILE_MAX_BYTES && isTextBytes(bytes)) return bytes;

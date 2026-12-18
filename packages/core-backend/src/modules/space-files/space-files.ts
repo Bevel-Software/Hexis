@@ -374,11 +374,15 @@ export class SpaceFiles {
     const file = await storage.keep(spaceId, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), storedFileOf(now?.storageUrl), true);
     const address = storedFileAddress(file);
     const line = storedFileText(file);
+    // Whether the bytes were put now. Not put: they are the ones the file held when this write began.
+    const put = now?.storageUrl !== address;
     const written = await this.changing(kept, async (tx) => {
       const before = await this.deps.nodes.byPath(spaceId, path, tx);
       if (before?.kind === FOLDER_NODE_KIND) refuse(`"${path}" is a folder.`, 'space-path-is-folder', 409);
       await this.ensureFolders(spaceId, path, by, tx);
       if (before !== null && before.storageUrl === address) return { created: false, changed: false, replaced: null };
+      // Another write replaced the file meanwhile, and its object may be gone with it.
+      if (!put) refuse(`"${path}" changed since it was read.`, 'space-file-stale', 409);
       const replaced = storedFileOf(before?.storageUrl);
       // Its text, or the address of an earlier state the bucket still holds (`keepVersion`).
       if (before && (before.content !== null || (replaced !== null && replaced.version !== null))) await this.keepVersion(before, false, tx);
@@ -399,6 +403,10 @@ export class SpaceFiles {
         tx,
       );
       return { created: result.created, changed: true, replaced };
+    }).catch(async (err: unknown) => {
+      // Refused or failed: nothing names the object put for it. One with a version stays, as every version does.
+      if (put && file.key !== storedFileOf(now?.storageUrl)?.key) await storage.forget(spaceId, file).catch(() => undefined);
+      throw err;
     });
     if (written.changed) this.told(spaceId, kept, [path]);
     // In a space kept in the database nothing names what the file held before, so in a bucket that

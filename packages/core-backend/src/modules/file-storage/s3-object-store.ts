@@ -93,17 +93,19 @@ export class S3ObjectStore implements ObjectStore {
   }
 
   async get(key: string, version: string | null, first?: number): Promise<Buffer | null> {
-    if (first !== undefined && first <= 0) return Buffer.alloc(0);
+    // None of its bytes are wanted: one is asked for, so an object that is not there still answers null.
+    const none = first !== undefined && first <= 0;
     try {
       const got = await this.client.send(
         new GetObjectCommand({
           ...this.at(key),
           ...(version === null ? {} : { VersionId: version }),
-          ...(first === undefined ? {} : { Range: `bytes=0-${first - 1}` }),
+          ...(first === undefined ? {} : { Range: `bytes=0-${none ? 0 : first - 1}` }),
         }),
       );
       if (!got.Body) throw new Error(`The bucket answered the object at ${key} with no body.`);
-      return Buffer.from(await got.Body.transformToByteArray());
+      const bytes = Buffer.from(await got.Body.transformToByteArray());
+      return none ? Buffer.alloc(0) : bytes;
     } catch (err) {
       if (isAbsent(err)) return null;
       // A range past the end of an empty object.

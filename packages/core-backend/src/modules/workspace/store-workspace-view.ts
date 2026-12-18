@@ -12,7 +12,7 @@ import { isSkippedEntry } from '../../shared/fs.contract.js';
 import { comparePathComponents } from '../../shared/path-order.js';
 import type { GitInternalsLinks } from '../../shared/git-internals.js';
 import { BevelIgnoreStack, walkFiles, walkTree } from '../kb-fs/index.js';
-import { STORED_FILE_ADDRESS_MAX_BYTES, startsLikeStoredFile, storedFileOf } from '../file-storage/index.js';
+import { STORED_FILE_ADDRESS_MAX_BYTES, STORED_FILE_ADDRESS_MIN_BYTES, startsLikeStoredFile, storedFileOf } from '../file-storage/index.js';
 import type { StoreTree } from './startup/store-tree.js';
 
 /**
@@ -84,8 +84,11 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
   }
 
   /** The size of the file at `p` below the repository folder, following a link; null for a folder or nothing. */
-  sizeOf(p: string): Promise<number | null> {
-    return this.tree.sizeOf(p);
+  async sizeOf(p: string): Promise<number | null> {
+    const size = await this.tree.sizeOf(p);
+    // A stored file is as large as its address says. Only a file that may be an address is read to learn it.
+    if (!this.stored || size === null || size < STORED_FILE_ADDRESS_MIN_BYTES || size > STORED_FILE_ADDRESS_MAX_BYTES) return size;
+    return storedFileOf(await this.tree.readBytes(p))?.size ?? size;
   }
 
   /** The bytes of a file below the repository folder: the file itself, for one the file storage holds. */

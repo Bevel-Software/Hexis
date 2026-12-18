@@ -16,6 +16,7 @@ export type { ObjectStore } from './object-store.contract.js';
 export { S3ObjectStore, s3ConfigFromEnv, storedFileMinBytesFromEnv, type S3Config } from './s3-object-store.js';
 export {
   STORED_FILE_ADDRESS_MAX_BYTES,
+  STORED_FILE_ADDRESS_MIN_BYTES,
   StoredFileError,
   startsLikeStoredFile,
   storedFileAddress,

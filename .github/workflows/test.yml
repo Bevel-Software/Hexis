@@ -76,8 +76,8 @@ jobs:
 
       # A real server that speaks S3 and is not AWS, for the tests of the file
       # storage against one (`*.s3.test.ts`): they skip without
-      # `S3_TEST_ENDPOINT`. Started by hand because it takes its settings as
-      # a command, which a service container cannot be given. The keys guard
+      # `S3_TEST_ENDPOINT`. A step and not a service container, so that only
+      # the integration jobs start it. The keys guard
       # nothing: the server lives for this job, on the runner.
       - if: matrix.project == 'integration'
         run: |

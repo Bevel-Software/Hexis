@@ -27,10 +27,13 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
     p = await startPersonalPlatform({ objectStore: bucket });
   }, PG_TEST_TIMEOUT);
   afterAll(async () => {
-    await p?.stop();
-    await dropScratchDatabases();
-    if (before === undefined) delete process.env.S3_MIN_FILE_BYTES;
-    else process.env.S3_MIN_FILE_BYTES = before;
+    try {
+      await p?.stop();
+      await dropScratchDatabases();
+    } finally {
+      if (before === undefined) delete process.env.S3_MIN_FILE_BYTES;
+      else process.env.S3_MIN_FILE_BYTES = before;
+    }
   }, PG_TEST_TIMEOUT);
 
   const ok = (res: Answer, status = 200): Record<string, unknown> => {

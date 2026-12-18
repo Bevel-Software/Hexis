@@ -93,7 +93,7 @@ The keys need to put, get and delete objects in that bucket, and nothing else. W
 Two things to know:
 
 - One file is at most 50 MB, with or without a file storage.
-- Do not turn the file storage off again once files are in it: their addresses stay in git, and Hexis can no longer follow them.
+- Do not turn the file storage off again once files are in it: their addresses stay in git and in the database, and Hexis can no longer follow them.
 
 ## Generating the two secrets
 
