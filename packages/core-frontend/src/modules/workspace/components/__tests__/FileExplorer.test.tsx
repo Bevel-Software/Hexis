@@ -1,6 +1,6 @@
 import { primaryBranch } from '../../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, act, cleanup, within } from '@testing-library/react';
+import { render, screen, fireEvent, createEvent, waitFor, act, cleanup, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation, useNavigationType } from 'react-router-dom';
 import { configureBranchModel, type AuthUser, type FileTreeEntry } from '@bevel-software/platform-shared';
@@ -4426,6 +4426,61 @@ describe('FileExplorer: Knowledge is its spaces', () => {
     expect(dispatchUpload).not.toHaveBeenCalled();
     expect(moveEntry).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  describe('a closed space takes what its open row takes', () => {
+    it('opens the space with its menu on a right-click', async () => {
+      renderExplorer({ fileTree: CHECKOUT_TREE, spaces: [KB_SPACE, SALES_TEAM] });
+      const closed = spaceRow(SALES_TEAM.id)!;
+      expect(closed).toHaveAttribute('data-space-open', 'false');
+      await act(async () => {
+        fireEvent.contextMenu(closed, { clientX: 40, clientY: 90 });
+      });
+      expect(spaceRow(SALES_TEAM.id)).toHaveAttribute('data-space-open', 'true');
+      expect(spaceRow(KB_SPACE.id)).toHaveAttribute('data-space-open', 'false');
+      // The menu of the space's own folder row: what a right-click on the open row gives.
+      expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: /New file/i })).toBeInTheDocument();
+    });
+
+    it('opens the space and uploads files dropped on it into its folder, once', async () => {
+      const { dispatchUpload } = renderExplorer({ fileTree: CHECKOUT_TREE, spaces: [KB_SPACE, SALES_TEAM] });
+      const closed = spaceRow(SALES_TEAM.id)!;
+      const file = new File(['x'], 'deck.pdf', { type: 'application/pdf' });
+      // Prevented: the row says files may be dropped here.
+      expect(fireEvent.dragOver(closed, { dataTransfer: { files: [file], items: [], types: ['Files'] } })).toBe(false);
+      await act(async () => {
+        fireEvent.drop(closed, { dataTransfer: { files: [file], types: ['Files'], getData: () => '' } });
+      });
+      expect(spaceRow(SALES_TEAM.id)).toHaveAttribute('data-space-open', 'true');
+      expect(dispatchUpload).toHaveBeenCalledTimes(1);
+      expect(dispatchUpload.mock.calls[0]![0]).toEqual({ kind: 'files', files: [file] });
+      expect(dispatchUpload.mock.calls[0]![1]).toBe(kbPath('Teams/Sales'));
+      expect(screen.queryByRole('menu')).toBeNull();
+    });
+
+    it('asks to copy files held over an open row, and to move a row of the tree', () => {
+      renderExplorer({ fileTree: CHECKOUT_TREE, spaces: [SALES_TEAM] });
+      const row = screen.getByText('Sales').closest('[draggable]')!;
+      // A source that allows only a copy (the browser's downloads) refuses a drop that asks to move.
+      const askedFor = (types: string[]) => {
+        const over = createEvent.dragOver(row, { dataTransfer: { types, dropEffect: 'none' } });
+        fireEvent(row, over);
+        return (over as unknown as DragEvent).dataTransfer!.dropEffect;
+      };
+      expect(askedFor(['Files'])).toBe('copy');
+      expect(askedFor([MOVE_MIME])).toBe('move');
+    });
+
+    it('takes no row of the tree dragged onto it', async () => {
+      const { dispatchUpload, moveEntry } = renderExplorer({ fileTree: CHECKOUT_TREE, spaces: [KB_SPACE, SALES_TEAM] });
+      const closed = spaceRow(SALES_TEAM.id)!;
+      await act(async () => {
+        fireEvent.drop(closed, { dataTransfer: { files: [], types: [MOVE_MIME], getData: () => kbPath('KnowledgeBase/handbook.md') } });
+      });
+      expect(spaceRow(SALES_TEAM.id)).toHaveAttribute('data-space-open', 'false');
+      expect(dispatchUpload).not.toHaveBeenCalled();
+      expect(moveEntry).not.toHaveBeenCalled();
+    });
   });
 
   describe("writes in a space's tree go to the row's own path", () => {

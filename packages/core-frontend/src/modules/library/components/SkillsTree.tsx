@@ -9,6 +9,7 @@ import {
   checkoutRoot,
   findEntryByPath,
   useMergedWorkspaceTree,
+  type SpaceArrival,
 } from '../../workspace';
 import { defaultBranchNear, useSpaceLocation } from '../../spaces';
 import { Puzzle } from 'lucide-react';
@@ -180,6 +181,7 @@ export function RootFolderTree({
           mark={row?.mark}
           actions={row?.actions}
           current={row?.current}
+          arrival={row?.arrival}
         />
         {/* The same listing as Knowledge's explorer, so the same answer when
             it shows nothing — judged on THIS root, with it as where a first
@@ -200,6 +202,8 @@ export interface RootRow {
   actions?: ReactNode;
   /** The space's settings are on screen: its row is the current one. */
   current?: boolean;
+  /** What the person did on the space's row while it was closed, for this row to act on. */
+  arrival?: SpaceArrival;
 }
 
 /** The shared `Skills/` root. */

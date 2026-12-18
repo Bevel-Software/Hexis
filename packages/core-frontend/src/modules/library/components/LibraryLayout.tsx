@@ -5,7 +5,7 @@ import { cn } from '../../../lib/utils';
 import { DOCUMENT_COLUMN, documentGutters } from '../../../shared/theme/measure';
 import { HEADER_COLUMN_TOP } from '../../../shared/theme/header';
 import { useAdmin } from '../../admin';
-import { useWorkspace } from '../../workspace';
+import { useSpaceArrival, useWorkspace } from '../../workspace';
 import { attentionOf, useLibrary } from '../state/library-data';
 import {
   CONNECT_TOOLS_PATH,
@@ -134,6 +134,9 @@ export function LibraryLayout() {
   useEffect(() => {
     if (moveWorkspace) setPersistenceBranch(openSpaceBranch);
   }, [moveWorkspace, openSpaceBranch, setPersistenceBranch]);
+  const enterSpace = useCallback((space: ReachableSpace) => navigate(pathForSpace(space)), [navigate]);
+  // A right-click or a drop of files on a closed space opens it, and its row acts on it.
+  const spaceArrival = useSpaceArrival(enterSpace);
   /** The open space's tree. */
   const spaceTree = (space: ReachableSpace, parts: SpaceRowParts) => {
     // Until the workspace is there (it is on its way, or unsaved text holds
@@ -141,7 +144,13 @@ export function LibraryLayout() {
     if (workspaceIsElsewhere(space.defaultBranch)) {
       return <SpaceFilesTree key={space.id} space={space} parts={parts} />;
     }
-    const row: RootRow = { label: space.name, mark: parts.mark, actions: parts.actions, current: parts.current };
+    const row: RootRow = {
+      label: space.name,
+      mark: parts.mark,
+      actions: parts.actions,
+      current: parts.current,
+      arrival: spaceArrival.arrivalFor(space.id),
+    };
     // A folder of the repository, as the catalogue names it: `<Space>/<path in the space>`.
     const inSpace = (rel: string) => (space.folder === '' ? rel : rel.slice(space.folder.length + 1));
     const catalogue = (rel: string) => [space.name, inSpace(rel)].filter(Boolean).join('/');
@@ -224,9 +233,11 @@ export function LibraryLayout() {
                 openId={openSpaceId}
                 settingsId={spaceSettings.openId}
                 mayManage={mayManageSpaces}
-                onEnter={(space) => navigate(pathForSpace(space))}
+                onEnter={enterSpace}
                 onSettings={(space) => spaceSettings.open(space.id)}
                 onNew={() => setMakingSpace(true)}
+                onMenu={spaceArrival.onMenu}
+                onFilesDropped={spaceArrival.onFilesDropped}
                 renderOpen={spaceTree}
                 newPersonal={personalSpaceAddress('skills')}
               />
