@@ -146,11 +146,30 @@ function isKeptLink(rawUrl: string): boolean {
 }
 
 /**
+ * The image files a page names in its markup: the `src` of each `<img>` that
+ * is a path (`chart.png`, `../Images/q3.png`, `/knowledge-base/…`) and not an
+ * address with a scheme, each once, as written. The app reads these for the
+ * viewer and hands them to {@link sanitizeAgentHtml} as `data:` URLs.
+ */
+export function pageImageSources(html: string): string[] {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const sources = new Set<string>();
+  const images = doc.querySelectorAll('img[src]');
+  for (let i = 0; i < images.length; i += 1) {
+    const src = (images[i].getAttribute('src') ?? '').trim();
+    if (src !== '' && !src.startsWith('#') && !src.startsWith('//') && schemeOf(src) === null) sources.add(src);
+  }
+  return [...sources];
+}
+
+/**
  * Strip dangerous elements and external URL attributes from agent-authored
  * HTML. Returns the cleaned-up `<body>` inner HTML — the bundler wraps it
- * in our own `<html>` / `<head>` shell.
+ * in our own `<html>` / `<head>` shell. `images` holds the page's image
+ * files by their `src` as written, each as a `data:image/*` URL: an `<img>`
+ * that names one shows it.
  */
-export function sanitizeAgentHtml(html: string): string {
+export function sanitizeAgentHtml(html: string, images: ReadonlyMap<string, string> = new Map()): string {
   const doc = new DOMParser().parseFromString(html, 'text/html');
 
   // Hoist <style> and inline <script> from <head> into the start of <body>.
@@ -212,6 +231,14 @@ export function sanitizeAgentHtml(html: string): string {
       // address a reader may be sent to.
       if (isAnchor && attr === 'href') {
         if (!isKeptLink(value)) el.removeAttribute(attr);
+        continue;
+      }
+      // An image file of the knowledge base the app read for this viewer
+      // (`pageImageSources`): the page gets its bytes, since the frame loads
+      // no address.
+      const inlined = el.tagName.toLowerCase() === 'img' && attr === 'src' ? images.get(value.trim()) : undefined;
+      if (inlined?.startsWith('data:image/')) {
+        el.setAttribute(attr, inlined);
         continue;
       }
       if (!isAllowedUrl(value)) el.removeAttribute(attr);
