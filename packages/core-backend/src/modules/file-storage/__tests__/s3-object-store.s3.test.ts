@@ -78,6 +78,38 @@ describe.skipIf(!ENDPOINT)('a bucket of a server that speaks S3', () => {
     expect((await new S3ObjectStore(configOf(plain)).get('one/space/c', null))!.toString()).toBe('of one');
   });
 
+  it('gives a link the bucket itself answers the object at, as what the link says, and no other object', async () => {
+    const store = new S3ObjectStore(configOf(plain, 'tenant'));
+    const bytes = randomBytes(3000);
+    await store.put('space/linked', bytes);
+    await store.put('space/other', Buffer.from('another object'));
+    const as = { contentType: 'image/png', disposition: 'attachment; filename="q3.png"', seconds: 60 };
+    const link = await store.link('space/linked', null, as);
+    // Every link starts with the base, which names this deployment's folder and ends there.
+    const base = await store.linkBase();
+    expect(base.endsWith('/tenant/')).toBe(true);
+    expect(link.startsWith(`${base}space/linked?`)).toBe(true);
+    // Fetched with no credentials but the link itself.
+    const got = await fetch(link);
+    expect(got.status).toBe(200);
+    expect(got.headers.get('content-type')).toBe('image/png');
+    expect(got.headers.get('content-disposition')).toBe('attachment; filename="q3.png"');
+    expect(Buffer.from(await got.arrayBuffer()).equals(bytes)).toBe(true);
+    // The link is to that object alone: its signature opens no other.
+    const elsewhere = await fetch(link.replace('space/linked', 'space/other'));
+    expect(elsewhere.status).toBe(403);
+    expect((await fetch(`${base}space/linked`)).status).toBe(403);
+  });
+
+  it('links one version of an object in a bucket that keeps versions', async () => {
+    const store = new S3ObjectStore(configOf(versioned));
+    const first = await store.put('space/linked-v', Buffer.from('first'));
+    await store.put('space/linked-v', Buffer.from('second'));
+    const as = { contentType: 'text/plain', disposition: 'attachment', seconds: 60 };
+    expect(await (await fetch(await store.link('space/linked-v', first.version, as))).text()).toBe('first');
+    expect(await (await fetch(await store.link('space/linked-v', null, as))).text()).toBe('second');
+  });
+
   it('in a bucket that keeps versions, each put is a version that is still read by its id', async () => {
     const store = new S3ObjectStore(configOf(versioned));
     const first = await store.put('space/v', Buffer.from('first'));

@@ -1,7 +1,13 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { HostGrowsWithContentContext, RendererSurfaceContext, getFileRenderer, type RendererSurface } from '..';
+
+// The server's answer on where a page's images may load from: no server is here to ask.
+vi.mock('../../../services/workspace.api', async (original) => ({
+  ...(await original<typeof import('../../../services/workspace.api')>()),
+  fetchPageImageSources: async () => ['https://kb.test/api/agent/downloads/'],
+}));
 
 /** The renderer the module hands out for an `.html` page — the way the app and the embed get it. */
 const HtmlRenderer = getFileRenderer('Pages/Board.html');

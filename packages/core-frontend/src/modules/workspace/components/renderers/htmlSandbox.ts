@@ -230,8 +230,8 @@ export function sanitizeAgentHtml(html: string): string {
  * - `default-src 'none'`         everything is denied unless explicitly allowed
  * - `style-src  'unsafe-inline'` only inline styles
  * - `img-src    data:`           only data: URIs (no remote pixels), and, where
- *                                the host says so, the one address the server
- *                                hands a file's bytes out at (see `imageBase`)
+ *                                the host says so, the addresses a file's
+ *                                download links lead to (see `imageSources`)
  * - `font-src   data:`           only data: URIs (no font CDNs)
  * - `connect-src 'none'`         no fetch/XHR/EventSource/WebSocket/sendBeacon
  * - `form-action 'none'`         forms cannot submit anywhere
@@ -253,29 +253,30 @@ const CSP_DIRECTIVES = [
   "frame-src 'none'",
 ];
 
-/** Where `request_file_download`'s links lead, below the app's own origin: the one address a page's images may load from. */
-export const PAGE_IMAGE_PATH = '/api/agent/downloads/';
-
 /**
- * `img-src` for a document: `data:` alone, or with `imageBase` beside it.
- *
- * `imageBase` goes into a policy, so it is taken only as what it must be: an
- * http(s) origin followed by {@link PAGE_IMAGE_PATH}, with nothing a policy
- * would read as a second source or directive. The trailing slash makes it a
- * path prefix: every link below it matches, and nothing else of the server.
+ * Whether `source` can stand in a policy as a place images load from: an
+ * http(s) address of a folder, written the one way an address is written,
+ * with nothing a policy would read as a second source or a directive. The
+ * trailing slash makes it a path prefix: every link below it matches, and
+ * nothing else of that server.
  */
-function imgSrcFor(imageBase: string | undefined): string {
-  if (imageBase === undefined) return 'img-src data:';
+export function isPageImageSource(source: unknown): source is string {
+  if (typeof source !== 'string' || /[\s;,'"*]/.test(source) || !source.endsWith('/')) return false;
   let url: URL;
   try {
-    url = new URL(imageBase);
+    url = new URL(source);
   } catch {
-    throw new Error('imageBase is not an address.');
+    return false;
   }
-  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || imageBase !== `${url.origin}${PAGE_IMAGE_PATH}`) {
-    throw new Error(`imageBase must be an origin followed by ${PAGE_IMAGE_PATH}`);
-  }
-  return `img-src data: ${imageBase}`;
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
+  return url.username === '' && url.password === '' && url.search === '' && url.hash === '' && url.href === source;
+}
+
+/** `img-src` for a document: `data:` alone, or with the host's `imageSources` beside it. */
+function imgSrcFor(imageSources: readonly string[] | undefined): string {
+  const bad = imageSources?.find((source) => !isPageImageSource(source));
+  if (bad !== undefined) throw new Error('An image source must be an http(s) address of a folder, ending with "/".');
+  return ['img-src data:', ...(imageSources ?? [])].join(' ');
 }
 
 /**
@@ -698,14 +699,15 @@ interface BuildSandboxedHtmlOptions {
    */
   branch?: string;
   /**
-   * The address the page's images may load from, beside `data:` URLs: the
-   * app's origin followed by {@link PAGE_IMAGE_PATH}, where the one-time
-   * links of `request_file_download` lead. A page shows an image file by
-   * asking for such a link and setting it as an `<img>`'s `src`, so the
-   * browser loads the file itself, at any size. Given only where the page
-   * has the tools to ask with; absent, the frame loads no address at all.
+   * The addresses the page's images may load from, beside `data:` URLs: what
+   * every link of `request_file_download` starts with, as the server says it
+   * (its own download address, and the object storage's where that answers
+   * files itself). A page shows an image file by asking for such a link and
+   * setting it as an `<img>`'s `src`, so the browser loads the file itself.
+   * Given only where the page has the tools to ask with; absent, the frame
+   * loads no address at all.
    */
-  imageBase?: string;
+  imageSources?: readonly string[];
 }
 
 /**
@@ -760,7 +762,7 @@ ${opts.bodyHtml}
   // cannot disagree. Hash sources are base64 and keyword quotes, nothing that
   // could end the attribute.
   const scriptSrc = scriptPoliciesFor(head + rest);
-  const fixed = CSP_DIRECTIVES.map((directive) => (directive === 'img-src data:' ? imgSrcFor(opts.imageBase) : directive));
+  const fixed = CSP_DIRECTIVES.map((directive) => (directive === 'img-src data:' ? imgSrcFor(opts.imageSources) : directive));
   const csp = [fixed[0], scriptSrc.sha256, ...fixed.slice(1)].join('; ');
   const second = scriptSrc.sha384 === null ? '' : `<meta http-equiv="Content-Security-Policy" content="${scriptSrc.sha384}">
 `;

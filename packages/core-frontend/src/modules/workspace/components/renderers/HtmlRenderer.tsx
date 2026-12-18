@@ -3,8 +3,8 @@ import { Pencil, Eye, RotateCw } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { useFileNav } from '../../routing/kb-routes';
 import type { FileRendererProps, RendererSaveState } from './types';
-import { PAGE_IMAGE_PATH, buildSandboxedHtml, sanitizeAgentHtml } from './htmlSandbox';
-import { mcpEndpointUrl } from '../../../../shared/mcp/connect-snippets';
+import { buildSandboxedHtml, sanitizeAgentHtml } from './htmlSandbox';
+import { usePageImageSources } from '../../hooks/usePageImageSources';
 import { useHostGrowsWithContent } from './rendererSurface';
 import { usePageLinkHome } from './htmlToolBridge';
 import { useHtmlToolBridge } from './useHtmlToolBridge';
@@ -135,8 +135,11 @@ export function HtmlRenderer({
   // and had the new one swapped in mid-load, and Chromium leaves a sandboxed
   // frame whose srcdoc is replaced that early unpainted — blank on every
   // Refresh.
+  const imageSources = usePageImageSources(toolBridge.tools !== null);
+  // The frame is mounted once, with its own document: so not before the image sources are known.
+  const awaitingImageSources = toolBridge.tools !== null && imageSources === null;
   const preview = useMemo((): { srcdoc: string; error: null } | { srcdoc: null; error: string } | null => {
-    if (mode !== 'preview') return null;
+    if (mode !== 'preview' || awaitingImageSources) return null;
     try {
       const srcdoc = buildSandboxedHtml({
         title: filePath,
@@ -151,16 +154,16 @@ export function HtmlRenderer({
         // host is not a workspace path (a skill page), else the file page's
         // tab: the same branch its links resolve on. Absent on a surface.
         branch: linkHome?.branch ?? tabBranch ?? undefined,
-        // Where the page's tools answer, its images may load from the links
-        // `request_file_download` gives: the server's public address, the
-        // one its MCP endpoint is at. Without tools the frame loads nothing.
-        imageBase: toolBridge.tools ? `${new URL(mcpEndpointUrl()).origin}${PAGE_IMAGE_PATH}` : undefined,
+        // Where the page's tools answer, its images may load from where the
+        // links `request_file_download` gives lead. Without tools the frame
+        // loads nothing.
+        imageSources: imageSources ?? undefined,
       });
       return { srcdoc, error: null };
     } catch (err) {
       return { srcdoc: null, error: err instanceof Error ? err.message : 'Failed to build preview' };
     }
-  }, [mode, savedValue, filePath, toolBridge, linkHome, tabBranch]);
+  }, [mode, savedValue, filePath, toolBridge, linkHome, tabBranch, imageSources, awaitingImageSources]);
   const bundledSrcdoc = preview?.srcdoc ?? null;
   const previewError = preview?.error ?? null;
 

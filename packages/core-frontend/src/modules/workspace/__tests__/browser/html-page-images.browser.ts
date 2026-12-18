@@ -40,10 +40,10 @@ const pageBody = (src: string) => `<img id="shown" width="40" height="40">
 </script>`;
 
 /** Mount a page that shows `src`, in a frame built with or without the address its images may load from. */
-async function show(page: Page, src: string, imageBase: string | undefined) {
+async function show(page: Page, src: string, imageSources: string[] | undefined) {
   const asked: string[] = [];
   // The download route's own answer: an attachment of the file's type, never cached, never sniffed.
-  await page.route(/^https:\/\/(kb|elsewhere)\.test\//, async (route) => {
+  await page.route(/^https:\/\/(kb|elsewhere|storage)\.test\//, async (route) => {
     asked.push(route.request().url());
     await route.fulfill({
       status: 200,
@@ -57,7 +57,7 @@ async function show(page: Page, src: string, imageBase: string | undefined) {
     });
   });
   await page.setContent(HOST);
-  const doc = await buildSandboxedHtmlIn(page, { title: 'page', libModuleSources: [], bodyHtml: pageBody(src), imageBase });
+  const doc = await buildSandboxedHtmlIn(page, { title: 'page', libModuleSources: [], bodyHtml: pageBody(src), imageSources });
   await page.evaluate((srcdoc) => {
     (document.getElementById('page') as HTMLIFrameElement).srcdoc = srcdoc;
   }, doc);
@@ -66,22 +66,38 @@ async function show(page: Page, src: string, imageBase: string | undefined) {
   return { state: await state.textContent(), asked };
 }
 
-const BASE = `${SERVER}/api/agent/downloads/`;
+/** What the server names: its own download address, and the folder of the bucket its object storage answers files from. */
+const SOURCES = [`${SERVER}/api/agent/downloads/`, 'https://storage.test/bucket/tenant/'];
+/** A link the object storage signed, and the same bucket outside this deployment's folder. */
+const STORAGE_LINK = 'https://storage.test/bucket/tenant/space/file/state?X-Amz-Expires=900&X-Amz-Signature=abc';
+const ELSEWHERE_IN_THE_BUCKET = 'https://storage.test/bucket/another-tenant/q3.png';
 
 test("an image of the page loads from one of the server's download links", async ({ page }) => {
-  const { state, asked } = await show(page, LINK, BASE);
+  const { state, asked } = await show(page, LINK, SOURCES);
   expect(state).toBe('loaded 1');
   expect(asked).toEqual([LINK]);
 });
 
+test("an image of the page loads from the object storage's own link", async ({ page }) => {
+  const { state, asked } = await show(page, STORAGE_LINK, SOURCES);
+  expect(state).toBe('loaded 1');
+  expect(asked).toEqual([STORAGE_LINK]);
+});
+
+test('no other folder of the bucket loads', async ({ page }) => {
+  const { state, asked } = await show(page, ELSEWHERE_IN_THE_BUCKET, SOURCES);
+  expect(state).toBe('refused');
+  expect(asked).toEqual([]);
+});
+
 test('no other address of the same server loads, and no request for it leaves the frame', async ({ page }) => {
-  const { state, asked } = await show(page, ELSEWHERE_ON_THE_SERVER, BASE);
+  const { state, asked } = await show(page, ELSEWHERE_ON_THE_SERVER, SOURCES);
   expect(state).toBe('refused');
   expect(asked).toEqual([]);
 });
 
 test('no other server loads', async ({ page }) => {
-  const { state, asked } = await show(page, ANOTHER_SERVER, BASE);
+  const { state, asked } = await show(page, ANOTHER_SERVER, SOURCES);
   expect(state).toBe('refused');
   expect(asked).toEqual([]);
 });

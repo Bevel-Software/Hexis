@@ -84,7 +84,8 @@ import { printable } from '../../shared/printable.js';
 import { DestinationTakenError, inspectDestination } from '../../shared/rename-no-replace.js';
 import type { AgentUploadStore} from './agent-upload.store.js';
 import { type ClaimedUpload } from './agent-upload.store.js';
-import type { IAgentDownloadStore } from './agent-download.store.js';
+import { DOWNLOAD_TOKEN_TTL_MS, type IAgentDownloadStore } from './agent-download.store.js';
+import { attachmentDisposition } from './agent-download.routes.js';
 import { buildDownload } from './agent-download.builder.js';
 import {
   ArchiveRefusedError,
@@ -4672,13 +4673,14 @@ export function registerWorkspaceTools(
       description:
         'Copy knowledge-base files onto your own disk without their content passing through the conversation — the ' +
         'way out, as `request_file_upload` is the way in. Give `branch` and `paths` (files or folders). Every file, ' +
-        'each one inside a folder too, is included only if you may read AND download that file. Returns ' +
+        'inside a folder too, is included only if you may read AND download it. Returns ' +
         '`{ expiresAt, expiresInSeconds, files: [{ path, bytes, sha256, downloadUrl }], folders: [{ path, bytes, ' +
-        'downloadUrl, files }], refused: [{ path, reason }] }`: a link per file, with its own content type, and per ' +
+        'downloadUrl, files }], refused: [{ path, reason }] }`: a link per file and per ' +
         `folder a zip at full repository paths (\`apply_file_upload\` it at \`${kbDirName}/\` to put them back). ` +
-        'Fetch with any HTTP client (`curl -o <name> "<downloadUrl>"`, or the address without its last segment and an ' +
-        '`x-download-token` header). Each link works ONCE, for 15 minutes, and serves the files as they are now. ' +
-        'Refused: `not found` (missing or named-but-unreadable; folders omit unreadable files), ' +
+        'Fetch with `curl -o <name> "<downloadUrl>"` (or the address without its last segment and an ' +
+        '`x-download-token` header). Each link lasts 15 minutes, serves the file as it is now and works ONCE; a ' +
+        'file kept in the object storage gets the storage\'s own link, not one-time. ' +
+        'Refused: `not found` (missing or unreadable; folders omit unreadable files), ' +
         '`download permission required`; no link when nothing is included. At most 500 MB per request.',
       inputs: {
         type: 'object',
@@ -4712,7 +4714,7 @@ export function registerWorkspaceTools(
                 path: str('The workspace path.'),
                 bytes: int('Size in bytes.'),
                 sha256: str('SHA-256 of the bytes the link serves, hex.'),
-                downloadUrl: str('One-time link to the file itself.'),
+                downloadUrl: str('Link to the file itself.'),
               },
               required: ['path', 'bytes', 'sha256', 'downloadUrl'],
             },
@@ -4736,7 +4738,7 @@ export function registerWorkspaceTools(
             description: 'Every path left out, with why.',
             items: {
               type: 'object',
-              properties: { path: str('The path left out.'), reason: str('Why: `not found`, `download permission required`, or the deployment\'s own words.') },
+              properties: { path: str('The path left out.'), reason: str('Why, in words.') },
               required: ['path', 'reason'],
             },
           },
@@ -4814,7 +4816,9 @@ export function registerWorkspaceTools(
     // so at once) and given back when nothing is issued.
     return store.withRequestSlot(ctx.user, async (issue) => {
       const refused = [...refusedSpelling];
-      const files: { path: string; bytes: number; sha256: string }[] = [];
+      // The object storage's own links are signed for as long as the others last, from here on.
+      const linkedUntil = Date.now() + DOWNLOAD_TOKEN_TTL_MS;
+      const files: { path: string; bytes: number; sha256: string; downloadUrl?: string }[] = [];
       const folders: { path: string; bytes: number; files: string[] }[] = [];
       const fileArtifacts: Awaited<ReturnType<typeof buildDownload>>['artifacts'] = [];
       const folderArtifacts: typeof fileArtifacts = [];
@@ -4832,6 +4836,13 @@ export function registerWorkspaceTools(
           notifyRead: (p) => notifyAgentRead(agentAccessGate, ctx, group.branch, p),
           readFile: (p) => ctx.workspaceService.readFileBinary(workspaceId, p),
           contentTypeOf: downloadContentType,
+          linkOf: (p) =>
+            ctx.workspaceService.storedFileLinkAt(
+              workspaceId,
+              p,
+              (head) => ({ contentType: downloadContentType(p, head), disposition: attachmentDisposition(p.split('/').pop() || 'file') }),
+              DOWNLOAD_TOKEN_TTL_MS / 1000,
+            ),
           // A zip's entries start at the space, as the answered paths do:
           // put back at the root, each file lands where it came from.
           entryNameOf: (rel) => {
@@ -4843,21 +4854,26 @@ export function registerWorkspaceTools(
         refused.push(...built.refused.map((r) => ({ ...r, path: group.outward(r.path) })));
         files.push(...built.files.map((f) => ({ ...f, path: group.outward(f.path) })));
         folders.push(...built.folders.map((f) => ({ path: group.outward(f.path), bytes: f.bytes, files: f.files.map(group.outward) })));
-        fileArtifacts.push(...built.artifacts.slice(0, built.files.length));
-        folderArtifacts.push(...built.artifacts.slice(built.files.length));
+        const ofFiles = built.artifacts.length - built.folders.length;
+        fileArtifacts.push(...built.artifacts.slice(0, ofFiles));
+        folderArtifacts.push(...built.artifacts.slice(ofFiles));
       }
-      // One artifact per file, then one per folder: the order the links come back in.
+      // One artifact per file the object storage does not answer itself, then one per folder: the order the links come back in.
       const artifacts = [...fileArtifacts, ...folderArtifacts];
-      if (artifacts.length === 0) {
+      const linked = files.some((f) => f.downloadUrl !== undefined);
+      if (artifacts.length === 0 && !linked) {
         return { expiresAt: null, expiresInSeconds: 0, files: [], folders: [], refused };
       }
-      const issued = await issue(artifacts);
-      const urls = issued.downloadUrls;
+      const issued = artifacts.length > 0 ? await issue(artifacts) : null;
+      const urls = issued?.downloadUrls ?? [];
+      let next = 0;
       return {
-        expiresAt: issued.expiresAt,
-        expiresInSeconds: issued.expiresInSeconds,
-        files: files.map((f, i) => ({ ...f, downloadUrl: urls[i]! })),
-        folders: folders.map((f, i) => ({ ...f, downloadUrl: urls[files.length + i]! })),
+        // The earlier of the two: every link of the answer still works until then.
+        expiresAt: linked || !issued ? new Date(linkedUntil).toISOString() : issued.expiresAt,
+        expiresInSeconds:
+          linked || !issued ? Math.max(0, Math.floor((linkedUntil - Date.now()) / 1000)) : issued.expiresInSeconds,
+        files: files.map((f) => ({ ...f, downloadUrl: f.downloadUrl ?? urls[next++]! })),
+        folders: folders.map((f) => ({ ...f, downloadUrl: urls[next++]! })),
         refused,
       };
     });

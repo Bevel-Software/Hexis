@@ -351,6 +351,17 @@ export async function createCoreServer(
     res.json(publicConfig(core.kb, { marketplaceGitUrl: marketplaceGitUrl.toString(), mcpUrl: mcpResourceUrl.toString() }));
   });
 
+  /**
+   * What every link `request_file_download` gives starts with: this server's
+   * own download address, and the object storage's when it answers files
+   * itself. An HTML page's frame may load images from these and from nowhere
+   * else. Signed in only: the second names the deployment's bucket.
+   */
+  app.get('/api/page-image-sources', core.authMiddleware, async (_req, res) => {
+    const storage = await core.workspaceService.storedFileLinkBase();
+    res.json({ sources: [core.agentDownloadStore.downloadUrlFor(''), ...(storage === null ? [] : [storage])] });
+  });
+
   // The per-user marketplace as a git remote. Outside `/api` and ahead of
   // every JWT mount: it authenticates with a connection key in HTTP Basic
   // (what `git clone https://key:<k>@…` sends), and git's own http-backend

@@ -94,6 +94,8 @@ The keys need to put, get, list and delete objects in that bucket and to list it
 
 **Deleting a file permanently.** A normal delete leaves the file's earlier states in the bucket, as git's history and open drafts still name them. Whoever may delete the file can also delete it permanently: in the app, Delete on a file kept in the bucket offers "Delete permanently"; an agent passes `permanently: true` to `delete_file`. Every state and version of that file then leaves the bucket, on every branch, and nothing brings it back. Its entries in the history stay and say the file is no longer available. This works on the default branch only. Listing and deleting versions is used for this and for the check when the settings are saved, which removes its own test object.
 
+**Downloads come from the bucket.** When an agent or an HTML page asks to download a file kept in the bucket (`request_file_download`), it gets a link the bucket itself answers, signed for 15 minutes, so the file does not pass through the Hexis server. The address in `S3_ENDPOINT` must therefore be one that people's browsers and agents can reach, not one only the server sees. The bucket stays private: nothing but a signed link opens a file, and the bucket needs no CORS rule.
+
 Three things to know:
 
 - With a file storage one file is at most 100 MB by default. `S3_MAX_FILE_MB`, or "Largest file" on the Object storage screen, changes that, up to 2,048 MB. Without a file storage it is 50 MB.

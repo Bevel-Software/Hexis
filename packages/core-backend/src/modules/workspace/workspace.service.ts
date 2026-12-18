@@ -57,7 +57,13 @@ import {
 import { repositoryKeyOfDir } from '../../shared/repository-dirs.js';
 import { StoreTree, type StoreObjects } from './startup/store-tree.js';
 import { StoreWorkspaceView } from './store-workspace-view.js';
-import { StoredFileError, type StoredFileReads } from '../file-storage/index.js';
+import {
+  STORED_FILE_ADDRESS_MAX_BYTES,
+  StoredFileError,
+  type ObjectLinkAnswer,
+  type StoredFile,
+  type StoredFileReads,
+} from '../file-storage/index.js';
 import { DefaultBranchTree, type WalkedSpace } from './default-branch-tree.js';
 import type { FloatingReads } from './floating-reads.js';
 import type { DraftStore } from './draft-store.js';
@@ -96,6 +102,18 @@ import {
   type FetchBesideMirror,
 } from '../kb-fs/index.js';
 import type { IDiffService } from '../diff/index.js';
+
+/** At most the first `n` bytes of the file at `absolutePath` on disk. */
+async function headOnDisk(absolutePath: string, n: number): Promise<Buffer> {
+  const handle = await fs.open(absolutePath, 'r');
+  try {
+    const chunk = Buffer.alloc(n);
+    const { bytesRead } = await handle.read(chunk, 0, n, 0);
+    return chunk.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
 
 /** One held path turn: the settled tail of the nested mutations launched inside it. */
 interface HeldTurn {
@@ -454,6 +472,8 @@ export interface DefaultBranchContent {
    * is there; null when its node names no bytes (the working copy has them).
    */
   bytes(place: DefaultBranchPlace): Promise<Buffer | 'absent' | null>;
+  /** The stored file the file at the place is, when its node names one the object storage holds; else null. */
+  stored(place: DefaultBranchPlace): Promise<StoredFile | null>;
   /** Write a file whatever its bytes are: text as text, anything else kept in git (D29). Git follows. */
   writeBytes(place: DefaultBranchPlace, bytes: Uint8Array, author: DraftAuthor): Promise<void>;
   /** Make the folder at the place, and the folders it lies in; nothing when it is there. Git follows. */
@@ -499,6 +519,8 @@ export interface StoreReadFiles extends IFsProbe, ITreeWalker {
   readBytes(p: string): Promise<Buffer>;
   /** The bytes as the repository holds them: the address, for a file the file storage holds. What a save is made over. */
   keptBytes(p: string): Promise<Buffer>;
+  /** At most the first `n` of {@link keptBytes}. */
+  keptHead(p: string, n: number): Promise<Buffer>;
   /** At most the first `n` bytes of a file below the repository folder, never holding more of it. */
   readHead(p: string, n: number): Promise<Buffer>;
   /** `readHead` of many files below the repository folder, in order, read together: one git process for the small ones. */
@@ -2717,15 +2739,47 @@ export class WorkspaceService implements IWorkspaceService {
   async readFileHead(workspaceId: string, wsPath: string, n: number): Promise<Buffer> {
     const at = await this.readLocated(workspaceId, wsPath);
     await this.guardRead(at);
-    if (at.view) return at.view.readHead(at.absolutePath, n);
-    const handle = await fs.open(at.absolutePath, 'r');
-    try {
-      const chunk = Buffer.alloc(n);
-      const { bytesRead } = await handle.read(chunk, 0, n, 0);
-      return chunk.subarray(0, bytesRead);
-    } finally {
-      await handle.close();
+    return at.view ? at.view.readHead(at.absolutePath, n) : headOnDisk(at.absolutePath, n);
+  }
+
+  /**
+   * A link the object storage itself answers the file at `wsPath` at for
+   * `seconds`, with the file's size and hash, when the object storage holds
+   * the file and gives links: a download of it then takes none of its bytes
+   * through this server. Null for any other file. `as` says what the link is
+   * answered as, from the file's first bytes. A stored file that can no
+   * longer be had is said so, as a read of it says.
+   */
+  /** What every link `storedFileLinkAt` gives starts with; null when the deployment's object storage gives none. */
+  async storedFileLinkBase(): Promise<string | null> {
+    return (await this.storedFiles?.linkBase()) ?? null;
+  }
+
+  async storedFileLinkAt(
+    workspaceId: string,
+    wsPath: string,
+    as: (head: Buffer) => ObjectLinkAnswer,
+    seconds: number,
+  ): Promise<{ url: string; bytes: number; sha256: string } | null> {
+    const stored = this.storedFiles;
+    if (!stored) return null;
+    let file: StoredFile | null = null;
+    // A space's default branch: the node names the stored file, before git's working copy has its address.
+    const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
+    if (inNodes) file = await this.defaultContent!.stored(inNodes);
+    if (file === null) {
+      const at = await this.readLocated(workspaceId, wsPath);
+      await this.guardRead(at);
+      const rel = at.relativePath.split(path.sep).join('/');
+      if (!rel.startsWith(`${this.kbDirName}/`)) return null;
+      // No address is longer than this, so a file that is none is never read whole to find that out.
+      const n = STORED_FILE_ADDRESS_MAX_BYTES + 1;
+      const kept = at.view ? await at.view.keptHead(at.absolutePath, n) : await headOnDisk(at.absolutePath, n);
+      file = stored.fileAt(workspaceId, rel.slice(this.kbDirName.length + 1), kept);
     }
+    if (file === null) return null;
+    const url = await stored.linkTo(file, as, seconds);
+    return url === null ? null : { url, bytes: file.size, sha256: file.sha256 };
   }
 
   async readFileBinary(workspaceId: string, wsPath: string): Promise<Buffer> {

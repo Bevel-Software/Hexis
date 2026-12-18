@@ -73,6 +73,7 @@ import {
   storedFileOf,
   storedFileText,
   StoredFileError,
+  type StoredFile,
   type StoredFileReads,
 } from '../modules/file-storage/index.js';
 import { isTextBytes } from '../shared/utf8-text.js';
@@ -1739,6 +1740,9 @@ async function buildCoreServices(
       const file = followed(fileStorage, spaceIdAt(workspaceId, repositoryPath), bytes);
       return file ? fileStorage!.bytesOf(file, first) : bytes;
     },
+    fileAt: (workspaceId, repositoryPath, bytes) => followed(fileStorageNow(), spaceIdAt(workspaceId, repositoryPath), bytes),
+    linkTo: async (file, as, seconds) => (await fileStorageNow()?.linkTo(file, as, seconds)) ?? null,
+    linkBase: async () => (await fileStorageNow()?.linkBase()) ?? null,
   };
   workspaceService.readStoredFilesWith(storedFileReads);
   versionControlService.readStoredFilesWith(storedFileReads);
@@ -2442,11 +2446,13 @@ async function buildCoreServices(
     author.id && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(author.id) ? author.id : null;
   // Such a write is committed by the queue's runner: a lock released over it asks for no commit of its own.
   versionControlService.changesFollowTheQueue((workspaceId, wsPath) => placeOnDefaultBranch(workspaceId, wsPath) !== null);
-  /** The bytes of a node's file when the file storage holds them (the node keeps their address); null for any other node. */
+  /** The stored file a node's file is when the file storage holds its bytes (the node keeps their address); null for any other node. */
+  const storedFileOfNode = (node: NodeRecord | null): StoredFile | null =>
+    node?.spaceId ? followed(fileStorageNow(), node.spaceId, Buffer.from(node.storageUrl ?? '', 'utf-8')) : null;
+  /** The bytes of such a node's file; null for any other node. */
   const storedBytesOf = async (node: NodeRecord | null, first?: number): Promise<Buffer | null> => {
-    const fileStorage = fileStorageNow();
-    const file = node?.spaceId ? followed(fileStorage, node.spaceId, Buffer.from(node.storageUrl ?? '', 'utf-8')) : null;
-    return file ? fileStorage!.bytesOf(file, first) : null;
+    const file = storedFileOfNode(node);
+    return file ? fileStorageNow()!.bytesOf(file, first) : null;
   };
   workspaceService.useDefaultBranchContent({
     place: placeOnDefaultBranch,
@@ -2501,6 +2507,7 @@ async function buildCoreServices(
       const key = spaceDirectory.byId(place.spaceId)?.repositoryKey ?? null;
       return node.blobId === null || key === null ? null : storeObjectsOf(kb.defaultBranchOfRepository(key)).blob(node.blobId);
     },
+    stored: async (place) => storedFileOfNode(place.path === '' ? null : await spaces.files.at(place.spaceId, place.path)),
     makeFolder: (place, author) => spaces.files.makeFolder(place.spaceId, place.path, accountOf(author), changeBy(author)),
     move: (from, to, author) => spaces.files.move(from.spaceId, from.path, to.path, accountOf(author), changeBy(author)),
     together: (place, author, message, make) => spaces.files.change(place.spaceId, changeBy(author), message, make),

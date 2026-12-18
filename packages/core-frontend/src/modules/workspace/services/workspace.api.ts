@@ -276,6 +276,14 @@ export async function isInObjectStorage(workspaceId: string, relativePath: strin
   return ((await res.json()) as { inObjectStorage?: boolean }).inObjectStorage === true;
 }
 
+/** What every download link of a file starts with: where an HTML page's images may load from. */
+export async function fetchPageImageSources(): Promise<unknown[]> {
+  const res = await authFetch('/api/page-image-sources');
+  if (!res.ok) throw await toApiError(res);
+  const { sources } = (await res.json()) as { sources?: unknown };
+  return Array.isArray(sources) ? sources : [];
+}
+
 export interface UnzipResult {
   destination: string;
   extracted: string[];
