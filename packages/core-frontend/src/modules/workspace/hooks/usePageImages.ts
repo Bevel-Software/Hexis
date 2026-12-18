@@ -6,6 +6,11 @@ import type { KbImageResolver } from '../components/renderers/kbMarkdownPipeline
 /** The largest image file a page is handed. A larger one is left out, as an image that is not there is. */
 export const PAGE_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 
+/** How long one image's read may take before the page shows without it. */
+const PAGE_IMAGE_READ_MS = 20_000;
+/** How many images are read at the same time. */
+const PAGE_IMAGE_READS_AT_ONCE = 4;
+
 const NONE: ReadonlyMap<string, string> = new Map();
 
 function asDataUrl(blob: Blob): Promise<string> {
@@ -55,31 +60,47 @@ export function usePageImages(
   useEffect(() => {
     if (sources.length === 0) return;
     const abort = new AbortController();
+    const images = new Map<string, string>();
+    const read = async (source: string): Promise<void> => {
+      try {
+        const resolved = resolveRef.current(source);
+        if (!resolved) return;
+        const onSurface = surfaceRef.current;
+        if (!onSurface && !resolved.src) return;
+        // A read that stalls is given up on, so the page shows without it.
+        const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(PAGE_IMAGE_READ_MS)]);
+        const res = onSurface
+          ? await onSurface.rawFetch(resolved.path, { signal })
+          : await authFetch(resolved.src!, { signal });
+        const declared = Number(res.headers.get('content-length') ?? 0);
+        const type = res.headers.get('content-type') ?? '';
+        if (!res.ok || declared > PAGE_IMAGE_MAX_BYTES || !type.startsWith('image/')) {
+          // Not read: the body is dropped before it is held in memory.
+          void res.body?.cancel().catch(() => undefined);
+          return;
+        }
+        const blob = await res.blob();
+        if (!blob.type.startsWith('image/') || blob.size > PAGE_IMAGE_MAX_BYTES) return;
+        const url = await asDataUrl(blob);
+        if (url.startsWith('data:image/')) images.set(source, url);
+      } catch {
+        // Left out: the page shows without it.
+      }
+    };
     void (async () => {
-      const images = new Map<string, string>();
-      await Promise.all(
-        sources.map(async (source) => {
-          try {
-            const resolved = resolveRef.current(source);
-            if (!resolved) return;
-            const onSurface = surfaceRef.current;
-            if (!onSurface && !resolved.src) return;
-            const res = onSurface
-              ? await onSurface.rawFetch(resolved.path, { signal: abort.signal })
-              : await authFetch(resolved.src!, { signal: abort.signal });
-            if (!res.ok) return;
-            const blob = await res.blob();
-            if (!blob.type.startsWith('image/') || blob.size > PAGE_IMAGE_MAX_BYTES) return;
-            const url = await asDataUrl(blob);
-            if (url.startsWith('data:image/')) images.set(source, url);
-          } catch {
-            // Left out: the page shows without it.
-          }
-        }),
-      );
+      // A few at a time: a page may name many images.
+      const waiting = [...sources];
+      const worker = async (): Promise<void> => {
+        for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) await read(next);
+      };
+      await Promise.all(Array.from({ length: PAGE_IMAGE_READS_AT_ONCE }, worker));
       if (!abort.signal.aborted) setLoaded({ key, images });
     })();
-    return () => abort.abort();
+    return () => {
+      abort.abort();
+      // Another view of the same page (back from Edit) reads its images again.
+      setLoaded(null);
+    };
     // `sources` is in `key`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);

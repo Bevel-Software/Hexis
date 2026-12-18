@@ -102,6 +102,8 @@ describe('sanitizeAgentHtml', () => {
     const out = sanitizeAgentHtml('<img src="a.png"><img src="b.png">', new Map([['a.png', 'https://evil.example/a.png'], ['b.png', 'data:text/html,<b>x</b>']]));
     expect(out).not.toContain('evil.example');
     expect(out).not.toContain('data:text/html');
+    expect(out).not.toContain('src="a.png"');
+    expect(out).not.toContain('src="b.png"');
   });
 
   it('keeps fragment links', () => {
