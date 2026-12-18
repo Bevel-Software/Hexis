@@ -2764,10 +2764,11 @@ export class WorkspaceService implements IWorkspaceService {
     const stored = this.storedFiles;
     if (!stored) return null;
     let file: StoredFile | null = null;
-    // A space's default branch: the node names the stored file, before git's working copy has its address.
+    // A space's default branch: the node says whether the file is a stored one. Git's working copy
+    // is not asked: a file just written is in its node before the working copy has it.
     const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
     if (inNodes) file = await this.defaultContent!.stored(inNodes);
-    if (file === null) {
+    else {
       const at = await this.readLocated(workspaceId, wsPath);
       await this.guardRead(at);
       const rel = at.relativePath.split(path.sep).join('/');
