@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { WorkspaceService } from '../../workspace/index.js';
 import type { IAccessControl } from '../../access/index.js';
-import type { ISkillService, PersonalSkill } from '../../skills/index.js';
+import type { ISkillService } from '../../skills/index.js';
 import type { KbContext } from '../../../shared/kb-context.js';
 import type { PluginLinkIndex } from '../plugin-links.js';
 import type { PluginSource } from '../discovery/plugin-source.js';
@@ -11,11 +11,6 @@ import { discoverInSpaces, type SpacePlugins } from '../discovery/space-plugins.
 import type { ReleasedPlaces, StoreTreeFiles } from '../../spaces/index.js';
 import type { ITreeWalker } from '../../../shared/fs.contract.js';
 import { compileMarketplace, type CatalogueFiles, type VirtualTree } from './compile-marketplace.js';
-
-/** What reads a person's own skills, by their address. */
-export interface PersonalSkillsReader {
-  of(userEmail: string): Promise<PersonalSkill[]>;
-}
 
 /** Whose view of the knowledge base to compile. */
 export type CompileAudience = { userEmail: string } | { everyone: true };
@@ -64,52 +59,33 @@ export class MarketplaceCompilerService {
     this.places = places;
   }
 
-  /** A person's own skills, in their personal Skills & Tools space. Until told: none. */
-  private personal: PersonalSkillsReader | null = null;
-
-  /** Attach the reader of a person's own skills, which no repository holds. */
-  setPersonal(personal: PersonalSkillsReader): void {
-    this.personal = personal;
-  }
-
   /**
-   * The audience's own skills; none for everyone. Throws when they cannot be
-   * read: a tree without them would take them away from the person's agents
-   * until the next fetch, where a refused fetch leaves what they have.
-   */
-  private async ownSkills(audience: CompileAudience | undefined): Promise<PersonalSkill[]> {
-    if (!this.personal || !audience || !('userEmail' in audience)) return [];
-    return this.personal.of(audience.userEmail);
-  }
-
-  /**
-   * What the next compile would read: the head of the default branch of
-   * every repository that holds a Skills & Tools space. One repository
-   * answers its commit; several answer one digest of them all. Throws when a
-   * head cannot be told: the repo service keys freshness on this value, and
-   * a stable placeholder would make every later compile look unnecessary —
-   * source changes and access revocations would never reach that caller
-   * again.
+   * What the next compile would read: the head of every home that holds a
+   * Skills & Tools space the audience's compile reads. A repository's is the
+   * commit of its default branch. A space kept in the database has no commit:
+   * its head is what its files hold now, and it counts only for a person who
+   * reads in it, so one person's save is no new source for everybody else.
+   * One head answers itself; several answer one digest of them all. Throws
+   * when a head cannot be told: the repo service keys freshness on this
+   * value, and a stable placeholder would make every later compile look
+   * unnecessary — source changes and access revocations would never reach
+   * that caller again.
    */
   async sourceCommit(audience?: CompileAudience): Promise<string> {
-    const branches = [...new Set(this.places.skillsSpaces().map((space) => space.branch))].sort();
-    const heads: string[] = [];
-    for (const branch of branches) {
-      const head = await this.headOf(branch);
-      // SHA-1 or SHA-256 object format: any hex object id is a commit.
-      if (!head || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head)) throw new Error(`could not read the commit of "${branch}"`);
-      heads.push(`${branch}=${head}`);
-    }
-    // A person's own skills are in no repository: what they hold is part of
-    // what that person's compile reads, so a change to them is a new source.
-    const own = await this.ownSkills(audience);
-    if (own.length > 0) {
-      const digest = createHash('sha256');
-      for (const skill of own) {
-        digest.update(`${skill.summary.path}\0${skill.raw}\0`);
-        for (const file of skill.files) digest.update(`${file}\0${skill.read(file.slice(skill.summary.path.length + 1)) ?? ''}\0`);
+    const branches = new Set<string>();
+    for (const space of this.places.skillsSpaces()) {
+      if (space.space.repositoryKey === null) {
+        const reads = audience && 'userEmail' in audience && (await this.accessControl.readsWithin(audience.userEmail, space.space.id));
+        if (!reads) continue;
       }
-      heads.push(`personal=${digest.digest('hex')}`);
+      branches.add(space.branch);
+    }
+    const heads: string[] = [];
+    for (const branch of [...branches].sort()) {
+      const head = await this.headOf(branch);
+      // SHA-1 or SHA-256 object format: any hex object id is a head.
+      if (!head || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head)) throw new Error(`could not read the head of "${branch}"`);
+      heads.push(`${branch}=${head}`);
     }
     if (heads.length === 1) return heads[0]!.slice(heads[0]!.indexOf('=') + 1);
     return createHash('sha256').update(heads.join('\n')).digest('hex');
@@ -133,20 +109,20 @@ export class MarketplaceCompilerService {
     // commit per caller, so the rescan is cheap where it matters.
     this.skillService.invalidate();
     this.links.invalidate();
-    const released = await this.skillService.listSkills(undefined);
-    // The person's own skills ride in their tree as skills in no plugin. A
-    // released skill keeps its name over a personal one, as in the catalogue.
-    const releasedNames = new Set(released.map((s) => s.name));
-    const own = (await this.ownSkills(audience)).filter((skill) => !releasedNames.has(skill.summary.name));
-    const ownByPath = new Map(own.map((skill) => [skill.summary.path, skill]));
-    const ownSkillOf = (listed: string): { skill: PersonalSkill; rest: string } | null => {
-      for (const [root, skill] of ownByPath) {
-        if (listed === root) return { skill, rest: '' };
-        if (listed.startsWith(`${root}/`)) return { skill, rest: listed.slice(root.length + 1) };
-      }
-      return null;
-    };
-    const skills = [...released, ...own.map((skill) => skill.summary)];
+    const all = await this.skillService.listSkills(undefined);
+    // A personal space is one person's (and whoever they share it with), and
+    // a name is unique per owner only. So of the personal spaces a tree
+    // carries the skills its audience is answered, one per name, and a skill
+    // of any other space keeps its name over a personal one, as in the
+    // catalogue. Everyone's tree carries none.
+    const personalRoots = this.places
+      .skillsSpaces()
+      .filter((space) => space.space.kind === 'personal')
+      .map((space) => space.outward(space.space.folder));
+    const inPersonal = (listed: string) => personalRoots.some((root) => listed === root || listed.startsWith(`${root}/`));
+    const answered = 'userEmail' in audience ? new Set((await this.skillService.listSkills(audience.userEmail)).map((s) => s.path)) : new Set<string>();
+    const sharedNames = new Set(all.filter((s) => !inPersonal(s.path)).map((s) => s.name));
+    const skills = all.filter((s) => !inPersonal(s.path) || (answered.has(s.path) && !sharedNames.has(s.name)));
     const membership = await this.links.membership();
     const { found } = await discoverInSpaces({ source: this.source, workspace: this.workspaceService, places: this.places });
     // Every path the compile sees is a catalogue path: the files are read
@@ -160,32 +136,13 @@ export class MarketplaceCompilerService {
       })),
     );
     const discoveryWarnings = found.flatMap((f) => f.discovery.warnings);
-    const sharedReadable = await this.readPredicate(audience, released.map((s) => `${s.path}/SKILL.md`));
-    const sharedFiles = this.filesOf(found);
     const tree = await compileMarketplace({
-      // A personal skill's files are its owner's nodes: read from there, and always theirs to read.
-      files: {
-        walk: async (folder, skip) => {
-          const mine = ownSkillOf(folder);
-          if (!mine) return sharedFiles.walk(folder, skip);
-          const below = mine.rest === '' ? '' : `${mine.rest}/`;
-          // Only files kept as text: a file that is not text has its bytes in no node to read, and listing it would fail the whole compile.
-          const bundled = mine.skill.files.map((file) => file.slice(mine.skill.summary.path.length + 1)).filter((rel) => mine.skill.read(rel) !== null);
-          const all = ['SKILL.md', ...bundled];
-          return all.filter((rel) => rel.startsWith(below)).map((rel) => rel.slice(below.length)).filter((rel) => !skip(rel.slice(rel.lastIndexOf('/') + 1)));
-        },
-        read: async (file) => {
-          const mine = ownSkillOf(file);
-          if (!mine) return sharedFiles.read(file);
-          const text = mine.rest === 'SKILL.md' ? mine.skill.raw : mine.skill.read(mine.rest);
-          if (text === null) throw new Error(`"${file}" is not a file of this skill`);
-          return Buffer.from(text, 'utf-8');
-        },
-      },
+      // Every file is read through the space that holds it, wherever that space is kept.
+      files: this.filesOf(found),
       skills,
       plugins,
       membership,
-      readable: async (repoPath) => (ownSkillOf(repoPath) ? true : sharedReadable(repoPath)),
+      readable: await this.readPredicate(audience, skills.map((s) => `${s.path}/SKILL.md`)),
       options: { ...this.marketplace, sourceCommit },
     });
     // Discovery's warnings ride with the compile's: a plugin left out for a

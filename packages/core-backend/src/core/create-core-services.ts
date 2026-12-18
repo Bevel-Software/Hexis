@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { logger } from '../shared/logging.js';
 import type { AuthProviderPlugin } from '../modules/auth/auth.routes.js';
 import type { AuthUser } from '@bevel-software/platform-shared';
@@ -183,8 +184,7 @@ import { DbRolesGroupsStore, GROUP_KIND, ROLE_KIND, RolesGroups, principalHistor
 // The implementations, from their files: the module entries offer them as
 // types only, so nothing that imports an entry loads a service.
 import { SkillService } from '../modules/skills/skills.service.js';
-import { PersonalSkills } from '../modules/skills/personal-skills.js';
-import { PersonalTools } from '../modules/tool-manuals/personal-tools.js';
+import { heldSinceInDatabaseSpace } from '../modules/tool-manuals/database-space-history.js';
 import { PendingSkillsService } from '../modules/skills/pending-skills.service.js';
 import { ToolManualService } from '../modules/tool-manuals/tool-manuals.service.js';
 import { PendingToolsService } from '../modules/tool-manuals/pending-tools.service.js';
@@ -1490,10 +1490,14 @@ async function buildCoreServices(
   // `get_skill` with a `version` reads the skill out of the default branch's
   // history; the skill service is built before git exists, so git is handed
   // to it here.
-  skillService.setHistory(gitService);
-  // Two people's personal tools claiming one secret namespace: the one that
-  // declared it first keeps it, which only git's history can say.
-  toolManualService.setHistory(gitService);
+  // A space kept in the database has no commits: a skill there has the
+  // version it has now and no earlier one to ask for.
+  skillService.setHistory({
+    pathHistory: async (workspaceId, ref, repoRelativePath, limit) =>
+      databaseSpaceIdOf(workspaceId) !== null ? [] : gitService.pathHistory(workspaceId, ref, repoRelativePath, limit),
+    readFileAtRef: (workspaceId, ref, repoRelativePath) => gitService.readFileAtRef(workspaceId, ref, repoRelativePath),
+    listFilesAtRef: (workspaceId, ref, folder) => gitService.listFilesAtRef(workspaceId, ref, folder),
+  });
   // A fresh clone has already fetched every ref — let the git layer skip the
   // redundant implicit `git fetch` on the first `listBranches` after bootstrap.
   workspaceService.setWorkspaceClonedListener((id) => gitService.noteWorkspaceFetched(id));
@@ -1651,8 +1655,18 @@ async function buildCoreServices(
     },
     pluginSource,
     disk,
-    // The head of a branch, read in its own repository as the nodes are.
-    (branch) => headOf(gitRunner, repositoryDirOf(kbRepository.dir, repositoryKeyOfBranch(branch)), gitBranchOf(branch)),
+    // The head of a branch, read in its own repository as the nodes are. A
+    // space kept in the database has no commit: its head is a digest of what
+    // its files are now, which changes with every save as a commit id does.
+    async (branch) => {
+      const spaceId = databaseSpaceIdOf(branch);
+      if (spaceId === null) return headOf(gitRunner, repositoryDirOf(kbRepository.dir, repositoryKeyOfBranch(branch)), gitBranchOf(branch));
+      const digest = createHash('sha256');
+      const files = await spaces.files.filesBelow(spaceId, '');
+      const lines = files.map((file) => `${file.path ?? ''}\0${file.id}\0${file.version}\0${file.updatedAt.getTime()}\n`);
+      for (const line of lines.sort()) digest.update(line);
+      return digest.digest('hex');
+    },
   );
   // Sibling of the workspaces root: one bare repo, one
   // git namespace per caller (see marketplace-repo.service.ts).
@@ -2274,15 +2288,13 @@ async function buildCoreServices(
       onChanged: (spaceId) => {
         // A Skills & Tools space: its catalogues read the nodes, so what they
         // kept of it is dropped with the change, not with the commit that
-        // follows. A personal one has no plugins, and its skills are kept by nobody.
+        // follows. Every such space alike, wherever its files are kept.
         const space = spaceDirectory.byId(spaceId);
         if (space?.app === 'skills') {
           toolManualService.invalidate();
-          if (space.repositoryKey !== null) {
-            skillService.invalidate();
-            pluginIndexService.invalidate();
-            pluginLinkIndex.invalidate();
-          }
+          skillService.invalidate();
+          pluginIndexService.invalidate();
+          pluginLinkIndex.invalidate();
         }
         // Every open file tree of the space's default branch, or of its one
         // branch when it is kept in the database: what it lists is the nodes,
@@ -2342,19 +2354,20 @@ async function buildCoreServices(
   // item in the repository that holds it. They are built before the spaces,
   // so they are told here.
   skillService.setSpaces(releasedPlaces);
-  // And a person's own skills, in their personal Skills & Tools space, which no repository holds.
-  const personalSkills = new PersonalSkills({
-    spaces: () => spaceDirectory.spaces(),
-    files: spaces.files,
-    userIdOf: async (email) => (await authService.getUserByEmail(email))?.id ?? null,
-    access: accessControl,
-  });
-  skillService.setPersonal(personalSkills);
-  // They reach the person's own installs too: their marketplace tree carries them.
-  marketplaceCompiler.setPersonal(personalSkills);
   toolManualService.setSpaces(releasedPlaces);
-  // And the `.tool` files of the personal spaces, read into the same catalogue.
-  toolManualService.setPersonal(new PersonalTools({ spaces: () => spaceDirectory.spaces(), files: spaces.files, versions: nodeVersions }));
+  // Two people's tools claiming one secret namespace: the one that declared
+  // it first keeps it. The history that says so is that of wherever the file
+  // is kept: a repository's commits, or the versions a space kept in the
+  // database keeps of it.
+  toolManualService.setHistory({
+    heldSince: (workspaceId, cataloguePath, holds, movedFrom) => {
+      const place = releasedPlaces.of(cataloguePath);
+      if (place.space && place.space.repositoryKey === null) {
+        return heldSinceInDatabaseSpace({ files: spaces.files, versions: nodeVersions }, place.space.id, place.path, holds);
+      }
+      return gitService.heldSince(workspaceId, cataloguePath, holds, movedFrom);
+    },
+  });
   pluginLinkIndex.setSpaces(releasedPlaces);
   pluginLinksService.setSpaces(releasedPlaces);
   pluginIndexService.setSpaces(releasedPlaces);
@@ -2595,7 +2608,7 @@ async function buildCoreServices(
     catalogs: [toolManualService, skillService, pluginIndexService, pluginLinkIndex],
     spaces: spaceDirectory,
     repositories: repositoryRegistry,
-    holdsSkillsSpace: (branch) => spaceDirectory.spaces('skills').some((space) => space.repositoryKey === repositoryKeyOfBranch(branch)),
+    holdsSkillsSpace: (branch) => spaceDirectory.spaces('skills').some((space) => homeKeyOf(space) === repositoryKeyOfBranch(branch)),
     inSkillsSpace: (branch, workspacePath) => {
       const below = workspacePath.startsWith(`${kbDirName}/`) ? workspacePath.slice(kbDirName.length + 1) : null;
       return below !== null && spaceDirectory.spaceHolding(repositoryKeyOfBranch(branch), below)?.app === 'skills';
