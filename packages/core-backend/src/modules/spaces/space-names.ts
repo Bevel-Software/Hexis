@@ -1,3 +1,4 @@
+import { MAX_NAME_BYTES } from '@bevel-software/platform-shared';
 import { VersionControlDomainError } from '../../shared/domain-errors.js';
 import { NODE_ADDRESS_ROOT, nodePathProblem } from '../nodes/index.js';
 
@@ -15,7 +16,8 @@ export const RESERVED_SPACE_NAME = NODE_ADDRESS_ROOT;
 /**
  * What is wrong with `name` as the name of a space, or null when nothing is.
  * A space's name is the first part of every path into it, so it has no
- * slash, does not start with a dot, and is not the reserved name.
+ * slash, does not start with a dot, is not the reserved name, and is no
+ * longer than any other part of a path may be.
  */
 export function spaceNameProblem(name: string): string | null {
   if (name.trim() === '') return 'A space needs a name.';
@@ -23,6 +25,7 @@ export function spaceNameProblem(name: string): string | null {
   if (name.includes('/') || name.includes('\\')) return 'A space name cannot contain a slash.';
   if (name.startsWith('.')) return 'A space name cannot start with a dot.';
   if (name.toLowerCase() === RESERVED_SPACE_NAME.toLowerCase()) return `"${RESERVED_SPACE_NAME}" is reserved and cannot name a space.`;
+  if (Buffer.byteLength(name, 'utf8') > MAX_NAME_BYTES) return `A space name cannot be longer than ${MAX_NAME_BYTES} bytes.`;
   return null;
 }
 

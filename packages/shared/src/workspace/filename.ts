@@ -32,8 +32,9 @@ const WINDOWS_RESERVED_NAMES = new Set([
 const FORBIDDEN_CHARS = /[<>:"/\\|?*\x00-\x1F\x7F]/;
 
 /** Per-component byte limit: NTFS = 255 UTF-16 units, ext4 = 255 bytes,
- *  APFS = 255 UTF-8 bytes. Use UTF-8 bytes — the strictest of the three. */
-const MAX_NAME_BYTES = 255;
+ *  APFS = 255 UTF-8 bytes. Use UTF-8 bytes — the strictest of the three.
+ *  Exported for the one other name that is a part of a path: a space's. */
+export const MAX_NAME_BYTES = 255;
 
 const utf8 = new TextEncoder();
 

@@ -9,6 +9,7 @@ import type {
   RepositorySyncErrorKind,
 } from '../repositories/index.js';
 import { gitUsernameForUrl } from '../repositories/index.js';
+import { MAX_NAME_BYTES } from '@bevel-software/platform-shared';
 import { PRIMARY_REPOSITORY_KEY, branchRefFor, databaseSpaceRef, isRepositoryKey } from '../../shared/workspace-id.js';
 import { logger } from '../../shared/logging.js';
 import { SpaceRefusedError, spaceNameProblem } from './space-names.js';
@@ -35,11 +36,16 @@ const MAX_DESCRIPTION = 200;
 /** How many people of one name get a numbered personal space before the next is refused. */
 const MAX_SAME_NAME = 100;
 
+/** The most that follows the person's name in the name of their space: what it holds, and the number a namesake's takes. */
+const AFTER_PERSONS_NAME = Buffer.byteLength(`'s Skills and Tools ${MAX_SAME_NAME}`, 'utf8');
+
 /** What a person's personal space of an app is called: their name, and what it holds (D120). */
 export function personalSpaceName(fullName: string, app: SpaceApp): string {
   // A space's name is the first part of a path: no slash, no leading dot.
-  const name = fullName.replace(/[\\/]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '') || 'My';
-  return `${name}'s ${app === 'knowledge' ? 'Knowledge' : 'Skills and Tools'}`;
+  let name = fullName.replace(/[\\/]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '');
+  // And no longer than a part of a path may be (`spaceNameProblem`): a name too long for that is cut, on a whole character.
+  while (Buffer.byteLength(name, 'utf8') > MAX_NAME_BYTES - AFTER_PERSONS_NAME) name = Array.from(name).slice(0, -1).join('').trimEnd();
+  return `${name || 'My'}'s ${app === 'knowledge' ? 'Knowledge' : 'Skills and Tools'}`;
 }
 
 export { refuseCrMirrorWithoutBothWays, type SpaceConnectionCheck };
