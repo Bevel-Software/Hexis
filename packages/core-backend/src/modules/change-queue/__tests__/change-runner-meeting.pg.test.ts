@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratchDb } from '../../../__tests__/pg-scratch.js';
 import { gitBlobIdOf } from '../../../shared/git-blob-id.js';
-import { NodeGitRunner } from '../../version-control/git/node-git-runner.js';
+import { NodeGitRunner } from '../../version-control/index.js';
 import { ChangeRunner, DbChangeQueue, mergeTexts, type ChangeQueueEntry, type EnqueueChangeInput } from '../index.js';
 
 /**

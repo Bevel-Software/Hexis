@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { AdminProvider, useAdmin } from '../state/admin.context';
 import { AdminRolesPage } from '../components/AdminRolesPage';
 import { DirectoryGroupsPage } from '../components/DirectoryGroupsPage';
-import { AuthContext, type AuthContextValue } from '../../auth/state/auth.context';
+import { AuthContext, type AuthContextValue } from '../../auth';
 import { AppRegistryContext, makeRegistry } from '../../../core/registry';
 import { sendServerEvent, stubServerEvents, withServerEvents } from '../../../__tests__/server-events';
 import { fetchAdminAccess } from '../services/admin.api';

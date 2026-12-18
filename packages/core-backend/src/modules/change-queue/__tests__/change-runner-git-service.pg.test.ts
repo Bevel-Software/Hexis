@@ -9,7 +9,7 @@ import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases, openMigratedScratc
 import type { Database } from '../../database/index.js';
 import { GitService } from '../../version-control/git/git.service.js';
 import { VersionControlHooks } from '../../version-control/version-control-hooks.js';
-import type { WorkspaceService } from '../../workspace/workspace.service.js';
+import type { WorkspaceService } from '../../workspace/index.js';
 import { ChangeRunner, DbChangeQueue, type EnqueueChangeInput } from '../index.js';
 
 /**

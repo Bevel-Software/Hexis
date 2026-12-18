@@ -23,7 +23,7 @@ vi.mock('../../auth/state/auth.context', () => ({
 }));
 
 import { ManageAccessDialog } from '../components/ManageAccessDialog';
-import { GitApiError } from '../../git/services/git.api';
+import { GitApiError } from '../../git';
 
 /**
  * The sheet opened on a draft. Access is the same on every branch and a

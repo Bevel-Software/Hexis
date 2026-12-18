@@ -5,7 +5,7 @@ import { VersionControlEventBus } from '../../modules/version-control/index.js';
 import { registerCatalogCacheInvalidation } from '../catalog-cache-invalidation.js';
 import { testKbContext } from '../../__tests__/kb-context.js';
 import { MemorySignalHub } from '../../__tests__/memory-signal-hub.js';
-import { spaceHolding, type SpaceView } from '../../modules/spaces/space-paths.js';
+import { spaceHolding, type SpaceView } from '../../modules/spaces/index.js';
 import { repositoryKeyOfBranch } from '../../shared/workspace-id.js';
 
 const KB_DIR = 'knowledge-base';
