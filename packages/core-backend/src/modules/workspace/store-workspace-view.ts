@@ -12,7 +12,7 @@ import { isSkippedEntry } from '../../shared/fs.contract.js';
 import { comparePathComponents } from '../../shared/path-order.js';
 import type { GitInternalsLinks } from '../../shared/git-internals.js';
 import { BevelIgnoreStack, walkFiles, walkTree } from '../kb-fs/index.js';
-import { startsLikeStoredFile } from '../file-storage/index.js';
+import { STORED_FILE_ADDRESS_MAX_BYTES, startsLikeStoredFile, storedFileOf } from '../file-storage/index.js';
 import type { StoreTree } from './startup/store-tree.js';
 
 /**
@@ -107,7 +107,9 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
   /** The start of the file a head read from the repository stands for: of the stored file, when the head starts an address. */
   private async headOf(p: string, head: Buffer, n: number): Promise<Buffer> {
     if (!this.stored || !startsLikeStoredFile(head)) return head;
-    const kept = await this.tree.readBytes(p);
+    // No address is longer than this, so a file that is none is never read whole to find that out.
+    const kept = await this.tree.readHead(p, STORED_FILE_ADDRESS_MAX_BYTES + 1);
+    if (storedFileOf(kept) === null) return head;
     const file = await this.stored(this.fromRoot(p), kept, n);
     return file === kept ? head : file;
   }

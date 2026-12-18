@@ -158,6 +158,12 @@ export class DraftWriter {
     return { kind: 'file', bytes: await files.keptBytes(abs), mode: await files.modeOf(abs) };
   }
 
+  /** What a reader is shown for the file at `abs`, whose `bytes` are as {@link at} answers them: the file itself, where they are its address. */
+  async shown(abs: string, bytes: Buffer | null): Promise<Buffer | null> {
+    if (bytes === null || storedFileOf(bytes) === null) return bytes;
+    return (await this.place.read.files()).readBytes(abs);
+  }
+
   /** Refuse `abs` when a file stands where one of its folders would be: nothing is below a file, as on a disk (`ENOTDIR`). */
   private async refuseBelowFile(files: StoreReadFiles, abs: string, shownAs: string): Promise<void> {
     const root = this.place.repoDir;

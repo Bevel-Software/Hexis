@@ -53,10 +53,11 @@ export class FileStorage {
   }
 
   /**
-   * The stored file was replaced or removed on the default branch, and the
-   * change is saved. In a bucket that keeps no versions its object goes: the
-   * file has no earlier state there. One with a version stays, as the
-   * bucket's rules decide.
+   * The stored file was replaced in a space kept in the database, and the
+   * change is saved: nothing names it any more. In a bucket that keeps no
+   * versions its object goes. One with a version stays, as the bucket's
+   * rules decide. Never asked of a space in a repository, where git's
+   * history and its drafts still name the file.
    */
   async forget(spaceId: string, file: StoredFile): Promise<void> {
     if (file.version !== null || !this.isOf(spaceId, file)) return;

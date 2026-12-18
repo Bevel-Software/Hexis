@@ -134,5 +134,11 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
     expect(changes).toHaveLength(2);
     expect((await fileOf(gus, ws, 'logo.png', `&ref=${changes[1]!.sha}`)).equals(logo)).toBe(true);
     expect((await fileOf(gus, ws, 'logo.png', `&ref=${changes[0]!.sha}`)).equals(redrawn)).toBe(true);
+
+    // Text saved over it: the file it replaced is still in the history.
+    ok(await gus.call('PUT', `${ws}/file?${at('logo.png')}`, { content: 'a note now\n' }));
+    const after = ok(await gus.call('GET', `${ws}/workflow/changes?${at('logo.png')}`)).changes as Array<{ sha: string }>;
+    expect(after).toHaveLength(3);
+    expect((await fileOf(gus, ws, 'logo.png', `&ref=${after[1]!.sha}`)).equals(redrawn)).toBe(true);
   }, PG_TEST_TIMEOUT);
 });

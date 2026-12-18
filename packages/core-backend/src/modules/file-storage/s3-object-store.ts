@@ -53,6 +53,8 @@ export function storedFileMinBytesFromEnv(env: Record<string, string | undefined
 
 const isAbsent = (err: unknown): boolean => {
   const { name, $metadata } = err as { name?: string; $metadata?: { httpStatusCode?: number } };
+  // A bucket that is not there is a wrong setting, never a file that is gone.
+  if (name === 'NoSuchBucket') return false;
   return name === 'NoSuchKey' || name === 'NoSuchVersion' || name === 'NotFound' || $metadata?.httpStatusCode === 404;
 };
 
@@ -100,7 +102,7 @@ export class S3ObjectStore implements ObjectStore {
           ...(first === undefined ? {} : { Range: `bytes=0-${first - 1}` }),
         }),
       );
-      if (!got.Body) return Buffer.alloc(0);
+      if (!got.Body) throw new Error(`The bucket answered the object at ${key} with no body.`);
       return Buffer.from(await got.Body.transformToByteArray());
     } catch (err) {
       if (isAbsent(err)) return null;

@@ -33,7 +33,7 @@ const SCHEME = 'hexis-file://';
 /** No address is longer than this; a longer file is never one. */
 export const STORED_FILE_ADDRESS_MAX_BYTES = 2048;
 
-const ADDRESS = /^hexis-file:\/\/([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+)\?sha256=([0-9a-f]{64})&size=(\d{1,15})(?:&version=([A-Za-z0-9._~%-]{1,1024}))?\n?$/;
+const ADDRESS = /^hexis-file:\/\/([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+)\?sha256=([0-9a-f]{64})&size=(\d{1,15})(?:&version=([A-Za-z0-9._~!'()*%-]{1,1024}))?\n?$/;
 
 /** The address of a stored file, as a node keeps it. */
 export function storedFileAddress(file: StoredFile): string {

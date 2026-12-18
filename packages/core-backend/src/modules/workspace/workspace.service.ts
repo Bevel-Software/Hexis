@@ -2684,7 +2684,7 @@ export class WorkspaceService implements IWorkspaceService {
     // A space's default branch: the node is what the file holds, before git has it.
     const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
     if (inNodes) {
-      // A node with no text (git holds its bytes) is read from the working copy, as before.
+      // A node with no text is read where the node names its bytes (below); the working copy is what is left.
       const now = await this.defaultContent!.read(inNodes);
       if (now === 'absent') throw Object.assign(new Error(`ENOENT: no such file or directory, open '${wsPath}'`), { code: 'ENOENT' });
       if (now !== 'not-text') return now.text;
@@ -3325,7 +3325,8 @@ export class WorkspaceService implements IWorkspaceService {
       await this.guardStoreWrite(inStore, 'path');
       const now = await inStore.writer.at(inStore.absolutePath, inStore.relativePath);
       if (now.kind === 'dir') throw directoryNotFile(inStore.relativePath);
-      if ((now.bytes?.toString('utf-8') ?? '') !== expectedContent) throw staleConditionalWrite(inStore.relativePath);
+      const held = await inStore.writer.shown(inStore.absolutePath, now.bytes);
+      if ((held?.toString('utf-8') ?? '') !== expectedContent) throw staleConditionalWrite(inStore.relativePath);
       return;
     }
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
@@ -3862,8 +3863,9 @@ export class WorkspaceService implements IWorkspaceService {
       await this.guardStoreWrite(at, 'path');
       const now = await writer.at(absolutePath, relativePath);
       if (now.kind === 'dir') throw directoryNotFile(relativePath);
-      if (options?.expectedContent !== undefined && (now.bytes?.toString('utf-8') ?? '') !== options.expectedContent) {
-        throw staleConditionalWrite(relativePath);
+      if (options?.expectedContent !== undefined) {
+        const held = await writer.shown(absolutePath, now.bytes);
+        if ((held?.toString('utf-8') ?? '') !== options.expectedContent) throw staleConditionalWrite(relativePath);
       }
       if (options?.failIfExists && now.kind === 'file') throw alreadyThere(relativePath);
       // A file that was executable stays so, as a write over it on disk keeps its mode.

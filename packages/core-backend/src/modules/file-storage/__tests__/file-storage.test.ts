@@ -17,10 +17,10 @@ const OTHER = '22222222-2222-4222-8222-222222222222';
 const bytes = (text: string) => Buffer.from(text, 'utf-8');
 
 describe('the address of a stored file', () => {
-  const file = { key: `${SPACE}/abc`, version: 'v/1+x=', sha256: 'a'.repeat(64), size: 12 };
+  const file = { key: `${SPACE}/abc`, version: "v/1+x=!'()*", sha256: 'a'.repeat(64), size: 12 };
 
   it('is one line that names the object, its version, and the hash and size of the file', () => {
-    expect(storedFileAddress(file)).toBe(`hexis-file://${SPACE}/abc?sha256=${'a'.repeat(64)}&size=12&version=v%2F1%2Bx%3D`);
+    expect(storedFileAddress(file)).toBe(`hexis-file://${SPACE}/abc?sha256=${'a'.repeat(64)}&size=12&version=v%2F1%2Bx%3D!'()*`);
     expect(storedFileText(file)).toBe(`${storedFileAddress(file)}\n`);
     expect(storedFileAddress({ ...file, version: null })).toBe(`hexis-file://${SPACE}/abc?sha256=${'a'.repeat(64)}&size=12`);
   });

@@ -70,9 +70,14 @@ Optional. Set `S3_BUCKET` and Hexis keeps large files in a bucket of any service
 - In a space kept in a git repository, from `S3_MIN_FILE_BYTES` on. Smaller ones stay in git.
 - In a space kept in the database, such as a personal space, every one. Without a file storage such a space takes text only.
 
-**What git holds.** One line in place of the file, its address: `hexis-file://<key>?sha256=…&size=…`. It names no bucket and holds no secret. A clone made outside Hexis shows that line. Everybody who reads the file through Hexis (the app, an agent, a download, a page that shows the image) gets the file, under the access rules of its path.
+**What git holds.** One line in place of the file, its address: `hexis-file://<key>?sha256=…&size=…`, with `&version=…` when the bucket keeps versions. It names no bucket and holds no secret. A clone made outside Hexis shows that line. Everybody who reads the file through Hexis (the app, an agent, a download, a page that shows the image) gets the file, under the access rules of its path.
 
-**Earlier versions.** Turn on versioning for the bucket and Hexis keeps each save of a file as a version of the same object, so a file's history shows and opens its earlier versions. How long they are kept is the bucket's own lifecycle rule. In a bucket without versioning only the current file is kept: an earlier version in the history says it is no longer kept.
+**Earlier versions.** Turn on versioning for the bucket and Hexis keeps each save of a file on the default branch as a version of the same object, so a file's history shows and opens its earlier versions. A draft's save is an object of its own. How long versions are kept is the bucket's own lifecycle rule.
+
+In a bucket without versioning:
+
+- A space kept in the database keeps the current file only, and its history shows no earlier version.
+- A space kept in a git repository keeps each saved file as an object of its own and removes none: git's history and the drafts made before a save still name them, as they name every earlier state of a file git holds.
 
 **Example**, for a MinIO or another S3-compatible server:
 
@@ -83,7 +88,7 @@ S3_ACCESS_KEY_ID=…
 S3_SECRET_ACCESS_KEY=…
 ```
 
-The keys need to put, get and delete objects in that bucket, and nothing else. Hexis never deletes a version, and never lists the bucket.
+The keys need to put, get and delete objects in that bucket, and nothing else. With versioning on, reading an earlier version also needs the permission to read object versions (on AWS, `s3:GetObjectVersion`). Hexis never deletes a version, and never lists the bucket.
 
 Two things to know:
 

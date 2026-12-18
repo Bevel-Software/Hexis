@@ -326,15 +326,12 @@ export class SpaceFiles {
     assertNodePath(path);
     const kept = this.keptIn(spaceId, as);
     const storage = this.deps.storage ?? null;
-    if (storage?.takes(bytes.byteLength, kept !== null)) return this.writeStored(storage, spaceId, path, bytes, by, kept);
-    if (kept === null) refuse(needsFileStorage(path), 'space-needs-file-storage');
+    if (kept === null && !storage) refuse(needsFileStorage(path), 'space-needs-file-storage');
+    // The limit of one file (D51), wherever its bytes are kept.
     if (bytes.byteLength > SPACE_BINARY_MAX_BYTES) {
-      refuse(
-        `"${path}" is larger than ${SPACE_BINARY_MAX_BYTES / (1024 * 1024)} MB. An S3 bucket must be configured for this deployment to keep a file that large.`,
-        'space-file-too-large',
-        413,
-      );
+      refuse(`"${path}" is larger than ${SPACE_BINARY_MAX_BYTES / (1024 * 1024)} MB, the most one file may be.`, 'space-file-too-large', 413);
     }
+    if (storage?.takes(bytes.byteLength, kept !== null)) return this.writeStored(storage, spaceId, path, bytes, by, kept);
     if (!this.deps.keepBytes) throw new Error(`a file that is not text is kept in the repository of the space ${spaceId}, and needs its objects`);
     // Before the transaction: the bytes are in the repository before anything names them.
     const blobId = await this.deps.keepBytes(kept!.at, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
@@ -383,16 +380,8 @@ export class SpaceFiles {
       await this.ensureFolders(spaceId, path, by, tx);
       if (before !== null && before.storageUrl === address) return { created: false, changed: false, replaced: null };
       const replaced = storedFileOf(before?.storageUrl);
-      if (before && before.content !== null) await this.keepVersion(before, false, tx);
-      // An earlier state the bucket still holds is kept as a version too, by its address: only a
-      // bucket that keeps versions has one. In a bucket that keeps none the file has no earlier state.
-      else if (before && replaced !== null && replaced.version !== null) {
-        await this.deps.versions.record(
-          before.id,
-          { version: before.version, name: before.name, content: before.storageUrl, meta: before.meta, deleted: false, savedBy: before.updatedBy },
-          tx,
-        );
-      }
+      // Its text, or the address of an earlier state the bucket still holds (`keepVersion`).
+      if (before && (before.content !== null || (replaced !== null && replaced.version !== null))) await this.keepVersion(before, false, tx);
       const result = await this.deps.nodes.upsertFile(
         {
           ...fileNodeInput(spaceId, path, null),
@@ -412,9 +401,12 @@ export class SpaceFiles {
       return { created: result.created, changed: true, replaced };
     });
     if (written.changed) this.told(spaceId, kept, [path]);
-    // What the file held before has no place in a bucket that keeps no versions. Not inside a grouped
-    // change, which may still be undone; and never the object the file is in now.
-    if (written.replaced && written.replaced.key !== file.key && !this.open.getStore()) {
+    // In a space kept in the database nothing names what the file held before, so in a bucket that
+    // keeps no versions its object goes. In a repository git's history and the drafts made before
+    // this save still name it, as they name every earlier state of a file git holds: it stays.
+    // Not inside a grouped change, which may still be undone (its replaced objects stay); and
+    // never the object the file is in now.
+    if (kept === null && written.replaced && written.replaced.key !== file.key && !this.open.getStore()) {
       await storage.forget(spaceId, written.replaced).catch(() => undefined);
     }
     return { created: written.created, changed: written.changed };
@@ -695,9 +687,11 @@ export class SpaceFiles {
 
   /** Keep what `node` is now as a version: before a change of its text, or as the last one of a removed file. */
   private async keepVersion(node: NodeRecord, deleted: boolean, tx: DbExecutor): Promise<void> {
+    // A file the file storage holds is kept by its address, where the bucket keeps that state (it has a version).
+    const address = node.content === null && storedFileOf(node.storageUrl)?.version != null ? node.storageUrl : null;
     await this.deps.versions.record(
       node.id,
-      { version: node.version, name: node.name, content: node.content, meta: node.meta, deleted, savedBy: node.updatedBy },
+      { version: node.version, name: node.name, content: node.content ?? address, meta: node.meta, deleted, savedBy: node.updatedBy },
       tx,
     );
   }

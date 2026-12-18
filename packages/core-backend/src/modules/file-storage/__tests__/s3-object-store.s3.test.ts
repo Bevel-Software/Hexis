@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { CreateBucketCommand, PutBucketVersioningCommand, S3Client } from '@aws-sdk/client-s3';
+import { CreateBucketCommand, ListBucketsCommand, PutBucketVersioningCommand, S3Client } from '@aws-sdk/client-s3';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { eventually } from '../../../__tests__/eventually.js';
 import { FileStorage, S3ObjectStore, s3ConfigFromEnv, type S3Config } from '../index.js';
@@ -32,11 +32,15 @@ describe.skipIf(!ENDPOINT)('a bucket of a server that speaks S3', () => {
       forcePathStyle: true,
       credentials: { accessKeyId: process.env.S3_TEST_ACCESS_KEY_ID!, secretAccessKey: process.env.S3_TEST_SECRET_ACCESS_KEY! },
     });
-    // The server was started a moment ago: the first request waits for it.
-    await eventually('the S3 server', () => admin.send(new CreateBucketCommand({ Bucket: plain })).then(() => true, () => false));
-    await admin.send(new CreateBucketCommand({ Bucket: versioned }));
-    await admin.send(new PutBucketVersioningCommand({ Bucket: versioned, VersioningConfiguration: { Status: 'Enabled' } }));
-    admin.destroy();
+    try {
+      // The server was started a moment ago: a request that changes nothing waits for it.
+      await eventually('the S3 server', () => admin.send(new ListBucketsCommand({})).then(() => true, () => false));
+      await admin.send(new CreateBucketCommand({ Bucket: plain }));
+      await admin.send(new CreateBucketCommand({ Bucket: versioned }));
+      await admin.send(new PutBucketVersioningCommand({ Bucket: versioned, VersioningConfiguration: { Status: 'Enabled' } }));
+    } finally {
+      admin.destroy();
+    }
   }, 120_000);
 
   it('puts an object, and reads it whole and from its start', async () => {
