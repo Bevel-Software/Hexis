@@ -167,7 +167,9 @@ export class DefaultBranchTree implements ITreeWalker, IFsProbe {
     const text = await at.space.text(at.inside);
     if (text !== null) return text;
     if ((await at.space.kind(at.inside)) !== 'file') throw absent(abs);
-    return this.disk.readTextFile(abs);
+    // What the node names (git's objects, the file storage), before the working copy: it may not have the file yet.
+    const named = await at.space.bytes?.(at.inside);
+    return named ? named.toString('utf-8') : this.disk.readTextFile(abs);
   }
 
   /** A file's bytes: its node's text, or git's bytes from the working copy for a file whose node keeps none. */
