@@ -74,6 +74,7 @@ const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0
 interface Space {
   id: string;
   name: string;
+  label: string;
   app: string;
   kind: string;
 }
@@ -489,7 +490,7 @@ describe.skipIf(!PG_ADMIN_URL)('an old personal folder moves into the personal s
 
     const space = await spaceOf(lu, 'skills');
     await settled();
-    expect(space.name).toBe("Lu Named's Skills and Tools");
+    expect(space.label).toBe("Lu Named's Skills and Tools");
     expect(await holders()).toContain('Lu Named <lu.kept@example.com>');
     expect(await holders()).not.toContain('lu.kept <lu.kept@example.com>');
     const access = await git('show', `HEAD:${folder}/access.md`);

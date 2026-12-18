@@ -65,8 +65,11 @@ backups volume are not encrypted by this.
 - **The database takes more room**, about a third more than the text itself,
   and encrypted text does not compress.
 - **Names of places are not encrypted**, as before: file paths, branch names,
-  and the names of spaces, roles and groups. A personal space is named after
-  its owner.
+  and the names of spaces, roles and groups. None of them holds a person's
+  name unless somebody typed it there: a personal space is stored and
+  addressed as `Personal Knowledge <code>` or `Personal Skills and Tools
+  <code>`, and the app shows it under its owner's name, read from their
+  account.
 - **Erasing an account** also takes the person out of the earlier versions of
   roles and groups.
 

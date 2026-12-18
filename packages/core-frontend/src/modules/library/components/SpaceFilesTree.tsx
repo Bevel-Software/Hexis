@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import { cn } from '../../../lib/utils';
-import { addressInSpace, useSpaceLocation, type ReachableSpace } from '../../spaces';
+import { addressInSpace, spaceLabel, useSpaceLocation, type ReachableSpace } from '../../spaces';
 import { useAddressedFile } from '../../workspace';
 import type { SpaceRowParts } from '../../spaces/components/SpaceList';
 import { useSpaceFiles } from '../hooks/useSpaceFiles';
@@ -59,7 +59,7 @@ export function SpaceFilesTree({ space, parts }: { space: ReachableSpace; parts:
         >
           <Caret open={open} />
           {parts.mark}
-          <span className="truncate font-semibold text-ink">{space.name}</span>
+          <span className="truncate font-semibold text-ink">{spaceLabel(space)}</span>
         </button>
         <span className="flex shrink-0 items-center gap-0.5">{parts.actions}</span>
       </div>

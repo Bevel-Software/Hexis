@@ -5,7 +5,7 @@
 ├── <Space>/              ← a space: a named place for content, of the Knowledge app or of Skills & Tools
 │   ├── …                 ← its files and folders
 │   └── access.md         ← the access rules of a folder, written by Hexis
-├── <Name>'s Knowledge/   ← a person's own space, listed for them alone (`my_knowledge_folder`)
+├── Personal Knowledge <code>/ ← a person's own space, listed for them alone (`my_knowledge_folder`)
 └── Nodes/                ← not files of a branch: roles and groups (`Nodes/role/<id>`, `Nodes/group/<id>`)
 ```
 
@@ -90,7 +90,7 @@ protected branch it is refused, and on a draft it makes a folder that is not a
 plugin. Use:
 
 - `my_plugin`: the user's personal space for skills and tools
-  (`<Name>'s Skills and Tools`), created on first use. Only its owner can read
+  (`Personal Skills and Tools <code>`), created on first use. Only its owner can read
   it, admins included. It is no plugin: their own skills go straight in it,
   each in a folder with a `SKILL.md`, and their own tools as `.tool` files. It
   has no drafts. It holds plugins like any Skills & Tools space: make one with

@@ -30,6 +30,7 @@ import {
   inSameRepository,
   isReachable,
   personalSpaceAddress,
+  spaceLabel,
   spacesOfApp,
   useSpaceLocation,
   useSpaceSettingsLink,
@@ -145,7 +146,7 @@ export function LibraryLayout() {
       return <SpaceFilesTree key={space.id} space={space} parts={parts} />;
     }
     const row: RootRow = {
-      label: space.name,
+      label: spaceLabel(space),
       mark: parts.mark,
       actions: parts.actions,
       current: parts.current,

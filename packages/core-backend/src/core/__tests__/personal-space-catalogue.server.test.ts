@@ -48,10 +48,10 @@ describe.skipIf(!PG_ADMIN_URL)('a personal Skills & Tools space in the catalogue
   };
 
   it('my_plugin makes the space on the first call, answers the same one after, path and skillsDir its name', async () => {
-    expect(mine).toEqual({ path: "Ada Lovelace's Skills and Tools", skillsDir: "Ada Lovelace's Skills and Tools", created: true });
+    expect(mine).toEqual({ path: expect.stringMatching(/^Personal Skills and Tools [0-9a-f]{6}$/), skillsDir: mine.path, created: true });
     expect(ok(await ada.toolAt('/plugins/personal-space', {}))).toEqual({ ...mine, created: false });
     // The knowledge space is another one.
-    expect(ok(await ada.toolAt('/knowledge/personal-space', {}))).toEqual({ path: "Ada Lovelace's Knowledge", created: true });
+    expect(ok(await ada.toolAt('/knowledge/personal-space', {}))).toEqual({ path: expect.stringMatching(/^Personal Knowledge [0-9a-f]{6}$/), created: true });
   }, PG_TEST_TIMEOUT);
 
   describe('access control judges a path of it by its own rules', () => {

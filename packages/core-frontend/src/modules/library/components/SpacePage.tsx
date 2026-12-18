@@ -11,6 +11,7 @@ import {
   addressInSpace,
   cataloguePrefixOf,
   folderHolds,
+  spaceLabel,
   useSpaceSettingsLink,
   useSpaces,
   type ReachableSpace,
@@ -46,9 +47,9 @@ export function SpacePage({ space }: { space: ReachableSpace }) {
   return (
     <>
       <div data-testid={PAGE_HEADER_TESTID} className={cn(HEADER_BAND, 'gap-3')}>
-        <SpaceMark name={space.name} />
-        <h1 className={`min-w-0 truncate text-display font-semibold ${TITLE_INK_ROOM}`} title={space.name}>
-          {space.name}
+        <SpaceMark name={spaceLabel(space)} />
+        <h1 className={`min-w-0 truncate text-display font-semibold ${TITLE_INK_ROOM}`} title={spaceLabel(space)}>
+          {spaceLabel(space)}
         </h1>
         <SpaceSourcePill space={space} mirrorsOnly />
         <TextField

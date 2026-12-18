@@ -23,14 +23,14 @@ to. Write access is not evidence that a file belongs somewhere.
 - **A plugin folder never holds a document.** A ticket or a report written
   there is filed where nobody looks for it, under rules written for tools.
 - **What the person calls private goes in their personal space, without a
-  question.** `my_knowledge_folder` returns its name (`<Name>'s Knowledge`)
+  question.** `my_knowledge_folder` returns its name (`Personal Knowledge <code>`)
   and makes it on first use; only they can read it, until they share it
   (`set_access`). Write there with the file tools and tell them it is in
   their personal space. It has no drafts: a change applies at once, and the
   earlier text is kept as a version. It holds text files, and others when
   the deployment has an object storage.
 - **A personal space for skills and tools holds only its owner's skills and
-  tools** (`<Name>'s Skills and Tools`, from `my_plugin`), with each skill's
+  tools** (`Personal Skills and Tools <code>`, from `my_plugin`), with each skill's
   own files (references, scripts, assets) in that skill's folder, and never a
   note or any other document. A plugin made there with `create_plugin` holds
   the same, and its `plugin.json` and `mcp.json`.

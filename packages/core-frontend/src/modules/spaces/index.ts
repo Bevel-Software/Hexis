@@ -14,6 +14,7 @@ export {
   findFilesInSpaces,
   listSpaces,
   removeSpace,
+  spaceLabel,
   syncSpace,
   updateSpace,
 } from './services/spaces.api';

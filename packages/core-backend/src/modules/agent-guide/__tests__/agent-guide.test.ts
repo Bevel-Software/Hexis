@@ -274,13 +274,13 @@ describe('what the guide tells an agent', () => {
     const guide = await composeAgentGuide({ knowledgeBaseDir: 'Docs', skillsDir: 'Abilities', pluginsDir: 'Extensions' });
     const placement = section(guide, '## Where a new file goes').replace(/\s+/g, ' ');
     expect(placement).toContain('What the person calls private goes in their personal space, without a question.');
-    expect(placement).toContain("`my_knowledge_folder` returns its name (`<Name>'s Knowledge`) and makes it on first use");
+    expect(placement).toContain("`my_knowledge_folder` returns its name (`Personal Knowledge <code>`) and makes it on first use");
     expect(placement).toContain('It has no drafts: a change applies at once, and the earlier text is kept as a version.');
     expect(placement).toContain('It holds text files, and others when the deployment has an object storage.');
     // The folder in the repository is no longer where private knowledge goes.
     expect(placement).not.toContain('Docs/personal/<email part>-<id>/');
     expect(placement).not.toContain('personal knowledge folder');
-    expect(placement).toContain("**A personal space for skills and tools holds only its owner's skills and tools** (`<Name>'s Skills and Tools`, from `my_plugin`)");
+    expect(placement).toContain("**A personal space for skills and tools holds only its owner's skills and tools** (`Personal Skills and Tools <code>`, from `my_plugin`)");
     expect(placement).toContain("A person's private skill goes in their personal space for skills and tools (`my_plugin`).");
     // The personal plugin folder in the repository is no longer where they go.
     expect(placement).not.toContain('Extensions/personal/<email part>-<id>/');
@@ -327,7 +327,7 @@ describe('what the guide tells an agent', () => {
       // The places that introduce it: the `my_plugin` bullet, the sentence
       // on moving a skill, the placement rule, and the `everyone` note.
       const prose = guide.replace(/\s+/g, ' ');
-      expect(prose).toContain("`my_plugin`: the user's personal space for skills and tools (`<Name>'s Skills and Tools`), created on first use.");
+      expect(prose).toContain("`my_plugin`: the user's personal space for skills and tools (`Personal Skills and Tools <code>`), created on first use.");
       expect(prose).toContain('It is no plugin: their own skills go straight in it, each in a folder with a `SKILL.md`, and their own tools as `.tool` files.');
       expect(prose).toContain("It has no drafts. It holds plugins like any Skills & Tools space: make one with `create_plugin`, and declare MCP servers in that plugin's `mcp.json`.");
       expect(prose).toContain("A person's own skills and tools go in their personal space (`my_plugin`), which only they can open. It is no plugin, and it holds plugins like any other Skills & Tools space.");
@@ -337,7 +337,9 @@ describe('what the guide tells an agent', () => {
       );
       // Private knowledge is a space now, not a folder under the knowledge root.
       expect(prose).not.toContain(`${knowledge}/personal/<email part>-<id>/`);
-      expect(prose).toContain("<Name>'s Knowledge");
+      expect(prose).toContain('Personal Knowledge <code>');
+      // A person's name is in no path.
+      expect(prose).not.toContain("<Name>'s");
     }
   });
 

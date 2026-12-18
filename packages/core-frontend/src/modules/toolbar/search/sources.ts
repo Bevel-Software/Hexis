@@ -7,7 +7,7 @@ import type { LibrarySkillSummary, PluginSummary } from '../../library';
 import type { ToolSecrets } from '../../secrets-vault';
 import { pathForPlugin, urlForLibraryItem, pluginLabel, pluginNameForPath } from '../../library';
 import { displayFileName } from '../../workspace';
-import { currentSpaceAddresses, pathBelowKbDir, spaceHolding } from '../../spaces';
+import { currentSpaceAddresses, pathBelowKbDir, spaceHolding, spaceLabel } from '../../spaces';
 
 /**
  * What the search palette lists, flattened out of the two places it reads:
@@ -54,7 +54,7 @@ function pageLocation(relativePath: string, kbDirName: string | null, branch: st
   if (space && repositoryPath !== null) {
     const inside = space.folder === '' ? repositoryPath : repositoryPath.slice(space.folder.length + 1);
     const folders = inside.split('/').slice(0, -1);
-    return folders.length > 0 ? folders.join(' / ') : space.name;
+    return folders.length > 0 ? folders.join(' / ') : spaceLabel(space);
   }
   let segments = relativePath.split('/');
   if (kbDirName && segments[0] === kbDirName) segments = segments.slice(1);

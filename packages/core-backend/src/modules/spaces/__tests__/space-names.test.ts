@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { spaceFolderProblem, spaceFoldersOverlap, spaceNameProblem } from '../index.js';
-import { personalSpaceName } from '../spaces.service.js';
+import { personalSpaceLabel, personalSpaceName } from '../spaces.service.js';
 
 describe('spaceNameProblem', () => {
   it('takes an ordinary name', () => {
@@ -27,45 +27,29 @@ describe('spaceNameProblem', () => {
     expect(spaceNameProblem('n'.repeat(255))).toBeNull();
     expect(spaceNameProblem('n'.repeat(256))).toBe('A space name cannot be longer than 255 bytes.');
     // 128 letters of two bytes each.
-    expect(spaceNameProblem('\u00fc'.repeat(127))).toBeNull();
-    expect(spaceNameProblem('\u00fc'.repeat(128))).toMatch(/longer than 255 bytes/);
+    expect(spaceNameProblem('ü'.repeat(127))).toBeNull();
+    expect(spaceNameProblem('ü'.repeat(128))).toMatch(/longer than 255 bytes/);
   });
 });
 
 describe('personalSpaceName', () => {
+  it('is what the space holds and a code, and a name a space may take', () => {
+    expect(personalSpaceName('knowledge', '7f3a9c')).toBe('Personal Knowledge 7f3a9c');
+    expect(personalSpaceName('skills', '7f3a9c')).toBe('Personal Skills and Tools 7f3a9c');
+    for (const app of ['knowledge', 'skills'] as const) expect(spaceNameProblem(personalSpaceName(app, '7f3a9c'))).toBeNull();
+  });
+});
+
+describe('personalSpaceLabel', () => {
   it("is the person's name and what the space holds", () => {
-    expect(personalSpaceName('Ada Lovelace', 'knowledge')).toBe("Ada Lovelace's Knowledge");
-    expect(personalSpaceName('Ada Lovelace', 'skills')).toBe("Ada Lovelace's Skills and Tools");
-    expect(personalSpaceName(' Ada//Lovelace ', 'knowledge')).toBe("Ada Lovelace's Knowledge");
-    expect(personalSpaceName('/', 'knowledge')).toBe("My's Knowledge");
+    expect(personalSpaceLabel('Ada Lovelace', 'knowledge')).toBe("Ada Lovelace's Knowledge");
+    expect(personalSpaceLabel('Ada Lovelace', 'skills')).toBe("Ada Lovelace's Skills and Tools");
+    expect(personalSpaceLabel('  Ada   Lovelace ', 'knowledge')).toBe("Ada Lovelace's Knowledge");
   });
 
-  it('cuts a name too long for a space, on a whole character, so the space can still be made and numbered', () => {
-    for (const fullName of ['n'.repeat(400), '\u00fc'.repeat(300), `${'n'.repeat(231)} \ud83d\ude00\ud83d\ude00`]) {
-      for (const app of ['knowledge', 'skills'] as const) {
-        const name = personalSpaceName(fullName, app);
-        expect(spaceNameProblem(name), name).toBeNull();
-        // The hundredth namesake's space still has a name it may take.
-        expect(spaceNameProblem(`${name} 100`), name).toBeNull();
-        expect(name).not.toContain('\ufffd');
-        expect(name.endsWith(app === 'knowledge' ? "'s Knowledge" : "'s Skills and Tools")).toBe(true);
-      }
-    }
-    expect(personalSpaceName('n'.repeat(400), 'skills')).toBe(`${'n'.repeat(232)}'s Skills and Tools`);
-  });
-
-  it("starts with neither a dot nor a space, whatever the person's name starts with", () => {
-    for (const fullName of ['. Ada', '.. .Ada', ' .Ada', './Ada']) {
-      const name = personalSpaceName(fullName, 'knowledge');
-      expect(name, fullName).toBe("Ada's Knowledge");
-      expect(spaceNameProblem(name), fullName).toBeNull();
-    }
-  });
-
-  it('cuts a letter together with its accents, never between them', () => {
-    // "e" with a combining acute is one letter to the reader and three bytes: one byte too many after 231 others.
-    expect(personalSpaceName(`${'n'.repeat(231)}e\u0301`, 'skills')).toBe(`${'n'.repeat(231)}'s Skills and Tools`);
-    expect(personalSpaceName(`${'n'.repeat(229)}e\u0301`, 'skills')).toBe(`${'n'.repeat(229)}e\u0301's Skills and Tools`);
+  it('is nothing for an account without a name, so the space shows its own', () => {
+    expect(personalSpaceLabel('', 'knowledge')).toBeNull();
+    expect(personalSpaceLabel('   ', 'skills')).toBeNull();
   });
 });
 
