@@ -99,7 +99,7 @@ Three things to know:
 
 - With a file storage one file is at most 100 MB by default. `S3_MAX_FILE_MB`, or "Largest file" on the Object storage screen, changes that, up to 2,048 MB. Without a file storage it is 50 MB.
 - A space's files are under its own id in the bucket, as `<space id>/<file id>/<state id>`.
-- Removing the bucket setting while files are kept there does not break the deployment. Folders still list, text still opens, and each file that was kept in the bucket says it is not available until the setting is back. A file deleted from the bucket by hand says it is no longer available.
+- Removing the bucket setting while files are kept there does not break the deployment. Folders still list, text still opens, and each file that was kept in the bucket says it is not available until the setting is back. A file deleted from the bucket by hand says it is no longer available. A zip of a folder leaves such files out and holds the rest.
 
 ## Generating the two secrets
 

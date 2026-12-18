@@ -57,7 +57,7 @@ import {
 import { repositoryKeyOfDir } from '../../shared/repository-dirs.js';
 import { StoreTree, type StoreObjects } from './startup/store-tree.js';
 import { StoreWorkspaceView } from './store-workspace-view.js';
-import type { StoredFileReads } from '../file-storage/index.js';
+import { StoredFileError, type StoredFileReads } from '../file-storage/index.js';
 import { DefaultBranchTree, type WalkedSpace } from './default-branch-tree.js';
 import type { FloatingReads } from './floating-reads.js';
 import type { DraftStore } from './draft-store.js';
@@ -2927,7 +2927,14 @@ export class WorkspaceService implements IWorkspaceService {
       if (totalBytes + size > ZIP_DOWNLOAD_MAX_BYTES) {
         throw new FolderTooLargeError(ZIP_DOWNLOAD_MAX_BYTES);
       }
-      const data = view ? await view.readBytes(childAbs) : await fs.readFile(childAbs);
+      let data: Buffer;
+      try {
+        data = view ? await view.readBytes(childAbs) : await fs.readFile(childAbs);
+      } catch (err) {
+        // A file the object storage held and can no longer give is left out: the rest of the folder is still the download.
+        if (err instanceof StoredFileError) continue;
+        throw err;
+      }
       if (totalBytes + data.byteLength > ZIP_DOWNLOAD_MAX_BYTES) {
         throw new FolderTooLargeError(ZIP_DOWNLOAD_MAX_BYTES);
       }

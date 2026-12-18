@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { promisify } from 'node:util';
+import AdmZip from 'adm-zip';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eventually } from '../../__tests__/eventually.js';
 import { MemoryObjectStore } from '../../__tests__/memory-object-store.js';
@@ -147,6 +148,12 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
       expect(read.bytes.toString('utf-8')).toContain('no longer available');
     }
     expect(JSON.stringify(ok(await p.admin.call('GET', `${draftWs}/files`)))).toContain('video.bin');
+    // A zip of the draft's folder holds the files that can still be had, and leaves out the one that is gone.
+    const zipped = await p.admin.raw('GET', `${draftWs}/folder/zip?download=1&${at('KnowledgeBase/Files')}`);
+    expect(zipped.status, zipped.bytes.toString('utf-8').slice(0, 300)).toBe(200);
+    const names = new AdmZip(zipped.bytes).getEntries().map((entry) => entry.entryName);
+    expect(names).toContain('Files/dot.bin');
+    expect(names).not.toContain('Files/video.bin');
     // The default branch lists what is left, and no longer the deleted file.
     const listed = JSON.stringify(ok(await p.admin.tool('list_files', { branch: 'main', path: `${KB}/KnowledgeBase/Files` })));
     expect(listed).toContain('dot.bin');
