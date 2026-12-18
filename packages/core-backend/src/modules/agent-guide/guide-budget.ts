@@ -83,12 +83,13 @@ export const SECTION_TOKEN_BUDGETS: Readonly<Record<string, number>> = Object.fr
   'tool-manuals': 2_950,
   // The page contract is long by nature (the frame, the bridge, the link
   // rules, pages that load live data), and an agent fetches it only to build
-  // a page. 5,700 since it says a page shows an image file by naming its
-  // path; 5,650 since `uploadFile` lists the refusal of a whole zip, what
+  // a page. 5,950 since it says how a page shows an image file (`read_file`
+  // answers the picture) with the script that reads each one as it comes
+  // near the screen; 5,650 since `uploadFile` lists the refusal of a whole zip, what
   // it carries in place of an `error.code` and which entries cause it; 5,600
   // since an Allow is remembered by the page's content (a rule a page
   // author must know); 5,500 before.
-  'html-views': 5_700,
+  'html-views': 5_950,
   conventions: SECTION_TOKEN_BUDGET,
   'new-knowledge-base': SECTION_TOKEN_BUDGET,
 });

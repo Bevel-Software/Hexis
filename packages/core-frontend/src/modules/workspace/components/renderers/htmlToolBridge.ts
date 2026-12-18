@@ -125,7 +125,7 @@ type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 /** One MCP `CallToolResult`, as much of it as the bridge reads. */
 interface CallToolResult {
   isError?: boolean;
-  content?: Array<{ type: string; text?: string }>;
+  content?: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
   structuredContent?: unknown;
 }
 
@@ -393,13 +393,22 @@ async function readMessages(res: Response): Promise<RpcMessage[]> {
   }
 }
 
-/** A tool result as a page reads it. */
+/**
+ * A tool result as a page reads it: the structured content, else the text
+ * (parsed when it is JSON). A result that carries pictures (`read_file` on an
+ * image file) is `{ text, images }` instead, each picture a `data:image/*`
+ * URL an `<img>` of the page can show, since the frame loads no address.
+ */
 function toPageResult(result: CallToolResult | undefined): unknown {
   const text = (result?.content ?? [])
     .filter((c) => c.type === 'text' && typeof c.text === 'string')
     .map((c) => c.text!)
     .join('\n');
   if (result?.isError) throw new PageToolError(text || 'The tool failed.');
+  const images = (result?.content ?? [])
+    .filter((c) => c.type === 'image' && typeof c.data === 'string' && /^image\/[a-z0-9.+-]+$/i.test(c.mimeType ?? ''))
+    .map((c) => `data:${c.mimeType};base64,${c.data}`);
+  if (images.length > 0) return { text, images };
   if (result?.structuredContent !== undefined) return result.structuredContent;
   try {
     return JSON.parse(text);
