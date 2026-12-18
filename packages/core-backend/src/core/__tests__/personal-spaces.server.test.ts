@@ -83,6 +83,7 @@ describe.skipIf(!PG_ADMIN_URL)('personal spaces through the whole server', () =>
     expect([first.label, second.label]).toEqual(["Dora Same's Knowledge", "Dora Same's Knowledge"]);
     expect(second.id).not.toBe(first.id);
     expect(second.name).not.toBe(first.name);
+    expect(second.name).toMatch(/^Personal Knowledge [0-9a-f]{6}$/);
   }, PG_TEST_TIMEOUT);
 
   it('shows the space under its own name when the person has no name', async () => {

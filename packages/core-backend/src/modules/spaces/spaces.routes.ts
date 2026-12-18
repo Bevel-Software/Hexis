@@ -184,9 +184,8 @@ export function createSpacesRoutes(deps: SpacesRoutesDeps): express.Router {
       const email = userOf(req, res);
       if (!email) return;
       const app = req.query.app === undefined ? undefined : appOf(req.query.app);
-      const all = await deps.spaces.list(app);
-      const seen = await Promise.all(all.map((space) => deps.maySee(email, space)));
-      const spaces = await Promise.all(all.filter((_, i) => seen[i]).map((space) => answered(email, space)));
+      const seen = await deps.spaces.list(app, (space) => deps.maySee(email, space));
+      const spaces = await Promise.all(seen.map((space) => answered(email, space)));
       res.json({ spaces, mayManage: await deps.mayManage(email) });
     } catch (err) {
       sendError(res, err, 'spaces');

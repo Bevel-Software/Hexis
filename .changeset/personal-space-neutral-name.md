@@ -9,4 +9,4 @@ The app still shows the space as "<Name>'s Knowledge" and "<Name>'s Skills and T
 
 An owner who renames their personal space sees the name they typed.
 
-Personal spaces made on a build of this release before this change are renamed at the upgrade, and their former names are forgotten: an address or path that used the old name no longer opens.
+Personal spaces made on a build of this release before this change are renamed at the upgrade, and their former names are forgotten: an address or path that used the old name no longer opens. A personal space whose owner gave it a name of their own keeps that name.

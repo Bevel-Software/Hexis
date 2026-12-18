@@ -311,6 +311,11 @@ function SettingsForm({
           }}
         />
       </SpaceFieldRow>
+      {space.kind === 'personal' && spaceLabel(space) !== space.name && (
+        <p className={HINT}>
+          This is the name in the space&apos;s addresses. The app shows it as &quot;{spaceLabel(space)}&quot; until you give it a name of your own.
+        </p>
+      )}
       <SpaceFieldRow label="Description" htmlFor={descriptionId}>
         <TextField
           id={descriptionId}

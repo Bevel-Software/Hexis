@@ -63,7 +63,11 @@ async function harness(opts: { email?: string | null; hidden?: string[] } = {}) 
           personal.push({ person, app });
           return space({ id: 'personal-space', name: `${person.fullName}'s ${app === 'knowledge' ? 'Knowledge' : 'Skills and Tools'}`, app, kind: 'personal', source: 'database', repositoryKey: null, defaultBranch: null });
         },
-        list: async (only) => table.filter((s) => !only || s.app === only),
+        list: async (only, visible) => {
+          const ofApp = table.filter((s) => !only || s.app === only);
+          const shown = await Promise.all(ofApp.map(async (s) => !visible || (await visible(s))));
+          return ofApp.filter((_, i) => shown[i]);
+        },
         get: async (id) => table.find((s) => s.id === id) ?? null,
         create: async (request) => {
           if (request.name === 'Nodes') throw new SpaceRefusedError('"Nodes" cannot be the name of a space.', 400, 'space-name-invalid');

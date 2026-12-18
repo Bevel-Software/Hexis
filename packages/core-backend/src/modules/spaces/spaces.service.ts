@@ -47,7 +47,7 @@ export function personalSpaceName(app: SpaceApp, code: string): string {
 }
 
 /** A personal space's name as it was made, here or by the migration that took the owners' names out. */
-const NAME_AS_MADE = /^Personal (Knowledge|Skills and Tools) [0-9a-f]{6}$/;
+const NAME_AS_MADE = /^Personal (Knowledge|Skills and Tools) ([0-9a-f]{6}|[0-9a-f]{12})$/;
 
 /**
  * What a person's personal space is called for people: their name, and what
@@ -267,7 +267,12 @@ export class SpacesService {
   constructor(private readonly deps: SpacesServiceDeps) {}
 
   /** Every live space, with where its content is kept. */
-  async list(app?: SpaceApp): Promise<SpaceSummary[]> {
+  /**
+   * Every space, or those of one app. With `visible`, only the spaces it
+   * answers true for: it is asked before a personal space's owner is looked up
+   * for the label, so a list for one person reads no other person's account.
+   */
+  async list(app?: SpaceApp, visible?: (space: SpaceSummary) => Promise<boolean>): Promise<SpaceSummary[]> {
     let records = await this.deps.spaces.list(app ? { app } : undefined);
     if (records.length === 0) {
       // A deployment set up after it started got its first repository after
@@ -284,14 +289,22 @@ export class SpacesService {
     }
     const repositories = await this.deps.repositories.list();
     const byId = new Map(repositories.map((repository) => [repository.id, repository]));
-    return Promise.all(records.map((record) => this.summarise(record, record.repositoryId ? (byId.get(record.repositoryId) ?? null) : null)));
+    const all = records.map((record) => ({ record, repository: record.repositoryId ? (byId.get(record.repositoryId) ?? null) : null }));
+    const shown = visible ? await Promise.all(all.map(({ record, repository }) => visible(summaryOf(record, repository, record.name)))) : null;
+    return Promise.all(all.filter((_, i) => !shown || shown[i]).map(({ record, repository }) => this.summarise(record, repository)));
   }
 
   /** A space as people see it, a personal one under its owner's name (`personalSpaceLabel`). */
   private async summarise(record: SpaceRecord, repository: RepositoryRecord | null, ownerName?: string): Promise<SpaceSummary> {
     // A name its owner gave it themselves is what it is called.
     if (record.kind !== 'personal' || !record.ownerUserId || !NAME_AS_MADE.test(record.name)) return summaryOf(record, repository, record.name);
-    const fullName = ownerName ?? (await this.deps.nameOf?.(record.ownerUserId).catch(() => '')) ?? '';
+    const fullName =
+      ownerName ??
+      (await this.deps.nameOf?.(record.ownerUserId).catch((err: unknown) => {
+        log.warn('the owner of a personal space could not be read, so the space is shown under its own name:', { err });
+        return '';
+      })) ??
+      '';
     return summaryOf(record, repository, personalSpaceLabel(fullName, record.app) ?? record.name);
   }
 
