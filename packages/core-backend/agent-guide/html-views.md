@@ -13,13 +13,14 @@ read.
 
 ### The frame
 
-- **No fetching.** No `fetch`, XHR, WebSocket or external file. Put the
+- **No fetching.** No `fetch`, XHR, WebSocket or external file, but for an
+  image's download link (below). Put the
   data in the page, or read it through `window.bevel.tools` (below). A script
   can still navigate its own frame to any address, with data in the URL.
 - **Inline scripts and styles only.** `<script src>`, `<link>`, `<iframe>`,
   `<object>`, `<embed>`, `<base>` and `<meta>` are removed. An image is a
   `data:` URL: a path in `src` is removed (for an image file, see
-  `read_file` below). A script, `on…` attribute or `javascript:` URL added at runtime,
+  `request_file_download` below). A script, `on…` attribute or `javascript:` URL added at runtime,
   even through `innerHTML`, runs only if its text is already in the page: use
   `addEventListener`.
 - **The body is the page.** The app shows the sanitised contents of `<body>`
@@ -121,14 +122,13 @@ it. An Allow covers the page's code, and what it does may depend on the files it
 Every call a page makes is recorded in the Audit log under the viewer, with
 the page's path as the agent; a denied call is recorded as refused.
 
-**Showing an image file: `read_file`.** `callTool('read_file', …)` on an
-image file (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`) resolves
-with `{ text, images }`: `images[0]` is the picture as a `data:` URL, which an
-`<img>` shows. This is the one way a page shows an image file, wherever the
-file is kept. An image over 3.5 MB answers text only, unless the call's
-`maxImageMb` (at most 100) allows its size. Read each image when it comes near the screen, never all at
-once, and give it a `width` and `height` so the ones further down are not
-near it:
+**Showing an image file: `request_file_download`.** The one address an
+`<img>` may load, beside a `data:` URL, is a link this tool gives:
+`files[0].downloadUrl` of its answer, for a file the viewer may read and
+download. This is the one way a page shows an image file, of any size and
+wherever it is kept. A link works once, for 15 minutes: ask for it when the
+image comes near the screen, never for all at once, and give each image a
+`width` and `height` so the ones further down are not near it:
 
 ```js
 // <img data-file="{{knowledgeBaseDir}}/Charts/q3.png" width="640" height="360">
@@ -138,12 +138,12 @@ const near = new IntersectionObserver((entries) => {
     if (!isIntersecting) continue;
     near.unobserve(target);
     tools
-      .callTool('read_file', { body: { branch: window.bevel.branch, path: target.dataset.file, maxImageMb: 25 } })
-      .then((file) => { target.src = file.images[0]; })
+      .callTool('request_file_download', { body: { branch: window.bevel.branch, paths: [target.dataset.file] } })
+      .then((answer) => { target.src = answer.files[0].downloadUrl; })
       .catch(() => { target.alt = 'This image is not available.'; });
   }
 }, { rootMargin: '600px' });
-// Without tools no image can be read.
+// Without tools no image can be shown.
 if (tools) document.querySelectorAll('img[data-file]').forEach((img) => near.observe(img));
 ```
 

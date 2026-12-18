@@ -330,7 +330,29 @@ describe('buildSandboxedHtml', () => {
     expect(out).toContain("form-action 'none'");
     expect(out).toContain("base-uri 'none'");
     expect(out).toContain("frame-src 'none'");
-    expect(out).toContain('img-src data:');
+    expect(out).toContain('img-src data:;');
+  });
+
+  it("lets the page's images load from the server's download links where the host names that address, and from nowhere else", () => {
+    const out = buildSandboxedHtml({ ...okOpts, imageBase: 'https://kb.example.com/api/agent/downloads/' });
+    expect(out).toContain('img-src data: https://kb.example.com/api/agent/downloads/;');
+    // Still no fetching, and no other directive moved.
+    expect(out).toContain("connect-src 'none'");
+    expect(out).toContain("default-src 'none'");
+  });
+
+  it('takes no address for the images but an origin followed by the download path', () => {
+    for (const imageBase of [
+      'https://kb.example.com/',
+      'https://kb.example.com/api/agent/downloads',
+      'https://kb.example.com/api/agent/downloads/ https://evil.example',
+      "https://kb.example.com/api/agent/downloads/; script-src 'unsafe-inline'",
+      'https://user@kb.example.com/api/agent/downloads/',
+      'javascript://kb.example.com/api/agent/downloads/',
+      '*',
+    ]) {
+      expect(() => buildSandboxedHtml({ ...okOpts, imageBase })).toThrow();
+    }
   });
 
   it('includes the lib source verbatim and exposes window.bevel', () => {

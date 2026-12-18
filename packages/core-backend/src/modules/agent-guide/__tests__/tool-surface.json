@@ -419,7 +419,6 @@
     "arguments": [
       "body.branch (required)",
       "body.limit",
-      "body.maxImageMb",
       "body.offset",
       "body.path (required)",
       "body.sessionId"

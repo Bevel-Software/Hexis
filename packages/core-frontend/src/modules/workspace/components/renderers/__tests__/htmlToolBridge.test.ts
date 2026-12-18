@@ -85,22 +85,6 @@ describe('PageToolsClient', () => {
     expect(decodeURIComponent(sent!.headers.get('X-Bevel-Page')!)).toBe(PAGE);
   });
 
-  it('answers a tool result that carries a picture with the picture, as a data: URL an <img> of the page shows', async () => {
-    const server = fakeServer(() => ({
-      content: [
-        { type: 'text', text: 'Image Charts/q3.png (image/png, 68 bytes)' },
-        { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' },
-        // Never a picture: no image type, so nothing an <img> may be handed.
-        { type: 'image', data: 'PGI+eDwvYj4=', mimeType: 'text/html' },
-      ],
-    }));
-    const client = new PageToolsClient(PAGE, server.fetchImpl);
-    await expect(client.callTool('read_file', { body: { path: 'Charts/q3.png' } })).resolves.toEqual({
-      text: 'Image Charts/q3.png (image/png, 68 bytes)',
-      images: ['data:image/png;base64,iVBORw0KGgo='],
-    });
-  });
-
   it("rejects with the tool's own refusal, as tools/call answers it", async () => {
     const server = fakeServer(() => ({ isError: true, content: [{ type: 'text', text: 'You don\'t have read access to "a.md"' }] }));
     const client = new PageToolsClient(PAGE, server.fetchImpl);

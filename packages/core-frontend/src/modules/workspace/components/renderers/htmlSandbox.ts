@@ -229,7 +229,9 @@ export function sanitizeAgentHtml(html: string): string {
  *
  * - `default-src 'none'`         everything is denied unless explicitly allowed
  * - `style-src  'unsafe-inline'` only inline styles
- * - `img-src    data:`           only data: URIs (no remote pixels)
+ * - `img-src    data:`           only data: URIs (no remote pixels), and, where
+ *                                the host says so, the one address the server
+ *                                hands a file's bytes out at (see `imageBase`)
  * - `font-src   data:`           only data: URIs (no font CDNs)
  * - `connect-src 'none'`         no fetch/XHR/EventSource/WebSocket/sendBeacon
  * - `form-action 'none'`         forms cannot submit anywhere
@@ -250,6 +252,31 @@ const CSP_DIRECTIVES = [
   "base-uri 'none'",
   "frame-src 'none'",
 ];
+
+/** Where `request_file_download`'s links lead, below the app's own origin: the one address a page's images may load from. */
+export const PAGE_IMAGE_PATH = '/api/agent/downloads/';
+
+/**
+ * `img-src` for a document: `data:` alone, or with `imageBase` beside it.
+ *
+ * `imageBase` goes into a policy, so it is taken only as what it must be: an
+ * http(s) origin followed by {@link PAGE_IMAGE_PATH}, with nothing a policy
+ * would read as a second source or directive. The trailing slash makes it a
+ * path prefix: every link below it matches, and nothing else of the server.
+ */
+function imgSrcFor(imageBase: string | undefined): string {
+  if (imageBase === undefined) return 'img-src data:';
+  let url: URL;
+  try {
+    url = new URL(imageBase);
+  } catch {
+    throw new Error('imageBase is not an address.');
+  }
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || imageBase !== `${url.origin}${PAGE_IMAGE_PATH}`) {
+    throw new Error(`imageBase must be an origin followed by ${PAGE_IMAGE_PATH}`);
+  }
+  return `img-src data: ${imageBase}`;
+}
 
 /**
  * The `script-src` of one document: the hash of every inline script and
@@ -670,6 +697,15 @@ interface BuildSandboxedHtmlOptions {
    * embed, a mail body), where the member is `null`.
    */
   branch?: string;
+  /**
+   * The address the page's images may load from, beside `data:` URLs: the
+   * app's origin followed by {@link PAGE_IMAGE_PATH}, where the one-time
+   * links of `request_file_download` lead. A page shows an image file by
+   * asking for such a link and setting it as an `<img>`'s `src`, so the
+   * browser loads the file itself, at any size. Given only where the page
+   * has the tools to ask with; absent, the frame loads no address at all.
+   */
+  imageBase?: string;
 }
 
 /**
@@ -724,7 +760,8 @@ ${opts.bodyHtml}
   // cannot disagree. Hash sources are base64 and keyword quotes, nothing that
   // could end the attribute.
   const scriptSrc = scriptPoliciesFor(head + rest);
-  const csp = [CSP_DIRECTIVES[0], scriptSrc.sha256, ...CSP_DIRECTIVES.slice(1)].join('; ');
+  const fixed = CSP_DIRECTIVES.map((directive) => (directive === 'img-src data:' ? imgSrcFor(opts.imageBase) : directive));
+  const csp = [fixed[0], scriptSrc.sha256, ...fixed.slice(1)].join('; ');
   const second = scriptSrc.sha384 === null ? '' : `<meta http-equiv="Content-Security-Policy" content="${scriptSrc.sha384}">
 `;
   return `${head}<meta http-equiv="Content-Security-Policy" content="${csp}">

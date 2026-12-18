@@ -48,7 +48,6 @@ import { accessRoster, resolveAccessView } from '../access/index.js';
 import type { DocExtractService } from './file-readers/doc-extract.service.js';
 import { displayPath, type FileKind, type FileReader, type FileReaderRegistry, type ReadOrigin, type ReadResult } from './file-readers/file-reader.js';
 import { fileTypeOf, needsContent } from './file-readers/content-mode.js';
-import { IMAGE_MAX_MB_CEILING, imageCapBytes } from './file-readers/image-read.js';
 import { createFileReaderRegistry } from './file-readers/file-reader.registry.js';
 import { DocumentReader } from './file-readers/document-reader.js';
 import { TextReader, isTextBytes } from './file-readers/text-reader.js';
@@ -1139,8 +1138,6 @@ export type ReadForTool = (
   branch: string,
   path: string,
   ctx: ToolContext,
-  /** The largest image to answer with, in bytes, when the caller asked for one (`read_file`'s `maxImageMb`). */
-  imageMaxBytes?: number,
 ) => Promise<ReadResult>;
 
 /**
@@ -2564,7 +2561,7 @@ export function registerWorkspaceTools(
    * hook, the extraction and the not-found message all have to match, and a
    * copy drifts on the first change to any of them.
    */
-  const readForTool: ReadForTool = async (branch, p, ctx, imageMaxBytes) => {
+  const readForTool: ReadForTool = async (branch, p, ctx) => {
     await notifyAgentRead(agentAccessGate, ctx, branch, p);
     await assertCanRead(readGateFor(branch, ctx), p);
     const fs = await readFilesystem(ctx, branch);
@@ -2572,7 +2569,7 @@ export function registerWorkspaceTools(
     // the access gate and the read hook above — a document read is still a
     // KB read. ONE registry dispatch picks the reader by extension.
     const bytes = await orNotFound(p, async () => asBytes(await fs.readFile(p)));
-    return readers.readerFor(p).read(bytes, p, { workspaceId: workspaceIdForBranch(branch), imageMaxBytes });
+    return readers.readerFor(p).read(bytes, p, { workspaceId: workspaceIdForBranch(branch) });
   };
 
   /**
@@ -2586,10 +2583,10 @@ export function registerWorkspaceTools(
    * caller's folder alone. A missing file — somebody else's included — is the
    * ordinary 404, naming the ref.
    */
-  const readTmp = async (branch: string, ref: string, ctx: ToolContext, imageMaxBytes?: number): Promise<ReadResult> => {
+  const readTmp = async (branch: string, ref: string, ctx: ToolContext): Promise<ReadResult> => {
     const workspaceId = workspaceIdForBranch(branch);
     const bytes = await orNotFound(ref, () => ctx.workspaceService.readTmpFile(ctx.user.id, ref));
-    return readers.readerFor(ref).read(bytes, ref, { workspaceId, imageMaxBytes });
+    return readers.readerFor(ref).read(bytes, ref, { workspaceId });
   };
 
   /**
@@ -2649,13 +2646,6 @@ export function registerWorkspaceTools(
         path: str(`Path to read, under \`${kbDirName}/\` (e.g. \`${kbDirName}/KnowledgeBase/Foo.md\`), with or without a leading slash — a path without that prefix is placed under \`${kbDirName}/\` — or a \`__tmp__/…\` ref to a file in your own tmp folder of the branch's workspace or, when it is not there, the default branch's: one you staged, or a saved tool result (those land on the default branch).`),
         offset: int('Start character index (default 0).'),
         limit: int('Max characters to return from `offset`.'),
-        maxImageMb: {
-          type: 'number',
-          exclusiveMinimum: 0,
-          maximum: IMAGE_MAX_MB_CEILING,
-          description:
-            'Largest image to answer with, in MB (default 3.5, what most models take; an HTML page takes more).',
-        },
         sessionId: SESSION_ID_INPUT,
       },
       required: ['branch', 'path'],
@@ -2684,8 +2674,7 @@ export function registerWorkspaceTools(
       const branch = a.branch as string;
       // A tmp ref is no repository path, so the `canWrite` below is false for
       // it by the same rule as for any path outside the repository.
-      const imageMaxBytes = a.maxImageMb === undefined ? undefined : imageCapBytes(a.maxImageMb);
-      const result = isTmpRef(p) ? await readTmp(branch, p, ctx, imageMaxBytes) : await readForTool(branch, p, ctx, imageMaxBytes);
+      const result = isTmpRef(p) ? await readTmp(branch, p, ctx) : await readForTool(branch, p, ctx);
       // Judged after the read, so a path the caller may not read is refused
       // before anything is said about writing it.
       const canWrite = (await canWriteAt(ctx, [p], branch)).get(p) === true;

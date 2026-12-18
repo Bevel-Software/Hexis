@@ -3,7 +3,8 @@ import { Pencil, Eye, RotateCw } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { useFileNav } from '../../routing/kb-routes';
 import type { FileRendererProps, RendererSaveState } from './types';
-import { buildSandboxedHtml, sanitizeAgentHtml } from './htmlSandbox';
+import { PAGE_IMAGE_PATH, buildSandboxedHtml, sanitizeAgentHtml } from './htmlSandbox';
+import { mcpEndpointUrl } from '../../../../shared/mcp/connect-snippets';
 import { useHostGrowsWithContent } from './rendererSurface';
 import { usePageLinkHome } from './htmlToolBridge';
 import { useHtmlToolBridge } from './useHtmlToolBridge';
@@ -150,6 +151,10 @@ export function HtmlRenderer({
         // host is not a workspace path (a skill page), else the file page's
         // tab: the same branch its links resolve on. Absent on a surface.
         branch: linkHome?.branch ?? tabBranch ?? undefined,
+        // Where the page's tools answer, its images may load from the links
+        // `request_file_download` gives: the server's public address, the
+        // one its MCP endpoint is at. Without tools the frame loads nothing.
+        imageBase: toolBridge.tools ? `${new URL(mcpEndpointUrl()).origin}${PAGE_IMAGE_PATH}` : undefined,
       });
       return { srcdoc, error: null };
     } catch (err) {
