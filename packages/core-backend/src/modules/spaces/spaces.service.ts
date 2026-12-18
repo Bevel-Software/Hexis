@@ -9,6 +9,7 @@ import type {
   RepositorySyncErrorKind,
 } from '../repositories/index.js';
 import { gitUsernameForUrl } from '../repositories/index.js';
+import { MAX_NAME_BYTES } from '@bevel-software/platform-shared';
 import { PRIMARY_REPOSITORY_KEY, branchRefFor, databaseSpaceRef, isRepositoryKey } from '../../shared/workspace-id.js';
 import { logger } from '../../shared/logging.js';
 import { SpaceRefusedError, spaceNameProblem } from './space-names.js';
@@ -35,11 +36,26 @@ const MAX_DESCRIPTION = 200;
 /** How many people of one name get a numbered personal space before the next is refused. */
 const MAX_SAME_NAME = 100;
 
+/** The most that follows the person's name in the name of their space: what it holds, and the number a namesake's takes. */
+const AFTER_PERSONS_NAME = Buffer.byteLength(`'s Skills and Tools ${MAX_SAME_NAME}`, 'utf8');
+
+/** A text as the letters a person reads in it: a letter with its accents is one, and so is an emoji made of several. */
+const LETTERS = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
 /** What a person's personal space of an app is called: their name, and what it holds (D120). */
 export function personalSpaceName(fullName: string, app: SpaceApp): string {
-  // A space's name is the first part of a path: no slash, no leading dot.
-  const name = fullName.replace(/[\\/]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '') || 'My';
-  return `${name}'s ${app === 'knowledge' ? 'Knowledge' : 'Skills and Tools'}`;
+  // A space's name is the first part of a path: no slash, and neither a dot nor a space to start it.
+  const whole = fullName.replace(/[\\/]+/g, ' ').replace(/\s+/g, ' ').replace(/^[.\s]+/, '');
+  // And no longer than a part of a path may be (`spaceNameProblem`): a name too long for that ends at the last
+  // letter that fits, a letter being what a person reads as one (its accents with it).
+  let name = '';
+  let bytes = 0;
+  for (const { segment } of LETTERS.segment(whole)) {
+    bytes += Buffer.byteLength(segment, 'utf8');
+    if (bytes > MAX_NAME_BYTES - AFTER_PERSONS_NAME) break;
+    name += segment;
+  }
+  return `${name.trimEnd() || 'My'}'s ${app === 'knowledge' ? 'Knowledge' : 'Skills and Tools'}`;
 }
 
 export { refuseCrMirrorWithoutBothWays, type SpaceConnectionCheck };

@@ -1,4 +1,5 @@
 import { isPersonalPluginFolder } from '@bevel-software/platform-shared';
+import { BranchNotFoundError } from '../../shared/domain-errors.js';
 import { hashEmail } from '../../shared/email-identity.js';
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import { repositoryKeyOfWorkspaceId } from '../../shared/workspace-id.js';
@@ -177,10 +178,12 @@ export class AccessControlService implements IAccessControl {
 
   private placeOf(rules: RulesModel, repositoryKey: string, relativePath: string): Place {
     const space = spaceHolding(this.deps.spaces(), repositoryKey, relativePath);
-    // A space kept in the database is its own home (`homeKeyOf`). One that is
-    // not there is nobody's to read, an Admin's neither: the question fails,
-    // and every caller's failure is the closed answer.
-    if (!space && repositoryKey.startsWith('~')) throw new Error('there is no such space');
+    // A space kept in the database is its own home (`homeKeyOf`), and its
+    // one branch is named after it (`~` and that key). One that is not there
+    // is nobody's to read, an Admin's neither: the question fails as opening
+    // its branch does, deleted or never made, and every caller's failure is
+    // the closed answer.
+    if (!space && repositoryKey.startsWith('~')) throw new BranchNotFoundError(`~${repositoryKey}`);
     if (!space) return { space: null, model: rules.base, path: relativePath, outward: (p) => p };
     const path =
       space.folder === '' ? relativePath : relativePath === space.folder ? '' : relativePath.slice(space.folder.length + 1);

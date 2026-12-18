@@ -309,6 +309,24 @@ export function branchProvided(branch: unknown): branch is string {
 }
 
 /**
+ * A draft or a change request was asked of a space with no git repository
+ * (a personal space, kept in the database): it has one branch, and a change
+ * to it applies at once. `space` is its name when the caller gave it; a call
+ * that named only the branch is told of "this space", since the reference of
+ * that branch is the platform's own and nothing a person reads.
+ */
+export class SpaceHasNoDraftsError extends VersionControlDomainError {
+  constructor(space?: string) {
+    super(
+      `${space === undefined ? 'This space' : `"${space}"`} has no git repository, so it has no drafts and no change requests. A change to it applies at once.`,
+      400,
+      { kind: 'space-not-reachable' },
+    );
+    this.name = 'SpaceHasNoDraftsError';
+  }
+}
+
+/**
  * The platform has never heard of this branch: nothing it has cloned, and
  * nothing any listing of origin's branches has mentioned. Distinct from
  * `RemoteBranchGoneError`, which is the SAME git failure about a branch the

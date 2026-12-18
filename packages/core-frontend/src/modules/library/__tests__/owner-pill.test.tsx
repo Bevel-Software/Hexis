@@ -74,8 +74,8 @@ const SKILLS = [
   { name: 'ownerless', description: '', path: 'Skills/ownerless', plugins: [] },
 ];
 const TOOLS = [
-  { slug: 'weather', name: 'Weather', path: 'Tools/weather.tool', type: 'http', setup: null, canWrite: true, variables: [] },
-  { slug: 'slack', name: 'Slack', path: 'Tools/slack.tool', type: 'http', setup: null, canWrite: true, variables: [] },
+  { slug: 'weather', name: 'Weather', path: 'Skills/tools/weather.tool', type: 'http', setup: null, canWrite: true, variables: [] },
+  { slug: 'slack', name: 'Slack', path: 'Skills/tools/slack.tool', type: 'http', setup: null, canWrite: true, variables: [] },
 ];
 const SKILL_PROBES = SKILLS.map((s) => `${s.path}/SKILL.md`);
 const TOOL_PROBES = TOOLS.map((t) => t.path);
@@ -83,7 +83,7 @@ const TOOL_PROBES = TOOLS.map((t) => t.path);
 /** Admin by role: writes all of it. */
 const WRITABLE = new Set([...SKILL_PROBES, ...TOOL_PROBES]);
 /** Owner-listed on these alone. */
-const OWNED = new Set(['Skills/owned-skill/SKILL.md', 'Tools/weather.tool']);
+const OWNED = new Set(['Skills/owned-skill/SKILL.md', 'Skills/tools/weather.tool']);
 
 const plugin = (over: Partial<PluginSummary>): PluginSummary => ({
   name: 'gtm',

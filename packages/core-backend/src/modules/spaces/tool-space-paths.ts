@@ -1,3 +1,4 @@
+import { SpaceHasNoDraftsError } from '../../shared/domain-errors.js';
 import { homeKeyOf, partsOfBranchRef } from '../../shared/workspace-id.js';
 import type { ISpaceDirectory } from './space-directory.js';
 import { SpaceRefusedError } from './space-names.js';
@@ -67,7 +68,7 @@ export function withBranchesInSpace(
     if (typeof given !== 'string' || given === '' || COMMIT_SHA.test(given)) continue;
     const address = directory.resolve(given, space);
     if (address.space === null || address.repositoryKey === null) {
-      throw new SpaceRefusedError(`"${space}" has no git repository, so it has no drafts and no change requests. A change to it applies at once.`, 400, 'space-not-reachable');
+      throw new SpaceHasNoDraftsError(space);
     }
     out[key] = address.branch;
   }

@@ -2286,7 +2286,13 @@ async function buildCoreServices(
       nodes: nodeStore,
       versions: nodeVersions,
       transact: (fn) => db.transaction((tx) => fn(tx)),
-      onChanged: (spaceId) => {
+      onChanged: (spaceId, _paths, placesChanged) => {
+        // The access rules stand on the nodes and are read by path: a node
+        // that went, moved or came back leads its path to other rules. Said
+        // with the change, for every space: one kept in the database has no
+        // commit that would say it later, and the people of one in a
+        // repository are not kept waiting for theirs.
+        if (placesChanged) accessControl.nodesChanged();
         // A Skills & Tools space: its catalogues read the nodes, so what they
         // kept of it is dropped with the change, not with the commit that
         // follows. Every such space alike, wherever its files are kept.
