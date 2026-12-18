@@ -29,13 +29,6 @@ import {
  */
 
 /**
- * A workspace to ask what the server answers the same from any repository
- * (catalogue paths name their own space): the first space's default branch.
- * Empty on a deployment with no space yet.
- */
-export const defaultWorkspaceId = () => encodeURIComponent(anyDefaultBranch());
-
-/**
  * One plugin a skill belongs to — inside the plugin folder (`linked: false`)
  * or linked from the plugin's manifest (`linked: true`). `granted` is the
  * link's health: whether the skill's own access rules still name the plugin's

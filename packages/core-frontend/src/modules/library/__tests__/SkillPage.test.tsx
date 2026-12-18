@@ -45,7 +45,6 @@ vi.mock('../components/skill-page/SkillFilePane', async (importOriginal) => {
 });
 
 vi.mock('../services/library.api', () => ({
-  defaultWorkspaceId: () => 'target-company-state',
   getSkill: apiMock.getSkill,
   getSkillFile: apiMock.getSkillFile,
   proposeChange: apiMock.proposeChange,
