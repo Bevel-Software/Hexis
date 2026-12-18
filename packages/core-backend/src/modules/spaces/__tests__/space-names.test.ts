@@ -53,6 +53,20 @@ describe('personalSpaceName', () => {
     }
     expect(personalSpaceName('n'.repeat(400), 'skills')).toBe(`${'n'.repeat(232)}'s Skills and Tools`);
   });
+
+  it("starts with neither a dot nor a space, whatever the person's name starts with", () => {
+    for (const fullName of ['. Ada', '.. .Ada', ' .Ada', './Ada']) {
+      const name = personalSpaceName(fullName, 'knowledge');
+      expect(name, fullName).toBe("Ada's Knowledge");
+      expect(spaceNameProblem(name), fullName).toBeNull();
+    }
+  });
+
+  it('cuts a letter together with its accents, never between them', () => {
+    // "e" with a combining acute is one letter to the reader and three bytes: one byte too many after 231 others.
+    expect(personalSpaceName(`${'n'.repeat(231)}e\u0301`, 'skills')).toBe(`${'n'.repeat(231)}'s Skills and Tools`);
+    expect(personalSpaceName(`${'n'.repeat(229)}e\u0301`, 'skills')).toBe(`${'n'.repeat(229)}e\u0301's Skills and Tools`);
+  });
 });
 
 describe('spaceFolderProblem', () => {
