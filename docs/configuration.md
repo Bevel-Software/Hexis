@@ -47,10 +47,9 @@ deployment that was set up with one repository before spaces.
 | `S3_REGION` | Deployment page | The bucket's region (default `us-east-1`, which most services that are not AWS accept) |
 | `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | Deployment page | The keys Hexis signs in to the bucket with. Set both, or neither: with neither, the AWS SDK's own search applies (an instance role, the shared credentials file) |
 | `S3_FORCE_PATH_STYLE` | Deployment page | `true` puts the bucket in the path (`https://host/bucket/key`), `false` in the host name. Default: `true` when `S3_ENDPOINT` is set, else `false` |
-| `S3_PREFIX` | Deployment page | Put before every object's key, so one bucket can serve several deployments |
 | `S3_MIN_FILE_MB` | Deployment page | From what size, in megabytes, a file that is not text goes to the bucket in a space kept in a git repository (default `1`). Smaller ones stay in git. Decimals are allowed (`0.5`) |
 | `S3_MAX_FILE_MB` | Deployment page | The most one file may be with a file storage, in megabytes (default `100`, at most `2048`). It is also the most one upload may be. A file is held in memory while it is saved |
-| `TENANT_ID` | no | Slug branding credential prefixes (default `bevel`) |
+| `TENANT_ID` | no | Slug branding credential prefixes (default `bevel`). Also the folder of the bucket a file storage keeps this deployment's files under |
 | `DB_SCHEMA` | no | The Postgres schema this deployment's tables live in (default `public`). Set it to keep several knowledge bases in one database, each on a schema of its own. Applied as a connection startup parameter, so a non-default schema needs a direct connection or session-mode pooling; the process refuses to start on a connection that lost it |
 | `TENANTS_FILE` / `TENANT_MASTER_KEY` / `TENANT_IDLE_MINUTES` | multi-tenant | Serve several knowledge bases from one process, one per host name — see [multi-tenant.md](multi-tenant.md) |
 | `INTERNAL_TOKEN_SECRET` | no | Dedicated HMAC key for internal (loopback) tool tokens; unset, one is derived from `JWT_SECRET` |
@@ -98,7 +97,7 @@ The keys need to put, get, list and delete objects in that bucket and to list it
 Three things to know:
 
 - With a file storage one file is at most 100 MB by default. `S3_MAX_FILE_MB`, or "Largest file" on the Object storage screen, changes that, up to 2,048 MB. Without a file storage it is 50 MB.
-- A space's files are under its own id in the bucket, as `<space id>/<file id>/<state id>`.
+- A deployment keeps its files under a folder of the bucket named after its `TENANT_ID` (`bevel` unless set), so several deployments can share one bucket. Give each its own `TENANT_ID` to tell their files apart. Do not change it once files are kept there: the files saved before would no longer be found. Below that folder a space's files are under its own id, as `<space id>/<file id>/<state id>`.
 - Removing the bucket setting while files are kept there does not break the deployment. Folders still list, text still opens, and each file that was kept in the bucket says it is not available until the setting is back. A file deleted from the bucket by hand says it is no longer available. A zip of a folder leaves such files out and holds the rest.
 
 ## Generating the two secrets

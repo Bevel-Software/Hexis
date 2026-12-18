@@ -17,13 +17,15 @@ describe.skipIf(!ENDPOINT)('a bucket of a server that speaks S3', () => {
   const plain = `hexis-plain-${run}`;
   const versioned = `hexis-versioned-${run}`;
   const configOf = (bucket: string, prefix = ''): S3Config =>
-    s3ConfigFromEnv({
-      S3_BUCKET: bucket,
-      S3_ENDPOINT: ENDPOINT,
-      S3_ACCESS_KEY_ID: process.env.S3_TEST_ACCESS_KEY_ID,
-      S3_SECRET_ACCESS_KEY: process.env.S3_TEST_SECRET_ACCESS_KEY,
-      S3_PREFIX: prefix,
-    })!;
+    s3ConfigFromEnv(
+      {
+        S3_BUCKET: bucket,
+        S3_ENDPOINT: ENDPOINT,
+        S3_ACCESS_KEY_ID: process.env.S3_TEST_ACCESS_KEY_ID,
+        S3_SECRET_ACCESS_KEY: process.env.S3_TEST_SECRET_ACCESS_KEY,
+      },
+      prefix,
+    )!;
 
   beforeAll(async () => {
     const admin = new S3Client({

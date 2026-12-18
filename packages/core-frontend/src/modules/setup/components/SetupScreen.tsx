@@ -199,12 +199,6 @@ const FIELDS: Record<
     placeholder: 'true or false',
     advanced: true,
   },
-  objectStoragePrefix: {
-    label: 'Folder in the bucket',
-    help: 'Keeps this deployment’s files under one folder of the bucket, for a bucket that holds other things too. Changing it later hides the files saved before.',
-    placeholder: 'hexis',
-    advanced: true,
-  },
 };
 
 /**
