@@ -9,6 +9,7 @@ import { ManageAccessDialog } from '../../access/components/ManageAccessDialog';
 import {
   removeSpace,
   syncSpace,
+  spaceLabel,
   updateSpace,
   type SpaceApp,
   type SpaceSummary,
@@ -222,7 +223,7 @@ function SettingsForm({
           }
         : {
             title: 'Delete space',
-            message: `Delete the space "${space.name}"? The space and its content are deleted after 30 days in the bin.`,
+            message: `Delete the space "${spaceLabel(space)}"? The space and its content are deleted after 30 days in the bin.`,
             confirmLabel: 'Delete',
             destructive: true,
           },
@@ -271,10 +272,10 @@ function SettingsForm({
   return (
     <div className="pb-14">
       <div className="flex items-center gap-3.5 pb-5 pt-4">
-        <SpaceMark name={space.name} size="lg" />
+        <SpaceMark name={spaceLabel(space)} size="lg" />
         <div className="min-w-0">
           <div className="text-label uppercase text-ink-faint">Space settings</div>
-          <h1 className="truncate text-xl font-semibold text-ink">{space.name}</h1>
+          <h1 className="truncate text-xl font-semibold text-ink">{spaceLabel(space)}</h1>
         </div>
         <span className="flex-1" />
         <span data-testid="space-source-pill" className="flex flex-none">
@@ -287,7 +288,7 @@ function SettingsForm({
           disabled={!kbDirName}
           onClick={() =>
             kbDirName &&
-            setSharing({ name: space.name, relativePath: spaceRootPath(space, kbDirName), type: 'directory' })
+            setSharing({ name: spaceLabel(space), relativePath: spaceRootPath(space, kbDirName), type: 'directory' })
           }
         >
           Share
@@ -310,6 +311,11 @@ function SettingsForm({
           }}
         />
       </SpaceFieldRow>
+      {space.kind === 'personal' && spaceLabel(space) !== space.name && (
+        <p className={HINT}>
+          This is the name in the space&apos;s addresses. The app shows it as &quot;{spaceLabel(space)}&quot; until you give it a name of your own.
+        </p>
+      )}
       <SpaceFieldRow label="Description" htmlFor={descriptionId}>
         <TextField
           id={descriptionId}

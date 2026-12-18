@@ -20,7 +20,8 @@ import { FIRST_KNOWLEDGE, spacesServer } from './space-fixtures';
 const MINE: ReachableSpace = {
   id: '5f0c1a52-3f0e-4c1b-9b7e-0a1b2c3d4e5f',
   app: 'knowledge',
-  name: "Ada's Knowledge",
+  name: 'Personal Knowledge 5f0c1a',
+  label: "Ada's Knowledge",
   description: '',
   owned: true,
   kind: 'personal',
@@ -30,7 +31,7 @@ const MINE: ReachableSpace = {
   folder: '',
   mirror: null,
 };
-const SHARED_WITH_ME: ReachableSpace = { ...MINE, id: 'other', name: "Bob's Knowledge", owned: false };
+const SHARED_WITH_ME: ReachableSpace = { ...MINE, id: 'other', name: 'Personal Knowledge b0b0b0', label: "Bob's Knowledge", owned: false };
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -53,10 +54,12 @@ describe('SpaceList with personal spaces', () => {
 
   it('lists one as any space, with its settings for its owner alone, and offers no second one', async () => {
     list([FIRST_KNOWLEDGE as ReachableSpace, MINE, SHARED_WITH_ME]);
-    await userEvent.click(screen.getByRole('button', { name: MINE.name }));
+    // The row reads as its owner's name, which is in no path: the stored name is not shown.
+    expect(screen.queryByText(MINE.name)).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: MINE.label }));
     expect(onEnter).toHaveBeenCalledWith(MINE);
-    expect(screen.getByRole('button', { name: `Settings of ${MINE.name}` })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: `Settings of ${SHARED_WITH_ME.name}` })).toBeNull();
+    expect(screen.getByRole('button', { name: `Settings of ${MINE.label}` })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: `Settings of ${SHARED_WITH_ME.label}` })).toBeNull();
     expect(screen.queryByTestId('new-personal-space')).toBeNull();
   });
 
@@ -96,7 +99,7 @@ describe('/personal/<app>', () => {
     const first = new Promise<Response>((resolve) => (answerFirst = resolve));
     const reads = [first, Promise.resolve(answer({ spaces: [FIRST_KNOWLEDGE, MINE], mayManage: false }))];
     open(() => answer({ space: MINE }), () => reads.shift()!);
-    await waitFor(() => expect(screen.getByTestId('at').textContent).toContain("/knowledge/Ada's%20Knowledge"));
+    await waitFor(() => expect(screen.getByTestId('at').textContent).toContain(`/knowledge/${encodeURIComponent(MINE.name)}`));
     await act(async () => answerFirst(answer({ spaces: [FIRST_KNOWLEDGE], mayManage: false })));
     expect(screen.getByTestId('at').textContent).toContain(MINE.name);
   });

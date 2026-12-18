@@ -77,10 +77,22 @@ export interface SpaceMirror {
   lastSyncErrorKind?: 'credentials' | 'conflict' | 'branch-gone' | 'unreachable' | 'other' | null;
 }
 
+/** What a person reads as the space's name. A path or an address takes `name`, never this. */
+export function spaceLabel(space: Pick<SpaceSummary, 'name' | 'label'>): string {
+  return space.label || space.name;
+}
+
 export interface SpaceSummary {
   id: string;
   app: SpaceApp;
+  /** What the space is stored and addressed as: the first part of every path and address into it. */
   name: string;
+  /**
+   * What to show a person as the space's name, when that is not the name
+   * itself: a personal space is called after its owner here and in no path.
+   * Read it with `spaceLabel`.
+   */
+  label?: string;
   /** One line on what the space is for. `''` when nobody wrote one. */
   description: string;
   /** Whether the person asking is an owner of the space. */

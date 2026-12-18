@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { AlertTriangle, ChevronRight, GitBranch, Plus, Settings } from 'lucide-react';
 import { IconButton } from '../../../shared/components';
 import { cn, formatRelativeTime } from '../../../lib/utils';
-import type { SpaceSummary } from '../services/spaces.api';
+import { spaceLabel, type SpaceSummary } from '../services/spaces.api';
 import { repositoryLabel } from '../utils/mirror-sync';
 import { mayChangeSpace, type ReachableSpace } from '../utils/space-location';
 
@@ -112,7 +112,7 @@ export function SpaceList({
   /** Files from the person's computer, not a row of the tree being moved. */
   const carriesFiles = (e: DragEvent) => Array.from(e.dataTransfer.types).includes('Files');
   const partsOf = (space: ReachableSpace): SpaceRowParts => ({
-    mark: <SpaceMark name={space.name} />,
+    mark: <SpaceMark name={spaceLabel(space)} />,
     current: settingsId === space.id,
     actions: (
       <>
@@ -121,7 +121,7 @@ export function SpaceList({
           <IconButton
             size={22}
             title="Space settings"
-            aria-label={`Settings of ${space.name}`}
+            aria-label={`Settings of ${spaceLabel(space)}`}
             // Only while the row is pointed at or holds the focus, and while the settings are open.
             // Out of the row otherwise, so a long name has the room.
             className={cn(
@@ -208,7 +208,7 @@ export function SpaceList({
                 <ChevronRight size={13} className={cn('transition-transform duration-150', open && 'rotate-90')} />
               </span>
               {parts.mark}
-              <span className="truncate font-semibold text-ink">{space.name}</span>
+              <span className="truncate font-semibold text-ink">{spaceLabel(space)}</span>
               {!open && currentId === space.id && (
                 <span
                   className="h-1.5 w-1.5 flex-none rounded-full bg-accent"

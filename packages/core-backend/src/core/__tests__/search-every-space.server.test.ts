@@ -18,6 +18,8 @@ describe.skipIf(!PG_ADMIN_URL)('search every space: GET /api/spaces/files', () =
   let gus: Person;
   let bob: Person;
   let gusSpace: string;
+  /** What Gus's personal space is stored and addressed as: nothing of his name. */
+  let gusSpaceName: string;
   let bobSpace: string;
   let handbook: SpaceRow;
   let kb: SpaceRow;
@@ -50,7 +52,9 @@ describe.skipIf(!PG_ADMIN_URL)('search every space: GET /api/spaces/files', () =
     nodes = new DbNodeStore(p.core.db);
     gus = await p.person('gus@example.com', 'Gus Finder');
     bob = await p.person('bob@example.com', 'Bob Other');
-    gusSpace = ((ok(await gus.call('POST', '/spaces/personal', { app: 'knowledge' })).space) as { id: string }).id;
+    const gusMade = ok(await gus.call('POST', '/spaces/personal', { app: 'knowledge' })).space as { id: string; name: string };
+    gusSpace = gusMade.id;
+    gusSpaceName = gusMade.name;
     bobSpace = ((ok(await bob.call('POST', '/spaces/personal', { app: 'knowledge' })).space) as { id: string }).id;
     const at = (space: string) => `/workspace/${encodeURIComponent(`~~${space}`)}`;
     const put = async (who: Person, space: string, path: string, content = 'x') =>
@@ -95,7 +99,7 @@ describe.skipIf(!PG_ADMIN_URL)('search every space: GET /api/spaces/files', () =
   it('answers a page in a folder space, in its folders, and in the own personal space; never another person\'s, a file the caller may not read, or a space of its own they may not read', async () => {
     const files = await find(gus, 'quokka');
     expect(names(files)).toEqual(
-      ['KnowledgeBase:Deep/Er/Quokka Folder.md', 'KnowledgeBase:Quokka Plan.md', "Gus Finder's Knowledge:mine/Quokka Mine.md", 'Skills:quokka-skill/Quokka Skill Notes.md'].sort(),
+      ['KnowledgeBase:Deep/Er/Quokka Folder.md', 'KnowledgeBase:Quokka Plan.md', `${gusSpaceName}:mine/Quokka Mine.md`, 'Skills:quokka-skill/Quokka Skill Notes.md'].sort(),
     );
     const mine = files.find((f) => f.path === 'mine/Quokka Mine.md')!;
     expect(mine).toMatchObject({ spaceId: gusSpace, app: 'knowledge', name: 'Quokka Mine.md' });

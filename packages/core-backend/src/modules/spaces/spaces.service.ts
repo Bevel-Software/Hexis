@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { DbExecutor } from '../database/index.js';
 import type {
   FirstRepositoryFacts,
@@ -9,7 +10,6 @@ import type {
   RepositorySyncErrorKind,
 } from '../repositories/index.js';
 import { gitUsernameForUrl } from '../repositories/index.js';
-import { MAX_NAME_BYTES } from '@bevel-software/platform-shared';
 import { PRIMARY_REPOSITORY_KEY, branchRefFor, databaseSpaceRef, isRepositoryKey } from '../../shared/workspace-id.js';
 import { logger } from '../../shared/logging.js';
 import { SpaceRefusedError, spaceNameProblem } from './space-names.js';
@@ -33,29 +33,30 @@ export const MANAGED_DEFAULT_BRANCH = 'main';
 /** A description is one line on a card. */
 const MAX_DESCRIPTION = 200;
 
-/** How many people of one name get a numbered personal space before the next is refused. */
-const MAX_SAME_NAME = 100;
+/** How often a new personal space's name is made again when another space has it already. */
+const MAX_NAME_TRIES = 5;
 
-/** The most that follows the person's name in the name of their space: what it holds, and the number a namesake's takes. */
-const AFTER_PERSONS_NAME = Buffer.byteLength(`'s Skills and Tools ${MAX_SAME_NAME}`, 'utf8');
+/**
+ * What a personal space of an app is stored and addressed as: what it holds
+ * and a short code. Never its owner's name: a space's name is the first part
+ * of every path into it, and a person's name is not written to the database
+ * unencrypted. People see {@link personalSpaceLabel}.
+ */
+export function personalSpaceName(app: SpaceApp, code: string): string {
+  return `Personal ${app === 'knowledge' ? 'Knowledge' : 'Skills and Tools'} ${code}`;
+}
 
-/** A text as the letters a person reads in it: a letter with its accents is one, and so is an emoji made of several. */
-const LETTERS = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+/** A personal space's name as it was made, here or by the migration that took the owners' names out. */
+const NAME_AS_MADE = /^Personal (Knowledge|Skills and Tools) ([0-9a-f]{6}|[0-9a-f]{12})$/;
 
-/** What a person's personal space of an app is called: their name, and what it holds (D120). */
-export function personalSpaceName(fullName: string, app: SpaceApp): string {
-  // A space's name is the first part of a path: no slash, and neither a dot nor a space to start it.
-  const whole = fullName.replace(/[\\/]+/g, ' ').replace(/\s+/g, ' ').replace(/^[.\s]+/, '');
-  // And no longer than a part of a path may be (`spaceNameProblem`): a name too long for that ends at the last
-  // letter that fits, a letter being what a person reads as one (its accents with it).
-  let name = '';
-  let bytes = 0;
-  for (const { segment } of LETTERS.segment(whole)) {
-    bytes += Buffer.byteLength(segment, 'utf8');
-    if (bytes > MAX_NAME_BYTES - AFTER_PERSONS_NAME) break;
-    name += segment;
-  }
-  return `${name.trimEnd() || 'My'}'s ${app === 'knowledge' ? 'Knowledge' : 'Skills and Tools'}`;
+/**
+ * What a person's personal space is called for people: their name, and what
+ * it holds (D120). Made from the owner's account at each answer and stored
+ * nowhere. Null when the account has no name: the space then shows its own name.
+ */
+export function personalSpaceLabel(fullName: string, app: SpaceApp): string | null {
+  const name = fullName.replace(/\s+/g, ' ').trim();
+  return name === '' ? null : `${name}'s ${app === 'knowledge' ? 'Knowledge' : 'Skills and Tools'}`;
 }
 
 export { refuseCrMirrorWithoutBothWays, type SpaceConnectionCheck };
@@ -65,6 +66,12 @@ export interface SpaceSummary {
   readonly id: string;
   readonly app: SpaceApp;
   readonly name: string;
+  /**
+   * What people read as the space's name. The name itself, but for a
+   * personal space, which is called after its owner here and nowhere else:
+   * paths, addresses and tools use `name`.
+   */
+  readonly label: string;
   /** One line on what the space is for; `''` when nobody wrote one. */
   readonly description: string;
   readonly kind: SpaceRecord['kind'];
@@ -167,6 +174,8 @@ export interface SpacesServiceDeps {
   grantOwner?: (spaceId: string, creator: { userId: string | null; email: string }, tx: DbExecutor) => Promise<void>;
   /** Say, once the space is saved, that its rules changed. */
   ownerGranted?: (spaceId: string) => void;
+  /** The name on a person's account, for the label of their personal space. Absent: a personal space shows its own name. */
+  nameOf?: (userId: string) => Promise<string>;
   /**
    * Told once a person's personal space was made, before it is answered:
    * what they kept in a personal folder before spaces moves in here. A
@@ -257,8 +266,12 @@ export function repositoryKeyFromName(name: string): string {
 export class SpacesService {
   constructor(private readonly deps: SpacesServiceDeps) {}
 
-  /** Every live space, with where its content is kept. */
-  async list(app?: SpaceApp): Promise<SpaceSummary[]> {
+  /**
+   * Every live space, or those of one app, with where its content is kept. With `visible`, only the spaces it
+   * answers true for: it is asked before a personal space's owner is looked up
+   * for the label, so a list for one person reads no other person's account.
+   */
+  async list(app?: SpaceApp, visible?: (space: SpaceSummary) => Promise<boolean>): Promise<SpaceSummary[]> {
     let records = await this.deps.spaces.list(app ? { app } : undefined);
     if (records.length === 0) {
       // A deployment set up after it started got its first repository after
@@ -275,7 +288,23 @@ export class SpacesService {
     }
     const repositories = await this.deps.repositories.list();
     const byId = new Map(repositories.map((repository) => [repository.id, repository]));
-    return records.map((record) => summaryOf(record, record.repositoryId ? (byId.get(record.repositoryId) ?? null) : null));
+    const all = records.map((record) => ({ record, repository: record.repositoryId ? (byId.get(record.repositoryId) ?? null) : null }));
+    const shown = visible ? await Promise.all(all.map(({ record, repository }) => visible(summaryOf(record, repository, record.name)))) : null;
+    return Promise.all(all.filter((_, i) => !shown || shown[i]).map(({ record, repository }) => this.summarise(record, repository)));
+  }
+
+  /** A space as people see it, a personal one under its owner's name (`personalSpaceLabel`). */
+  private async summarise(record: SpaceRecord, repository: RepositoryRecord | null, ownerName?: string): Promise<SpaceSummary> {
+    // A name its owner gave it themselves is what it is called.
+    if (record.kind !== 'personal' || !record.ownerUserId || !NAME_AS_MADE.test(record.name)) return summaryOf(record, repository, record.name);
+    const fullName =
+      ownerName ??
+      (await this.deps.nameOf?.(record.ownerUserId).catch((err: unknown) => {
+        log.warn('the owner of a personal space could not be read, so the space is shown under its own name:', { err });
+        return '';
+      })) ??
+      '';
+    return summaryOf(record, repository, personalSpaceLabel(fullName, record.app) ?? record.name);
   }
 
   /**
@@ -331,29 +360,29 @@ export class SpacesService {
     const record = await this.deps.spaces.byId(id);
     if (!record || record.deletedAt) return null;
     const repository = record.repositoryId ? await this.deps.repositories.byId(record.repositoryId) : null;
-    return summaryOf(record, repository);
+    return this.summarise(record, repository);
   }
 
   /** The person's personal space of `app`, or null when they have not asked for one. */
-  async personalOf(userId: string, app: SpaceApp): Promise<SpaceSummary | null> {
+  async personalOf(userId: string, app: SpaceApp, ownerName?: string): Promise<SpaceSummary | null> {
     const mine = (await this.deps.spaces.list({ app })).find((space) => space.kind === 'personal' && space.ownerUserId === userId);
-    return mine ? summaryOf(mine, null) : null;
+    return mine ? this.summarise(mine, null, ownerName) : null;
   }
 
   /**
    * The person's personal space of `app`: the one they have, or a new one
-   * (D119, D123). Named after them (D120), kept in the database only (D33),
-   * and theirs alone: they own its top, and Admin has no floor in it (D118).
+   * (D119, D123). Shown under their name (D120) and stored under a neutral
+   * one (`personalSpaceName`), kept in the database only (D33), and theirs
+   * alone: they own its top, and Admin has no floor in it (D118).
    */
   async ensurePersonal(person: { userId: string; email: string; fullName: string }, app: SpaceApp): Promise<SpaceSummary> {
-    const base = personalSpaceName(person.fullName || person.email.split('@')[0]!, app);
     for (let n = 1; ; n += 1) {
-      const existing = await this.personalOf(person.userId, app);
+      const existing = await this.personalOf(person.userId, app, person.fullName);
       if (existing) return existing;
       try {
         const record = await this.deps.transact(async (tx) => {
           const space = await this.deps.spaces.create(
-            { app, name: n === 1 ? base : `${base} ${n}`, kind: 'personal', ownerUserId: person.userId, createdBy: person.userId },
+            { app, name: personalSpaceName(app, randomBytes(3).toString('hex')), kind: 'personal', ownerUserId: person.userId, createdBy: person.userId },
             tx,
           );
           await this.deps.grantOwner?.(space.id, { userId: person.userId, email: person.email.trim().toLowerCase() }, tx);
@@ -361,7 +390,7 @@ export class SpacesService {
         });
         this.deps.ownerGranted?.(record.id);
         await this.deps.directory.changed();
-        const made = summaryOf(record, null);
+        const made = await this.summarise(record, null, person.fullName);
         await this.deps.personalMade?.(made, person).catch((err: unknown) => {
           log.warn(`what "${made.name}" held before spaces could not be moved into it:`, { err });
         });
@@ -370,8 +399,8 @@ export class SpacesService {
         const kind = err instanceof SpaceRefusedError ? err.payload?.kind : undefined;
         // Made at the same moment by another call of theirs: the next turn finds it.
         if (kind === 'space-personal-exists') continue;
-        // Somebody of the same name has it: theirs takes the next number.
-        if (kind !== 'space-name-taken' || n >= MAX_SAME_NAME) throw err;
+        // Another space has that name: the next turn makes another code.
+        if (kind !== 'space-name-taken' || n >= MAX_NAME_TRIES) throw err;
       }
     }
   }
@@ -630,12 +659,13 @@ export function repositoryNameOf(url: string): string {
   }
 }
 
-function summaryOf(record: SpaceRecord, repository: RepositoryRecord | null): SpaceSummary {
+function summaryOf(record: SpaceRecord, repository: RepositoryRecord | null, label: string): SpaceSummary {
   const source: SpaceSummary['source'] = !repository ? 'database' : repository.source === 'managed' ? 'hexis' : 'mirror';
   return {
     id: record.id,
     app: record.app,
     name: record.name,
+    label,
     description: record.description,
     kind: record.kind,
     source,

@@ -1869,6 +1869,8 @@ async function buildCoreServices(
       );
     },
     ownerGranted: (spaceId) => accessControl.rulesChanged([spaceId]),
+    // A personal space is shown under its owner's name, which only their account holds.
+    nameOf: async (userId) => (await authService.getUserById(userId))?.name ?? '',
     // Reaches FORWARD to the file storage and the provisioning service: set
     // where both exist. A personal space is made by a request, long after.
     personalMade: (space, person) => moveOldPersonalFolderInto(space, person),

@@ -4,10 +4,11 @@ import { MAKER_EMAIL, startPersonalPlatform, type Person, type PersonalPlatform 
 
 /**
  * A person's personal space, through the whole server: made on first ask,
- * one per person per app, named after them, and listed for its owner alone.
+ * one per person per app, shown under their name and stored under a neutral
+ * one, and listed for its owner alone.
  * Its owner may rename and remove it; to anyone else it is not there.
  */
-type Space = { id: string; name: string; app: string; kind: string; source: string; description: string };
+type Space = { id: string; name: string; label: string; app: string; kind: string; source: string; description: string };
 
 describe.skipIf(!PG_ADMIN_URL)('personal spaces through the whole server', () => {
   let p: PersonalPlatform;
@@ -44,37 +45,52 @@ describe.skipIf(!PG_ADMIN_URL)('personal spaces through the whole server', () =>
   it('makes the space once and answers the same one again', async () => {
     const ada = await p.person('ada@example.com', 'Ada Lovelace');
     const first = await ask(ada, 'knowledge');
-    expect(first).toMatchObject({ name: "Ada Lovelace's Knowledge", app: 'knowledge', kind: 'personal', source: 'database' });
+    expect(first).toMatchObject({ label: "Ada Lovelace's Knowledge", app: 'knowledge', kind: 'personal', source: 'database' });
     const again = await ask(ada, 'knowledge');
     expect(again.id).toBe(first.id);
-    const mine = (await p.core.spaces.service.list('knowledge')).filter((s) => s.kind === 'personal' && s.name.startsWith('Ada Lovelace'));
+    const mine = (await p.core.spaces.service.list('knowledge')).filter((s) => s.kind === 'personal' && s.label.startsWith('Ada Lovelace'));
     expect(mine.map((s) => s.id)).toEqual([first.id]);
+  }, PG_TEST_TIMEOUT);
+
+  it("stores and addresses the space under a name that holds nothing of its owner's", async () => {
+    const nora = await p.person('nora.neutral@example.com', 'Nora Neutral');
+    const space = await ask(nora, 'knowledge');
+    expect(space.name).toMatch(/^Personal Knowledge [0-9a-f]{6}$/);
+    expect(space.label).toBe("Nora Neutral's Knowledge");
+    // The path every tool and address uses is the stored name.
+    expect((await nora.toolAt('/knowledge/personal-space', {})).body).toEqual({ path: space.name, created: false });
+  }, PG_TEST_TIMEOUT);
+
+  it('shows a name its owner gave the space in place of theirs', async () => {
+    const rita = await p.person('rita.renamed@example.com', 'Rita Renamed');
+    const space = await ask(rita, 'knowledge');
+    const renamed = await rita.call('PATCH', `/spaces/${space.id}`, { name: 'Field notes' });
+    expect(renamed.body.space).toMatchObject({ name: 'Field notes', label: 'Field notes' });
   }, PG_TEST_TIMEOUT);
 
   it('gives one space for two calls at the same moment', async () => {
     const cleo = await p.person('cleo@example.com', 'Cleo Twice');
     const [a, b] = await Promise.all([ask(cleo, 'knowledge'), ask(cleo, 'knowledge')]);
     expect(a.id).toBe(b.id);
-    const hers = (await p.core.spaces.service.list('knowledge')).filter((s) => s.kind === 'personal' && s.name.startsWith('Cleo Twice'));
+    const hers = (await p.core.spaces.service.list('knowledge')).filter((s) => s.kind === 'personal' && s.label.startsWith('Cleo Twice'));
     expect(hers).toHaveLength(1);
   }, PG_TEST_TIMEOUT);
 
-  it('gives a second person of the same name the name with " 2"', async () => {
+  it('gives two people of the same name the same label and a space each', async () => {
     const one = await p.person('dora.one@example.com', 'Dora Same');
     const two = await p.person('dora.two@example.com', 'Dora Same');
-    expect((await ask(one, 'knowledge')).name).toBe("Dora Same's Knowledge");
-    expect((await ask(two, 'knowledge')).name).toBe("Dora Same's Knowledge 2");
+    const [first, second] = [await ask(one, 'knowledge'), await ask(two, 'knowledge')];
+    expect([first.label, second.label]).toEqual(["Dora Same's Knowledge", "Dora Same's Knowledge"]);
+    expect(second.id).not.toBe(first.id);
+    expect(second.name).not.toBe(first.name);
+    expect(second.name).toMatch(/^Personal Knowledge [0-9a-f]{6}$/);
   }, PG_TEST_TIMEOUT);
 
-  it('takes a slash out of the name, since the name is the first part of a path', async () => {
-    const sam = await p.person('sam@example.com', 'Sam/Ops Team');
-    expect((await ask(sam, 'knowledge')).name).toBe("Sam Ops Team's Knowledge");
-  }, PG_TEST_TIMEOUT);
-
-  it("names the space after the address's local part when the person has no name", async () => {
+  it('shows the space under its own name when the person has no name', async () => {
     const nameless = await p.person('dan.k@example.com', '');
     const space = await p.core.spaces.service.ensurePersonal({ userId: nameless.id, email: nameless.email, fullName: '' }, 'knowledge');
-    expect(space.name).toBe("dan.k's Knowledge");
+    expect(space.name).toMatch(/^Personal Knowledge [0-9a-f]{6}$/);
+    expect(space.label).toBe(space.name);
   }, PG_TEST_TIMEOUT);
 
   it('gives the owner the owner rule at the top of the space', async () => {
@@ -101,7 +117,8 @@ describe.skipIf(!PG_ADMIN_URL)('personal spaces through the whole server', () =>
     const knowledge = await ask(kim, 'knowledge');
     const skills = await ask(kim, 'skills');
     expect(skills.id).not.toBe(knowledge.id);
-    expect(skills).toMatchObject({ app: 'skills', name: "Kim Both's Skills and Tools", kind: 'personal' });
+    expect(skills).toMatchObject({ app: 'skills', label: "Kim Both's Skills and Tools", kind: 'personal' });
+    expect(skills.name).toMatch(/^Personal Skills and Tools [0-9a-f]{6}$/);
     expect((await ask(kim, 'skills')).id).toBe(skills.id);
   }, PG_TEST_TIMEOUT);
 
@@ -154,7 +171,7 @@ describe.skipIf(!PG_ADMIN_URL)('personal spaces through the whole server', () =>
         expect(del.status, other.email).toBe(404);
         expect(del.body).toMatchObject({ kind: 'space-not-found' });
       }
-      expect(await p.core.spaces.service.get(space.id)).toMatchObject({ name: "Ines Kept's Knowledge" });
+      expect(await p.core.spaces.service.get(space.id)).toMatchObject({ name: space.name, label: "Ines Kept's Knowledge" });
     }, PG_TEST_TIMEOUT);
 
     it('lets the owner remove it, and make a new one after', async () => {
@@ -166,7 +183,7 @@ describe.skipIf(!PG_ADMIN_URL)('personal spaces through the whole server', () =>
       expect(await p.core.spaces.service.get(space.id)).toBeNull();
       const fresh = await ask(remy, 'knowledge');
       expect(fresh.id).not.toBe(space.id);
-      expect(fresh.name).toBe("Remy Remove's Knowledge");
+      expect(fresh.label).toBe("Remy Remove's Knowledge");
     }, PG_TEST_TIMEOUT);
 
     it('still asks Create Spaces for a space that is not personal', async () => {

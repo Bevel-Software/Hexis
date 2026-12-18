@@ -87,11 +87,12 @@ describe.skipIf(!PG_ADMIN_URL)('the history and the deleted files of a personal 
       const hana = await p.person('hana@example.com', 'Hana First');
       const first = await hana.toolAt('/knowledge/personal-space', {});
       expect(first.status, JSON.stringify(first.body)).toBe(200);
-      expect(first.body).toEqual({ path: "Hana First's Knowledge", created: true });
+      // The path is the space's stored name, which holds nothing of its owner's name.
+      expect(first.body).toEqual({ path: expect.stringMatching(/^Personal Knowledge [0-9a-f]{6}$/), created: true });
       const again = await hana.toolAt('/knowledge/personal-space', {});
-      expect(again.body).toEqual({ path: "Hana First's Knowledge", created: false });
-      const listed = ((await hana.call('GET', '/spaces?app=knowledge')).body.spaces as Array<{ name: string; kind: string }>).filter((s) => s.kind === 'personal');
-      expect(listed.map((s) => s.name)).toEqual(["Hana First's Knowledge"]);
+      expect(again.body).toEqual({ path: first.body.path, created: false });
+      const listed = ((await hana.call('GET', '/spaces?app=knowledge')).body.spaces as Array<{ name: string; label: string; kind: string }>).filter((s) => s.kind === 'personal');
+      expect(listed.map((s) => [s.name, s.label])).toEqual([[first.body.path, "Hana First's Knowledge"]]);
       // The answer is where the file tools address it.
       const written = await hana.tool('write_file', { branch: 'main', path: `${KB}/${first.body.path}/private.md`, content: 'mine', mode: 'create' });
       expect(written.status, JSON.stringify(written.body)).toBe(200);

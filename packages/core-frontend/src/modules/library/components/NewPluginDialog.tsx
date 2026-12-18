@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Button, Dialog, TextField } from '../../../shared/components';
 import { createPlugin } from '../services/plugins.api';
 import { pathForPlugin } from '../routes/library-paths';
-import { spacesOfApp, useSpaces } from '../../spaces';
+import { spaceLabel, spacesOfApp, useSpaces } from '../../spaces';
 import { useLibraryToast } from '../state/toast.context';
 
 export interface NewPluginDialogProps {
@@ -117,7 +117,7 @@ export function NewPluginDialog({ existing, where, onClose, onCreated }: NewPlug
           >
             {skillSpaces.map((space) => (
               <option key={space.id} value={space.name}>
-                {space.name}
+                {spaceLabel(space)}
               </option>
             ))}
           </select>

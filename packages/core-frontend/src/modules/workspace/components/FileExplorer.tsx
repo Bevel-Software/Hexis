@@ -68,6 +68,7 @@ import {
   pathBelowKbDir,
   personalSpaceAddress,
   spaceHolding,
+  spaceLabel,
   spacePathOf,
   spaceRootPath,
   spacesOfApp,
@@ -2667,9 +2668,10 @@ export function FileExplorer({
       if (!checkout || workspaceBranch === null || !inSameRepository(space.defaultBranch, workspaceBranch)) return null;
       const path = spaceRootPath(space, checkout.relativePath);
       const found = space.folder === '' ? checkout : findEntryByPath(checkout, path);
-      if (found && found.type === 'directory') return { entry: { ...found, name: space.name }, absent: false };
+      // The row reads as the space's label; its path is what addresses it.
+      if (found && found.type === 'directory') return { entry: { ...found, name: spaceLabel(space) }, absent: false };
       // Not on this branch yet: drawn empty, at the path it will have.
-      return { entry: { name: space.name, relativePath: path, type: 'directory', children: [] }, absent: true };
+      return { entry: { name: spaceLabel(space), relativePath: path, type: 'directory', children: [] }, absent: true };
     },
     [checkout, workspaceBranch],
   );
