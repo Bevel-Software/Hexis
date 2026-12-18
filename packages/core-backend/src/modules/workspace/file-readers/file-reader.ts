@@ -47,9 +47,15 @@ export const oneLine = displayPath;
  */
 export type FileKind = 'text' | 'document' | 'image' | 'archive' | 'binary';
 
-/** Where a read came from: the workspace whose file it is. A document reader reports a failed extraction there. */
+/**
+ * Where a read came from: the workspace whose file it is. A document reader
+ * reports a failed extraction there. `imageMaxBytes` is the largest image
+ * the caller asked to be answered with, when it asked (`read_file`'s
+ * `maxImageMb`); absent, the image reader's default cap holds.
+ */
 export interface ReadOrigin {
   workspaceId: string;
+  imageMaxBytes?: number;
 }
 
 /** A per-format file reader. Register implementations in `createFileReaderRegistry`. */

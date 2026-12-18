@@ -1,4 +1,4 @@
-import type { FileReader, ReadResult } from './file-reader.js';
+import type { FileReader, ReadOrigin, ReadResult } from './file-reader.js';
 import {
   IMAGE_EXTENSIONS,
   IMAGE_MAX_RAW_BYTES,
@@ -29,10 +29,11 @@ export class ImageReader implements FileReader {
     return imageMimeType(path);
   }
 
-  async read(bytes: Buffer, path: string): Promise<ReadResult> {
+  async read(bytes: Buffer, path: string, origin?: ReadOrigin): Promise<ReadResult> {
     const mime = imageMimeType(path);
-    if (bytes.length > IMAGE_MAX_RAW_BYTES) {
-      return { kind: 'refusal', message: oversizedImageNotice(path, mime, bytes.length) };
+    const cap = origin?.imageMaxBytes ?? IMAGE_MAX_RAW_BYTES;
+    if (bytes.length > cap) {
+      return { kind: 'refusal', message: oversizedImageNotice(path, mime, bytes.length, cap) };
     }
     return {
       kind: 'image',

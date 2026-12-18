@@ -111,12 +111,26 @@ export function imageNote(path: string, mime: string, sizeBytes: number, dims: I
   return `[image: ${path} — ${mime}, ${sizeBytes} bytes${dimsPart}]`;
 }
 
-/** The honest refusal for an image over {@link IMAGE_MAX_RAW_BYTES} — returned as the file's text content. */
-export function oversizedImageNotice(path: string, mime: string, sizeBytes: number): string {
+/** The most a caller may ask `read_file` to return of one image, in MB (`maxImageMb`). */
+export const IMAGE_MAX_MB_CEILING = 100;
+
+/**
+ * The cap, in raw bytes, a caller's `maxImageMb` asks for: the default
+ * {@link IMAGE_MAX_RAW_BYTES} when it gives none or no usable number, and
+ * never over {@link IMAGE_MAX_MB_CEILING}.
+ */
+export function imageCapBytes(maxImageMb: unknown): number {
+  if (typeof maxImageMb !== 'number' || !Number.isFinite(maxImageMb) || maxImageMb <= 0) return IMAGE_MAX_RAW_BYTES;
+  return Math.floor(Math.min(maxImageMb, IMAGE_MAX_MB_CEILING) * 1024 * 1024);
+}
+
+/** The honest refusal for an image over the read's cap (`capBytes`) — returned as the file's text content. */
+export function oversizedImageNotice(path: string, mime: string, sizeBytes: number, capBytes = IMAGE_MAX_RAW_BYTES): string {
   return (
-    `[${path} is a ${mime} image of ${sizeBytes} bytes — too large to return over MCP. The cap is ` +
-    `${IMAGE_MAX_RAW_BYTES} bytes (3.5 MiB) of raw image data, because base64 encoding inflates it by 4/3 and ` +
-    'Claude-family clients reject images near 5 MB encoded. Downscale the image locally or upload a smaller ' +
-    'export, then read that file instead.]'
+    `[${path} is a ${mime} image of ${sizeBytes} bytes — too large to return over MCP. The cap of this read is ` +
+    `${capBytes} bytes of raw image data. The default cap is ${IMAGE_MAX_RAW_BYTES} bytes (3.5 MiB), because ` +
+    'base64 encoding inflates an image by 4/3 and Claude-family clients reject images near 5 MB encoded. ' +
+    'Downscale the image locally or upload a smaller export, then read that file instead. Where whatever shows ' +
+    `the picture takes a larger one (an HTML page), pass \`maxImageMb\` (at most ${IMAGE_MAX_MB_CEILING}).]`
   );
 }

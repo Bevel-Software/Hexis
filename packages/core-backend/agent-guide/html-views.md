@@ -122,10 +122,11 @@ Every call a page makes is recorded in the Audit log under the viewer, with
 the page's path as the agent; a denied call is recorded as refused.
 
 **Showing an image file: `read_file`.** `callTool('read_file', …)` on an
-image file (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, up to 3.5 MB) resolves
+image file (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`) resolves
 with `{ text, images }`: `images[0]` is the picture as a `data:` URL, which an
 `<img>` shows. This is the one way a page shows an image file, wherever the
-file is kept. Read each image when it comes near the screen, never all at
+file is kept. An image over 3.5 MB answers text only, unless the call's
+`maxImageMb` (at most 100) allows its size. Read each image when it comes near the screen, never all at
 once, and give it a `width` and `height` so the ones further down are not
 near it:
 
@@ -137,7 +138,7 @@ const near = new IntersectionObserver((entries) => {
     if (!isIntersecting) continue;
     near.unobserve(target);
     tools
-      .callTool('read_file', { body: { branch: window.bevel.branch, path: target.dataset.file } })
+      .callTool('read_file', { body: { branch: window.bevel.branch, path: target.dataset.file, maxImageMb: 25 } })
       .then((file) => { target.src = file.images[0]; })
       .catch(() => { target.alt = 'This image is not available.'; });
   }

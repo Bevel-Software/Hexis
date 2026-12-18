@@ -2367,6 +2367,14 @@ describe('images', () => {
     expect(body.content).toContain('3670016 bytes');
     expect(body.content).toContain('Downscale');
     expect(body.content).not.toContain(big.toString('base64').slice(0, 40));
+    // The way to a larger one is named, and taking it answers the picture:
+    // the caller says how large an image whatever shows it takes.
+    expect(body.content).toContain('maxImageMb');
+    const raised = await post(`${base}/api/agent/tools/read_file`, { path: `${KB_DIR}/huge.png`, maxImageMb: 4 });
+    expect(((await raised.json()) as ImageSentinel).data).toBe(big.toString('base64'));
+    // A raised cap is still a cap, and the refusal names the one asked for.
+    const stillOver = await post(`${base}/api/agent/tools/read_file`, { path: `${KB_DIR}/huge.png`, maxImageMb: 3.4 });
+    expect(((await stillOver.json()) as { content: string }).content).toContain(`${Math.floor(3.4 * 1024 * 1024)} bytes`);
   });
 
   it('read_file keeps .svg on the TEXT path — it is markup, not an image block', async () => {
