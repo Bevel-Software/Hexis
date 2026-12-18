@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { RendererSurfaceContext, getFileRenderer, type RendererSurface } from '..';
+import { HostGrowsWithContentContext, RendererSurfaceContext, getFileRenderer, type RendererSurface } from '..';
 
 /** The renderer the module hands out for an `.html` page — the way the app and the embed get it. */
 const HtmlRenderer = getFileRenderer('Pages/Board.html');
@@ -78,6 +78,25 @@ describe('HtmlRenderer on a surface', () => {
     expect(handle().getAttribute('aria-valuemax')).toBe('2400');
     // A finger on the handle is a resize, never a scroll of the page.
     expect(handle().style.touchAction).toBe('none');
+  });
+
+  it('gives its frame a height of its own where the app says its host grows with the content (a file opened in Skills and Tools)', async () => {
+    const { container } = render(
+      <HostGrowsWithContentContext.Provider value>{page(surface({}), '<h1>Board</h1>')}</HostGrowsWithContentContext.Provider>,
+    );
+    const iframe = await frameOf(container);
+    // Never a flex-grown frame there: it would fall to the browser's 150px.
+    expect(iframe.className).not.toContain('flex-1');
+    expect(iframe.style.height).toBe('480px');
+    expect(handle().getAttribute('aria-valuenow')).toBe('480');
+  });
+
+  it('fills its pane, with no height of its own and no handle, where the host gives it one', async () => {
+    const { container } = mount(surface({}));
+    const iframe = await frameOf(container);
+    expect(iframe.className).toContain('flex-1');
+    expect(iframe.style.height).toBe('');
+    expect(screen.queryByRole('separator', { name: 'Resize the page' })).toBeNull();
   });
 
   it('the reader drags the handle to make the frame taller or shorter, and the choice is kept in this browser', async () => {

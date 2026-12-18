@@ -4,7 +4,7 @@ import { useLocation } from 'react-router-dom';
 import { useFileNav } from '../../routing/kb-routes';
 import type { FileRendererProps, RendererSaveState } from './types';
 import { buildSandboxedHtml, pageImageSources, sanitizeAgentHtml } from './htmlSandbox';
-import { useRendererSurface } from './rendererSurface';
+import { useHostGrowsWithContent } from './rendererSurface';
 import { useRendererWorkspaceId } from './rendererWorkspace';
 import { useWorkspaceImageResolver } from '../../hooks/useWorkspaceImageResolver';
 import { usePageImages } from '../../hooks/usePageImages';
@@ -61,11 +61,11 @@ export function HtmlRenderer({
   // reaches: the frame is handed it as `bevel.jump` once it has loaded, the
   // same message a click on a section link inside the page is answered with.
   const { hash: arrivalHash } = useLocation();
-  const surface = useRendererSurface();
   const workspaceId = useRendererWorkspaceId();
-  // Whether the surface's host grows with the page (an issue panel) rather
-  // than giving it a pane to scroll in (the app, the MCP App's pane).
-  const sizesToContent = surface?.sizesToContent === true;
+  // Whether the host grows with the page (an issue panel, a file opened in
+  // Skills and Tools) rather than giving it a pane to scroll in (Knowledge,
+  // the MCP App's pane).
+  const sizesToContent = useHostGrowsWithContent();
   // The file this page's links resolve against, where the host's `filePath`
   // is not a workspace path on this tab's branch (a skill page).
   const linkHome = usePageLinkHome();
