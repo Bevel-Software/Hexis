@@ -131,16 +131,19 @@ near it:
 
 ```js
 // <img data-file="{{knowledgeBaseDir}}/Charts/q3.png" width="640" height="360">
+const tools = window.bevel?.tools;
 const near = new IntersectionObserver((entries) => {
   for (const { isIntersecting, target } of entries) {
     if (!isIntersecting) continue;
     near.unobserve(target);
-    window.bevel.tools
+    tools
       .callTool('read_file', { body: { branch: window.bevel.branch, path: target.dataset.file } })
-      .then((file) => { target.src = file.images[0]; });
+      .then((file) => { target.src = file.images[0]; })
+      .catch(() => { target.alt = 'This image is not available.'; });
   }
 }, { rootMargin: '600px' });
-document.querySelectorAll('img[data-file]').forEach((img) => near.observe(img));
+// Without tools no image can be read.
+if (tools) document.querySelectorAll('img[data-file]').forEach((img) => near.observe(img));
 ```
 
 **Putting a file in: `uploadFile`.** `write_file` carries text only, so a
