@@ -176,7 +176,7 @@ describe('useLibraryData: each verdict is asked in the space that holds the item
     expect([...result.current.ownedTools]).toEqual(['crm']);
   });
 
-  it('a space of more than 500 items is asked in slices of 500, one after another', async () => {
+  it('a space of more than 500 items is asked in slices of 500', async () => {
     const many = Array.from({ length: 501 }, (_, i) => ({ name: `s${i}`, description: '', path: `Skills/s${i}` }));
     api.listSkills.mockResolvedValue(many);
     api.listToolSecrets.mockResolvedValue([]);

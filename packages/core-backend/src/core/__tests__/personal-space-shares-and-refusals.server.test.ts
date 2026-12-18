@@ -83,7 +83,7 @@ describe.skipIf(!PG_ADMIN_URL)('a personal space: shares that follow their files
       ok(await put(gus, 'minutes.md', 'the minutes'));
       ok(await grant(gus, bob, 'minutes.md', 'file', 'read'));
       ok(await remove(gus, 'minutes.md'));
-      expect((await read(bob, 'minutes.md')).status).not.toBe(200);
+      expect((await read(bob, 'minutes.md')).status).toBe(403);
 
       const removed = ok(await gus.call('GET', `/spaces/${space.id}/removed`)).removed as Array<{ id: string; path: string }>;
       const node = removed.find((entry) => entry.path === 'minutes.md')!;
@@ -177,6 +177,8 @@ describe.skipIf(!PG_ADMIN_URL)('a personal space: shares that follow their files
       const made = await p.admin.call('POST', '/spaces', { app: 'knowledge', name: long });
       expect(made.status, JSON.stringify(made.body).slice(0, 300)).toBe(400);
       expect(made.body).toMatchObject({ kind: 'space-name-invalid' });
+      // Counted in bytes, as a part of a path is: 128 letters of two bytes each are one byte too many.
+      expect((await gus.call('PATCH', `/spaces/${space.id}`, { name: '\u00e9'.repeat(128) })).status).toBe(400);
       // The longest that is allowed still is.
       ok(await gus.call('PATCH', `/spaces/${space.id}`, { name: 'n'.repeat(255) }));
       ok(await gus.call('PATCH', `/spaces/${space.id}`, { name: space.name }));
