@@ -77,7 +77,7 @@ import { createAuditRoutes } from '../modules/audit/audit.routes.js';
 import { createAgentConnectionRoutes } from '../modules/audit/agent-connection.routes.js';
 import { createAgentRestAuditMiddleware } from '../modules/audit/agent-rest-audit.middleware.js';
 import { EXTERNAL_KB_MANUAL_NAME } from '../modules/tool-manuals/tool-manuals.contract.js';
-import { createSetupRoutes } from '../modules/settings/setup.routes.js';
+import { createSetupRoutes, objectStorageCheck } from '../modules/settings/setup.routes.js';
 import { createGitHubAppRoutes } from '../modules/github-app/index.js';
 import { oidcRedirectUri } from '../modules/auth/oidc-auth-provider.js';
 import {
@@ -1047,6 +1047,8 @@ export async function createCoreServer(
       undefined,
       undefined,
       (work) => core.state.locks.run(LOCKS.setupSave, ['deployment'], work),
+      // The check writes where the deployment's files go: under its tenant id.
+      objectStorageCheck(core.config.tenantId),
     ),
   );
   // The admin's editor of what every connected agent is told about this

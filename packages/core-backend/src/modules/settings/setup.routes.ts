@@ -54,9 +54,10 @@ export interface ObjectStorageProblem {
 /**
  * What is wrong with the object storage `env` names, found by putting, reading and removing one
  * object; null when it works or no bucket is named. A wrong file size is told whether or not a
- * bucket is named.
+ * bucket is named. `folder` is the deployment's folder in the bucket (its tenant id): the check
+ * writes there, where its files go.
  */
-async function objectStorageProblem(env: Record<string, string>): Promise<ObjectStorageProblem | null> {
+export const objectStorageCheck = (folder: string) => async (env: Record<string, string>): Promise<ObjectStorageProblem | null> => {
   try {
     // A size entered on the screen was checked against its own field already; one set in the
     // environment is checked here, as a wrong one keeps the storage off.
@@ -66,7 +67,7 @@ async function objectStorageProblem(env: Record<string, string>): Promise<Object
       const message = (err as Error).message;
       return { key: message.startsWith('S3_MIN_FILE_MB') ? 'objectStorageMinFileMb' : 'objectStorageMaxFileMb', message };
     }
-    const config = s3ConfigFromEnv(env);
+    const config = s3ConfigFromEnv(env, folder);
     if (config === null) return null;
     const hasKeyId = (env.S3_ACCESS_KEY_ID ?? '') !== '';
     const hasSecret = (env.S3_SECRET_ACCESS_KEY ?? '') !== '';
@@ -82,7 +83,7 @@ async function objectStorageProblem(env: Record<string, string>): Promise<Object
   } catch (err) {
     return { key: 'objectStorageBucket', message: (err as Error).message };
   }
-}
+};
 
 export function createSetupRoutes(
   settings: DeploymentSettingsService,
@@ -116,7 +117,7 @@ export function createSetupRoutes(
   /** Run one save at a time across the server-workers. Absent: one at a time in this process only. */
   oneSaveAtATime?: <T>(work: () => Promise<T>) => Promise<T>,
   /** Whether the object storage these settings name can be used: null, or what is wrong. */
-  checkObjectStorage: (env: Record<string, string>) => Promise<ObjectStorageProblem | null> = objectStorageProblem,
+  checkObjectStorage: (env: Record<string, string>) => Promise<ObjectStorageProblem | null> = objectStorageCheck(''),
 ): express.Router {
   const router = express.Router();
 

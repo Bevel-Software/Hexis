@@ -149,38 +149,40 @@ describe('an address met by a reader', () => {
 
 describe('the file storage from the environment', () => {
   it('is off when no bucket is named', () => {
-    expect(s3ConfigFromEnv({})).toBeNull();
-    expect(s3ConfigFromEnv({ S3_BUCKET: '  ', S3_ENDPOINT: 'https://s3.example.com' })).toBeNull();
+    expect(s3ConfigFromEnv({}, 'acme')).toBeNull();
+    expect(s3ConfigFromEnv({ S3_BUCKET: '  ', S3_ENDPOINT: 'https://s3.example.com' }, 'acme')).toBeNull();
   });
 
   it('is AWS by default: its region, the bucket in the host name, the credentials the SDK finds', () => {
-    expect(s3ConfigFromEnv({ S3_BUCKET: 'files' })).toEqual({
+    expect(s3ConfigFromEnv({ S3_BUCKET: 'files' }, 'acme')).toEqual({
       bucket: 'files',
       endpoint: undefined,
       region: 'us-east-1',
       accessKeyId: undefined,
       secretAccessKey: undefined,
       forcePathStyle: false,
-      prefix: '',
+      prefix: 'acme/',
     });
   });
 
   it('is any service that speaks S3 when an address is given: the bucket in the path, unless said otherwise', () => {
-    const env = { S3_BUCKET: 'files', S3_ENDPOINT: 'https://minio.example.com', S3_REGION: 'eu-central', S3_ACCESS_KEY_ID: 'id', S3_SECRET_ACCESS_KEY: 'secret', S3_PREFIX: '/hexis/prod/' };
-    expect(s3ConfigFromEnv(env)).toEqual({
+    const env = { S3_BUCKET: 'files', S3_ENDPOINT: 'https://minio.example.com', S3_REGION: 'eu-central', S3_ACCESS_KEY_ID: 'id', S3_SECRET_ACCESS_KEY: 'secret' };
+    expect(s3ConfigFromEnv(env, 'acme')).toEqual({
       bucket: 'files',
       endpoint: 'https://minio.example.com',
       region: 'eu-central',
       accessKeyId: 'id',
       secretAccessKey: 'secret',
       forcePathStyle: true,
-      prefix: 'hexis/prod/',
+      prefix: 'acme/',
     });
-    expect(s3ConfigFromEnv({ ...env, S3_FORCE_PATH_STYLE: 'false' })?.forcePathStyle).toBe(false);
+    expect(s3ConfigFromEnv({ ...env, S3_FORCE_PATH_STYLE: 'false' }, 'acme')?.forcePathStyle).toBe(false);
+    // The folder is the deployment's own: a variable of the old name changes nothing.
+    expect(s3ConfigFromEnv({ ...env, S3_PREFIX: 'elsewhere' }, 'acme')?.prefix).toBe('acme/');
   });
 
   it('refuses half a pair of keys, and a size that is no number', () => {
-    expect(() => s3ConfigFromEnv({ S3_BUCKET: 'files', S3_ACCESS_KEY_ID: 'id' })).toThrow(/set together/);
+    expect(() => s3ConfigFromEnv({ S3_BUCKET: 'files', S3_ACCESS_KEY_ID: 'id' }, 'acme')).toThrow(/set together/);
     expect(() => storedFileSizesFromEnv({ S3_MIN_FILE_MB: '1MB' })).toThrow(/megabytes/);
     expect(() => storedFileSizesFromEnv({ S3_MAX_FILE_MB: '5000' })).toThrow(/At most/);
   });

@@ -610,13 +610,6 @@ export const CORE_SETTINGS: SettingDef[] = [
     blankMeansDefault: true,
     validate: (v) => (v === 'true' || v === 'false' ? null : 'Enter true or false, or leave it empty.'),
   },
-  {
-    key: 'objectStoragePrefix',
-    envVar: 'S3_PREFIX',
-    section: 'object-storage',
-    blankMeansDefault: true,
-    validate: (v) => (/^[A-Za-z0-9._/-]+$/.test(v) ? null : 'Letters, digits, dots, hyphens, underscores and slashes only.'),
-  },
   { key: 'objectStorageMinFileMb', envVar: 'S3_MIN_FILE_MB', section: 'object-storage', blankMeansDefault: true, validate: megabytesProblem },
   {
     key: 'objectStorageMaxFileMb',
@@ -636,7 +629,6 @@ export function objectStorageEnv(resolve: (key: string) => string): Record<strin
     S3_ACCESS_KEY_ID: resolve('objectStorageAccessKeyId'),
     S3_SECRET_ACCESS_KEY: resolve('objectStorageSecretAccessKey'),
     S3_FORCE_PATH_STYLE: resolve('objectStoragePathStyle'),
-    S3_PREFIX: resolve('objectStoragePrefix'),
     S3_MIN_FILE_MB: resolve('objectStorageMinFileMb'),
     S3_MAX_FILE_MB: resolve('objectStorageMaxFileMb'),
   };

@@ -27,8 +27,11 @@ export interface S3Config {
 /**
  * The file storage's settings from the environment, or null when no bucket
  * is named: the file storage is optional, and `S3_BUCKET` is what turns it on.
+ * `folder` is the folder of the bucket this deployment keeps its files under:
+ * its tenant id, so deployments with different tenant ids never share a folder.
+ * It is no setting: a changed folder would hide every file saved before.
  */
-export function s3ConfigFromEnv(env: Record<string, string | undefined>): S3Config | null {
+export function s3ConfigFromEnv(env: Record<string, string | undefined>, folder: string): S3Config | null {
   const bucket = env.S3_BUCKET?.trim();
   if (!bucket) return null;
   const endpoint = env.S3_ENDPOINT?.trim() || undefined;
@@ -38,7 +41,7 @@ export function s3ConfigFromEnv(env: Record<string, string | undefined>): S3Conf
     throw new Error('S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY are set together, or neither is.');
   }
   const style = env.S3_FORCE_PATH_STYLE?.trim().toLowerCase();
-  const prefix = (env.S3_PREFIX?.trim() ?? '').replace(/^\/+|\/+$/g, '');
+  const prefix = folder.trim().replace(/^\/+|\/+$/g, '');
   return {
     bucket,
     endpoint,
