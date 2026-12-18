@@ -1,6 +1,6 @@
 import { primaryBranch } from '../../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, act, cleanup, within } from '@testing-library/react';
+import { render, screen, fireEvent, createEvent, waitFor, act, cleanup, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation, useNavigationType } from 'react-router-dom';
 import { configureBranchModel, type AuthUser, type FileTreeEntry } from '@bevel-software/platform-shared';
@@ -4456,6 +4456,19 @@ describe('FileExplorer: Knowledge is its spaces', () => {
       expect(dispatchUpload.mock.calls[0]![0]).toEqual({ kind: 'files', files: [file] });
       expect(dispatchUpload.mock.calls[0]![1]).toBe(kbPath('Teams/Sales'));
       expect(screen.queryByRole('menu')).toBeNull();
+    });
+
+    it('asks to copy files held over an open row, and to move a row of the tree', () => {
+      renderExplorer({ fileTree: CHECKOUT_TREE, spaces: [SALES_TEAM] });
+      const row = screen.getByText('Sales').closest('[draggable]')!;
+      // A source that allows only a copy (the browser's downloads) refuses a drop that asks to move.
+      const askedFor = (types: string[]) => {
+        const over = createEvent.dragOver(row, { dataTransfer: { types, dropEffect: 'none' } });
+        fireEvent(row, over);
+        return (over as unknown as DragEvent).dataTransfer!.dropEffect;
+      };
+      expect(askedFor(['Files'])).toBe('copy');
+      expect(askedFor([MOVE_MIME])).toBe('move');
     });
 
     it('takes no row of the tree dragged onto it', async () => {

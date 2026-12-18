@@ -1531,7 +1531,11 @@ export function FileTreeNode({
     e.preventDefault();
     e.stopPropagation();
     if (entry.type === 'directory') {
-      e.dataTransfer.dropEffect = 'move';
+      // A row of the tree is moved; files from outside are copied in. A source
+      // that allows only a copy (a file dragged from the browser's downloads)
+      // refuses a drop that asks to move it: the cursor says "not here" and
+      // no drop ever arrives.
+      e.dataTransfer.dropEffect = Array.from(e.dataTransfer.types).includes(DRAG_MIME) ? 'move' : 'copy';
       setDragOver(true);
     }
   }, [entry.type]);
