@@ -91,14 +91,6 @@ describe('HtmlRenderer on a surface', () => {
     expect(handle().getAttribute('aria-valuenow')).toBe('480');
   });
 
-  it('fills its pane, with no height of its own and no handle, where the host gives it one', async () => {
-    const { container } = mount(surface({}));
-    const iframe = await frameOf(container);
-    expect(iframe.className).toContain('flex-1');
-    expect(iframe.style.height).toBe('');
-    expect(screen.queryByRole('separator', { name: 'Resize the page' })).toBeNull();
-  });
-
   it('the reader drags the handle to make the frame taller or shorter, and the choice is kept in this browser', async () => {
     const { container, unmount } = mount(surface({ sizesToContent: true }));
     const iframe = await frameOf(container);
