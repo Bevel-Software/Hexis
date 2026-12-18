@@ -524,6 +524,8 @@ export function EmbedView() {
       // Back from a hidden tab, the lock is being taken again: a save sent
       // now would race the answer, and the server would refuse it anyway.
       if (view.canWrite && reacquiring) throw new Error(REACQUIRING);
+      // Nothing can be proposed where there are no drafts: no request is sent.
+      if (!view.canWrite && !hasDrafts(view.branch)) throw new Error(WRITE_WITHDRAWN_NO_DRAFTS);
       setBusy(true);
       setNotice(null);
       try {

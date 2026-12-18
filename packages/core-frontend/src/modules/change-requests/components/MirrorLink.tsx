@@ -9,13 +9,14 @@ const HOST_NAMES: Record<string, string> = { github: 'GitHub', gitlab: 'GitLab',
  * request of a repository that does not mirror them, or while it is read.
  */
 export function MirrorLink({ number }: { number: number }) {
-  const [mirror, setMirror] = useState<{ host: string; url: string } | null>(null);
+  // Kept with the request it was read for: a link of another request is not shown.
+  const [mirror, setMirror] = useState<{ number: number; host: string; url: string } | null>(null);
   useEffect(() => {
     let live = true;
     getPullRequest(number).then(
       (cr) => {
         const found = (cr as { mirror?: { host: string; url: string | null } }).mirror;
-        if (live && found?.url) setMirror({ host: found.host, url: found.url });
+        if (live && found?.url) setMirror({ number, host: found.host, url: found.url });
       },
       () => undefined,
     );
@@ -23,7 +24,7 @@ export function MirrorLink({ number }: { number: number }) {
       live = false;
     };
   }, [number]);
-  if (!mirror) return null;
+  if (!mirror || mirror.number !== number) return null;
   return (
     <>
       <span aria-hidden="true" className="text-ink-faint">·</span>
