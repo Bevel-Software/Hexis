@@ -214,6 +214,17 @@ describe('a stored file deleted permanently', () => {
     expect((await storage.bytesOf(other)).toString()).toBe('another file');
   });
 
+  it('goes with every other file of its space when the space is gone for good, and no other space loses one', async () => {
+    const bucket = new MemoryObjectStore(true);
+    const storage = new FileStorage(bucket);
+    const one = await storage.keep(SPACE, bytes('one'), null, true);
+    const two = await storage.keep(SPACE, bytes('two'), null, false);
+    const elsewhere = await storage.keep(OTHER, bytes('of another space'), null, true);
+    await storage.purgeSpace(SPACE);
+    for (const gone of [one, two]) await expect(storage.bytesOf(gone)).rejects.toMatchObject({ status: 410 });
+    expect((await storage.bytesOf(elsewhere)).toString()).toBe('of another space');
+  });
+
   it('is not removed through an address of another space', async () => {
     const bucket = new MemoryObjectStore(false);
     const storage = new FileStorage(bucket);

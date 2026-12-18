@@ -244,5 +244,12 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
     const after = ok(await gus.call('GET', `${ws}/workflow/changes?${at('logo.png')}`)).changes as Array<{ sha: string }>;
     expect(after).toHaveLength(3);
     expect((await fileOf(gus, ws, 'logo.png', `&ref=${after[1]!.sha}`)).equals(redrawn)).toBe(true);
+
+    // The person's account is erased: their personal space goes, and its files leave the bucket with it.
+    expect(bucket.keys().filter((key) => key.startsWith(`${space.id}/`)).length).toBeGreaterThan(0);
+    const others = bucket.keys().filter((key) => !key.startsWith(`${space.id}/`));
+    expect(await p.core.accountErasureService.eraseUser(gus.id)).toBe(true);
+    expect(bucket.keys().filter((key) => key.startsWith(`${space.id}/`))).toEqual([]);
+    expect(bucket.keys()).toEqual(others);
   }, PG_TEST_TIMEOUT);
 });

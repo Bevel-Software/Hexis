@@ -80,6 +80,14 @@ export class FileStorage {
     await this.store.purge(`${spaceId}/${fileIdOf(file)}/`);
   }
 
+  /**
+   * Remove every file of a space for good. Asked when the space itself is
+   * gone for good: removed from the bin, or its owner's account erased.
+   */
+  async purgeSpace(spaceId: string): Promise<void> {
+    await this.store.purge(`${spaceId}/`);
+  }
+
   /** Whether `purge` removes this file: one of this space, kept under a file id of its own (`<space>/<file>/<state>`). */
   canPurge(spaceId: string, file: StoredFile): boolean {
     return this.isOf(spaceId, file) && fileIdOf(file) !== null;

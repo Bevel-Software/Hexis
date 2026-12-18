@@ -1800,12 +1800,25 @@ async function buildCoreServices(
     managedRoot: managedSpaceRepositoriesRoot,
     forgotten: (workspaceId) => workspaceService.forgetClone(workspaceId),
   });
+  // A space that is gone for good takes its files in the object storage with
+  // it: from the bin, and when its owner's account is erased. Its rows are
+  // gone by then, so a failure is logged with the folder that is left.
+  const spaceFilesGone = async (spaceIds: readonly string[]): Promise<void> => {
+    const fileStorage = fileStorageNow();
+    if (!fileStorage) return;
+    for (const spaceId of spaceIds) {
+      await fileStorage.purgeSpace(spaceId).catch((err: unknown) => {
+        logger('file-storage').error(`the files of a removed space are still in the object storage, under the folder "${spaceId}/":`, { err });
+      });
+    }
+  };
   const spaceBin = new SpaceBin({
     spaces: spaceStore,
     repositories: repositoryStore,
     registry: repositoryRegistry,
     transact: (fn) => db.transaction((tx) => fn(tx)),
     folders: repositoryFolders,
+    filesGone: spaceFilesGone,
   });
   const spaceSourceChange = new SpaceSourceChange({
     spaces: spaceStore,
@@ -2806,6 +2819,7 @@ async function buildCoreServices(
   const spacesGone = async (spaceIds: readonly string[]): Promise<void> => {
     accessControl.rulesChanged(spaceIds);
     await spaceDirectory.changed();
+    await spaceFilesGone(spaceIds);
   };
   const accountErasureService = new AccountErasureService(db, changeRequestReviewService, ports.erasureParticipants ?? [], [
     managedSignInErasure(secretsVaultService),

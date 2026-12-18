@@ -208,6 +208,9 @@ describe('PATCH /workspace/:id/file: in a draft, what has access rules stays whe
     h.rules.set('Sales', [ruleOn('Sales/Deals', 'folder'), ruleOn('Sales/Deals/secret.md', 'file')]);
     h.rules.set('Sales/Deals', [ruleOn('Sales/Deals/secret.md', 'file')]);
     h.rules.set('Notes', [ruleOn('Notes/own.md', 'file')]);
+    // `Legal` is the top folder of a space: the folder above it is in no
+    // space and reports nothing, so its rules are found only when asked at it.
+    h.rules.set('Legal', [ruleOn('Legal/contract.md', 'file')]);
   });
   afterEach(async () => {
     await new Promise<void>((resolve) => h.server.close(() => resolve()));
@@ -222,6 +225,7 @@ describe('PATCH /workspace/:id/file: in a draft, what has access rules stays whe
     { what: 'a folder that holds a folder with rules', from: 'Sales', to: 'Revenue' },
     { what: 'a file with rules of its own', from: 'Notes/own.md', to: 'Notes/renamed.md' },
     { what: 'a folder that holds a file with rules', from: 'Notes', to: 'Archive/Notes' },
+    { what: 'the top folder of a space that holds a file with rules', from: 'Legal', to: 'Contracts' },
   ])('refuses a move or rename of $what, before any lock', async ({ from, to }) => {
     const res = await move(h, `${KB}/${from}`, `${KB}/${to}`, DRAFT);
     expect(res.status).toBe(409);

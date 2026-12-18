@@ -26,6 +26,8 @@ export interface SpaceBinDeps {
   transact: <T>(fn: (tx: DbExecutor) => Promise<T>) => Promise<T>;
   /** The repository's folders on this deployment's disk. */
   folders: IRepositoryFolders;
+  /** The spaces are gone for good: what they kept outside the database and git goes too. Never throws. Absent: they kept nothing there. */
+  filesGone?: (spaceIds: readonly string[]) => Promise<void>;
   /** The time now. Default: the clock. */
   now?: () => Date;
 }
@@ -70,6 +72,7 @@ export class SpaceBin {
       await this.deps.repositories.remove(repository.id, tx);
       await this.deps.folders.remove(repository.key);
     });
+    await this.deps.filesGone?.(named.map((space) => space.id));
     // Every server-worker forgets it: its address, its credential, its default branch.
     await this.deps.registry.changed();
     log.info(`the repository "${repository.key}" was taken off this deployment, with its folders on disk`);
@@ -112,6 +115,7 @@ export class SpaceBin {
       }
     }
     await this.deps.spaces.purge(space.id);
+    await this.deps.filesGone?.([space.id]);
   }
 
   /** The jobs this declares: emptying the bin, once a day, by one server-worker at a time. */

@@ -41,7 +41,14 @@ export async function ruledMoveInDraft(
   if (kb.isDefaultBranch(branchForWorkspaceId(workspaceId))) return undefined;
   const slash = repoRelativePath.lastIndexOf('/');
   const parent = slash === -1 ? '' : repoRelativePath.slice(0, slash);
-  const ruled = (await accessControl.rulesUnder(workspaceId, parent)).some(
+  // Asked at the folder above, which finds rules on the path itself, and at
+  // the path, which finds those below it when the path is the top folder of
+  // a space: the folder above that one is in no space and reports none.
+  const [above, below] = await Promise.all([
+    accessControl.rulesUnder(workspaceId, parent),
+    accessControl.rulesUnder(workspaceId, repoRelativePath),
+  ]);
+  const ruled = [...above, ...below].some(
     (rules) => rules.governs === repoRelativePath || rules.governs.startsWith(`${repoRelativePath}/`),
   );
   return ruled ? ruledMoveRefusal(repoRelativePath) : undefined;
