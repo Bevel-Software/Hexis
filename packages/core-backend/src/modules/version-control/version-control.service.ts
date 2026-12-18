@@ -106,6 +106,7 @@ import {
   PullRebaseConflictError,
   PushNeedsAgentResolutionError,
   RemoteBranchGoneError,
+  SpaceHasNoDraftsError,
   VersionControlDomainError,
   VersionControlValidationError,
   VersionNotOnBranchError,
@@ -439,6 +440,8 @@ export class VersionControlService implements IVersionControlService {
   }
 
   async createBranch(workspaceId: string, givenName: string, givenBase?: string): Promise<Branch> {
+    // A space kept in the database has one branch: there is no repository to make another in.
+    if (this.hasNoGit(workspaceId)) throw new SpaceHasNoDraftsError();
     // Locked, and made, under the reference of the branch in the workspace's repository.
     const within = branchForWorkspaceId(workspaceId);
     const name = branchInRepositoryOf(within, givenName);
@@ -2622,6 +2625,8 @@ export class VersionControlService implements IVersionControlService {
   ): Promise<ChangeRequestDetail & { notified: string[] } & ChangeRequestOwnership> {
     if (!given.sourceBranch) throw new VersionControlValidationError('sourceBranch is required');
     if (!given.targetBranch) throw new VersionControlValidationError('targetBranch is required');
+    // The one branch of a space kept in the database is no side of a change request.
+    if ([given.sourceBranch, given.targetBranch].some((branch) => databaseSpaceIdOf(branch) !== null)) throw new SpaceHasNoDraftsError();
     const [source, target] = this.inOneRepository(given.sourceBranch, given.targetBranch);
     const input: OpenChangeRequestInput = { ...given, sourceBranch: source, targetBranch: target };
     if (input.sourceBranch === input.targetBranch) {
