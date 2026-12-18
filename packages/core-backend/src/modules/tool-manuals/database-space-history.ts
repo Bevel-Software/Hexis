@@ -28,7 +28,8 @@ export async function heldSinceInDatabaseSpace(
   if (!node || node.content === null || !holds(node.content)) return null;
   const versions = await deps.versions.list(node.id);
   // Newest first. What the file holds now, it has held since the newest save.
-  let since = versions[0]?.savedAt ?? node.createdAt;
+  // A file brought back after a deletion holds it since it came back: the name was free while it was gone.
+  let since = versions[0]?.deleted ? node.updatedAt : (versions[0]?.savedAt ?? node.createdAt);
   for (const [k, summary] of versions.entries()) {
     const earlier = summary.deleted ? null : await deps.versions.get(node.id, summary.version);
     if (!earlier || earlier.content === null || !holds(earlier.content)) break;

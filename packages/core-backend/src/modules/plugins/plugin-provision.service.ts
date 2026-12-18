@@ -478,9 +478,9 @@ export class PluginProvisionService {
    * its path inside the folder, and the folder is then removed in one commit.
    *
    * ALL OR NOTHING. A folder holding something a personal space cannot keep
-   * (a file that is not text, or an `mcp.json`: its servers are read in a
-   * plugin, and the files go to the top of the space, which is none) is left
-   * exactly as it is, and goes on working where it is; the
+   * (a file that is not text, or an `mcp.json`: MCP servers are read only from
+   * a plugin, and the top of a space is none) is left exactly as it is, and
+   * goes on working where it is; the
    * answer names what was in the way. The folder's own `access.md` and a
    * plugin manifest are not content and do not go along.
    *

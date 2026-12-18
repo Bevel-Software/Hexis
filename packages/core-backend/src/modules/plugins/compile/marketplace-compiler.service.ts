@@ -120,9 +120,10 @@ export class MarketplaceCompilerService {
       .filter((space) => space.space.kind === 'personal')
       .map((space) => space.outward(space.space.folder));
     const inPersonal = (listed: string) => personalRoots.some((root) => listed === root || listed.startsWith(`${root}/`));
-    const answered = 'userEmail' in audience ? new Set((await this.skillService.listSkills(audience.userEmail)).map((s) => s.path)) : new Set<string>();
-    const sharedNames = new Set(all.filter((s) => !inPersonal(s.path)).map((s) => s.name));
-    const skills = all.filter((s) => !inPersonal(s.path) || (answered.has(s.path) && !sharedNames.has(s.name)));
+    // What the person is answered already keeps one skill per name, a
+    // shared one they can read first: exactly what the catalogue lists them.
+    const answered = 'userEmail' in audience ? await this.skillService.listSkills(audience.userEmail) : [];
+    const skills = [...all.filter((s) => !inPersonal(s.path)), ...answered.filter((s) => inPersonal(s.path))];
     const membership = await this.links.membership();
     const { found } = await discoverInSpaces({ source: this.source, workspace: this.workspaceService, places: this.places });
     // Every path the compile sees is a catalogue path: the files are read

@@ -109,11 +109,24 @@ describe.skipIf(!PG_ADMIN_URL)('plugins in a personal Skills & Tools space', () 
     await write(bob, `${bobs.path}/Bob Kit/deals.tool`, TOOL('ada_deals'));
     expect(await toolNamesOf(ada)).toContain('ada_deals');
     expect(await toolNamesOf(bob)).not.toContain('ada_deals');
+
+    // And the other way round, so it is the time that decides and not whose space sorts first.
+    await write(bob, `${bobs.path}/Bob Kit/leads.tool`, TOOL('bob_leads'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await write(ada, `${adas.path}/Notes Kit/leads.tool`, TOOL('bob_leads'));
+    expect(await toolNamesOf(bob)).toContain('bob_leads');
+    expect(await toolNamesOf(ada)).not.toContain('bob_leads');
   }, PG_TEST_TIMEOUT);
 
   it('removes the plugin with everything in it when its owner deletes it', async () => {
-    const gone = await ada.call('DELETE', `/plugins/notes-kit`);
+    const gone = await ada.call('DELETE', `/plugins/crm-kit`);
     expect(gone.status, JSON.stringify(gone.body)).toBeLessThan(300);
-    expect((await pluginsOf(ada)).map((plugin) => plugin.name)).not.toContain('notes-kit');
+    expect((await pluginsOf(ada)).map((plugin) => plugin.name)).not.toContain('crm-kit');
+    const names = await toolNamesOf(ada);
+    expect(names).not.toContain('ada_deals');
+    expect(names).not.toContain('adacrm');
+    const skills = (ok(await ada.tool('list_skills', {})).skills as Array<{ name: string }>).map((s) => s.name);
+    expect(skills).not.toContain('pipeline');
+    expect((await ada.tool('read_file', { branch: 'main', path: `${KB}/${adas.path}/Crm Kit/mcp.json` })).status).toBe(404);
   }, PG_TEST_TIMEOUT);
 });

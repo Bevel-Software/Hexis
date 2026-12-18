@@ -264,6 +264,7 @@ export class SkillService implements ISkillService {
       // their own: `readableSkills` picked theirs above when they have one.
       // `forbidden` is said only of a shared skill: that someone else keeps
       // a personal skill of this name is nobody's to learn.
+      // A skill of an old personal plugin folder of a repository answers as it always has: `forbidden`.
       const sharedOne = named.some((s) => s.home.owner === null);
       return { ok: false, error: branch === undefined && sharedOne ? 'forbidden' : 'not_found' };
     }
