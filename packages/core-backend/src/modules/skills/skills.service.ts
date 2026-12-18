@@ -262,9 +262,13 @@ export class SkillService implements ISkillService {
       //
       // A shared skill the caller may not read does not take the name from
       // their own: `readableSkills` picked theirs above when they have one.
-      // `forbidden` is said only of a shared skill: that someone else keeps
-      // a personal skill of this name is nobody's to learn.
-      // A skill of an old personal plugin folder of a repository answers as it always has: `forbidden`.
+      // `forbidden` is said only of a skill no personal space holds: that
+      // someone else keeps a skill of this name in their personal space is
+      // nobody's to learn.
+      //
+      // A skill in a personal plugin folder of a repository has no space of
+      // its own (`owner` is null), so it answers `forbidden` like a shared
+      // one: `skills.personal-clash.test.ts` holds it to that.
       const sharedOne = named.some((s) => s.home.owner === null);
       return { ok: false, error: branch === undefined && sharedOne ? 'forbidden' : 'not_found' };
     }
