@@ -250,8 +250,10 @@ export class PluginProvisionService {
       // key, with no telling which a client resolves.
       const slugTwin = await this.pluginNamed(name);
       if (slugTwin !== null) {
+        // Where the other plugin is, and whose space holds it, is not said:
+        // it may be a plugin of somebody's personal space.
         throw new PluginProvisionError(
-          `"${name}" and the existing plugin "${slugTwin}" would share the manifest name ` +
+          `"${name}" and an existing plugin would share the manifest name ` +
             `"${pluginManifestName(name)}" — pick a more distinct name.`,
           409,
         );

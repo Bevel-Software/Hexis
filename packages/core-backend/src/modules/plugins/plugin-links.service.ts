@@ -5,6 +5,7 @@ import {
   normalizeSkillRoot,
   pluginManifestName,
   renderPluginManifest,
+  skillUnderRoot,
   withLinkedSkillIds,
   type AuthUser,
 } from '@bevel-software/platform-shared';
@@ -165,7 +166,7 @@ export class PluginLinksService {
       // the card wears the amber dot, and Repair finishes the job. The other
       // order would leave shared-but-not-listed — an over-share nothing
       // surfaces.
-      if (!ids.includes(id)) await this.writeManifest(user, manifestAt, withLinkedSkillIds(manifestAt.manifest, [...ids, id]));
+      if (entriesLinking(ids, id, root).length === 0) await this.writeManifest(user, manifestAt, withLinkedSkillIds(manifestAt.manifest, [...ids, id]));
       await this.grantTokens(user, folder, root);
       this.changed(manifestAt);
       return { root, skills: [root] };
@@ -180,7 +181,8 @@ export class PluginLinksService {
       const manifestAt = await this.readManifest(folder);
       const ids = linkedSkillIds(manifestAt.manifest);
       const id = await this.skillIdAt(root);
-      if (id === null || !ids.includes(id)) {
+      const linking = id === null ? [] : entriesLinking(ids, id, root);
+      if (linking.length === 0) {
         throw new PluginLinkError(`"${root}" is not linked into ${folder}.`, 404, { kind: 'not-linked', root });
       }
 
@@ -198,7 +200,7 @@ export class PluginLinksService {
         }
         revoked = true;
       }
-      await this.writeManifest(user, manifestAt, withLinkedSkillIds(manifestAt.manifest, ids.filter((other) => other !== id)));
+      await this.writeManifest(user, manifestAt, withLinkedSkillIds(manifestAt.manifest, ids.filter((other) => !linking.includes(other))));
       this.changed(manifestAt);
       return { root, revoked };
     });
@@ -224,7 +226,7 @@ export class PluginLinksService {
     return this.locks.runAll(this.lockKeys(folder, root), async () => {
       const manifestAt = await this.readManifest(folder);
       const id = await this.skillIdAt(root);
-      if (id === null || !linkedSkillIds(manifestAt.manifest).includes(id)) {
+      if (id === null || entriesLinking(linkedSkillIds(manifestAt.manifest), id, root).length === 0) {
         throw new PluginLinkError(`"${root}" is not linked into ${folder}.`, 404, { kind: 'not-linked', root });
       }
       if (!(await this.mayChangeRules(user.email, root))) {
@@ -486,4 +488,13 @@ export class PluginLinksService {
   setSpaces(places: Pick<ReleasedPlaces, 'of'>): void {
     this.places = places;
   }
+}
+
+/**
+ * The entries of a manifest that link the skill `id` kept at `root`: its id,
+ * or, in a manifest written before 1.0, its folder or a folder of skills
+ * above it.
+ */
+function entriesLinking(entries: readonly string[], id: string, root: string): string[] {
+  return entries.filter((entry) => entry === id || skillUnderRoot(root, entry));
 }

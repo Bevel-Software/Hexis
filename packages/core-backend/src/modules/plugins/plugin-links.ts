@@ -221,9 +221,17 @@ export class PluginLinkIndex implements IPluginLinkIndex {
     const pathOfId = new Map(skills.map((s) => [s.name, s.path]));
     for (const plugin of discovered) {
       const declared = plugin.linkedRoots;
-      const roots = plugin.linksAreManaged ? declared.flatMap((id) => pathOfId.get(id) ?? []) : declared;
+      // An entry that is no skill's id is read as a folder when skills are
+      // below it: a manifest written before 1.0 names the skill's folder, or
+      // a folder of skills. One that names neither is unresolved.
+      const asFolder = (entry: string): string[] => (skills.some((s) => skillUnderRoot(s.path, entry)) ? [entry] : []);
+      const roots = plugin.linksAreManaged
+        ? [...new Set(declared.flatMap((entry) => pathOfId.get(entry) ?? asFolder(entry)))]
+        : declared;
       const linkedSkills: string[] = [];
-      const unresolvedRoots: string[] = plugin.linksAreManaged ? declared.filter((id) => !pathOfId.has(id)) : [];
+      const unresolvedRoots: string[] = plugin.linksAreManaged
+        ? declared.filter((entry) => !pathOfId.has(entry) && asFolder(entry).length === 0)
+        : [];
       /** Which declared roots each linked skill arrives through. */
       const rootsOfSkill = new Map<string, string[]>();
       for (const root of roots) {

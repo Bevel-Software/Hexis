@@ -247,6 +247,24 @@ describe('PluginLinksService', () => {
     expect(commits()).toEqual([`${KB_DIR}/Plugins/GTM/plugin.json`]);
   });
 
+  it('a manifest from before 1.0 names folders, not ids: its skills stay linked, and unlink takes the folder entry out', async () => {
+    await write('Skills/Eng/access.md', '---\n---\nwrite:\n  - Mia <mia@x.io>\n');
+    // A folder of skills, as a 0.46 manifest linked it.
+    await write(
+      'Plugins/GTM/plugin.json',
+      '{\n  "name": "gtm",\n  "version": "1.0.0",\n  "extensions": { "software.bevel.hexis": { "skills": ["Skills/Eng"] } }\n}\n',
+    );
+    access.invalidate(wsId);
+    index.invalidate();
+
+    expect(await index.pluginsOf('Skills/Eng/deploy')).toMatchObject([{ name: 'gtm', linked: true }]);
+    expect(await index.pluginsOf('Skills/Eng/rollback')).toMatchObject([{ name: 'gtm', linked: true }]);
+
+    expect(await svc.unlink(manager, 'gtm', 'Skills/Eng/deploy')).toEqual({ root: 'Skills/Eng/deploy', revoked: true });
+    expect(JSON.parse(await read('Plugins/GTM/plugin.json')).extensions).toBeUndefined();
+    expect(await index.pluginsOf('Skills/Eng/rollback')).toEqual([]);
+  });
+
   it('unlink takes the grants away before the manifest: when the manifest cannot be committed the link is still listed, with no grant', async () => {
     await write('Skills/Eng/access.md', '---\n---\nwrite:\n  - Mia <mia@x.io>\n');
     await svc.link(manager, 'gtm', 'Skills/Eng/deploy');

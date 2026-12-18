@@ -468,7 +468,10 @@ describe('PluginProvisionService.deletePlugin', () => {
     await fs.writeFile(path.join(h.dir, KB, 'Plugins/teams/Deep/plugin.json'), '{"name":"deep"}');
     await fs.writeFile(path.join(h.dir, KB, 'Plugins/teams/Deep/access.md'), '---\n---\n');
     await expect(h.svc.createPlugin(USER, 'Deep')).rejects.toMatchObject({ status: 409 });
-    await expect(h.svc.createPlugin(USER, 'Deep')).rejects.toThrow('Plugins/teams/Deep');
+    // The refusal names the shared manifest name and not where the other plugin is.
+    const refused = await h.svc.createPlugin(USER, 'Deep').catch((err: Error) => err.message);
+    expect(refused).toContain('an existing plugin would share the manifest name "deep"');
+    expect(refused).not.toContain('teams');
   });
 
   it('a delete and a creation of one IDENTITY never overlap — even when the identity is not the folder path', async () => {
