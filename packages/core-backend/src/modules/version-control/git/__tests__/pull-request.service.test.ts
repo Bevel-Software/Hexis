@@ -25,20 +25,23 @@ function pr(overrides: Partial<PullRequestSummary>): PullRequestSummary {
 }
 
 /**
- * (ref, path) → set of emails that have write access at that point in the
- * access tree. Drives the `canWriteBatchAtRef` stub.
+ * (branch, path) → the emails a suite names as writers. The rules are the
+ * same on every branch, so the stub answers from the base branch's entry
+ * alone: what a suite states for a draft grants nothing.
  */
 type WritersByRefAndPath = Record<string, Record<string, string[]>>;
 
 function makeAccessControl(byRef: WritersByRefAndPath): IAccessControl {
   return {
     canWrite: async () => false,
-    canWriteBatch: async () => new Map(),
+    canWriteBatch: async (_ws: string, userEmail: string, paths: string[]) => {
+      const live = byRef['current-company-state'] ?? {};
+      const normalized = userEmail.trim().toLowerCase();
+      return new Map(paths.map((p) => [p, (live[p] ?? []).map((e) => e.toLowerCase()).includes(normalized)]));
+    },
     canRead: async () => true,
     canReadBatch: async () => new Map(),
     eligibleReaders: async () => ({ restricted: false, roles: [], users: [] }),
-    canReadAtRef: async () => null,
-    canReadBatchAtRef: async () => null,
     canDownload: async () => false,
     canOwner: async () => false,
     eligibleOwners: async () => ({ roles: [], users: [] }),
@@ -47,28 +50,9 @@ function makeAccessControl(byRef: WritersByRefAndPath): IAccessControl {
     eligibleWriterEmails: async () => new Map(),
     eligibleOwnerEmails: async () => new Map(),
     grantSources: async () => ({}),
-    invalidate: () => {},
-    canWriteAtRef: async () => null,
-    canWriteBatchAtRef: async (_ws, ref, userEmail, paths) => {
-      const result = new Map<string, boolean>();
-      const refMap = byRef[ref];
-      if (!refMap) {
-        for (const p of paths) result.set(p, false);
-        return result;
-      }
-      const normalized = userEmail.trim().toLowerCase();
-      for (const p of paths) {
-        const writers = refMap[p] ?? [];
-        result.set(p, writers.map((e) => e.toLowerCase()).includes(normalized));
-      }
-      return result;
-    },
-    eligibleWritersAtRef: async () => null,
-    eligibleWritersForPathsAtRef: async () => null,
     findEmailByHash: async () => null,
-    kbPrincipals: async () => ({ plugins: [], people: [] }),
-    validateRolesYaml: () => ({ ok: true }),
-  };
+    kbPrincipals: async () => ({ roles: [], groups: [], plugins: [], people: [] }),
+  } as unknown as IAccessControl;
 }
 
 function makeService(
@@ -123,7 +107,7 @@ describe('PullRequestService.listPrsForOwnerEmail', () => {
     expect(out.map((p) => p.number)).toEqual([1]);
   });
 
-  it('matches when the PR head broadens access to include the user (base does not)', async () => {
+  it('does not match on what a draft says of itself: a draft has no rules of its own', async () => {
     const { svc } = makeService(
       [
         pr({
@@ -137,15 +121,15 @@ describe('PullRequestService.listPrsForOwnerEmail', () => {
         'razvan/sme-basket-filter': {
           'Knowledge/Processes/Basket.md': [USER],
         },
-        // Base grants no one — empty map.
+        // The rules grant no one.
       },
     );
 
     const out = await svc.listPrsForOwnerEmail('ws', USER);
-    expect(out.map((p) => p.number)).toEqual([23]);
+    expect(out).toEqual([]);
   });
 
-  it('matches when the base branch grants the user write (the PR head removes it)', async () => {
+  it('matches when the rules grant the user write on a path the request touches', async () => {
     const { svc } = makeService(
       [
         pr({
@@ -158,7 +142,6 @@ describe('PullRequestService.listPrsForOwnerEmail', () => {
         'current-company-state': {
           'Knowledge/Foo.md': [USER],
         },
-        // Head removed them — no entry.
       },
     );
 
@@ -276,6 +259,7 @@ describe('PullRequestService.listPrsByState', () => {
     const atCommit = vi.fn(async () => answer(changedPaths));
     const git = {
       changedPathsAndPairsForPr: forPr,
+      readChangedPathsTogether: async () => undefined,
       changedPathsAndPairsOfAppliedChange: atCommit,
     } as unknown as GitService;
     const svc = new PullRequestService(db, workspace, makeAccessControl({}), git);

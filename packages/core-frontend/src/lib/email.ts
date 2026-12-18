@@ -11,7 +11,7 @@
 export const EMAIL_RE = /^[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+$/;
 
 /**
- * The roles.yaml grammar prefix for a group REFERENCE (`group:<name>`) —
+ * The prefix of a group REFERENCE in a role's members (`group:<name>`) —
  * never a member email. The backend refuses `group:`-prefixed member values
  * (a `group:lee@x.io` would pass the email regex and land a dead ref);
  * member inputs mirror that refusal with an inline hint instead of a round

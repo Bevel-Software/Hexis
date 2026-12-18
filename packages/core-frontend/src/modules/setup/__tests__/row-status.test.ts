@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   auditStatus,
-  knowledgeStatus,
   notSavedNote,
   retentionInForce,
   signOnStatus,
@@ -10,28 +9,6 @@ import {
 
 /** Every line of the Specification's status table, in its words. */
 describe('the status of a closed row', () => {
-  it('Knowledge, skills & tools: the host and path of the repository, without scheme or .git', () => {
-    expect(knowledgeStatus({ address: 'https://github.com/acme/knowledge-base.git' })).toEqual({
-      text: 'Connected to github.com/acme/knowledge-base',
-    });
-    expect(knowledgeStatus({ address: 'https://x-access-token@git.example.com:8443/acme/kb/' }).text).toBe(
-      'Connected to git.example.com:8443/acme/kb',
-    );
-    expect(knowledgeStatus({ address: 'git@gitlab.com:acme/kb.git' }).text).toBe('Connected to gitlab.com/acme/kb');
-    expect(knowledgeStatus({ githubRepository: 'acme/kb', address: '' }).text).toBe('Connected to github.com/acme/kb');
-    expect(knowledgeStatus({ managed: true }).waits).toBeFalsy();
-  });
-
-  it('never names a credential written into the address', () => {
-    const shown = (address: string) => knowledgeStatus({ address }).text;
-    expect(shown('https://user:s3cret@git.example.com/acme/kb.git')).toBe('Connected to git.example.com/acme/kb');
-    // An address no URL parser takes still never shows what precedes its `@`.
-    expect(shown('https://user:s3cret@')).not.toContain('s3cret');
-    expect(shown('https://user:s3cret@ bad host/acme/kb')).not.toContain('s3cret');
-    // One written without a scheme parses as a URL with no host: read the same way.
-    expect(shown('user:s3cret@git.example.com/acme/kb.git')).toBe('Connected to git.example.com/acme/kb');
-  });
-
   it('Single sign-on: verified, waiting for a first sign-in, or not set up', () => {
     expect(signOnStatus('verified', 'Okta')).toEqual({ text: 'Okta, verified' });
     expect(signOnStatus('unverified', 'Okta')).toEqual({ text: 'Okta, sign in once to verify', waits: true });

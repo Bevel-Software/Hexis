@@ -1,13 +1,36 @@
 import { describe, it, expect, vi } from 'vitest';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
+const DEFAULT_BRANCH = testKbContext().landingBranch;
 import { FileChangeNotifier } from '../../modules/kb-fs/file-change-notifier.js';
 import { VersionControlEventBus } from '../../modules/version-control/index.js';
 import { registerCatalogCacheInvalidation } from '../catalog-cache-invalidation.js';
-import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { testKbContext } from '../../__tests__/kb-context.js';
 import { MemorySignalHub } from '../../__tests__/memory-signal-hub.js';
+import { spaceHolding, type SpaceView } from '../../modules/spaces/index.js';
+import { repositoryKeyOfBranch } from '../../shared/workspace-id.js';
 
 const KB_DIR = 'knowledge-base';
+
+const view = (name: string, repositoryKey: string, folder: string, app: SpaceView['app']): SpaceView => ({
+  id: `id-${name}`, app, name, kind: 'space', ownerUserId: null, repositoryKey, folder, formerNames: [],
+} as SpaceView);
+/**
+ * A deployment from before spaces (the first repository's `Plugins/`,
+ * `Skills/` and `KnowledgeBase/`) plus a repository `docs` (default
+ * branch `trunk`) holding a Skills & Tools space `tools/` and a Knowledge
+ * space `wiki/`.
+ */
+const SPACES: SpaceView[] = [
+  view('Plugins', 'primary', 'Plugins', 'skills'),
+  view('Skills', 'primary', 'Skills', 'skills'),
+  view('KnowledgeBase', 'primary', 'KnowledgeBase', 'knowledge'),
+  view('Tools', 'docs', 'tools', 'skills'),
+  view('Wiki', 'docs', 'wiki', 'knowledge'),
+];
+/** As the composition root wires it, over `SPACES`. */
+const inSkillsSpace = (branch: string, workspacePath: string): boolean => {
+  const below = workspacePath.startsWith(`${KB_DIR}/`) ? workspacePath.slice(KB_DIR.length + 1) : null;
+  return below !== null && spaceHolding(SPACES, repositoryKeyOfBranch(branch), below)?.app === 'skills';
+};
 
 const USER = {
   id: 'u1',
@@ -27,23 +50,33 @@ function setup() {
     { invalidateLocal: vi.fn(), invalidate: vi.fn() },
     { invalidateLocal: vi.fn(), invalidate: vi.fn() },
   ];
-  const accessControl = { invalidateLocal: vi.fn(), invalidate: vi.fn() };
+  const kb = testKbContext({ kbDirName: KB_DIR });
+  kb.applyRepositories(new Map([['docs', 'trunk'], ['notes', 'trunk']]));
+  let learned = () => {};
   const off = registerCatalogCacheInvalidation({
     eventBus,
     fileChangeNotifier,
-    kb: testKbContext({ kbDirName: KB_DIR }),
+    kb,
     catalogs,
-    accessControl,
+    inSkillsSpace,
+    holdsSkillsSpace: (branch) => SPACES.some((space) => space.app === 'skills' && space.repositoryKey === repositoryKeyOfBranch(branch)),
+    repositories: {
+      onLoaded: (listener) => {
+        learned = listener;
+        return () => {
+          learned = () => {};
+        };
+      },
+    },
   });
   /** How many times EVERY catalog was dropped — they are only ever dropped together. */
   const drops = () => {
     for (const c of catalogs) expect(c.invalidate).not.toHaveBeenCalled();
-    expect(accessControl.invalidate).not.toHaveBeenCalled();
     const counts = catalogs.map((c) => c.invalidateLocal.mock.calls.length);
     expect(new Set(counts).size).toBe(1);
     return counts[0];
   };
-  return { eventBus, fileChangeNotifier, drops, off, accessControl };
+  return { eventBus, fileChangeNotifier, drops, off, repositoriesLoaded: () => learned() };
 }
 
 describe('registerCatalogCacheInvalidation', () => {
@@ -109,6 +142,26 @@ describe('registerCatalogCacheInvalidation', () => {
       expect(drops()).toBe(1);
     });
 
+    describe('drops for a Skills & Tools space and not for a Knowledge space, in every repository alike', () => {
+      const cases: Array<[string, string, string, number]> = [
+        ['a Skills space of the first repository', DEFAULT_BRANCH, `${KB_DIR}/Skills/coding/SKILL.md`, 1],
+        ['a Knowledge space of the first repository', DEFAULT_BRANCH, `${KB_DIR}/KnowledgeBase/Note.md`, 0],
+        ['a Skills space of another repository', '~docs~trunk', `${KB_DIR}/tools/x/y.tool`, 1],
+        ['a Knowledge space of another repository', '~docs~trunk', `${KB_DIR}/wiki/Note.md`, 0],
+        ['a path of another repository in no space', '~docs~trunk', `${KB_DIR}/README.md`, 0],
+        ['a Skills space of another repository, on a draft', '~docs~alice/x', `${KB_DIR}/tools/x/y.tool`, 0],
+        // `Skills/` is a Skills space of the FIRST repository only: in docs it is nothing.
+        ["the first repository's Skills folder name, in another repository", '~docs~trunk', `${KB_DIR}/Skills/a/SKILL.md`, 0],
+      ];
+      for (const [what, branch, path, expected] of cases) {
+        it(what, () => {
+          const { fileChangeNotifier, drops } = setup();
+          fileChangeNotifier.emit({ workspaceId: 'ws', branch, paths: [path], byUser: USER });
+          expect(drops()).toBe(expected);
+        });
+      }
+    });
+
     it('ignores commits on other branches, and commits outside Plugins/', () => {
       const { fileChangeNotifier, drops } = setup();
       fileChangeNotifier.emit({
@@ -145,6 +198,23 @@ describe('registerCatalogCacheInvalidation', () => {
     it('drops the catalogs when the default tree changes (write or post-merge pull alike)', () => {
       const { eventBus, drops } = setup();
       eventBus.emit({ kind: 'fs-tree-changed', workspaceId: 'ws', branch: DEFAULT_BRANCH });
+      expect(drops()).toBe(1);
+    });
+
+    it('keeps them when the tree that changed belongs to a repository with no Skills & Tools space', () => {
+      const { eventBus, drops } = setup();
+      eventBus.emit({ kind: 'fs-tree-changed', workspaceId: 'ws', branch: '~notes~trunk' });
+      expect(drops()).toBe(0);
+      eventBus.emit({ kind: 'fs-tree-changed', workspaceId: 'ws', branch: '~docs~trunk' });
+      expect(drops()).toBe(1);
+    });
+
+    it('drops them when the repositories are read again, until it is switched off', () => {
+      const { repositoriesLoaded, drops, off } = setup();
+      repositoriesLoaded();
+      expect(drops()).toBe(1);
+      off();
+      repositoriesLoaded();
       expect(drops()).toBe(1);
     });
 
@@ -191,33 +261,6 @@ describe('registerCatalogCacheInvalidation', () => {
     });
   });
 
-  /**
-   * The read gate goes with them. Every catalog here is ACL-filtered, and a
-   * skill's or a manual's own `read:` frontmatter lives in the very file the
-   * commit rewrote — but the batch gate memoizes those own-entry rules per
-   * workspace for five minutes. A fresh catalog resolved through a stale gate
-   * is the pair disagreeing: a revoked skill still loadable by name, a
-   * just-granted one still missing from the listing, for the rest of the memo.
-   */
-  it('drops the access gate for the default workspace with them', () => {
-    const { fileChangeNotifier, eventBus, drops, accessControl } = setup();
-    fileChangeNotifier.emit({
-      workspaceId: 'ws',
-      branch: DEFAULT_BRANCH,
-      paths: [`${KB_DIR}/Skills/Ops/rfi/SKILL.md`],
-      byUser: USER,
-    });
-    expect(drops()).toBe(1);
-    expect(accessControl.invalidateLocal).toHaveBeenCalledExactlyOnceWith(workspaceIdForBranch(DEFAULT_BRANCH));
-
-    eventBus.emit({ kind: 'fs-tree-changed', workspaceId: 'ws', branch: DEFAULT_BRANCH });
-    expect(accessControl.invalidateLocal).toHaveBeenCalledTimes(2);
-
-    // And not for a branch these catalogs never read.
-    eventBus.emit({ kind: 'fs-tree-changed', workspaceId: 'ws2', branch: 'agent/draft' });
-    expect(accessControl.invalidateLocal).toHaveBeenCalledTimes(2);
-  });
-
   it('with several server-workers, a change on one drops the catalogs of every one, once each', async () => {
     const hub = new MemorySignalHub();
     const worker = (name: string) => {
@@ -225,15 +268,13 @@ describe('registerCatalogCacheInvalidation', () => {
       const eventBus = new VersionControlEventBus(signal);
       const fileChangeNotifier = new FileChangeNotifier(signal);
       const catalog = { invalidateLocal: vi.fn() };
-      const accessControl = { invalidateLocal: vi.fn() };
       registerCatalogCacheInvalidation({
         eventBus,
         fileChangeNotifier,
         kb: testKbContext({ kbDirName: KB_DIR }),
         catalogs: [catalog],
-        accessControl,
       });
-      return { eventBus, fileChangeNotifier, catalog, accessControl };
+      return { eventBus, fileChangeNotifier, catalog };
     };
     const a = worker('a');
     const b = worker('b');
@@ -249,7 +290,6 @@ describe('registerCatalogCacheInvalidation', () => {
     expect(b.catalog.invalidateLocal).not.toHaveBeenCalled();
     await hub.settled();
     expect(b.catalog.invalidateLocal).toHaveBeenCalledTimes(1);
-    expect(b.accessControl.invalidateLocal).toHaveBeenCalledTimes(1);
 
     // Bytes hit the default tree through worker b.
     b.eventBus.emit({ kind: 'fs-tree-changed', workspaceId: 'ws', branch: DEFAULT_BRANCH });

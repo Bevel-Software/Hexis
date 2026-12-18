@@ -104,11 +104,10 @@ describe('the state several server-workers share, at its chokepoints', () => {
     expect(filesWith(files, /\.retryFollowed\(\)/)).toEqual(['core/worker-state.ts']);
     expect(filesWith(files, /\.sayGapIfOwed\(\)/)).toEqual(['core/worker-state.ts']);
     // The modules that keep a copy of shared state, and the helper they
-    // share: none sets a timer.
+    // share: none sets a timer. (`core/applied-everywhere.ts` is gone since 2f50f8f85.)
     for (const file of [
       'modules/settings/deployment-settings.service.ts',
       'modules/workspace/startup/shared-startup-phase.ts',
-      'core/applied-everywhere.ts',
     ]) {
       const text = files.find(([name]) => name === file)![1];
       expect(text, file).not.toMatch(/setTimeout\(|setInterval\(/);

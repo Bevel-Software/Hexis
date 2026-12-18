@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { DEFAULT_BRANCH, type FileTreeEntry } from '@bevel-software/platform-shared';
+import { cleanup, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { configureSpaces } from '../../../__tests__/space-addresses';
+import { makeWorkspaceFixture } from '../../../__tests__/workspace-fixture';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { useState, type ReactNode } from 'react';
 import {
@@ -27,11 +29,13 @@ vi.mock('../hooks/useLibraryData', () => ({ useLibraryData: dataMock.useLibraryD
 const pluginsMock = vi.hoisted(() => ({
   listPlugins: vi.fn(),
   listJoinRequests: vi.fn(),
+  createPlugin: vi.fn(),
 }));
 vi.mock('../services/plugins.api', () => ({
   listPlugins: pluginsMock.listPlugins,
   listJoinRequests: pluginsMock.listJoinRequests,
-  reconcileJoinRequest: vi.fn(),
+  createPlugin: pluginsMock.createPlugin,
+  answerJoinRequest: vi.fn(),
   requestPluginAccess: vi.fn(),
   // The plugin page repairs its links on open for a manager; these fixtures
   // are members, so it never fires — but the module still has to export it.
@@ -39,10 +43,22 @@ vi.mock('../services/plugins.api', () => ({
   AlreadyReadableError: class AlreadyReadableError extends Error {},
 }));
 
+// The file view an item of a space kept in its own repository opens on: its
+// behaviour lives with the workspace tests, and it needs the git wiring.
+vi.mock('../../workspace/components/FileRoute', () => ({ FileRoute: () => <div aria-label="file-view" /> }));
+
 const teamsMock = vi.hoisted(() => ({ listTeams: vi.fn() }));
 vi.mock('../services/teams.api', () => ({ listTeams: teamsMock.listTeams }));
 // The sidebar's change-request dock pulls in git wiring these routes do not exercise.
 vi.mock('../../git/components/PullRequestsForMe', () => ({ PullRequestsForMe: () => null }));
+
+// A skill's own address is under this surface, so a redirect to it draws the
+// skill page here. The page is a marker: its behaviour lives in its own tests.
+vi.mock('../components/skill-page/SkillPage', () => ({
+  SkillPage: ({ name, activeFile }: { name?: string; activeFile?: string }) => (
+    <div aria-label="skill-page">{`${name}::${activeFile}`}</div>
+  ),
+}));
 
 const toolPageMock = vi.hoisted(() => ({ useToolPage: vi.fn() }));
 vi.mock('../hooks/useToolPage', () => ({ useToolPage: toolPageMock.useToolPage }));
@@ -62,11 +78,11 @@ vi.mock('../../access/api', async (importOriginal) => {
       downloaders: { roles: [], users: [] },
       sources: {},
     }),
-    fetchAccessOverrides: vi.fn().mockResolvedValue({ overrides: [], truncated: false }),
   };
 });
 
 import { LibraryRoutes } from '../routes/LibraryRoutes';
+import { SpacesContext, type ReachableSpace, type SpacesState } from '../../spaces';
 import { withAuth, TEST_PERSONAL_GROUP } from './auth-harness';
 
 /** A tool as the catalog carries it — the shape the stubbed data hook answers with, nothing another module exports. */
@@ -116,7 +132,7 @@ const PLUGINS: PluginSummary[] = [
     writers: { roles: ['Admin'], users: [] },
     readers: { restricted: true, roles: ['GTM Team'], users: [] },
     hasRequested: false,
-    requestNumber: null,
+    requestId: null,
   },
 ];
 
@@ -144,21 +160,25 @@ function LocationProbe() {
   return <div aria-label="pathname">{location.pathname}{location.search}{location.hash}</div>;
 }
 
-function wrap(children: ReactNode) {
+function wrap(children: ReactNode, fileTree?: FileTreeEntry) {
   const adminValue = {
     isAdmin: false,
     unreadCount: 0,
     lastSeen: null,
     markSeen: vi.fn(),
     refresh: vi.fn(),
-    rolesConfigCorrupted: false,
-    rolesConfigErrors: [],
-    runRolesRecovery: vi.fn(),
   };
-  const workspaceValue = {
-    workspaceId: 'target-company-state',
-    kbDirName: 'knowledge-base',
-  } as unknown as WorkspaceContextValue;
+  // With a tree, the whole workspace a sidebar tree draws from.
+  const workspaceValue = fileTree
+    ? makeWorkspaceFixture({ workspaceId: '~primary~target-company-state', workspaceBranch: '~primary~target-company-state', kbDirName: 'knowledge-base', fileTree })
+    : ({
+        workspaceId: '~primary~target-company-state',
+        // The sidebar reads where the workspace is, and may move it to the open space's repository.
+        workspaceBranch: '~primary~target-company-state',
+        setPersistenceBranch: () => {},
+        hasUnsavedFileChanges: false,
+        kbDirName: 'knowledge-base',
+      } as unknown as WorkspaceContextValue);
   return (
     <AdminContext.Provider value={adminValue}>
       <WorkspaceContext.Provider value={workspaceValue}>{withAuth(children)}</WorkspaceContext.Provider>
@@ -197,11 +217,14 @@ describe('LibraryRoutes', () => {
     expect(await screen.findByRole('heading', { name: 'Everything', level: 1 })).toBeInTheDocument();
     expect(within(nav()).getByRole('button', { name: /^Everything/ })).toHaveAttribute('aria-current', 'true');
     expect(within(nav()).getByRole('button', { name: /^Owned by me/ })).toHaveAttribute('aria-current', 'false');
-    // The plugin rows: the caller's own space first, then the index.
+    // The plugin rows are the index alone: no personal row leads them any more (D121).
     expect(await within(main()).findByRole('heading', { name: 'Plugins', level: 2 })).toBeInTheDocument();
-    expect(within(main()).getByRole('button', { name: new RegExp(`^${TEST_PERSONAL_GROUP}`) })).toBeInTheDocument();
     expect(within(main()).getByRole('button', { name: /^GTM/ })).toBeInTheDocument();
+    expect(within(main()).queryByRole('button', { name: new RegExp(`^${TEST_PERSONAL_GROUP}`) })).toBeNull();
+    expect(screen.queryByText(TEST_PERSONAL_GROUP)).toBeNull();
     expect(screen.getByTestId('library-card-skill-outreach')).toBeInTheDocument();
+    // An item in no plugin is still a card of Everything.
+    expect(screen.getByTestId('library-card-skill-scratch')).toBeInTheDocument();
   });
 
   /**
@@ -215,7 +238,6 @@ describe('LibraryRoutes', () => {
     ['Everything', '/skills-and-tools', 'Everything'],
     ['a group', '/skills-and-tools/teams/GTM%20Team', 'GTM Team'],
     ['a plugin', '/skills-and-tools/plugins/GTM', 'GTM'],
-    ['your own space', '/skills-and-tools/yours', TEST_PERSONAL_GROUP],
   ])('the title of %s keeps its ink', async (_what, path, heading) => {
     renderAt(path);
     await screen.findByRole('heading', { name: heading, level: 1 });
@@ -239,12 +261,6 @@ describe('LibraryRoutes', () => {
     expectTitleKeepsItsInk(screen.getByTestId(PAGE_HEADER_TESTID));
   });
 
-  it('sends the old /everything address to the root, where the same page lives', async () => {
-    renderAt('/skills-and-tools/everything');
-    await waitFor(() => expect(pathname()).toBe('/skills-and-tools'));
-    expect(await screen.findByRole('heading', { name: 'Everything', level: 1 })).toBeInTheDocument();
-  });
-
   it('/skills-and-tools/owned selects Owned by me', async () => {
     pluginsMock.listPlugins.mockResolvedValue([
       ...PLUGINS,
@@ -259,17 +275,15 @@ describe('LibraryRoutes', () => {
     expect(await within(main()).findByRole('button', { name: /^GTM/ })).toBeInTheDocument();
     expect(within(main()).queryByRole('button', { name: /^Ops/ })).toBeNull();
     expect(within(main()).queryByRole('button', { name: /^Product/ })).toBeNull();
+    // No personal row leads Owned by me either.
+    expect(within(main()).queryByRole('button', { name: new RegExp(`^${TEST_PERSONAL_GROUP}`) })).toBeNull();
+    expect(screen.queryByText(TEST_PERSONAL_GROUP)).toBeNull();
   });
 
-  it("/skills-and-tools/yours is the caller's own plugin, as a plugin page", async () => {
+  it('/skills-and-tools/yours, the old personal plugin page, lands on the personal Skills & Tools space', async () => {
     renderAt('/skills-and-tools/yours');
-    expect(await screen.findByRole('heading', { name: TEST_PERSONAL_GROUP, level: 1 })).toBeInTheDocument();
-    // Your own space is not a group: no nav row for it, and nothing else lights up.
-    expect(within(nav()).queryByRole('button', { name: new RegExp(`^${TEST_PERSONAL_GROUP}`) })).toBeNull();
-    expect(within(nav()).queryByRole('button', { current: true })).toBeNull();
-    expect(screen.getByRole('heading', { name: 'Skills', level: 2 })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Tools', level: 2 })).toBeInTheDocument();
-    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toBeInTheDocument();
+    await waitFor(() => expect(pathname()).toBe('/personal/skills'));
+    expect(screen.queryByRole('heading', { name: TEST_PERSONAL_GROUP })).toBeNull();
   });
 
   it('lists the teams in the nav, and a team row opens what that team can use', async () => {
@@ -366,7 +380,7 @@ describe('LibraryRoutes', () => {
         writers: { roles: [], users: [] },
         readers: { restricted: true, roles: [], users: [] },
         hasRequested: false,
-        requestNumber: null,
+        requestId: null,
       },
     ]);
     renderAt('/skills-and-tools');
@@ -387,7 +401,7 @@ describe('LibraryRoutes', () => {
     }
   });
 
-  it('marks a plugin Private on its row when its access.md says so — and your own space always', async () => {
+  it('marks a plugin Private on its row when its access.md says so', async () => {
     pluginsMock.listPlugins.mockResolvedValue([
       ...PLUGINS,
       { ...PLUGINS[0]!, name: 'Mine', folders: ['Plugins/Mine'], canWrite: false, isOwner: false, isPrivate: true },
@@ -399,12 +413,11 @@ describe('LibraryRoutes', () => {
     const gtm = within(main()).getByRole('button', { name: /^GTM/ });
     expect(within(gtm).getByText('Owner')).toBeInTheDocument();
     expect(within(gtm).queryByText('Private')).toBeNull();
-    // The personal space is private by construction.
-    const own = within(main()).getByRole('button', { name: new RegExp(`^${TEST_PERSONAL_GROUP}`) });
-    expect(within(own).getByText('Private')).toBeInTheDocument();
+    // And no personal row stands beside them.
+    expect(within(main()).queryByRole('button', { name: new RegExp(`^${TEST_PERSONAL_GROUP}`) })).toBeNull();
   });
 
-  it('sends the old /plugins index path home, where Everything lives now', async () => {
+  it('sends /plugins alone home: a plugin has a page, the word has none', async () => {
     renderAt('/skills-and-tools/plugins');
     await waitFor(() => expect(pathname()).toBe('/skills-and-tools'));
     expect(await screen.findByRole('heading', { name: 'Everything', level: 1 })).toBeInTheDocument();
@@ -463,40 +476,23 @@ describe('LibraryRoutes', () => {
     expect(screen.getByTestId('library-card-skill-pricing')).toBeInTheDocument();
   });
 
-  it('redirects a legacy /groups/:plugin deep link to the plugin page', async () => {
-    // The pre-rename URL shape. Links to it exist in the wild; without the
-    // alias the `*` fallback would send them home instead of to the plugin.
-    renderAt('/skills-and-tools/groups/GTM');
-    await waitFor(() => expect(pathname()).toBe('/skills-and-tools/plugins/GTM'));
-    expect(await screen.findByRole('heading', { name: 'GTM', level: 1 })).toBeInTheDocument();
-  });
-
-  it('redirects a legacy /groups link with a URL-hostile name, encoding intact', async () => {
-    dataMock.useLibraryData.mockReturnValue({
-      ...CATALOG,
-      skills: [{ name: 'pricing', description: '', path: 'Plugins/Sales & Ops/pricing' }],
-      tools: [],
-    });
-    renderAt(`/skills-and-tools/groups/${encodeURIComponent('Sales & Ops')}`);
-    await waitFor(() =>
-      expect(pathname()).toBe(`/skills-and-tools/plugins/${encodeURIComponent('Sales & Ops')}`),
-    );
-  });
-
-  it('sends the legacy /groups index home, like /plugins', async () => {
-    renderAt('/skills-and-tools/groups');
+  // No address from an older scheme is read: each is an unknown address, and goes home.
+  it.each([
+    '/skills-and-tools/everything',
+    '/skills-and-tools/groups',
+    '/skills-and-tools/groups/GTM',
+    '/skills-and-tools/spaces/sp-plugins',
+    `/skills-and-tools/${DEFAULT_BRANCH}/knowledge-base/Plugins/GTM/outreach/SKILL.md`,
+  ])('sends the retired address %s home', async (address) => {
+    renderAt(address);
     await waitFor(() => expect(pathname()).toBe('/skills-and-tools'));
   });
 
-  it('/skills-and-tools/tools/:slug redirects to the canonical workspace URL, hash intact', async () => {
-    // The legacy address is the OAuth callback's landing target, so the
-    // redirect must carry the `#…` outcome fragment to the canonical page.
+  it("/skills-and-tools/tools/:slug redirects to the tool's own address, hash intact", async () => {
+    // The by-slug address is the OAuth callback's landing target, so the
+    // redirect must carry the `#…` outcome fragment to the tool's page.
     renderAt('/skills-and-tools/tools/heyreach#authorized');
-    await waitFor(() =>
-      expect(pathname()).toBe(
-        `/workspace/${DEFAULT_BRANCH}/knowledge-base/Plugins/GTM/heyreach.tool#authorized`,
-      ),
-    );
+    await waitFor(() => expect(pathname()).toBe('/skills-and-tools/Plugins/GTM/heyreach.tool#authorized'));
   });
 
   it('redirects an mcp-declared tool to its mcp.json URL with `?server=`, hash intact', async () => {
@@ -512,26 +508,22 @@ describe('LibraryRoutes', () => {
     });
     renderAt('/skills-and-tools/tools/granola#authorized=granola_KEY');
     await waitFor(() =>
-      expect(pathname()).toBe(
-        `/workspace/${DEFAULT_BRANCH}/knowledge-base/Plugins/Everyone/mcp.json?server=granola#authorized=granola_KEY`,
-      ),
+      expect(pathname()).toBe('/skills-and-tools/Plugins/Everyone/mcp.json?server=granola#authorized=granola_KEY'),
     );
   });
 
-  it("/skills-and-tools/skills/:name redirects to the skill's canonical workspace URL", async () => {
+  it("/skills-and-tools/skills/:name redirects to the skill's own address", async () => {
     renderAt('/skills-and-tools/skills/outreach');
-    await waitFor(() =>
-      expect(pathname()).toBe(`/workspace/${DEFAULT_BRANCH}/knowledge-base/Plugins/GTM/outreach/SKILL.md`),
-    );
+    await waitFor(() => expect(pathname()).toBe('/skills-and-tools/Plugins/GTM/outreach/SKILL.md'));
+    // And that address draws the skill's page, on the file it names.
+    expect(await screen.findByLabelText('skill-page')).toHaveTextContent('outreach::SKILL.md');
   });
 
-  it('an integration card navigates to the canonical workspace URL, not a dialog', async () => {
+  it("an integration card navigates to the tool's own address, not a dialog", async () => {
     renderAt('/skills-and-tools');
     fireEvent.click(await screen.findByRole('button', { name: /^heyreach/ }));
 
-    await waitFor(() =>
-      expect(pathname()).toBe(`/workspace/${DEFAULT_BRANCH}/knowledge-base/Plugins/GTM/heyreach.tool`),
-    );
+    await waitFor(() => expect(pathname()).toBe('/skills-and-tools/Plugins/GTM/heyreach.tool'));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
@@ -549,9 +541,7 @@ describe('LibraryRoutes', () => {
     renderAt('/skills-and-tools');
     fireEvent.click(await screen.findByRole('button', { name: /^granola/ }));
     await waitFor(() =>
-      expect(pathname()).toBe(
-        `/workspace/${DEFAULT_BRANCH}/knowledge-base/Plugins/Everyone/mcp.json?server=granola`,
-      ),
+      expect(pathname()).toBe('/skills-and-tools/Plugins/Everyone/mcp.json?server=granola'),
     );
   });
 
@@ -593,11 +583,11 @@ describe('LibraryRoutes', () => {
     expect(await screen.findByTestId('library-card-skill-outreach')).toBeInTheDocument();
   });
 
-  it('keeps the own-space row on screen while the plugin index is still loading', async () => {
+  it('shows the rows the catalog proves while the plugin index is still loading, and no personal row', async () => {
     pluginsMock.listPlugins.mockReturnValue(new Promise<PluginSummary[]>(() => {}));
     renderAt('/skills-and-tools');
     expect(await screen.findByText('Loading plugins…')).toBeInTheDocument();
-    expect(within(main()).getByRole('button', { name: new RegExp(`^${TEST_PERSONAL_GROUP}`) })).toBeInTheDocument();
+    expect(within(main()).queryByRole('button', { name: new RegExp(`^${TEST_PERSONAL_GROUP}`) })).toBeNull();
     // And what the catalog proves is there is a row already: the index is not the only witness.
     expect(within(main()).getByRole('button', { name: /^GTM/ })).toBeInTheDocument();
   });
@@ -823,5 +813,380 @@ describe('LibraryRoutes — Connect your tools', () => {
       }),
     );
     expect(await screen.findByRole('button', { name: /1 integration needs setup/ })).toBeInTheDocument();
+  });
+});
+
+/**
+ * The spaces of Skills & Tools. The layout reads them from the spaces
+ * context, so these tests give it a list and look at the sidebar and the
+ * pages. Every test above runs with no list at all, which is the sidebar
+ * and the page as they were before spaces.
+ */
+describe('LibraryRoutes: spaces', () => {
+  const firstSpace = (over: Partial<ReachableSpace>): ReachableSpace => ({
+    id: 'sp-skills',
+    app: 'skills',
+    name: 'Skills',
+    description: '',
+    owned: false,
+    kind: 'space',
+    source: 'hexis',
+    repositoryKey: 'primary',
+    defaultBranch: DEFAULT_BRANCH,
+    folder: 'Skills',
+    mirror: null,
+    ...over,
+  });
+  const SKILLS = firstSpace({});
+  const PLUGINS_SPACE = firstSpace({ id: 'sp-plugins', name: 'Plugins', folder: 'Plugins' });
+  const OF_KNOWLEDGE = firstSpace({ id: 'sp-kb', app: 'knowledge', name: 'KnowledgeBase', folder: 'KnowledgeBase' });
+
+  /** `known`: whether the list was read (D114); an unread list draws the sidebar of before spaces. */
+  function renderWithSpaces(path: string, spaces: ReachableSpace[], mayManage = false, fileTree?: FileTreeEntry, known = true) {
+    const state: SpacesState = { spaces, mayManage, loading: false, known, refresh: async () => {}, put: () => {} };
+    // As the spaces provider does with each list: these are the spaces an address can name.
+    configureSpaces(spaces);
+    return render(
+      <MemoryRouter initialEntries={[path]}>
+        <SpacesContext.Provider value={state}>
+          {wrap(
+            <Routes>
+              <Route path="/skills-and-tools/*" element={<LibraryRoutes />} />
+            </Routes>,
+            fileTree,
+          )}
+        </SpacesContext.Provider>
+        <LocationProbe />
+      </MemoryRouter>,
+    );
+  }
+
+  beforeEach(() => {
+    window.localStorage.removeItem('bevel-library-sidebar-view');
+    dataMock.useLibraryData.mockReturnValue(CATALOG);
+    pluginsMock.listPlugins.mockResolvedValue(PLUGINS);
+    teamsMock.listTeams.mockResolvedValue(TEAMS);
+    toolPageMock.useToolPage.mockReturnValue(TOOL_PAGE_STATE);
+    pluginsMock.listJoinRequests.mockResolvedValue([]);
+  });
+
+  it('lists the spaces of this app below Everything and Owned by me, in place of the groups', async () => {
+    renderWithSpaces('/skills-and-tools', [SKILLS, PLUGINS_SPACE, OF_KNOWLEDGE]);
+    await screen.findByRole('heading', { name: 'Everything', level: 1 });
+
+    const rows = within(nav()).getAllByRole('button');
+    expect(rows[0]).toHaveAccessibleName('Everything');
+    expect(rows[1]).toHaveAccessibleName(/^Owned by me/);
+    const list = within(nav()).getByTestId('space-list');
+    expect(within(list).getByRole('button', { name: 'Skills' })).toBeInTheDocument();
+    expect(within(list).getByRole('button', { name: 'Plugins' })).toBeInTheDocument();
+    // A space of Knowledge is not a space of this app.
+    expect(within(list).queryByText('KnowledgeBase')).toBeNull();
+    // The groups left the sidebar: they are a filter on the page now.
+    expect(within(nav()).queryByRole('tablist', { name: 'Sidebar view' })).toBeNull();
+    expect(within(nav()).queryByRole('button', { name: /GTM Team/ })).toBeNull();
+    // Nobody is offered what they may not do.
+    expect(within(nav()).queryByRole('button', { name: 'New space' })).toBeNull();
+  });
+
+  it('keeps the groups in the sidebar, and no group filter, when the list of spaces could not be read', async () => {
+    renderWithSpaces('/skills-and-tools', [], true, undefined, false);
+    await screen.findByRole('heading', { name: 'Everything', level: 1 });
+    expect(within(nav()).getByRole('tablist', { name: 'Sidebar view' })).toBeInTheDocument();
+    expect(await within(nav()).findByRole('button', { name: /GTM Team/ })).toBeInTheDocument();
+    expect(within(nav()).queryByTestId('space-list')).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Group' })).toBeNull();
+    expect(within(main()).queryByRole('region', { name: 'Spaces' })).toBeNull();
+  });
+
+  // A new deployment starts with no space (D114): the list, read and empty,
+  // is drawn, since that is where the first space is made.
+  it('draws the list of spaces with nothing in it once the list is read and holds no space of this app', async () => {
+    renderWithSpaces('/skills-and-tools', [OF_KNOWLEDGE], true);
+    await screen.findByRole('heading', { name: 'Everything', level: 1 });
+    const list = within(nav()).getByTestId('space-list');
+    expect(list.querySelectorAll('[data-space-row]')).toHaveLength(0);
+    expect(within(list).queryByText('KnowledgeBase')).toBeNull();
+    expect(within(nav()).getAllByRole('button', { name: 'New space' }).length).toBeGreaterThan(0);
+    expect(within(nav()).queryByRole('tablist', { name: 'Sidebar view' })).toBeNull();
+  });
+
+  it('filters Everything by group, beside the search box', async () => {
+    renderWithSpaces('/skills-and-tools', [SKILLS, PLUGINS_SPACE]);
+    const group = (await screen.findByRole('combobox', { name: 'Group' })) as HTMLSelectElement;
+    await waitFor(() =>
+      expect([...group.options].map((o) => o.textContent)).toEqual(['All groups', 'Everyone', 'GTM Team', 'Everyone Else']),
+    );
+    // The search box is the next control: the filter sits beside it.
+    expect(group.nextElementSibling).toBe(screen.getByRole('textbox', { name: /Search/ }));
+    expect(group.parentElement).toBe(screen.getByRole('textbox', { name: /Search/ }).closest(`[data-testid="${PAGE_HEADER_TESTID}"]`));
+    expect(screen.getByTestId('library-card-skill-outreach')).toBeInTheDocument();
+    expect(screen.getByTestId('library-card-skill-scratch')).toBeInTheDocument();
+
+    fireEvent.change(group, { target: { value: 'GTM Team' } });
+    expect(screen.getByTestId('library-card-skill-outreach')).toBeInTheDocument();
+    expect(screen.queryByTestId('library-card-skill-scratch')).toBeNull();
+
+    fireEvent.change(group, { target: { value: '' } });
+    expect(screen.getByTestId('library-card-skill-scratch')).toBeInTheDocument();
+  });
+
+  it("keeps the page's own content with spaces: plugins as rows, skills and tools as cards, no list of spaces", async () => {
+    renderWithSpaces('/skills-and-tools', [firstSpace({ description: 'Skills every employee gets.', owned: true }), PLUGINS_SPACE]);
+    await screen.findByRole('heading', { name: 'Everything', level: 1 });
+    // The cards, in their two bands, whatever space each lies in.
+    expect(await within(main()).findByTestId('library-card-skill-outreach')).toBeInTheDocument();
+    expect(within(main()).getByTestId('library-card-skill-scratch')).toBeInTheDocument();
+    expect(within(main()).getByTestId('library-card-integration-heyreach')).toBeInTheDocument();
+    // The plugins band heads them.
+    expect(await within(main()).findByRole('button', { name: /^GTM/ })).toBeInTheDocument();
+    // The spaces are in the sidebar, not on the page, and there is no flat list.
+    expect(within(main()).queryByRole('region', { name: 'Spaces' })).toBeNull();
+    expect(within(main()).queryByRole('region', { name: 'Skills and tools' })).toBeNull();
+    expect(within(main()).queryByTestId('library-row-skill-outreach')).toBeNull();
+    expect(main()).not.toHaveTextContent('Skills every employee gets.');
+    expect(within(nav()).getByTestId('space-list')).toBeInTheDocument();
+  });
+
+  it('shows on Everything an item of a space kept in its own repository, as a card that opens its address', async () => {
+    const field = firstSpace({
+      id: 'sp-field',
+      name: 'Field Skills',
+      source: 'hexis',
+      repositoryKey: 'field-skills',
+      defaultBranch: '~field-skills~main',
+      folder: '',
+    });
+    dataMock.useLibraryData.mockReturnValue({
+      ...CATALOG,
+      // The catalogue names it by the space's name and the path inside the space.
+      skills: [...CATALOG.skills, { name: 'site-visit', description: 'Plans a site visit.', path: 'Field Skills/onsite/site-visit' }],
+    });
+    renderWithSpaces('/skills-and-tools', [SKILLS, PLUGINS_SPACE, field]);
+    fireEvent.click(await within(main()).findByTestId('library-card-skill-site-visit'));
+    // One folder down: its folder's address, as for a skill of the first repository.
+    await waitFor(() => expect(pathname()).toBe('/skills-and-tools/Field%20Skills/onsite/site-visit'));
+  });
+
+  it('lists on Owned by me what the person owns, as it did, and filters it by group', async () => {
+    renderWithSpaces('/skills-and-tools/owned', [firstSpace({ owned: true }), PLUGINS_SPACE]);
+    await screen.findByRole('heading', { name: 'Owned by me', level: 1 });
+    expect(await within(main()).findByTestId('library-card-skill-outreach')).toBeInTheDocument();
+    // Owning a space does not make what lies in it the person's own, and the page lists no spaces.
+    expect(within(main()).queryByTestId('library-card-skill-scratch')).toBeNull();
+    expect(within(main()).queryByRole('region', { name: 'Spaces' })).toBeNull();
+
+    const group = (await screen.findByRole('combobox', { name: 'Group' })) as HTMLSelectElement;
+    await waitFor(() => expect([...group.options].map((o) => o.textContent)).toContain('Everyone'));
+    // The outreach skill is the GTM Team's: no other group can use it.
+    fireEvent.change(group, { target: { value: 'Everyone' } });
+    expect(within(main()).queryByTestId('library-card-skill-outreach')).toBeNull();
+    fireEvent.change(group, { target: { value: 'GTM Team' } });
+    expect(within(main()).getByTestId('library-card-skill-outreach')).toBeInTheDocument();
+  });
+
+  it("opens a space's page from the sidebar, listing what is in that space wherever it lies", async () => {
+    renderWithSpaces('/skills-and-tools', [SKILLS, PLUGINS_SPACE]);
+    await screen.findByRole('heading', { name: 'Everything', level: 1 });
+    fireEvent.click(within(nav()).getByRole('button', { name: 'Plugins' }));
+
+    // The space called "Plugins", told from the page of a plugin by its spelling.
+    await waitFor(() => expect(pathname()).toBe('/skills-and-tools/Plugins'));
+    expect(await screen.findByRole('heading', { name: 'Plugins', level: 1 })).toBeInTheDocument();
+    // Skills and tools below the space's folder, at any depth, and its plugins.
+    expect(await within(main()).findByTestId('library-row-skill-outreach')).toBeInTheDocument();
+    expect(within(main()).getByTestId('library-row-skill-roadmap')).toBeInTheDocument();
+    expect(within(main()).getByRole('button', { name: /^GTM/ })).toBeInTheDocument();
+    // What lies in the other space is not here.
+    expect(within(main()).queryByTestId('library-row-skill-scratch')).toBeNull();
+    // Everything is no longer the page on screen.
+    expect(within(nav()).getByRole('button', { name: /^Everything/ })).toHaveAttribute('aria-current', 'false');
+  });
+
+  // D121: an item in no plugin has no personal row to live under; it is listed
+  // where it lies, on Everything and on its space's page, and no personal row
+  // stands on either.
+  it('lists an item in no plugin on Everything and on its space\'s page, with no personal row', async () => {
+    renderWithSpaces('/skills-and-tools', [SKILLS, PLUGINS_SPACE]);
+    await screen.findByRole('heading', { name: 'Everything', level: 1 });
+    expect(await within(main()).findByTestId('library-card-skill-scratch')).toBeInTheDocument();
+    expect(within(main()).queryByRole('button', { name: new RegExp(`^${TEST_PERSONAL_GROUP}`) })).toBeNull();
+
+    fireEvent.click(within(nav()).getByRole('button', { name: 'Skills' }));
+    await waitFor(() => expect(pathname()).toBe('/skills-and-tools/Skills'));
+    expect(await screen.findByRole('heading', { name: 'Skills', level: 1 })).toBeInTheDocument();
+    expect(await within(main()).findByTestId('library-row-skill-scratch')).toBeInTheDocument();
+    expect(within(main()).queryByTestId('library-row-skill-outreach')).toBeNull();
+    expect(screen.queryByText(TEST_PERSONAL_GROUP)).toBeNull();
+  });
+
+  it('goes home when the address names no space the person may open, in this app', async () => {
+    renderWithSpaces('/skills-and-tools/Gone', [SKILLS, OF_KNOWLEDGE]);
+    await waitFor(() => expect(pathname()).toBe('/skills-and-tools'));
+    cleanup();
+    // A space of Knowledge has no page here.
+    renderWithSpaces('/skills-and-tools/KnowledgeBase', [SKILLS, OF_KNOWLEDGE]);
+    await waitFor(() => expect(pathname()).toBe('/skills-and-tools'));
+  });
+
+  it('finds a space whatever the case its name is written in, and keeps the page of a plugin for its exact spelling', async () => {
+    renderWithSpaces('/skills-and-tools/PLUGINS', [SKILLS, PLUGINS_SPACE]);
+    expect(await screen.findByRole('heading', { name: 'Plugins', level: 1 })).toBeInTheDocument();
+    expect(await within(main()).findByTestId('library-row-skill-outreach')).toBeInTheDocument();
+    cleanup();
+    renderWithSpaces('/skills-and-tools/plugins/GTM', [SKILLS, PLUGINS_SPACE]);
+    expect(await screen.findByRole('heading', { name: 'GTM', level: 1 })).toBeInTheDocument();
+  });
+
+  it('offers "New space" and the settings to a person who may manage spaces', async () => {
+    renderWithSpaces('/skills-and-tools/Skills', [SKILLS, PLUGINS_SPACE], true);
+    await screen.findByRole('heading', { name: 'Skills', level: 1 });
+    expect(within(nav()).getAllByRole('button', { name: 'New space' }).length).toBeGreaterThan(0);
+
+    fireEvent.click(within(main()).getByRole('button', { name: 'Space settings' }));
+    await waitFor(() => expect(pathname()).toBe('/skills-and-tools/Skills?space-settings=sp-skills'));
+    // The settings take the page's place.
+    expect(await within(main()).findByLabelText('Name')).toHaveValue('Skills');
+    // A space the deployment was set up with is a space like any other: it can be removed and change app.
+    expect(within(main()).getByRole('button', { name: 'Delete' })).toBeInTheDocument();
+    expect(within(main()).getByLabelText('App')).toBeEnabled();
+  });
+
+  /**
+   * Making a plugin. The sidebar has no row for it. A space with nothing in
+   * it yet says how on its own page, and the plugin is made in that space:
+   * the dialog sends the space's name, and the server places it.
+   */
+  describe('making a plugin', () => {
+    const NOTHING: LibraryData = { ...CATALOG, skills: [], tools: [] };
+    const offer = () => within(main()).queryByRole('button', { name: 'Create a plugin' });
+    beforeEach(() => {
+      dataMock.useLibraryData.mockReturnValue(NOTHING);
+      pluginsMock.listPlugins.mockResolvedValue([]);
+      pluginsMock.createPlugin.mockReset().mockResolvedValue({ folder: 'Plugins/Design', name: 'Design', displayName: 'Design' });
+    });
+
+    it('has no "Create a plugin" row in the sidebar, for an untouched deployment either', async () => {
+      renderWithSpaces('/skills-and-tools', [SKILLS, PLUGINS_SPACE], true);
+      await screen.findByRole('heading', { name: 'Everything', level: 1 });
+      await waitFor(() => expect(pluginsMock.listPlugins).toHaveBeenCalled());
+      expect(within(nav()).queryByRole('button', { name: 'Create a plugin' })).toBeNull();
+    });
+
+    it('is offered on the page of a space with nothing in it, and makes the plugin at the top of that space', async () => {
+      renderWithSpaces('/skills-and-tools/Plugins', [SKILLS, PLUGINS_SPACE]);
+      await screen.findByRole('heading', { name: 'Plugins', level: 1 });
+      await waitFor(() => expect(offer()).not.toBeNull());
+      expect(main()).toHaveTextContent('This space has no skills or tools yet. Create a plugin to share skills and tools with your team.');
+
+      fireEvent.click(offer()!);
+      const dialog = await screen.findByRole('dialog', { name: 'New plugin' });
+      fireEvent.change(within(dialog).getByRole('textbox', { name: 'Plugin name' }), { target: { value: 'Design' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Create plugin' }));
+      // The space, by its name: the server places the plugin in it.
+      await waitFor(() => expect(pluginsMock.createPlugin).toHaveBeenCalledWith('Design', 'Plugins'));
+      await waitFor(() => expect(pathname()).toBe('/skills-and-tools/plugins/Design'));
+    });
+
+    it('makes it in the space by its name, whatever folder the space is', async () => {
+      const teams = firstSpace({ id: 'sp-teams', name: 'Team plugins', folder: 'Plugins/Teams' });
+      renderWithSpaces('/skills-and-tools/Team%20plugins', [SKILLS, teams]);
+      await screen.findByRole('heading', { name: 'Team plugins', level: 1 });
+      await waitFor(() => expect(offer()).not.toBeNull());
+      fireEvent.click(offer()!);
+      const dialog = await screen.findByRole('dialog', { name: 'New plugin' });
+      expect(dialog).toHaveTextContent('This one goes in Team plugins/.');
+      fireEvent.change(within(dialog).getByRole('textbox', { name: 'Plugin name' }), { target: { value: 'Design' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Create plugin' }));
+      await waitFor(() => expect(pluginsMock.createPlugin).toHaveBeenCalledWith('Design', 'Team plugins'));
+    });
+
+    it('is offered in every empty space of Skills & Tools: another folder, or a repository of its own', async () => {
+      renderWithSpaces('/skills-and-tools/Skills', [SKILLS, PLUGINS_SPACE]);
+      await screen.findByRole('heading', { name: 'Skills', level: 1 });
+      await waitFor(() => expect(offer()).not.toBeNull());
+      cleanup();
+
+      const field = firstSpace({
+        id: 'sp-field',
+        name: 'Field Skills',
+        source: 'hexis',
+        repositoryKey: 'field-skills',
+        defaultBranch: '~field-skills~main',
+        folder: '',
+      });
+      renderWithSpaces('/skills-and-tools/Field%20Skills', [SKILLS, field]);
+      await screen.findByRole('heading', { name: 'Field Skills', level: 1 });
+      await waitFor(() => expect(offer()).not.toBeNull());
+      fireEvent.click(offer()!);
+      const dialog = await screen.findByRole('dialog', { name: 'New plugin' });
+      fireEvent.change(within(dialog).getByRole('textbox', { name: 'Plugin name' }), { target: { value: 'Design' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Create plugin' }));
+      await waitFor(() => expect(pluginsMock.createPlugin).toHaveBeenCalledWith('Design', 'Field Skills'));
+    });
+
+    it("is offered on a grouping folder of the open space's tree, and made there by the space's name", async () => {
+      const team = firstSpace({ id: 'sp-team', name: 'Team Plugins', folder: 'Plugins' });
+      const d = (name: string, relativePath: string, children: FileTreeEntry[] = []): FileTreeEntry =>
+        ({ name, relativePath, type: 'directory', children }) as FileTreeEntry;
+      const tree = d('root', '', [
+        d('knowledge-base', 'knowledge-base', [
+          d('Plugins', 'knowledge-base/Plugins', [
+            d('Teams', 'knowledge-base/Plugins/Teams'),
+            d('GTM', 'knowledge-base/Plugins/GTM'),
+          ]),
+        ]),
+      ]);
+      // The catalogue names the GTM plugin's folder by the space's name.
+      pluginsMock.listPlugins.mockResolvedValue([{ ...PLUGINS[0]!, folders: ['Team Plugins/GTM'] }]);
+      renderWithSpaces('/skills-and-tools/Team%20Plugins', [SKILLS, team], false, tree);
+      await screen.findByRole('heading', { name: 'Team Plugins', level: 1 });
+      await waitFor(() => expect(pluginsMock.listPlugins).toHaveBeenCalled());
+
+      const treeRow = async (name: string) => within(nav()).findByRole('button', { name });
+      // A plugin's own folder holds no other plugin.
+      await waitFor(async () => {
+        fireEvent.contextMenu(await treeRow('GTM'));
+        expect(screen.getByRole('menu', { name: 'Actions for GTM' })).toBeInTheDocument();
+      });
+      expect(within(screen.getByRole('menu', { name: 'Actions for GTM' })).queryByRole('menuitem', { name: 'New plugin' })).toBeNull();
+      fireEvent.keyDown(document, { key: 'Escape' });
+
+      fireEvent.contextMenu(await treeRow('Teams'));
+      fireEvent.click(within(screen.getByRole('menu', { name: 'Actions for Teams' })).getByRole('menuitem', { name: 'New plugin' }));
+      const dialog = await screen.findByRole('dialog', { name: 'New plugin' });
+      expect(dialog).toHaveTextContent('This one goes in Team Plugins/Teams/.');
+      fireEvent.change(within(dialog).getByRole('textbox', { name: 'Plugin name' }), { target: { value: 'Design' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Create plugin' }));
+      await waitFor(() => expect(pluginsMock.createPlugin).toHaveBeenCalledWith('Design', 'Team Plugins/Teams'));
+    });
+
+    it('is not offered until the plugin list has answered', async () => {
+      pluginsMock.listPlugins.mockReturnValue(new Promise(() => {}));
+      renderWithSpaces('/skills-and-tools/Plugins', [SKILLS, PLUGINS_SPACE]);
+      await screen.findByRole('heading', { name: 'Plugins', level: 1 });
+      await waitFor(() => expect(main()).toHaveTextContent('This space has no skills or tools yet.'));
+      expect(offer()).toBeNull();
+    });
+
+    it('is not offered once the space holds something, or while a search hides it', async () => {
+      dataMock.useLibraryData.mockReturnValue(CATALOG);
+      pluginsMock.listPlugins.mockResolvedValue(PLUGINS);
+      renderWithSpaces('/skills-and-tools/Plugins', [SKILLS, PLUGINS_SPACE]);
+      expect(await within(main()).findByTestId('library-row-skill-outreach')).toBeInTheDocument();
+      expect(offer()).toBeNull();
+      fireEvent.change(within(main()).getByRole('textbox', { name: 'Search' }), { target: { value: 'zzz' } });
+      await waitFor(() => expect(main()).toHaveTextContent('Nothing here matches yet.'));
+      expect(offer()).toBeNull();
+    });
+
+  });
+
+  it('opens the dialog for a new space of Skills & Tools', async () => {
+    renderWithSpaces('/skills-and-tools', [SKILLS], true);
+    await screen.findByRole('heading', { name: 'Everything', level: 1 });
+    fireEvent.click(within(nav()).getAllByRole('button', { name: 'New space' })[0]!);
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Skills & Tools')).toBeInTheDocument();
   });
 });

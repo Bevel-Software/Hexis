@@ -1,4 +1,4 @@
-import { branchModelFromEnv, configureBranchModel } from '@bevel-software/platform-shared';
+import { configureBranchModel } from '@bevel-software/platform-shared';
 import { afterAll } from 'vitest';
 import { removeTestRepositoryRoots } from './__tests__/test-repositories.js';
 
@@ -14,10 +14,11 @@ import { removeTestRepositoryRoots } from './__tests__/test-repositories.js';
  * evaluated in its own module graph, so a call there configures a copy of the
  * shared module that no test ever sees.
  *
- * The values come from the environment the config pins, which keeps the one
- * place the historical two-branch pair is written.
+ * The default branch comes from the environment the config pins. It is the
+ * only protected branch, as `KbContext.modelOf` makes the model (D124).
  */
-configureBranchModel(branchModelFromEnv());
+const defaultBranch = (process.env.DEFAULT_BRANCH ?? '').trim();
+configureBranchModel({ defaultBranch, protectedBranches: defaultBranch });
 
 // The repositories `testKbRepository` placed beside each suite's fixture root.
 afterAll(removeTestRepositoryRoots);

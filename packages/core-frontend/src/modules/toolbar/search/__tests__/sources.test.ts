@@ -1,11 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { DEFAULT_BRANCH, type FileTreeEntry } from '@bevel-software/platform-shared';
+import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import type { PluginSummary } from '../../../library/services/plugins.api';
 import { libraryResults, pageResults } from '../sources';
 
 const KB = 'knowledge-base';
-// Encoded as `urlForLibraryItem` encodes it, so a branch name with a `/` in it still matches.
-const BRANCH = encodeURIComponent(DEFAULT_BRANCH);
 const file = (relativePath: string): FileTreeEntry => ({
   name: relativePath.split('/').pop()!,
   relativePath,
@@ -72,8 +70,8 @@ describe('libraryResults', () => {
       ['tool', 'Notion', 'GTM'],
       ['plugin', 'GTM', 'Plugin'],
     ]);
-    expect(rows[0].target).toEqual({ kind: 'url', url: `/workspace/${BRANCH}/${KB}/Plugins/GTM/skills/rfi` });
-    expect(rows[3].target).toEqual({ kind: 'url', url: `/workspace/${BRANCH}/${KB}/Plugins/gtm/mcp.json?server=notion` });
+    expect(rows[0].target).toEqual({ kind: 'url', url: '/skills-and-tools/Plugins/GTM/skills/rfi' });
+    expect(rows[3].target).toEqual({ kind: 'url', url: '/skills-and-tools/Plugins/gtm/mcp.json?server=notion' });
     expect(rows[4].target).toEqual({ kind: 'url', url: '/skills-and-tools/plugins/gtm' });
   });
 

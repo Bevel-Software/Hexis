@@ -10,14 +10,13 @@ import {
 } from 'lucide-react';
 import {
   protectedBranchDisplayName,
-  isProtectedBranch,
   currentBranchModel,
-  DEFAULT_BRANCH,
   type BranchInfo,
 } from '@bevel-software/platform-shared';
 import { useGit } from '../state/git.context';
 import { UnifiedDiffView } from './UnifiedDiffView';
 import { friendlyGitError } from '../services/error-messages';
+import { branchLabel } from '../../spaces';
 
 interface Props {
   filePath: string;
@@ -54,11 +53,8 @@ export {
  */
 function sortBranchesForPicker(branches: BranchInfo[]): BranchInfo[] {
   return [...branches].sort((a, b) => {
+    // A repository has one protected branch, its default: it comes first.
     if (a.isProtected !== b.isProtected) return a.isProtected ? -1 : 1;
-    if (a.isProtected && b.isProtected) {
-      if (a.name === DEFAULT_BRANCH) return -1;
-      if (b.name === DEFAULT_BRANCH) return 1;
-    }
     return a.name.localeCompare(b.name);
   });
 }
@@ -87,15 +83,7 @@ function defaultFromForCurrent(
     return forkBase;
   }
 
-  // On a protected branch, prefer the default branch as the comparison base so
-  // the picker opens on the canonical "official vs official" diff; if we're
-  // already on the default branch, any other protected branch works.
-  if (isProtectedBranch(currentBranchModel(), currentBranch)) {
-    if (currentBranch !== DEFAULT_BRANCH && others.some((b) => b.name === DEFAULT_BRANCH)) {
-      return DEFAULT_BRANCH;
-    }
-  }
-
+  // Otherwise the repository's default branch (its one protected branch), when this is not it.
   const protectedOther = others.find((b) => b.isProtected);
   if (protectedOther) return protectedOther.name;
 
@@ -319,7 +307,7 @@ function BranchPicker({ label, value, branches, onChange }: BranchPickerProps) {
   const valueIsProtected = !!value && (
     branches.find((b) => b.name === value)?.isProtected ?? false
   );
-  const valueDisplay = value ? protectedBranchDisplayName(currentBranchModel(), value) ?? value : 'Select…';
+  const valueDisplay = value ? protectedBranchDisplayName(currentBranchModel(), value) ?? branchLabel(value) : 'Select…';
 
   return (
     <div ref={ref} className="relative flex-1 min-w-0">
@@ -366,11 +354,11 @@ function BranchPicker({ label, value, branches, onChange }: BranchPickerProps) {
               >
                 {b.isProtected && <Lock size={11} className="text-ink-muted shrink-0" />}
                 <span className="truncate flex-1">
-                  {display ?? <span className="font-mono">{b.name}</span>}
+                  {display ?? <span className="font-mono">{branchLabel(b.name)}</span>}
                 </span>
                 {display && (
                   <span className="font-mono text-[10px] text-ink-muted shrink-0 truncate max-w-[40%]">
-                    {b.name}
+                    {branchLabel(b.name)}
                   </span>
                 )}
               </button>

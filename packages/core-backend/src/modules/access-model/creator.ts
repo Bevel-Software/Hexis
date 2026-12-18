@@ -1,76 +1,37 @@
-/**
- * The pure half of the creator read-grant story: the creator identity, the
- * grant-plan contract the creation surfaces consume, and the splice-safe
- * principal for a creator. The service that DECIDES when a creation needs a
- * grant (filesystem stats, access checks) is `modules/access/creator-access.ts`;
- * this file carries only the types and pure helpers so downstream modules
- * (kb-fs, plugins, tool-helpers) never need an edge into the access module.
- */
+import type { Principal } from './principal.js';
 
-import type { Principal } from './access-splice.js';
-
-/**
- * How a pending creation gets its creator read grant — there is one way:
- * `seed-access-md` merges the grant into `wsRelPath` (the new top-level
- * folder's own `access.md`, workspace-relative) BEFORE or alongside the
- * creation, via the caller's own lock+commit machinery. The caller MUST
- * re-read the file's CURRENT text under its lock and write `apply(current)`
- * ('' when absent), never a precomputed fresh file: two concurrent creators
- * can both plan a seed for the same new directory, and a blind overwrite
- * would silently revoke whichever grant landed first. Skip the write when
- * `apply` returns the input unchanged, and call `noteAccessFileWritten`
- * after a write so the resolver cache drops.
- *
- * Kept a union of one so a second plan kind can return without touching the
- * consumers' `plan?.kind === 'seed-access-md'` reads.
- */
-export type CreationGrantPlan = {
-  kind: 'seed-access-md';
-  wsRelPath: string;
-  apply: (current: string) => string;
-};
-
-/** The creator identity a grant is written for. */
+/** Who is creating something: the person, or the person an agent acts for. */
 export interface Creator {
+  /** The account, when the caller has one to name. */
+  id?: string;
   name: string;
   email: string;
 }
 
 /**
- * Injection seam for the creation surfaces (routes, lock-aware filesystem,
- * upload apply). Kept as an interface so callers depend on the contract, not
- * the class.
+ * The read rule of someone who starts a new folder at the top of a space
+ * they cannot read. Read is default deny, so without it the folder would
+ * vanish from its own creator.
  */
 export interface ICreatorAccess {
-  planForCreate(
-    workspaceId: string,
-    creator: Creator,
-    wsRelPath: string,
-    kind: 'file' | 'dir',
-  ): Promise<CreationGrantPlan | null>;
-
-  noteAccessFileWritten(workspaceId: string): void;
+  /**
+   * Call before a create at `wsRelPath`. When the create starts a new folder
+   * at the top of a space whose top the creator cannot read, the folder's
+   * node is made at once with a read rule for the creator: on the main
+   * branch and for a draft alike. Any other create needs nothing and gets
+   * nothing. If the create then fails, an empty reserved folder is left.
+   */
+  grantForCreate(workspaceId: string, creator: Creator, wsRelPath: string, kind: 'file' | 'dir'): Promise<void>;
 }
 
-/**
- * The splice-safe principal for a creator — exported because plugin
- * provisioning (`PluginProvisionService`) writes the same `Name <email>`
- * entries into the access.md files it seeds, and two spellings of the same
- * person would read as two people.
- */
+/** The creator as a principal, with a display name the entry grammar accepts. */
 export function creatorPrincipal(creator: Creator): Principal {
   return { kind: 'user', email: creator.email, displayName: safeDisplayName(creator) };
 }
 
-/**
- * `Name <email>`-safe display name: `validatePrincipal` rejects control
- * chars, `<`, `>`, and `#`, so strip those from the user's name and fall
- * back to the email local part (which the email regex already keeps free of
- * `<>`/whitespace) when nothing usable remains.
- */
 function safeDisplayName(creator: Creator): string {
   const strip = (s: string) =>
-    // eslint-disable-next-line no-control-regex -- same intentional control-char guard as access-splice
-    s.replace(/[<>#\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+    // eslint-disable-next-line no-control-regex -- the same control-char guard `validatePrincipal` has
+    s.replace(/[<>#:\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
   return strip(creator.name) || strip(creator.email.split('@')[0] ?? '') || 'KB user';
 }

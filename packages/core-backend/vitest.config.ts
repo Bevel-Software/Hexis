@@ -29,13 +29,12 @@ function loadMonorepoEnv(): void {
 }
 loadMonorepoEnv();
 
-// `protected.ts` (shared) requires DEFAULT_BRANCH / PROTECTED_BRANCHES with no
-// fallback. Pin the historical two-branch values so fixtures that reference
-// `current-company-state` / `target-company-state` keep working regardless of
-// the local `.env`. Forced (not `||=`) so a dev whose `.env` mirrors a single-
-// branch prod tenant still runs the suite against the values it was written for.
+// The suite's default branch, whatever the local `.env` says. Only the
+// default branch is protected (D124): `current-company-state`, which fixtures
+// still name, is an ordinary branch. Forced (not `||=`), and the retired
+// PROTECTED_BRANCHES is taken out so a local `.env` cannot bring it back.
 process.env.DEFAULT_BRANCH = 'target-company-state';
-process.env.PROTECTED_BRANCHES = 'current-company-state,target-company-state';
+delete process.env.PROTECTED_BRANCHES;
 
 // `*.live.test.ts` files hit real third-party APIs using credentials from
 // the local `.env`. They run only when at least one supported API key is
@@ -45,6 +44,9 @@ process.env.PROTECTED_BRANCHES = 'current-company-state,target-company-state';
 const LIVE_API_KEY_VARS = ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY'] as const;
 const liveTestsEnabled = LIVE_API_KEY_VARS.some((v) => !!process.env[v]);
 
+/** The test files whose name ends in `<kind>test.ts`. */
+const files = (kind: string): string => `src/**/__tests__/**/*.${kind}test.ts`;
+
 export default defineConfig({
   resolve: {
     alias: {
@@ -53,10 +55,25 @@ export default defineConfig({
   },
   test: {
     setupFiles: ['./src/test-setup.ts'],
-    include: ['src/**/__tests__/**/*.test.ts'],
-    exclude: [
-      '**/node_modules/**',
-      ...(liveTestsEnabled ? [] : ['**/*.live.test.ts']),
+    // Three groups, told apart by the file's name, so that a red run says at
+    // once what kind of thing broke. `test-groups.test.ts` holds a file to its
+    // group. All of them run on every pull request; `pnpm test` is the first.
+    projects: [
+      {
+        // One rule or one part, with no database, no git and no server: `*.test.ts`.
+        extends: true,
+        test: { name: 'unit', include: [files('')], exclude: ['**/node_modules/**', files('{git,pg,s3,server,live}.')] },
+      },
+      {
+        // One part against the real thing: git (`*.git.test.ts`), Postgres (`*.pg.test.ts`), an S3 bucket (`*.s3.test.ts`), an API (`*.live.test.ts`).
+        extends: true,
+        test: { name: 'integration', include: [files('{git,pg,s3}.'), ...(liveTestsEnabled ? [files('live.')] : [])] },
+      },
+      {
+        // A whole Hexis: HTTP, the agent tools, real git and Postgres. What only shows when the parts meet: `*.server.test.ts`.
+        extends: true,
+        test: { name: 'server', include: [files('server.')] },
+      },
     ],
     environment: 'node',
     // The git-service suites run real `git clone`/`push`/`fetch` against local

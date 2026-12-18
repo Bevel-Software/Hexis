@@ -3,8 +3,8 @@ import type { PullRequestSummary } from '@bevel-software/platform-shared';
 import { fetchFileAccessBatch } from '../../access';
 import { listToolSecrets, type ToolSecrets } from '../../secrets-vault';
 import { listPendingTools, type PendingToolSummary } from '../services/tools.api';
+import { cataloguePlaceOf } from '../../spaces';
 import {
-  defaultWorkspaceId,
   getSkill,
   listPendingSkills,
   listSkills,
@@ -25,8 +25,9 @@ import {
  *  - ownership   — "owned by me" = named in an `owner:` grant (directly or by
  *                  role) on the skill's `SKILL.md` or the tool's `.tool` file:
  *                  ONE `POST /workspace/:id/access/batch` with `verb: owner`
- *                  on the default-branch workspace, skills and tools together
- *                  (one more per 500 paths past the endpoint's cap).
+ *                  for each space's default-branch workspace, skills and
+ *                  tools together (one more per 500 paths past the
+ *                  endpoint's cap). An item is judged where it is kept.
  *                  Write alone is not ownership — an Admin writes everywhere.
  *  - write       — the skills' `SKILL.md` write verdict, the same batch without
  *                  a verb; it drives the editor-side affordances, which a
@@ -126,13 +127,32 @@ export function useLibraryData(): LibraryData {
       const BATCH_LIMIT = 500;
       const verdicts = async (paths: string[], verb: 'write' | 'owner') => {
         const results: Record<string, boolean> = {};
-        for (let i = 0; i < paths.length && !cancelled; i += BATCH_LIMIT) {
-          const part = await fetchFileAccessBatch(
-            defaultWorkspaceId(),
-            paths.slice(i, i + BATCH_LIMIT),
-            verb,
-          ).catch(() => ({ results: {} as Record<string, boolean> }));
-          Object.assign(results, part.results);
+        // A catalogue path is judged where it is kept: in the workspace of
+        // its space's default branch, at its path from that repository's
+        // root. A path in no space has no workspace to ask, and no verdict
+        // (fail closed).
+        const byWorkspace = new Map<string, Map<string, string>>();
+        for (const given of paths) {
+          const place = cataloguePlaceOf(given);
+          if (!place) continue;
+          const workspaceId = encodeURIComponent(place.branch);
+          let kept = byWorkspace.get(workspaceId);
+          if (!kept) byWorkspace.set(workspaceId, (kept = new Map()));
+          kept.set(place.path, given);
+        }
+        for (const [workspaceId, kept] of byWorkspace) {
+          const there = [...kept.keys()];
+          for (let i = 0; i < there.length && !cancelled; i += BATCH_LIMIT) {
+            const part = await fetchFileAccessBatch(
+              workspaceId,
+              there.slice(i, i + BATCH_LIMIT),
+              verb,
+            ).catch(() => ({ results: {} as Record<string, boolean> }));
+            for (const [path, verdict] of Object.entries(part.results)) {
+              const given = kept.get(path);
+              if (given !== undefined) results[given] = verdict;
+            }
+          }
         }
         return { results };
       };

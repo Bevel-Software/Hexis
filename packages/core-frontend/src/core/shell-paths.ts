@@ -23,6 +23,14 @@ export const SHELL_PATHS = {
   authReturn: '/auth/*',
   /** The address every change-request link carries. */
   changeRequest: '/change-requests/:number',
+  /** A file's address from before spaces: a redirect to the file's address in its space. */
+  oldFileLink: '/workspace/*',
+  /**
+   * "My personal space of this app": makes it when needed and goes to it. The
+   * same pattern as `PERSONAL_SPACE_ROUTE` of the spaces module, which builds
+   * the address: this file imports nothing.
+   */
+  personalSpace: '/personal/:app',
   /** The embed a chat host frames, outside the app. */
   embed: '/embed',
   /** The account-link page the embed sends an unlinked viewer to. */

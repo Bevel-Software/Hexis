@@ -13,11 +13,13 @@ import { useNavigate } from 'react-router-dom';
 import { ChevronRight, FileText, Puzzle, Search, Sparkles, Wrench } from 'lucide-react';
 import { MenuPanel, useDismissableMenu, useLatestRef } from '../../../shared/components';
 import { cn } from '../../../lib/utils';
-import { useWorkspace, useMergedWorkspaceTree, useFileNav, knowledgeFiles } from '../../workspace';
+import { useWorkspace, useMergedWorkspaceTree, useFileNav, fileIsKnowledge, knowledgeFiles } from '../../workspace';
 import { listSkills, listPlugins } from '../../library';
+import { addressInSpace, findFilesInSpaces, inSameRepository, useSpaces, type FoundFile } from '../../spaces';
 import { listToolSecrets } from '../../secrets-vault';
 import { rankByName, rankByNames } from '../search/rank';
 import {
+  foundPageResults,
   libraryResults,
   pageResults,
   type LibraryCatalog,
@@ -51,6 +53,8 @@ const NO_ROW = -1;
 
 /** The box's own words, and the input's (which ends on an ellipsis: it is waiting for you). */
 const TRIGGER_LABEL = 'Search or run a command';
+/** What the closed box in the top bar says: a search reaches every space. The open palette keeps its own words. */
+const TRIGGER_TEXT = 'Search every space';
 const PLACEHOLDER = 'Search or run a command…';
 
 const byName = (r: SearchResult) => r.name;
@@ -253,7 +257,7 @@ export function SearchPalette({ compact }: { compact: boolean }) {
           aria-keyshortcuts={COMMAND_MENU_SHORTCUT_ARIA}
         >
           <Search aria-hidden size={14} className="flex-none" />
-          <span className="min-w-0 flex-1 truncate">{TRIGGER_LABEL}</span>
+          <span className="min-w-0 flex-1 truncate">{TRIGGER_TEXT}</span>
           <kbd
             aria-hidden
             className="flex-none rounded-xs border border-line-strong px-[5px] font-mono text-meta text-ink-faint"
@@ -321,7 +325,7 @@ function SearchPanel({
   onRunAction: (action: CommandAction, ctx: CommandContext) => void;
 }) {
   const navigate = useNavigate();
-  const { openWorkspacePath } = useFileNav();
+  const { openWorkspacePath, branch } = useFileNav();
   const { kbDirName } = useWorkspace();
   const { tree, suggestionOnlyPaths } = useMergedWorkspaceTree();
   const [query, setQuery] = useState('');
@@ -340,9 +344,50 @@ function SearchPanel({
   }, [inputRef]);
 
   const pages = useMemo(
-    () => pageResults(knowledgeFiles(tree, kbDirName), kbDirName, suggestionOnlyPaths),
-    [tree, kbDirName, suggestionOnlyPaths],
+    () =>
+      pageResults(
+        // The pages of the Knowledge spaces of the repository on screen. A
+        // file with no address cannot be opened, and is not a result.
+        knowledgeFiles(tree, kbDirName, (path) => fileIsKnowledge(branch, path)),
+        kbDirName,
+        suggestionOnlyPaths,
+        branch,
+      ),
+    [tree, kbDirName, suggestionOnlyPaths, branch],
   );
+  // The tree above is the repository on screen. Pages of every other
+  // Knowledge space are found by name on the server, once two letters are
+  // typed and the typing pauses. A slow or failed answer leaves them out.
+  const { spaces } = useSpaces();
+  const [found, setFound] = useState<{ text: string; files: FoundFile[] }>({ text: '', files: [] });
+  const asked = query.trim();
+  useEffect(() => {
+    if (asked.length < 2) return;
+    let stale = false;
+    const timer = window.setTimeout(() => {
+      // Pages only: a skill or a tool is found through the catalogue below.
+      findFilesInSpaces(asked, 'knowledge').then(
+        (files) => {
+          if (!stale) setFound({ text: asked, files });
+        },
+        () => undefined,
+      );
+    }, 200);
+    return () => {
+      stale = true;
+      window.clearTimeout(timer);
+    };
+  }, [asked]);
+  const pagesElsewhere = useMemo(() => {
+    // An answer to an earlier text is shown while the next one loads only if it still fits what is typed.
+    if (asked.length < 2 || !asked.toLowerCase().startsWith(found.text.toLowerCase()) || found.text === '') return [];
+    return foundPageResults(found.files, (file) => {
+      const space = spaces.find((candidate) => candidate.id === file.spaceId);
+      // The repository on screen is already listed from its tree, drafts included.
+      if (!space || (branch && inSameRepository(space.defaultBranch, branch))) return null;
+      return addressInSpace(space, file.path);
+    });
+  }, [asked, found, spaces, branch]);
   const items = useMemo(
     () => (catalogState.catalog ? libraryResults(catalogState.catalog, kbDirName) : []),
     [catalogState.catalog, kbDirName],
@@ -357,7 +402,10 @@ function SearchPanel({
       ),
     [actions, ctx, query],
   );
-  const pageHits = useMemo(() => rankByName(pages, query, byName, GROUP_LIMIT).map(resultRow), [pages, query]);
+  const pageHits = useMemo(
+    () => rankByName([...pages, ...pagesElsewhere], query, byName, GROUP_LIMIT).map(resultRow),
+    [pages, pagesElsewhere, query],
+  );
   const itemHits = useMemo(() => rankByName(items, query, byName, GROUP_LIMIT).map(resultRow), [items, query]);
   const flat = useMemo(() => [...actionHits, ...pageHits, ...itemHits], [actionHits, pageHits, itemHits]);
   // Clamped rather than reset when the rows change under it: the catalog can

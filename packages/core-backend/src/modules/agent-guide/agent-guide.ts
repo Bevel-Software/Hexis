@@ -155,10 +155,8 @@ export const CORE_SECTION_IDS: readonly string[] = Object.freeze([
  * it — a blockquote line among the first lines of the file — and not anywhere
  * in the text: a note of the organisation's own that quotes the platform's
  * sentence in its body must not read as ours, because the consequence of the
- * mistake is a deletion. Still read on every start, to take the copies
- * earlier releases wrote out of the repository (see template-files.step.ts),
- * and on every read of the guide's name, so a copy still on a draft is not
- * served twice.
+ * mistake is a deletion. Read on every read of the guide's name, so a copy
+ * an earlier release wrote is not served twice.
  */
 const MANAGED_GUIDE_HEADER_LINE = '> **This file is managed by the platform.**';
 
@@ -227,6 +225,13 @@ export interface AgentGuideContext {
    * gets its branch model from the setup screen after the services are built.
    */
   defaultBranch?: string;
+  /**
+   * What the guide's examples call a Knowledge space and a Skills & Tools
+   * space, in place of the layout's folder names. A deployment from before
+   * spaces has spaces called after those folders, and gives none; a
+   * deployment made since has no such folders, and names a space by its kind.
+   */
+  namedAs?: Pick<KbLayout, 'knowledgeBaseDir' | 'skillsDir' | 'pluginsDir'>;
 }
 
 /** The checkout folder's name when none is given — core's own default. */
@@ -289,7 +294,7 @@ export async function agentGuideSections(
             section.body
               .replaceAll('{{kbDirName}}', () => kbDirName)
               .replaceAll('{{defaultBranch}}', () => defaultBranch),
-            resolved,
+            { ...resolved, ...context.namedAs },
           )
     ).trim();
     return { id: section.id, title: titleOf(body, section.id), body };
@@ -380,54 +385,7 @@ export async function composeAgentGuide(
   return joinGuideSections(await agentGuideSections(layout, hook, context));
 }
 
-/**
- * What a `read_file` of the guide's name answers: the start section and the
- * list of every section, the same as `get_agent_guide` with no `section`, so
- * no read hands an agent the whole guide unless it asks for it. A guide
- * without a start section (a distribution dropped it) is answered whole.
- */
-export function guideStartText(sections: readonly RenderedGuideSection[]): string {
-  const start = sections.find((section) => section.id === START_HERE_SECTION_ID);
-  if (!start) return joinGuideSections(sections);
-  const list = sections.map((section) => `- \`${section.id}\`: ${section.title}`).join('\n');
-  return `${start.body}\n\n### Every section\n\n${list}\n`;
-}
-
 /** The sections as one document, the way `composeAgentGuide` joins them. */
 export function joinGuideSections(sections: readonly RenderedGuideSection[]): string {
   return `${sections.map((section) => section.body).join('\n\n')}\n`;
-}
-
-/**
- * What a `read_file` of the guide's name answers when the knowledge base has an
- * `AGENTS.md` of its own: their text first, whole, then a rule and one line
- * saying what follows, then the start of the platform's guide. Theirs first because it is
- * the more specific of the two, and the line between so neither is read as
- * part of the other.
- */
-export const PLATFORM_GUIDE_SEPARATOR =
-  "---\n\n_The text above is this knowledge base's own conventions file. The start of the platform's guide follows; `get_agent_guide` with a `section` returns the rest._";
-
-export function withPlatformGuideAppended(ownText: string, guide: string): string {
-  // Their text as they wrote it, line endings normalised and the trailing
-  // newlines folded into the one blank line before the separator. Nothing
-  // else is touched: leading indentation and trailing spaces are markdown.
-  const own = ownText.replace(/\r\n?/g, '\n').replace(/\n+$/, '');
-  // A file with nothing in it has nothing to put first, and a separator
-  // above nothing would claim a conventions file that says nothing.
-  if (own.trim().length === 0) return guide;
-  return `${own}\n\n${PLATFORM_GUIDE_SEPARATOR}\n\n${guide}`;
-}
-
-/** The one name the guide is read by: `AGENTS.md` at the repository root, the name coding agents look for. */
-export const AGENT_GUIDE_FILE = 'AGENTS.md';
-
-/**
- * Whether a repository-relative path is where the guide is read — `AGENTS.md`
- * at the repository root, exactly spelled, like every platform path. One
- * name on every deployment: there is no setting for it any more.
- */
-export function isAgentGuidePath(repoRelativePath: string): boolean {
-  const norm = repoRelativePath.replace(/^\.?\/+/, '').replace(/\/+$/, '');
-  return norm === AGENT_GUIDE_FILE;
 }

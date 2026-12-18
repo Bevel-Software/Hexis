@@ -17,7 +17,7 @@ import {
   TOOL_PREFIX_CAP,
   sharedFileRules,
 } from '../../agent-instructions/index.js';
-import { isPlatformFile, platformFilesByDepth } from '@bevel-software/platform-shared';
+import { isPlatformFile, PLATFORM_FILE_NAMES } from '@bevel-software/platform-shared';
 import { GET_AGENT_GUIDE_TOOL, GUIDE_FIRST_SENTENCE } from '../guide-first.js';
 import { emptySkills, hexisTools, servedMetaTools, unused } from '../../../__tests__/hexis-catalog.js';
 
@@ -218,14 +218,14 @@ describe('the shared rules describe the tools they name', () => {
     // The opener is only honest if the rules it points at are THERE. These
     // two were paragraphs of the chain's description; they moved, whole, and a
     // description that kept them as well would be the long one a client cuts.
-    const rule = sharedFileRules(testKbContext().layout, testKbContext().defaultBranch).find((r) => r.id === 'tool-chain')!;
+    const rule = sharedFileRules(testKbContext().layout, testKbContext().defaultBranchName).find((r) => r.id === 'tool-chain')!;
     expect(rule.body).toContain(CHAIN_FAILURES_RULE);
     expect(rule.body).toContain(CHAIN_LARGE_RESULTS_RULE);
     const served = (await hexisTools()).find((t) => t.name === CALL_TOOL_CHAIN_NAME)!;
     expect(served.description).not.toContain(CHAIN_FAILURES_RULE);
     expect(served.description).not.toContain(CHAIN_LARGE_RESULTS_RULE);
     // What a chained read does to an image was already one of the shared rules.
-    const content = sharedFileRules(testKbContext().layout, testKbContext().defaultBranch).find((r) => r.id === 'content-kinds')!;
+    const content = sharedFileRules(testKbContext().layout, testKbContext().defaultBranchName).find((r) => r.id === 'content-kinds')!;
     expect(content.body).toContain('image_omitted');
   });
 
@@ -244,7 +244,7 @@ describe('the shared rules describe the tools they name', () => {
     // rejects: `delete_file` has no `dryRun`, so an agent told to preflight a
     // single-file delete gets a validation error on the safe call and learns to
     // skip it. Read off the schemas rather than asserted by hand.
-    const rule = sharedFileRules(testKbContext().layout, testKbContext().defaultBranch).find((r) => r.id === 'dry-run-confirm')!;
+    const rule = sharedFileRules(testKbContext().layout, testKbContext().defaultBranchName).find((r) => r.id === 'dry-run-confirm')!;
     const tools = await hexisTools();
     // `toolDef` wraps a tool's own inputs under `body`, which is the schema a
     // client validates against — so that is where the argument either is or is not.
@@ -271,19 +271,22 @@ describe('the shared rules describe the tools they name', () => {
     expect(rule.body).not.toContain('move_file, delete_file and delete_folder take');
   });
 
-  it('gives each platform file the depth it actually counts at', () => {
-    const rule = sharedFileRules(testKbContext().layout, testKbContext().defaultBranch).find((r) => r.id === 'managed-items')!;
-    const { anyDepth, rootOnly } = platformFilesByDepth(testKbContext().layout);
-    // The split is the half of the rule a list of names leaves out, and
+  it('names every platform file as one that counts in any folder, and access.md apart', () => {
+    const rule = sharedFileRules(testKbContext().layout, testKbContext().defaultBranchName).find((r) => r.id === 'managed-items')!;
     // `isPlatformFile` is the predicate the prose has to match.
-    expect(rule.body).toContain(`${anyDepth.map((n) => `\`${n}\``).join(' or ')} in any folder`);
-    expect(rule.body).toContain(`${rootOnly.map((n) => `\`${n}\``).join(' or ')} at the repository root`);
-    for (const name of anyDepth) expect(isPlatformFile(`Deep/Folder/${name}`, testKbContext().layout), name).toBe(true);
-    for (const name of rootOnly) expect(isPlatformFile(`Deep/Folder/${name}`, testKbContext().layout), name).toBe(false);
+    expect(PLATFORM_FILE_NAMES).toEqual(['.bevelignore']);
+    expect(rule.body).toContain(`${PLATFORM_FILE_NAMES.map((n) => `\`${n}\``).join(' or ')} in any folder`);
+    for (const name of PLATFORM_FILE_NAMES) {
+      expect(isPlatformFile(name, testKbContext().layout), name).toBe(true);
+      expect(isPlatformFile(`Deep/Folder/${name}`, testKbContext().layout), name).toBe(true);
+    }
+    // `access.md` is said apart, with its own sentence: no tool writes, moves or deletes one.
+    expect(rule.body).toContain('An `access.md` is written by Hexis: no tool writes, moves or deletes one');
+    expect(rule.body).toContain('Change access with set_access.');
   });
 
   it('says what unzip extracts, rather than that it takes any bytes', () => {
-    const rule = sharedFileRules(testKbContext().layout, testKbContext().defaultBranch).find((r) => r.id === 'content-kinds')!;
+    const rule = sharedFileRules(testKbContext().layout, testKbContext().defaultBranchName).find((r) => r.id === 'content-kinds')!;
     // `unzip` refuses anything but a `.zip` (`workspace.service.ts`: "Only .zip
     // files can be extracted"), so the byte-tool clause must not sweep it in.
     expect(rule.body).toContain('unzip extracts the entries of a `.zip`');
@@ -313,7 +316,7 @@ describe('the four tools that report canWrite say what `false` means', () => {
     for (const tool of tools) {
       expect(tool.description, tool.name).toContain(CAN_WRITE_CLAUSE);
       expect(clientVisibleLength(tool), tool.name).toBeLessThanOrEqual(TOOL_DESCRIPTION_CAP);
-      expect(firstSentenceEnd(tool.description!), tool.name).toBeLessThanOrEqual(CLIENT_SHORT_CUT);
+      expect(firstSentenceEnd(tool), tool.name).toBeLessThanOrEqual(CLIENT_SHORT_CUT);
     }
   });
 

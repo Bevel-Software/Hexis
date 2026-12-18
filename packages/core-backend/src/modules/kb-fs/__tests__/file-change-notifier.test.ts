@@ -64,7 +64,7 @@ describe('FileChangeNotifier', () => {
   it('hands every listener the paths sorted and unique: the shape of the contract is made here, once', () => {
     const notifier = new FileChangeNotifier();
     const heard: FilesChange[] = [];
-    notifier.onFilesChanged((c) => heard.push(c), 'every-worker');
+    notifier.onFilesChanged((c) => void heard.push(c), 'every-worker');
     notifier.emit(change(['x/B.md', 'x/A.md', 'x/B.md']));
     expect(heard).toEqual([change(['x/A.md', 'x/B.md'])]);
   });

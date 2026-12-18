@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { logger } from '../../shared/logging.js';
-import type { GitRunError} from '../../shared/git.contract.js';
+import type { GitCredentials, GitRunError } from '../../shared/git.contract.js';
 import { type IGitRunner } from '../../shared/git.contract.js';
 import { isAbsence } from '../../shared/fs.contract.js';
 import { redactSecret, urlQuerySecrets } from '../../shared/redact-secret.js';
@@ -11,6 +11,8 @@ import { readGitfile, WorkspaceMutex } from '../kb-fs/index.js';
 import type { IKeyedLock, ISharedState, ISharedStore, ISignal, StoreDeclaration } from '../../contracts/state/index.js';
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import { LOCKS } from '../../contracts/locks.js';
+import { PRIMARY_REPOSITORY_KEY, branchForWorkspaceId, gitBranchOf, workspaceIdForBranch } from '../../shared/workspace-id.js';
+import { OTHER_REPOSITORIES_DIR } from '../../shared/repository-dirs.js';
 import {
   cloneCredentialConfigArgs,
   cloneTrackingConfigArgs,
@@ -94,6 +96,18 @@ const BOT_EMAIL = 'bevel-workflow@bevel.software';
  */
 export function repositoryDirFor(workspacesRoot: string, kbDirName: string, override?: string): string {
   const root = override ?? `${path.resolve(workspacesRoot)}.repository`;
+  // The rule every repository's folder follows (`repositoryDirOf`): by its key.
+  return path.join(root, OTHER_REPOSITORIES_DIR, PRIMARY_REPOSITORY_KEY, `${kbDirName}.git`);
+}
+
+/**
+ * Where the first repository was before every repository's folder followed
+ * one rule: `<root>/.kb-repository/<kb folder>.git` under an `override`,
+ * else `<workspaces root>.repository/<kb folder>.git`. The start-up phase
+ * moves it from here (`KbStartupRunner`).
+ */
+export function formerRepositoryDirFor(workspacesRoot: string, kbDirName: string, override?: string): string {
+  const root = override ? path.join(override, '.kb-repository') : `${path.resolve(workspacesRoot)}.repository`;
   return path.join(root, `${kbDirName}.git`);
 }
 
@@ -156,7 +170,9 @@ async function rewriteFile(file: string, text: string): Promise<void> {
 }
 
 export interface KbRepositoryOptions {
-  /** The bare repository's folder — see {@link repositoryDirFor}. */
+  /** Which of the deployment's repositories this is. Default: the first one. */
+  key?: string;
+  /** The bare repository's folder — see {@link repositoryDirFor}, and `repositoryDirOf` for any repository but the first. */
   dir: string;
   /** The configured remote, read at every use (the setup screen can change it). */
   kbRepoUrl: () => string;
@@ -184,6 +200,7 @@ const FETCH_STAMP_TTL_MS = 60 * 60_000;
 export type { AddWorktreeOptions, FetchOptions, IKbRepository } from './kb-repository.contract.js';
 
 export class KbRepository implements IKbRepository {
+  readonly key: string;
   readonly dir: string;
   private readonly kbRepoUrl: () => string;
   private readonly gitRunner: IGitRunner;
@@ -231,6 +248,7 @@ export class KbRepository implements IKbRepository {
   private configStamped = false;
 
   constructor(opts: KbRepositoryOptions) {
+    this.key = opts.key ?? PRIMARY_REPOSITORY_KEY;
     this.dir = path.resolve(opts.dir);
     this.kbRepoUrl = opts.kbRepoUrl;
     this.gitRunner = opts.gitRunner;
@@ -239,7 +257,9 @@ export class KbRepository implements IKbRepository {
     this.fetchStamps = opts.shared?.store(REPOSITORY_FETCH_STAMPS) ?? null;
     this.setAside = new InvalidationRelay<null>(
       opts.signal,
-      { name: 'kb-repository-set-aside' },
+      // One topic per repository: setting one aside says nothing of the others.
+      // The first repository's keeps the name it always had.
+      { name: this.key === PRIMARY_REPOSITORY_KEY ? 'kb-repository-set-aside' : `kb-repository-set-aside:${this.key}` },
       () => this.forgetLocal(),
       // Word that it was set aside may have been missed: nothing remembered
       // about it is trusted, and the next use looks again.
@@ -277,7 +297,7 @@ export class KbRepository implements IKbRepository {
   }
 
   private redact(text: string): string {
-    return redactSecret(text, [this.gitRunner.credentials.token(), ...urlQuerySecrets(this.kbRepoUrl())]);
+    return redactSecret(text, [this.credentials.token(), ...urlQuerySecrets(this.kbRepoUrl())]);
   }
 
   private async git(args: string[], timeoutMs?: number): Promise<string> {
@@ -334,7 +354,7 @@ export class KbRepository implements IKbRepository {
       // The helper's write is not what makes the repository: one that failed
       // is tried again by `refreshCredentials`, which is why it is not
       // recorded as stamped below.
-      for (const args of cloneCredentialConfigArgs(this.gitRunner.credentials)) {
+      for (const args of cloneCredentialConfigArgs(this.credentials)) {
         await this.gitRunner.run(this.dir, args).catch((err: unknown) => {
           if (!(args.includes('--unset-all') && (err as GitRunError).exitCode === 5)) credentialsStamped = false;
         });
@@ -377,8 +397,17 @@ export class KbRepository implements IKbRepository {
     ];
   }
 
+  /**
+   * What git authenticates with in THIS repository: the runner's answer for
+   * its folder. Each repository has a credential of its own, and the helper
+   * stamped into its configuration must be that one's.
+   */
+  private get credentials(): GitCredentials {
+    return this.gitRunner.credentialsIn?.(this.dir) ?? this.gitRunner.credentials;
+  }
+
   private credentialFingerprint(): string {
-    const { credentials } = this.gitRunner;
+    const { credentials } = this;
     return `${credentials.username()}::${credentials.token() ? '1' : '0'}`;
   }
 
@@ -405,7 +434,7 @@ export class KbRepository implements IKbRepository {
     if (this.stampedCredentials === this.credentialFingerprint()) return;
     let argLists: string[][];
     try {
-      argLists = cloneCredentialConfigArgs(this.gitRunner.credentials);
+      argLists = cloneCredentialConfigArgs(this.credentials);
     } catch (err) {
       log.warn('refusing to stamp the credential helper of the knowledge-base repository:', {
         detail: this.redact(err instanceof Error ? err.message : String(err)),
@@ -726,7 +755,8 @@ export class KbRepository implements IKbRepository {
         // what marks a draft ahead (`besideFetch`): a draft marked ahead after
         // an earlier look would be written over by this fetch, with nothing
         // to put it back.
-        if (((await this.besideMirror?.exclusions()) ?? []).includes(`^refs/heads/${branch}`)) return;
+        // The exclusions are refspecs, so they carry git's name for the branch.
+        if (((await this.besideMirror?.exclusions()) ?? []).includes(`^refs/heads/${gitBranchOf(branch)}`)) return;
         try {
           await this.git(['fetch', '--no-write-fetch-head', '--quiet', 'origin',
             `+refs/heads/${branch}:refs/remotes/origin/${branch}`]);
@@ -876,7 +906,9 @@ export class KbRepository implements IKbRepository {
   async importLocalRefs(cloneDir: string, branch: string, workspaceId: string): Promise<string[]> {
     await this.ensure();
     const inClone = async (args: string[]) => (await this.gitRunner.run(cloneDir, args)).stdout;
-    const namespace = `${CONVERTED_REFS}/${workspaceId}`;
+    // Inside this repository a branch needs no repository part, and git allows no `~` in a ref:
+    // the namespace is named by the branch's git name, encoded as a workspace id is.
+    const namespace = `${CONVERTED_REFS}/${workspaceIdForBranch(gitBranchOf(branchForWorkspaceId(workspaceId)))}`;
     const wanted: { sha: string; dest: string }[] = [];
     let stashTop: string | null = null;
     for (const line of (await inClone(['for-each-ref', '--format=%(objectname) %(refname)'])).split('\n')) {
@@ -941,6 +973,11 @@ export class KbRepository implements IKbRepository {
     } catch {
       return null;
     }
+  }
+
+  /** See the contract: the configured address, as it is now. */
+  configuredUrl(): string {
+    return this.kbRepoUrl();
   }
 
   /**

@@ -11,21 +11,36 @@ on:
   workflow_call:
 
 jobs:
-  test:
+  # The backend's tests, by group (`packages/core-backend/vitest.config.ts`), so
+  # that the name of a red check says what kind of thing broke. Every group runs
+  # on every pull request. The tests that run a whole server are most of the
+  # time, so they are spread over machines. A file is never split: one that
+  # takes minutes is the floor of the whole run, and is worth dividing.
+  backend:
+    name: backend ${{ matrix.name }}
     runs-on: ubuntu-latest
-    # Building and testing a fork PR runs that contributor's code on the runner
-    # — unavoidable, and fine, because the run holds nothing worth stealing: no
-    # secrets, and GitHub forces a read-only token on fork PRs anyway. Stating
-    # the scope here keeps that true if the repo-wide default workflow
-    # permission is ever flipped back to read/write in settings.
     permissions:
       contents: read
+    strategy:
+      # Every failing test of a run is worth seeing, not the first machine's.
+      fail-fast: false
+      matrix:
+        include:
+          - { name: unit tests, project: unit, shard: 1/1 }
+          - { name: integration tests (1/2), project: integration, shard: 1/2 }
+          - { name: integration tests (2/2), project: integration, shard: 2/2, app: true }
+          # Five, because vitest deals the files out without knowing how long each takes: with three, one machine had half the work.
+          - { name: full server tests (1/5), project: server, shard: 1/5 }
+          - { name: full server tests (2/5), project: server, shard: 2/5 }
+          - { name: full server tests (3/5), project: server, shard: 3/5 }
+          - { name: full server tests (4/5), project: server, shard: 4/5 }
+          - { name: full server tests (5/5), project: server, shard: 5/5 }
     # A real Postgres for the tests that are about what the database ends up
-    # holding (`*.pg.test.ts`, today the personal-data backfill): they skip
-    # without `TEST_DATABASE_URL`, so this is what makes them run at all. The
-    # same major the compose file ships, pinned by digest for the reason the
-    # actions below are. The password guards nothing: the server lives for
-    # this job, on the runner, and each test works in a database it creates.
+    # holding (`*.pg.test.ts`): they skip without `TEST_DATABASE_URL`, so this
+    # is what makes them run at all. The same major the compose file ships,
+    # pinned by digest for the reason the actions below are. The password
+    # guards nothing: the server lives for this job, on the runner, and each
+    # test works in a database it creates.
     services:
       postgres:
         image: postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
@@ -38,6 +53,65 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          version: 10
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # The grep tool searches with ripgrep, and its suites (and the boot
+      # check's) run the real binary. Installed only when the runner image
+      # does not already carry it.
+      - run: command -v rg || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ripgrep)
+
+      - run: pnpm build
+
+      # A real server that speaks S3 and is not AWS, for the tests of the file
+      # storage against one (`*.s3.test.ts`): they skip without
+      # `S3_TEST_ENDPOINT`. A step and not a service container, so that only
+      # the integration jobs start it. The keys guard
+      # nothing: the server lives for this job, on the runner.
+      - if: matrix.project == 'integration'
+        run: |
+          mkdir -p "$RUNNER_TEMP/s3/data" "$RUNNER_TEMP/s3/versions"
+          docker run -d --name s3 -p 7070:7070 \
+            -v "$RUNNER_TEMP/s3/data:/data" -v "$RUNNER_TEMP/s3/versions:/versions" \
+            -e ROOT_ACCESS_KEY_ID=hexis-test -e ROOT_SECRET_ACCESS_KEY=hexis-test-secret \
+            -e VGW_BACKEND=posix -e VGW_BACKEND_ARG=/data -e VGW_VERSIONING_DIR=/versions \
+            versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
+
+      - run: pnpm --filter @bevel-software/platform-core-backend exec vitest run --project ${{ matrix.project }} --shard=${{ matrix.shard }}
+        env:
+          # Not for the unit tests: they need no database, and one that does belongs in another group.
+          TEST_DATABASE_URL: ${{ matrix.project != 'unit' && 'postgres://postgres:postgres@localhost:5432/postgres' || '' }}
+          S3_TEST_ENDPOINT: ${{ matrix.project == 'integration' && 'http://localhost:7070' || '' }}
+          S3_TEST_ACCESS_KEY_ID: hexis-test
+          S3_TEST_SECRET_ACCESS_KEY: hexis-test-secret
+
+      # The server application's own suites need the database too. They are few, and go with the second half of the integration tests.
+      - if: matrix.app
+        run: pnpm --filter @bevel-software/server --reporter-hide-prefix run test
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+
+  # Everything else: licences, build, typecheck and the app's suites.
+  test:
+    runs-on: ubuntu-latest
+    # Building and testing a fork PR runs that contributor's code on the runner
+    # — unavoidable, and fine, because the run holds nothing worth stealing: no
+    # secrets, and GitHub forces a read-only token on fork PRs anyway. Stating
+    # the scope here keeps that true if the repo-wide default workflow
+    # permission is ever flipped back to read/write in settings.
+    permissions:
+      contents: read
     # Actions are pinned to reviewed commit SHAs (release tag alongside each):
     # this suite is what says a commit is good, so a moved or compromised tag
     # must not be able to tamper with the workspace that decides that.
@@ -59,11 +133,6 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
-
-      # The grep tool searches with ripgrep, and its suites (and the boot
-      # check's) run the real binary. Installed only when the runner image
-      # does not already carry it.
-      - run: command -v rg || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ripgrep)
 
       # Licence policy gate. Fails on any dependency that offers no permissive
       # licence (GPL/AGPL/SSPL/…) or declares one we have not classified, so a
@@ -88,21 +157,15 @@ jobs:
       # but a workflow command only counts at the start of a line — so a failing
       # test left nothing but "Process completed with exit code 1", and the job
       # log that names it needs admin rights. Hiding the prefix turns every
-      # failure into a public annotation on the check.
-      - run: pnpm -r --reporter-hide-prefix run test
-        env:
-          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
-
-      # The one real-browser suite (`packages/core-frontend/browser`): the
-      # handle under an HTML page's frame is dragged with a real pointer over
-      # a real sandboxed frame in Chromium — a frame is its own document and
-      # would take the pointer the moment a drag crossed into it, which is
-      # what the handle's pointer capture prevents, and which the unit suites'
-      # happy-dom cannot answer (Round-Trip Through the Real Intermediary).
-      # Its own step, after the unit suites, so a browser that fails to
-      # install is its own failure and not a red unit run.
-      - run: pnpm --filter @bevel-software/platform-core-frontend exec playwright install --with-deps chromium
-      - run: pnpm --filter @bevel-software/platform-core-frontend run test:browser
+      # failure into a public annotation on the check. The backend's suites and
+      # the local MCP server's have jobs of their own (`backend`, `hexis-mcp`).
+      - run: >-
+          pnpm -r --reporter-hide-prefix
+          --filter '!@bevel-software/server'
+          --filter '!@bevel-software/platform-core-backend'
+          --filter '!@bevel-software/platform-mcp-core'
+          --filter '!@bevel-software/hexis-mcp'
+          run test
 
       # Design-system ratchet. The UI is migrating onto semantic tokens, so a
       # hard ban would fail against the remaining ~520 off-system call sites.
@@ -113,6 +176,38 @@ jobs:
       # Tailwind emits no rule for an unknown utility, so a stale class is a
       # no-op rather than a build error.
       - run: pnpm ds:check
+
+  # The one real-browser suite (`packages/core-frontend/browser`): the handle
+  # under an HTML page's frame is dragged with a real pointer over a real
+  # sandboxed frame in Chromium — a frame is its own document and would take the
+  # pointer the moment a drag crossed into it, which is what the handle's
+  # pointer capture prevents, and which the unit suites' happy-dom cannot answer
+  # (Round-Trip Through the Real Intermediary). Its own job, so nothing waits
+  # for the browser, and one that fails to install is its own failure.
+  browser:
+    name: browser tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          version: 10
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm build
+
+      - run: pnpm --filter @bevel-software/platform-core-frontend exec playwright install --with-deps chromium
+
+      - run: pnpm --filter @bevel-software/platform-core-frontend run test:browser
 
   # Lint ratchet. `eslint .` does not pass on the whole repo yet, so running
   # it would fail every pull request and say nothing about the one at hand.

@@ -4,7 +4,7 @@ import { ExternalLink, UserPlus, Users } from 'lucide-react';
 import { Badge, Banner } from '../../../shared/components';
 import { useAdmin } from '../../admin';
 import { useLibrary, workspaceHasNoPlugins } from '../state/library-data';
-import { LIBRARY_ROOT, pathForPlugin } from '../routes/library-paths';
+import { pathForPlugin } from '../routes/library-paths';
 import { adminNamesOf, ownersTextOf, primaryFolderOf } from '../utils/plugin-summary';
 import { AlreadyReadableError, requestPluginAccess } from '../services/plugins.api';
 import { useLibraryToast } from '../state/toast.context';
@@ -20,8 +20,7 @@ import { NewPluginDialog } from './NewPluginDialog';
  * The Plugins band of a gallery page — the Library's one plugin renderer,
  * the row the all-plugins index drew, now heading Everything, Owned by me
  * and a team's page above the skill and tool cards. A row is a PLACE: it
- * opens the plugin's page (member view or locked, the page decides), or the
- * caller's own space for the row with no identity.
+ * opens the plugin's page (member view or locked, the page decides).
  *
  * What a row says is the index's grammar, unchanged: an Owner badge for a
  * plugin the caller manages; "Run by …" with the counts as meta when the
@@ -103,8 +102,8 @@ export function PluginRows({
    *  - REQUESTED, once they have asked — stated and not offered, exactly as
    *    the locked page replaces its button with the same word.
    *
-   * A row with neither — the caller's own space, which is not a plugin, and a
-   * plugin whose folder the page cannot address — gets no menu at all.
+   * A row with neither — a plugin whose folder the page cannot address —
+   * gets no menu at all.
    */
   function actionsOf(entry: PluginEntry): ItemAction[] {
     const open: ItemAction = {
@@ -112,7 +111,6 @@ export function PluginRows({
       icon: <ExternalLink size={14} />,
       onSelect: () => openEntry(entry),
     };
-    if (entry.name === null) return [];
     if (entry.member) {
       const folder = entry.summary ? primaryFolderOf(entry.summary) : null;
       if (!folder || !onShare) return [];
@@ -137,7 +135,7 @@ export function PluginRows({
   }
 
   function openEntry(entry: PluginEntry) {
-    navigate(entry.name === null ? `${LIBRARY_ROOT}/yours` : pathForPlugin(entry.name));
+    navigate(pathForPlugin(entry.name));
   }
 
   const offerCreate = showCreate && isAdmin && workspaceHasNoPlugins(lib);
@@ -186,10 +184,7 @@ export function PluginRows({
               label={entry.label}
               badge={badgesOf(entry)}
               {...describe(entry)}
-              trailing={trailingOf(
-                entry,
-                entry.name !== null && justRequested.includes(entry.name),
-              )}
+              trailing={trailingOf(entry, justRequested.includes(entry.name))}
               actions={actionsOf(entry)}
               onOpen={() => openEntry(entry)}
             />
@@ -214,14 +209,12 @@ export function PluginRows({
 /**
  * Beside the label: `Owner` for a plugin the caller owns (`isOwner` — the
  * listing's owner-lists-only verdict; managing is not owning), and `Private`
- * for one whose access.md says of itself that it is — the file's own
- * frontmatter denies everyone and names only people. A personal space is
- * always the latter; it is also always the reader's, so its row carries the
- * mark on its own. Nothing when neither applies, so the row stays plain text.
+ * for one kept private — its rules deny everyone and name only people.
+ * Nothing when neither applies, so the row stays plain text.
  */
 function badgesOf(entry: PluginEntry): ReactNode {
   const owner = entry.summary?.isOwner === true;
-  const isPrivate = entry.name === null || entry.summary?.isPrivate === true;
+  const isPrivate = entry.summary?.isPrivate === true;
   if (!owner && !isPrivate) return undefined;
   return (
     <>
@@ -242,9 +235,6 @@ function badgesOf(entry: PluginEntry): ReactNode {
 
 function describe(entry: PluginEntry): { description: string; meta?: string } {
   const counts = countsText(entry.skillCount, entry.toolCount);
-  if (entry.name === null) {
-    return { description: 'Your sign-ins and the skills no plugin carries', meta: counts };
-  }
   if (!entry.summary) return { description: counts };
   return { description: `Run by ${ownersTextOf(entry.summary)}`, meta: counts };
 }

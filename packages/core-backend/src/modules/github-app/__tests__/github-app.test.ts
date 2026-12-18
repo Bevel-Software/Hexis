@@ -105,9 +105,12 @@ function github(
       const names = covered();
       return json(200, {
         total_count: names.length,
-        repositories: names.map((full_name) => ({ full_name, private: true, default_branch: 'main', permissions: { push: true } })),
+        // An app is no person: GitHub may say false of every permission here, whatever the app may do.
+        repositories: names.map((full_name) => ({ full_name, private: true, default_branch: 'main', permissions: { admin: false, push: false, pull: false } })),
       });
     }
+    if (url.includes('/branches?')) return json(200, [{ name: 'main' }, { name: 'next' }]);
+    if (url.includes('/contents?')) return json(200, [{ name: 'Sales', type: 'dir' }, { name: 'README.md', type: 'file' }]);
     return json(404, { message: 'Not Found' });
   }) as typeof fetch;
   return { client: new GitHubAppClient(impl, Date.now, 150), calls, tokensIssued: () => issued };
@@ -119,7 +122,7 @@ function settingsWith(env: Record<string, string> = {}) {
 }
 
 /** A deployment's GitHub routes, and a browser that keeps its cookies and does not follow redirects. */
-function deployment(opts: { env?: Record<string, string>; world?: Parameters<typeof github>[0]; admin?: boolean; complete?: boolean } = {}) {
+function deployment(opts: { env?: Record<string, string>; world?: Parameters<typeof github>[0]; admin?: boolean } = {}) {
   const { settings, row } = settingsWith(opts.env);
   const hub = github(opts.world);
   const connection = new GitHubAppConnection({
@@ -142,7 +145,6 @@ function deployment(opts: { env?: Record<string, string>; world?: Parameters<typ
       adminAccess: { isAdmin: async () => opts.admin ?? true } as IAdminAccessService,
       publicBackendUrl: 'https://kb.acme.test',
       publicFrontendUrl: 'https://kb.acme.test',
-      isComplete: () => opts.complete ?? false,
       client: hub.client,
     }),
   );
@@ -219,7 +221,8 @@ describe('what the settings keep for the deployment itself', () => {
   it('never tells the setup screen about them', () => {
     const { settings } = settingsWith(APP_ENV);
     const told = settings.describe().map((s) => s.key);
-    expect(told).toContain('githubRepository');
+    // A former setting now (d23935d8d): read once into the first repository's row, never on the screen.
+    expect(told).not.toContain('githubRepository');
     expect(told.filter((key) => key.startsWith('githubApp') || key.startsWith('githubInstallation'))).toEqual([]);
   });
 
@@ -259,7 +262,6 @@ describe('GitHubAppConnection: the token git presents', () => {
     expect(connection.token()).toBe('installation-token-1');
     expect(hub.calls.at(-1)).toMatchObject({ method: 'POST', url: 'https://api.github.com/app/installations/77/access_tokens' });
     expect(connection.url()).toBe('https://github.com/acme/kb.git');
-    expect(connection.answered()).toBe(true);
   });
 
   /** What a renewal started in the background has come to. */
@@ -511,7 +513,6 @@ describe('GitHubAppConnection: what the deployment may be pointed at', () => {
     const connection = new GitHubAppConnection({ read: () => '', sourceOf: () => 'unset', client: hub.client });
     await connection.prepare();
     expect(hub.calls).toEqual([]);
-    expect(connection.answered()).toBe(false);
     expect(connection.registeredBy()).toBeNull();
   });
 });
@@ -522,7 +523,7 @@ describe('registering a deployment its own GitHub App', () => {
     expect(manifest).toMatchObject({
       name: 'Hexis kb.acme.test',
       public: false,
-      default_permissions: { contents: 'write', metadata: 'read' },
+      default_permissions: { contents: 'write', metadata: 'read', pull_requests: 'write' },
       default_events: [],
       redirect_url: 'https://kb.acme.test/api/setup/github-app/registered',
       callback_urls: ['https://kb.acme.test/api/setup/github-app/callback'],
@@ -582,10 +583,10 @@ describe('registering a deployment its own GitHub App', () => {
   it('registers nothing for a browser that was not sent, or a code GitHub does not know', async () => {
     const { go, stateOf, connection } = deployment();
     const stranger = await go('/api/setup/github-app/registered?code=good-code&state=made-up');
-    expect(stranger.headers.get('location')).toBe('https://kb.acme.test/?github=state');
+    expect(stranger.headers.get('location')).toBe('https://kb.acme.test/deployment?github=state');
     const { action } = (await (await go('/api/setup/github-app/manifest', { method: 'POST', body: '{}' })).json()) as { action: string };
     const unknown = await go(`/api/setup/github-app/registered?code=stale&state=${encodeURIComponent(stateOf(action))}`);
-    expect(unknown.headers.get('location')).toBe('https://kb.acme.test/?github=refused');
+    expect(unknown.headers.get('location')).toBe('https://kb.acme.test/deployment?github=refused');
     expect(connection.credentials()).toBeNull();
   });
 
@@ -598,7 +599,6 @@ describe('registering a deployment its own GitHub App', () => {
       registeredBy: 'environment',
       app: { slug: 'hexis-acme', url: 'https://github.com/apps/hexis-acme' },
       installation: null,
-      repository: null,
     });
   });
 });
@@ -619,7 +619,7 @@ describe('installing the app, and whose installation it is', () => {
     const d = deployment({ env: APP_ENV, world });
     const state = await sentToInstall(d);
     const back = await cameBackAs(d, 'ada', state);
-    expect(back.headers.get('location')).toBe('https://kb.acme.test/?github=connected');
+    expect(back.headers.get('location')).toBe('https://kb.acme.test/deployment?github=connected');
     expect(d.settings.resolve('githubInstallationId')).toBe('77');
     expect(d.settings.resolve('githubInstallationAccount')).toBe('org-of-77');
     expect(d.settings.resolve('githubRepositoriesPermitted').split('\n')).toEqual(['acme/another', 'acme/kb']);
@@ -646,12 +646,14 @@ describe('installing the app, and whose installation it is', () => {
     });
     const state = await sentToInstall(d);
     const back = await cameBackAs(d, 'eve', state);
-    expect(back.headers.get('location')).toBe('https://kb.acme.test/?github=nothing-to-write');
+    expect(back.headers.get('location')).toBe('https://kb.acme.test/deployment?github=nothing-to-write');
     expect(d.settings.resolve('githubInstallationId')).toBe('');
     expect(d.settings.resolve('githubRepositoriesPermitted')).toBe('');
     // No token for the installation was ever asked for, so nothing of X's was listed.
     expect(d.hub.tokensIssued()).toBe(0);
-    expect((await d.go('/api/setup/github-app/repositories')).status).toBe(409);
+    // Nothing to list either, still without a token (the route that listed them is gone, d23935d8d).
+    expect((await d.connection.repositories()).repositories).toEqual([]);
+    expect(d.hub.tokensIssued()).toBe(0);
   });
 
   it('offers someone who can push to one repository that one, and nothing else the installation covers', async () => {
@@ -664,9 +666,9 @@ describe('installing the app, and whose installation it is', () => {
       },
     });
     const state = await sentToInstall(d);
-    expect((await cameBackAs(d, 'bo', state)).headers.get('location')).toBe('https://kb.acme.test/?github=connected');
+    expect((await cameBackAs(d, 'bo', state)).headers.get('location')).toBe('https://kb.acme.test/deployment?github=connected');
     expect(d.settings.resolve('githubRepositoriesPermitted')).toBe('x/docs');
-    const listed = (await (await d.go('/api/setup/github-app/repositories')).json()) as { repositories: { fullName: string }[] };
+    const listed = await d.connection.repositories();
     expect(listed.repositories.map((r) => r.fullName)).toEqual(['x/docs']);
     expect(d.connection.permits('x/payroll')).toBe(false);
     expect(d.connection.permits('x/handbook')).toBe(false);
@@ -691,7 +693,7 @@ describe('installing the app, and whose installation it is', () => {
     const d = deployment({ env: APP_ENV, world });
     const state = await sentToInstall(d);
     const back = await d.go(`/api/setup/github-app/callback?code=code-of-mallory&installation_id=77&setup_action=install&state=${encodeURIComponent(state)}`);
-    expect(back.headers.get('location')).toBe('https://kb.acme.test/?github=not-yours');
+    expect(back.headers.get('location')).toBe('https://kb.acme.test/deployment?github=not-yours');
     expect(d.settings.resolve('githubInstallationId')).toBe('');
     expect(d.hub.tokensIssued()).toBe(0);
   });
@@ -705,14 +707,14 @@ describe('installing the app, and whose installation it is', () => {
     const d = deployment({ env: APP_ENV, world });
     const state = await sentToInstall(d);
     const back = await d.go(`/api/setup/github-app/callback?${query}&state=${encodeURIComponent(state)}`);
-    expect(back.headers.get('location')).toBe(`https://kb.acme.test/?github=${outcome}`);
+    expect(back.headers.get('location')).toBe(`https://kb.acme.test/deployment?github=${outcome}`);
     expect(d.settings.resolve('githubInstallationId')).toBe('');
   });
 
   it('records nothing for a browser that was not sent', async () => {
     const d = deployment({ env: APP_ENV, world });
     const back = await d.go('/api/setup/github-app/callback?code=code-of-ada&installation_id=77&setup_action=install&state=made-up');
-    expect(back.headers.get('location')).toBe('https://kb.acme.test/?github=state');
+    expect(back.headers.get('location')).toBe('https://kb.acme.test/deployment?github=state');
     expect(d.settings.resolve('githubInstallationId')).toBe('');
     expect(d.hub.calls).toEqual([]);
   });
@@ -721,14 +723,7 @@ describe('installing the app, and whose installation it is', () => {
     const d = deployment({ env: APP_ENV, world: { ...world, down: true } });
     const state = await sentToInstall(d);
     const back = await d.go(`/api/setup/github-app/callback?code=code-of-ada&installation_id=77&setup_action=install&state=${encodeURIComponent(state)}`);
-    expect(back.headers.get('location')).toBe('https://kb.acme.test/?github=unreachable');
-  });
-
-  it('comes back to the Deployment page on a deployment that is set up', async () => {
-    const d = deployment({ env: APP_ENV, world, complete: true });
-    const state = await sentToInstall(d);
-    const back = await d.go(`/api/setup/github-app/callback?code=code-of-ada&installation_id=77&setup_action=install&state=${encodeURIComponent(state)}`);
-    expect(back.headers.get('location')).toBe('https://kb.acme.test/deployment?github=connected');
+    expect(back.headers.get('location')).toBe('https://kb.acme.test/deployment?github=unreachable');
   });
 
   it('puts the tag of a host that serves several deployments in front of the state', async () => {
@@ -736,35 +731,39 @@ describe('installing the app, and whose installation it is', () => {
     const state = await sentToInstall(d);
     expect(state).toMatch(/^acme\.[A-Za-z0-9_-]{20,}$/);
     const back = await d.go(`/api/setup/github-app/callback?code=code-of-ada&installation_id=77&setup_action=install&state=${encodeURIComponent(state)}`);
-    expect(back.headers.get('location')).toBe('https://kb.acme.test/?github=connected');
+    expect(back.headers.get('location')).toBe('https://kb.acme.test/deployment?github=connected');
   });
 });
 
+/** Listed with the spaces (`GET /spaces/repositories`) through the connection; the route here is gone (d23935d8d). */
 describe('the repositories an installation reaches', () => {
   it('lists them by name, with the installation token', async () => {
     const d = deployment({ env: { ...APP_ENV, GITHUB_APP_INSTALLATION_ID: '77' }, world: { repositories: ['acme/zeta', 'acme/kb'] } });
-    const res = await d.go('/api/setup/github-app/repositories');
-    expect(await res.json()).toEqual({
+    expect(await d.connection.repositories()).toEqual({
       repositories: [
-        { fullName: 'acme/kb', private: true, defaultBranch: 'main', writable: true },
-        { fullName: 'acme/zeta', private: true, defaultBranch: 'main', writable: true },
+        { fullName: 'acme/kb', private: true, defaultBranch: 'main' },
+        { fullName: 'acme/zeta', private: true, defaultBranch: 'main' },
       ],
       more: false,
     });
     expect(d.hub.calls.at(-1)!.authorization).toBe('Bearer installation-token-1');
   });
 
-  it('asks for the connection first on a deployment that has none', async () => {
+  it('shows what is inside one, whatever permissions GitHub lists with it', async () => {
+    const d = deployment({ env: { ...APP_ENV, GITHUB_APP_INSTALLATION_ID: '77' }, world: { repositories: ['acme/kb'] } });
+    expect(await d.connection.insideOf('acme/kb')).toEqual({ defaultBranch: 'main', branch: 'main', branches: ['main', 'next'], folders: ['Sales'] });
+    expect(await d.connection.insideOf('acme/other')).toBeNull();
+  });
+
+  it('lists none, and asks GitHub nothing, on a deployment that has no connection', async () => {
     const d = deployment({ env: APP_ENV });
-    expect((await d.go('/api/setup/github-app/repositories')).status).toBe(409);
+    expect(await d.connection.repositories()).toEqual({ repositories: [], more: false });
     expect(d.hub.calls).toEqual([]);
   });
 
-  it('says so when GitHub cannot be reached', async () => {
+  it('fails, saying GitHub could not be reached, when that is what happened', async () => {
     const d = deployment({ env: { ...APP_ENV, GITHUB_APP_INSTALLATION_ID: '77' }, world: { down: true } });
-    const res = await d.go('/api/setup/github-app/repositories');
-    expect(res.status).toBe(502);
-    expect(((await res.json()) as { error: string }).error).toMatch(/could not be reached/);
+    await expect(d.connection.repositories()).rejects.toMatchObject({ kind: 'unreachable' });
   });
 });
 
@@ -807,7 +806,7 @@ describe('reading again what may be connected', () => {
     const d = deployment({ env: APP_ENV, world });
     await installedAs(d, 'ada');
     const listed = async () =>
-      ((await (await d.go('/api/setup/github-app/repositories')).json()) as { repositories: { fullName: string }[] }).repositories.map((r) => r.fullName);
+      (await d.connection.repositories()).repositories.map((r) => r.fullName);
     expect(await listed()).toEqual(['acme/kb']);
 
     // Added on the installation's settings page, from which nobody is sent back.
@@ -818,7 +817,7 @@ describe('reading again what may be connected', () => {
 
     const { state } = await sentTo(d, '/api/setup/github-app/refresh');
     const back = await signedInAs(d, 'ada', state);
-    expect(back.headers.get('location')).toBe('https://kb.acme.test/?github=refreshed');
+    expect(back.headers.get('location')).toBe('https://kb.acme.test/deployment?github=refreshed');
     expect(await listed()).toEqual(['acme/handbook', 'acme/kb']);
     expect(d.settings.resolve('githubInstallationId')).toBe('77');
     expect(d.jar.has('hexis_github_state')).toBe(false);
@@ -831,7 +830,7 @@ describe('reading again what may be connected', () => {
     const { state } = await sentTo(d, '/api/setup/github-app/refresh');
     // Mallory reaches another installation of the app, and not this one.
     const back = await signedInAs(d, 'mallory', state);
-    expect(back.headers.get('location')).toBe('https://kb.acme.test/?github=not-yours');
+    expect(back.headers.get('location')).toBe('https://kb.acme.test/deployment?github=not-yours');
     expect(d.settings.resolve('githubInstallationId')).toBe('77');
     expect(d.settings.resolve('githubRepositoriesPermitted')).toBe(before);
   });
@@ -846,7 +845,7 @@ describe('reading again what may be connected', () => {
     const before = d.settings.resolve('githubRepositoriesPermitted');
     const { state } = await sentTo(d, '/api/setup/github-app/refresh');
     const back = await signedInAs(d, 'rita', state);
-    expect(back.headers.get('location')).toBe('https://kb.acme.test/?github=nothing-to-write');
+    expect(back.headers.get('location')).toBe('https://kb.acme.test/deployment?github=nothing-to-write');
     expect(d.settings.resolve('githubRepositoriesPermitted')).toBe(before);
   });
 
@@ -859,7 +858,7 @@ describe('reading again what may be connected', () => {
     const d = deployment({ env: APP_ENV, world: { installations: { ada: ['77'] } } });
     const { state } = await sentTo(d, '/api/setup/github-app/refresh');
     const back = await signedInAs(d, 'ada', state);
-    expect(back.headers.get('location')).toBe('https://kb.acme.test/?github=refreshed');
+    expect(back.headers.get('location')).toBe('https://kb.acme.test/deployment?github=refreshed');
     expect(d.settings.resolve('githubInstallationId')).toBe('77');
     expect(d.settings.resolve('githubRepositoriesPermitted').split('\n')).toEqual(['acme/another', 'acme/kb']);
   });
@@ -867,21 +866,21 @@ describe('reading again what may be connected', () => {
   it('chooses none of several, and says there is none when there is none', async () => {
     const several = deployment({ env: APP_ENV, world: { installations: { ada: ['77', '78'] } } });
     let trip = await sentTo(several, '/api/setup/github-app/refresh');
-    expect((await signedInAs(several, 'ada', trip.state)).headers.get('location')).toBe('https://kb.acme.test/?github=several');
+    expect((await signedInAs(several, 'ada', trip.state)).headers.get('location')).toBe('https://kb.acme.test/deployment?github=several');
     expect(several.settings.resolve('githubInstallationId')).toBe('');
 
     const none = deployment({ env: APP_ENV, world: { installations: {} } });
     trip = await sentTo(none, '/api/setup/github-app/refresh');
-    expect((await signedInAs(none, 'ada', trip.state)).headers.get('location')).toBe('https://kb.acme.test/?github=not-installed');
+    expect((await signedInAs(none, 'ada', trip.state)).headers.get('location')).toBe('https://kb.acme.test/deployment?github=not-installed');
     expect(none.settings.resolve('githubInstallationId')).toBe('');
   });
 
   it('reads nothing for a browser that was not sent, and refuses an installation that is not a number', async () => {
     const d = deployment({ env: APP_ENV, world: { installations: { ada: ['77'] } } });
-    expect((await signedInAs(d, 'ada', 'made-up')).headers.get('location')).toBe('https://kb.acme.test/?github=state');
+    expect((await signedInAs(d, 'ada', 'made-up')).headers.get('location')).toBe('https://kb.acme.test/deployment?github=state');
     const { state } = await sentTo(d, '/api/setup/github-app/refresh');
     const back = await d.go(`/api/setup/github-app/callback?code=code-of-ada&installation_id=7x7&state=${encodeURIComponent(state)}`);
-    expect(back.headers.get('location')).toBe('https://kb.acme.test/?github=refused');
+    expect(back.headers.get('location')).toBe('https://kb.acme.test/deployment?github=refused');
     expect(d.hub.calls).toEqual([]);
   });
 
@@ -901,7 +900,6 @@ describe('who these routes answer', () => {
       ['POST', '/api/setup/github-app/install'],
       ['POST', '/api/setup/github-app/refresh'],
       ['GET', '/api/setup/github-app/callback?code=code-of-ada&installation_id=77&state=x'],
-      ['GET', '/api/setup/github-app/repositories'],
     ] as const) {
       expect((await d.go(path, { method, ...(method === 'POST' ? { body: '{}' } : {}) })).status, path).toBe(403);
     }

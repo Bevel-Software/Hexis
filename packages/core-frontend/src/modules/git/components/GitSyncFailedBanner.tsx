@@ -1,7 +1,8 @@
 import { useCallback, useContext, useState } from 'react';
 import { AlertTriangle, CloudOff } from 'lucide-react';
 import { useEventBusSubscription, canonicalizeWorkspaceId } from '../../version-control';
-import { useWorkspace, WorkspaceContext, useFileNav } from '../../workspace';
+import { useWorkspace, WorkspaceContext, useFileNav, fileHasAddress } from '../../workspace';
+import { branchLabel } from '../../spaces';
 
 /**
  * The files a remote sync could not reconcile, each a link that opens it.
@@ -12,15 +13,17 @@ import { useWorkspace, WorkspaceContext, useFileNav } from '../../workspace';
  * name, which the context holds as null until the workspace has bootstrapped.
  * A conflict event can arrive before that fetch answers, so until the name is
  * known the files are listed as text — never as links to `null/<path>`.
+ * A file that lies in no space has no address to open: it is named as text
+ * too, since the notice must still say every file.
  */
 function ConflictFiles({ paths }: { paths: string[] }) {
   const { kbDirName } = useWorkspace();
-  const { openWorkspacePath } = useFileNav();
+  const { openWorkspacePath, branch } = useFileNav();
   return (
     <ul className="mt-1 ml-5 flex flex-wrap gap-x-3 gap-y-0.5">
       {paths.map((p) => (
         <li key={p}>
-          {kbDirName ? (
+          {kbDirName && fileHasAddress(branch, `${kbDirName}/${p}`) ? (
             <button
               type="button"
               className="font-mono underline underline-offset-2 hover:text-ink"
@@ -174,7 +177,7 @@ export function GitSyncFailedBanner({ workspaceId: forWorkspaceId }: { workspace
             them. If this notice stays,{' '}
             {elsewhere ? (
               <>
-                switch to <span className="font-mono font-semibold">{failure.branch}</span>, open each one
+                switch to <span className="font-mono font-semibold">{branchLabel(failure.branch)}</span>, open each one
                 there, keep the content you want, and save.
               </>
             ) : (
@@ -206,7 +209,7 @@ export function GitSyncFailedBanner({ workspaceId: forWorkspaceId }: { workspace
         <div className="flex items-center gap-2">
           <AlertTriangle size={13} className="shrink-0" />
           <span className="flex-1">
-            Changes on <span className="font-mono font-semibold">{failure.branch}</span> are saved
+            Changes on <span className="font-mono font-semibold">{branchLabel(failure.branch)}</span> are saved
             here but were not shared.
           </span>
         </div>
@@ -223,7 +226,7 @@ export function GitSyncFailedBanner({ workspaceId: forWorkspaceId }: { workspace
       <div className="flex items-center gap-2">
         <CloudOff size={13} className="shrink-0" />
         <span className="flex-1">
-          Changes on <span className="font-mono font-semibold">{failure.branch}</span> are saved
+          Changes on <span className="font-mono font-semibold">{branchLabel(failure.branch)}</span> are saved
           here but aren’t reaching your git host. An administrator should check the server logs.
         </span>
       </div>

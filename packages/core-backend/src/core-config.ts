@@ -1,7 +1,7 @@
 import dotenv from 'dotenv';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defaultKbTemplateDir, defaultStarterPacksDir } from './assets.js';
+import { defaultStarterPacksDir } from './assets.js';
 import { assertKeyDecodesTo32Bytes } from './shared/token-crypto.js';
 import { DEFAULT_GIT_TIMEOUT_MS } from './modules/version-control/git/node-git-runner.js';
 import { DEFAULT_DB_SCHEMA, assertSchemaName } from './modules/database/connection.js';
@@ -103,7 +103,6 @@ export interface TenantConfig {
   readonly kbDirName: string;
   readonly gitUsername: string;
   readonly gitToken: string;
-  readonly kbTemplateDir: string;
   readonly starterPacksDir: string;
   readonly updateCheckEnabled: boolean;
   readonly loginPasswordEnabled: boolean;
@@ -232,11 +231,10 @@ export class CoreConfig implements TenantConfig, ProcessConfig {
    * deployment without one has no way to be administered:
    *
    *  - always recognized as an admin (see AdminAccessService), whatever the
-   *    sign-in method, so a KB whose `roles.yaml` does not list them yet is
-   *    still administrable;
-   *  - written as the sole Admin into the `roles.yaml` generated when an EMPTY
-   *    KB remote is seeded (this replaced `SEED_ADMIN_EMAILS`, which asked for
-   *    the same answer a second time);
+   *    sign-in method, so a deployment whose Admin role does not list them
+   *    is still administrable;
+   *  - made the first member of the Admin role when a deployment starts with
+   *    no roles yet (`RolesGroupsImportStep`);
    *  - half of the bootstrap password credential below.
    */
   readonly adminEmail: string;
@@ -288,13 +286,6 @@ export class CoreConfig implements TenantConfig, ProcessConfig {
    * the two into the runner's credentials, environment first.
    */
   readonly gitToken: string;
-  /**
-   * Filesystem path to the KB seed template (the `kb-template/` folder shipped
-   * inside this package — see `defaultKbTemplateDir()`). The seeder reads this
-   * to initialise an empty KB remote, and to top-up missing scaffolding on an
-   * existing one. Override with `KB_TEMPLATE_DIR`.
-   */
-  readonly kbTemplateDir: string;
   /**
    * Filesystem path to the starter packs a new knowledge base's admin may
    * pick from (the `starter-packs/` folder shipped inside this package — see
@@ -470,8 +461,8 @@ export class CoreConfig implements TenantConfig, ProcessConfig {
     if (!this.adminEmail) {
       throw new Error(
         'ADMIN_EMAIL is required — the address that owns this deployment. It is ' +
-          'always treated as an admin (whatever the sign-in method) and is written ' +
-          'as the initial Admin when an empty knowledge-base repo is seeded.',
+          'always treated as an admin (whatever the sign-in method) and is the ' +
+          'first member of the Admin role on a new deployment.',
       );
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(this.adminEmail)) {
@@ -524,9 +515,8 @@ export class CoreConfig implements TenantConfig, ProcessConfig {
         `GIT_USERNAME must match [A-Za-z0-9._-]+ (a plain auth username); got "${this.gitUsername}"`,
       );
     }
-    // Default: the `kb-template/` folder shipped inside this package (works
-    // both from src/ and compiled dist/ — see assets.ts).
-    this.kbTemplateDir = process.env.KB_TEMPLATE_DIR || defaultKbTemplateDir();
+    // Default: the folder shipped inside this package (works both from src/
+    // and compiled dist/ — see assets.ts).
     this.starterPacksDir = process.env.STARTER_PACKS_DIR || defaultStarterPacksDir();
     this.updateCheckEnabled =
       (process.env.UPDATE_CHECK ?? 'true').trim().toLowerCase() !== 'false';

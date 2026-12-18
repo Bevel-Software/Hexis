@@ -94,9 +94,6 @@ function rowToFileLock(row: typeof fileLocks.$inferSelect): FileLock {
     path: row.path,
     holderUserId: row.holderUserId,
     holderName: row.holderName,
-    // The column carries a NOT NULL 'edit' default, so rows predating the
-    // mode column read back as plain edit locks — the strictest reading.
-    mode: row.mode === 'coordination' ? 'coordination' : 'edit',
     acquiredAt: row.acquiredAt.toISOString(),
     lastHeartbeatAt: row.lastHeartbeatAt.toISOString(),
     expiresAt: row.expiresAt.toISOString(),
@@ -148,27 +145,22 @@ export class FileLockService {
    *     own live lock is refused on purpose (see the comment in the body):
    *     refresh a held lock with `heartbeat()`, and ask "do I already hold
    *     it?" with `get()`.
-   *
-   * `opts.coordination` stamps the row's `mode` as `'coordination'` — a
-   * pure-mutex hold that grants no write authority (see
-   * `IVersionControlService.acquireLock`). The mode is persisted so the version-control
-   * service's write paths can refuse to treat the hold as write possession
-   * for the row's whole lifetime; a takeover of an expired row re-stamps the
-   * mode, so a stale coordination row can't launder a later edit acquire
-   * (or vice versa).
    */
-  async acquire(
-    rawWorkspaceId: string,
-    branch: string,
-    rawPath: string,
-    user: AuthUser,
-    opts?: { coordination?: boolean },
-  ): Promise<AcquireLockResult> {
+  /**
+   * The branch a lock of this workspace is kept under: the workspace's own,
+   * whatever spelling the caller gave. A workspace is one branch, so its
+   * locks have one key: a second spelling (`main` beside `~primary~main`)
+   * was a second lock on the same file, which neither holder saw.
+   */
+  private branchOf(workspaceId: string): string {
+    return branchForWorkspaceId(workspaceId);
+  }
+
+  async acquire(rawWorkspaceId: string, _branch: string, rawPath: string, user: AuthUser): Promise<AcquireLockResult> {
     const targetPath = canonicalFileIdentity(rawPath);
     const workspaceId = canonicalWorkspaceId(rawWorkspaceId);
-    const result = await this.editing.tryShared(branch, () =>
-      this.acquireUnchecked(workspaceId, branch, targetPath, user, opts),
-    );
+    const branch = this.branchOf(workspaceId);
+    const result = await this.editing.tryShared(branch, () => this.acquireUnchecked(workspaceId, branch, targetPath, user));
     if (result === LOCK_REFUSED) {
       throw new VersionControlValidationError(`"${branch}" is being deleted, so "${targetPath}" cannot be held for editing.`, {
         kind: 'branch-being-deleted',
@@ -185,7 +177,6 @@ export class FileLockService {
     branch: string,
     targetPath: string,
     user: AuthUser,
-    opts?: { coordination?: boolean },
   ): Promise<AcquireLockResult> {
     const now = new Date();
     const expiresAt = new Date(now.getTime() + LOCK_TTL_MS);
@@ -237,7 +228,6 @@ export class FileLockService {
       if (held) return { acquired: false, lock: rowToFileLock(held) };
     }
 
-    const mode = opts?.coordination ? 'coordination' : 'edit';
     const upsertResult = await this.db
       .insert(fileLocks)
       .values({
@@ -246,7 +236,6 @@ export class FileLockService {
         path: targetPath,
         holderUserId: user.id,
         holderName: user.name,
-        mode,
         acquiredAt: now,
         lastHeartbeatAt: now,
         expiresAt,
@@ -256,7 +245,6 @@ export class FileLockService {
         set: {
           holderUserId: user.id,
           holderName: user.name,
-          mode,
           acquiredAt: now,
           lastHeartbeatAt: now,
           expiresAt,
@@ -303,12 +291,13 @@ export class FileLockService {
    */
   async heartbeat(
     rawWorkspaceId: string,
-    branch: string,
+    _branch: string,
     rawPath: string,
     user: AuthUser,
   ): Promise<FileLock> {
     const targetPath = canonicalFileIdentity(rawPath);
     const workspaceId = canonicalWorkspaceId(rawWorkspaceId);
+    const branch = this.branchOf(workspaceId);
     const now = new Date();
     const expiresAt = new Date(now.getTime() + LOCK_TTL_MS);
     // The expiry guard (`expiresAt > now`) matters because an expired
@@ -351,12 +340,13 @@ export class FileLockService {
    */
   async release(
     rawWorkspaceId: string,
-    branch: string,
+    _branch: string,
     rawPath: string,
     user: AuthUser,
   ): Promise<void> {
     const targetPath = canonicalFileIdentity(rawPath);
     const workspaceId = canonicalWorkspaceId(rawWorkspaceId);
+    const branch = this.branchOf(workspaceId);
     await this.db
       .delete(fileLocks)
       .where(
@@ -376,11 +366,12 @@ export class FileLockService {
    */
   async get(
     rawWorkspaceId: string,
-    branch: string,
+    _branch: string,
     rawPath: string,
   ): Promise<FileLock | null> {
     const targetPath = canonicalFileIdentity(rawPath);
     const workspaceId = canonicalWorkspaceId(rawWorkspaceId);
+    const branch = this.branchOf(workspaceId);
     const rows = await this.db
       .select()
       .from(fileLocks)

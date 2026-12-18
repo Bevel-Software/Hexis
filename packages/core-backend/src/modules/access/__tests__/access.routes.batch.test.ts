@@ -4,14 +4,11 @@ import express from 'express';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 
 import type { IAccessControl } from '../access-control.interface.js';
-import type { WorkspaceService } from '../../workspace/workspace.service.js';
 import type { AuthService } from '../../auth/auth.service.js';
-import type { VersionControlService } from '../../version-control/version-control.service.js';
 import type { VersionControlEventBus } from '../../version-control/event-bus.js';
 import { createAccessRoutes } from '../access.routes.js';
 import { usersDbDouble } from './users-db-double.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
-import { NodeFs } from '../../kb-fs/node-fs.js';
 
 /**
  * HTTP contract for `POST /access/batch` — the verb dispatch. Existing callers
@@ -46,8 +43,6 @@ async function makeHarness(): Promise<Harness> {
   const canOwnerBatch = verdicts(OWNED);
   const canReadBatch = verdicts(READABLE);
   const accessControl = { canWriteBatch, canOwnerBatch, canReadBatch } as unknown as IAccessControl;
-
-  const workspaceService = {} as unknown as WorkspaceService;
   const authService = { getUserById: vi.fn(async () => USER) } as unknown as AuthService;
 
   const app = express();
@@ -60,14 +55,13 @@ async function makeHarness(): Promise<Harness> {
     '/api',
     createAccessRoutes(
       accessControl,
-      workspaceService,
+      {} as Parameters<typeof createAccessRoutes>[1],
+      {} as Parameters<typeof createAccessRoutes>[2],
       authService,
-      authService,
-      {} as unknown as VersionControlService,
+      {} as Parameters<typeof createAccessRoutes>[4],
       { emit: vi.fn() } as unknown as VersionControlEventBus,
       usersDbDouble(),
       testKbContext({ kbDirName: KB }),
-      new NodeFs(),
     ),
   );
 

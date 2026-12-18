@@ -42,6 +42,7 @@
  */
 export {
   CanDownloadContext,
+  HostGrowsWithContentContext,
   hasFileViewer,
   isBinaryFile,
   isViewOnlyFile,
@@ -59,7 +60,7 @@ export {
   type RendererSurface,
 } from './components/renderers';
 export { RendererWorkspaceContext } from './components/renderers/rendererWorkspace';
-export { asksForFilePage, kbFilePageUrl, kbFileUrl, resolveKbHref } from './routing/kb-routes';
+export { FILE_PAGE_QUERY, asksForFilePage, kbFilePageUrl, kbFileUrl, resolveKbHref } from './routing/kb-routes';
 export { PageLinkHomeContext } from './components/renderers/htmlToolBridge';
 export type { KbLinkTarget } from './components/renderers/KbAppLink';
 export { scrollToHeading } from './components/renderers/scrollToHeading';
@@ -79,22 +80,28 @@ export { useCreatePage } from './hooks/useCreatePage';
 // deleted what it shows. The notice it shows is composed from its own file.
 export { useDeletedElsewhere } from './hooks/useDeletedElsewhere';
 export { useMergedWorkspaceTree } from './hooks/useMergedWorkspaceTree';
+export { useSpaceArrival, type SpaceArrival } from './hooks/useSpaceArrival';
 export { useOpenChangeRequests } from './hooks/useOpenChangeRequests';
 export { useWorkspaceImageResolver } from './hooks/useWorkspaceImageResolver';
 // What the explorer's `lead` (a hosting app's navigation) may be: a node
 // that renders something. The shell's folder surface narrows its `nav` to it.
 export type { GivenNode } from './components/FileExplorer';
 export {
-  KB_ROUTE_PREFIX,
+  KNOWLEDGE_HOME,
   openExternalHref,
   safeDecode,
   stripJunkBeforeKbDir,
+  fileHasAddress,
+  fileIsKnowledge,
+  findNode,
+  kbNodeUrlOfFile,
+  useAddressedFile,
   useFileNav,
   useFileNodeId,
   useNodeIdNav,
   type OpenLinkOptions,
 } from './routing/kb-routes';
-export { WorkspaceApiError, deleteFile, getOrCreateWorkspace, listFiles, readFile, writeFile } from './services/workspace.api';
+export { WorkspaceApiError, deleteFile, getOrCreateWorkspace, listFiles, openBranch, readFile, writeFile } from './services/workspace.api';
 export type { SkillToolWarning } from './services/workspace.api';
 export { useEditablePage } from './state/editable-page';
 export { WorkspaceContext, libraryUploadTarget, useWorkspace } from './state/workspace.context';

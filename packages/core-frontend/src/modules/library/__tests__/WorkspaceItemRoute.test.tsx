@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
@@ -5,16 +6,34 @@ import type { ReactNode } from 'react';
 import { DEFAULT_BRANCH, type FileTreeEntry } from '@bevel-software/platform-shared';
 import { WorkspaceContext, type WorkspaceContextValue } from '../../workspace';
 import { makeWorkspaceFixture } from '../../../__tests__/workspace-fixture';
+import { configureSpaces, firstSpaces, spaceFixture } from '../../../__tests__/space-addresses';
+import { nodeRoutes } from '../../../__tests__/node-ids';
 import { AdminContext } from '../../admin';
 import type { LibraryData } from '../hooks/useLibraryData';
 
 /**
- * The canonical /workspace item URLs, rendered INSIDE the library surface:
- * dispatch is by URL shape (`isLibraryLocation` — the shell's rule), page
- * resolution by catalog, and the catalog answering "not yet" holds the slot
- * instead of surrendering the surface. The item pages themselves are mocked
- * to markers; their behaviour lives in their own test files.
+ * The address of a file in a space of Skills & Tools
+ * (`/skills-and-tools/<Space>/<path>`), rendered INSIDE the library surface:
+ * page resolution is by catalog, and the catalog answering "not yet" holds
+ * the slot instead of surrendering the surface. The item pages themselves
+ * are mocked to markers; their behaviour lives in their own test files.
+ *
+ * The spaces are the ones the suite's setup says: `Skills` and `Plugins`,
+ * each the folder of that name, read on the default branch.
  */
+
+// The server, for the route that says which file an id is.
+const apiMock = vi.hoisted(() => ({ authFetch: vi.fn() }));
+vi.mock('../../../lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../lib/api')>()),
+  authFetch: apiMock.authFetch,
+}));
+/** Says which ids the server has, per branch. */
+function serve(nodes: Record<string, Record<string, string>>) {
+  const routes = nodeRoutes(nodes);
+  apiMock.authFetch.mockImplementation(routes.authFetch);
+  return routes;
+}
 
 const dataMock = vi.hoisted(() => ({ useLibraryData: vi.fn() }));
 vi.mock('../hooks/useLibraryData', () => ({ useLibraryData: dataMock.useLibraryData }));
@@ -37,11 +56,13 @@ vi.mock('../components/tool-page/ToolPage', () => ({
 }));
 // The Knowledge file route, rendered by the item route for a loose file:
 // its own behaviour lives with the workspace tests.
-vi.mock('../../workspace/components/FileRoute', () => ({
-  FileRoute: ({ canonicalize }: { canonicalize?: boolean }) => (
-    <div aria-label="file-view">{`canonicalize:${String(canonicalize)}`}</div>
-  ),
-}));
+vi.mock('../../workspace/components/FileRoute', async () => {
+  const { useContext } = await import('react');
+  const { HostGrowsWithContentContext } = await import('../../workspace');
+  return {
+    FileRoute: () => <div aria-label="file-view" data-host-grows={String(useContext(HostGrowsWithContentContext))} />,
+  };
+});
 
 import { LibraryRoutes } from '../routes/LibraryRoutes';
 import { isLibraryLocation } from '../routes/library-paths';
@@ -64,8 +85,16 @@ const SALES: PluginSummary = {
   writers: { roles: [], users: [] },
   readers: { restricted: true, roles: [], users: [] },
   hasRequested: false,
-  requestNumber: null,
+  requestId: null,
 };
+
+/**
+ * Listed plugins, each the folder of its name under `Plugins/`. The page
+ * knows a plugin's folder from the list alone: the first folder below a
+ * space is no plugin by its place.
+ */
+const listed = (...names: string[]): PluginSummary[] =>
+  names.map((name) => ({ ...SALES, name, displayName: name, folders: [`Plugins/${name}`] }));
 
 const CATALOG: LibraryData = {
   loading: false,
@@ -97,6 +126,26 @@ const CATALOG: LibraryData = {
 
 const KB = 'knowledge-base';
 
+/** The workspace tree of the first repository holding the given files (paths from its root). */
+function treeOf(...files: string[]): FileTreeEntry {
+  const root: FileTreeEntry = { name: '.', relativePath: '.', type: 'directory', children: [] };
+  for (const path of files) {
+    const parts = [KB, ...path.split('/')];
+    let node = root;
+    parts.forEach((name, i) => {
+      const relativePath = parts.slice(0, i + 1).join('/');
+      const isFile = i === parts.length - 1;
+      let child = node.children!.find((c) => c.name === name);
+      if (!child) {
+        child = isFile ? { name, relativePath, type: 'file' } : { name, relativePath, type: 'directory', children: [] };
+        node.children!.push(child);
+      }
+      node = child;
+    });
+  }
+  return root;
+}
+
 function wrap(children: ReactNode, fileTree: FileTreeEntry | null = null) {
   const adminValue = {
     isAdmin: false,
@@ -104,14 +153,11 @@ function wrap(children: ReactNode, fileTree: FileTreeEntry | null = null) {
     lastSeen: null,
     markSeen: vi.fn(),
     refresh: vi.fn(),
-    rolesConfigCorrupted: false,
-    rolesConfigErrors: [],
-    runRolesRecovery: vi.fn(),
   };
   // The shared fixture, not an ad-hoc literal: a cast-shaped stub goes on
   // compiling when the context gains a field and fails at render instead.
   const workspaceValue: WorkspaceContextValue = makeWorkspaceFixture({
-    workspaceId: 'ws',
+    workspaceId: encodeURIComponent(primaryBranch("ws")),
     kbDirName: KB,
     fileTree,
   });
@@ -137,13 +183,12 @@ function LocationProbe() {
 }
 
 function renderAt(url: string, fileTree: FileTreeEntry | null = null) {
-  // The same two mounts the shell's CoreSurfaces gives this surface.
+  // The mount the shell gives this surface.
   return render(
     <MemoryRouter initialEntries={[url]}>
       {wrap(
         <Routes>
           <Route path="/skills-and-tools/*" element={<LibraryRoutes />} />
-          <Route path="/workspace/*" element={<LibraryRoutes />} />
         </Routes>,
         fileTree,
       )}
@@ -152,13 +197,18 @@ function renderAt(url: string, fileTree: FileTreeEntry | null = null) {
   );
 }
 
+/**
+ * The address of a file of the first repository, from its path there. Its
+ * top folder (`Plugins`, `Skills`) is the space of that name, and the rest
+ * is the path inside it. Another branch than the default is a draft.
+ */
 const itemUrl = (repoRel: string, branch = DEFAULT_BRANCH) =>
-  `/workspace/${encodeURIComponent(branch)}/${KB}/${repoRel
-    .split('/')
-    .map(encodeURIComponent)
-    .join('/')}`;
+  `/skills-and-tools/${repoRel.split('/').map(encodeURIComponent).join('/')}${
+    branch === DEFAULT_BRANCH ? '' : `?draft=${encodeURIComponent(branch)}`
+  }`;
 
 beforeEach(() => {
+  serve({});
   dataMock.useLibraryData.mockReturnValue(CATALOG);
   vi.mocked(listPlugins).mockResolvedValue([]);
 });
@@ -213,7 +263,7 @@ describe('WorkspaceItemRoute', () => {
       <MemoryRouter initialEntries={[{ pathname: url, state: { rawFile: true } }]}>
         {wrap(
           <Routes>
-            <Route path="/workspace/*" element={<LibraryRoutes />} />
+            <Route path="/skills-and-tools/*" element={<LibraryRoutes />} />
           </Routes>,
           null,
         )}
@@ -221,6 +271,9 @@ describe('WorkspaceItemRoute', () => {
     );
     await waitFor(() => expect(screen.getByLabelText('file-view')).toBeInTheDocument());
     expect(screen.queryByLabelText('skill-page')).not.toBeInTheDocument();
+    // This frame scrolls as one page, and the file's viewer is told so: an
+    // HTML page takes a height of its own instead of a pane's.
+    expect(screen.getByLabelText('file-view').getAttribute('data-host-grows')).toBe('true');
   });
 
   it("a skill's HTML page opens as the file it is at `?as=file` — the embed's Open in the platform, a new tab with no router state", async () => {
@@ -237,7 +290,7 @@ describe('WorkspaceItemRoute', () => {
       <MemoryRouter initialEntries={[{ pathname: itemUrl('Plugins/Support/notion.tool'), state: { rawFile: true } }]}>
         {wrap(
           <Routes>
-            <Route path="/workspace/*" element={<LibraryRoutes />} />
+            <Route path="/skills-and-tools/*" element={<LibraryRoutes />} />
           </Routes>,
           null,
         )}
@@ -247,9 +300,6 @@ describe('WorkspaceItemRoute', () => {
     await waitFor(() => expect(screen.getByLabelText('file-view')).toBeInTheDocument());
     expect(screen.queryByLabelText('tool-page')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Everything/ })).toBeInTheDocument();
-    // A `.tool` carries a frontmatter id — the very case the id redirect
-    // would have bounced back to Knowledge.
-    expect(screen.getByLabelText('file-view')).toHaveTextContent('canonicalize:false');
   });
 
   it("a plugin's own file — its access.md — opens as the plain file it is, INSIDE the library frame, not the plugin page", async () => {
@@ -263,9 +313,6 @@ describe('WorkspaceItemRoute', () => {
     await waitFor(() => expect(screen.getByLabelText('file-view')).toBeInTheDocument());
     expect(screen.getByLabelText('pathname')).toHaveTextContent(itemUrl('Plugins/Sales/access.md'));
     expect(screen.getByLabelText('raw-file')).toHaveTextContent('false');
-    // The file route must not replace the path with a node-id URL here: an id
-    // URL is no library location, and the surface would switch after all.
-    expect(screen.getByLabelText('file-view')).toHaveTextContent('canonicalize:false');
     expect(screen.getByRole('button', { name: /^Everything/ })).toBeInTheDocument();
     expect(screen.queryByLabelText('skill-page')).not.toBeInTheDocument();
   });
@@ -305,7 +352,8 @@ describe('WorkspaceItemRoute', () => {
     });
 
     it('a file in a folder no listed plugin holds gets no note — the file alone', async () => {
-      renderAt(itemUrl('Plugins/Nope/plugin.json'));
+      // The tree says the folder holds no SKILL.md: the file is no skill's.
+      renderAt(itemUrl('Plugins/Nope/plugin.json'), treeOf('Plugins/Nope/plugin.json'));
       await waitFor(() => expect(screen.getByLabelText('file-view')).toBeInTheDocument());
       expect(screen.queryByRole('link', { name: 'Open plugin' })).not.toBeInTheDocument();
     });
@@ -318,7 +366,7 @@ describe('WorkspaceItemRoute', () => {
 
     it('a sibling folder sharing a prefix with the plugin does not claim the file', async () => {
       vi.mocked(listPlugins).mockResolvedValue([SALES]);
-      renderAt(itemUrl('Plugins/Sales-Team/plugin.json'));
+      renderAt(itemUrl('Plugins/Sales-Team/plugin.json'), treeOf('Plugins/Sales-Team/plugin.json'));
       await waitFor(() => expect(screen.getByLabelText('file-view')).toBeInTheDocument());
       expect(screen.queryByRole('link', { name: 'Open plugin' })).not.toBeInTheDocument();
     });
@@ -329,7 +377,7 @@ describe('WorkspaceItemRoute', () => {
         <MemoryRouter initialEntries={[{ pathname: itemUrl('Plugins/Sales/plugin.json'), state: { rawFile: true } }]}>
           {wrap(
             <Routes>
-              <Route path="/workspace/*" element={<LibraryRoutes />} />
+              <Route path="/skills-and-tools/*" element={<LibraryRoutes />} />
             </Routes>,
             null,
           )}
@@ -343,7 +391,8 @@ describe('WorkspaceItemRoute', () => {
   });
 
   it("a personal space's access.md opens the same way — it has no listed plugin page at all", async () => {
-    renderAt(itemUrl('Plugins/personal-u1/access.md'));
+    // Unlisted: the tree is what says its folder holds no skill.
+    renderAt(itemUrl('Plugins/personal-u1/access.md'), treeOf('Plugins/personal-u1/access.md'));
     await waitFor(() => expect(screen.getByLabelText('file-view')).toBeInTheDocument());
     expect(screen.getByLabelText('pathname')).toHaveTextContent(itemUrl('Plugins/personal-u1/access.md'));
   });
@@ -374,6 +423,7 @@ describe('WorkspaceItemRoute', () => {
 
     beforeEach(() => {
       dataMock.useLibraryData.mockReturnValue(NESTED);
+      vi.mocked(listPlugins).mockResolvedValue(listed('Engineering'));
     });
 
     it('resolves its SKILL.md to the folder holding it, not the category', async () => {
@@ -547,6 +597,7 @@ describe('WorkspaceItemRoute', () => {
 
     beforeEach(() => {
       dataMock.useLibraryData.mockReturnValue(MCP);
+      vi.mocked(listPlugins).mockResolvedValue(listed('Everyone', 'LocalLab'));
     });
 
     it('renders the tool page the `?server=` param names', async () => {
@@ -796,7 +847,7 @@ describe('WorkspaceItemRoute', () => {
         <MemoryRouter initialEntries={[url]}>
           {wrap(
             <Routes>
-              <Route path="/workspace/*" element={<LibraryRoutes />} />
+              <Route path="/skills-and-tools/*" element={<LibraryRoutes />} />
             </Routes>,
             t,
           )}
@@ -876,11 +927,144 @@ describe('WorkspaceItemRoute', () => {
     });
   });
 
-  it('a non-default branch never renders an item page', async () => {
-    renderAt(itemUrl('Plugins/Sales/create-sales-deck/SKILL.md', 'razvan/some-draft'));
-    await waitFor(() =>
-      expect(screen.getByLabelText('pathname')).toHaveTextContent(/^\/skills-and-tools$/),
-    );
+  /**
+   * The skill and tool pages speak the default branch of the repository the
+   * deployment was set up with. Anywhere else a file is the file it is, in
+   * this frame, at its own address.
+   */
+  it('a draft never renders an item page: the file itself, in the library frame', async () => {
+    const url = itemUrl('Plugins/Sales/create-sales-deck/SKILL.md', 'razvan/some-draft');
+    renderAt(url);
+    await waitFor(() => expect(screen.getByLabelText('file-view')).toBeInTheDocument());
+    expect(screen.queryByLabelText('skill-page')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('pathname')).toHaveTextContent('/skills-and-tools/Plugins/Sales/create-sales-deck/SKILL.md');
+    expect(screen.getByRole('button', { name: /^Everything/ })).toBeInTheDocument();
+  });
+
+  it('a plugin folder alone is its plugin page', async () => {
+    vi.mocked(listPlugins).mockResolvedValue([SALES]);
+    renderAt(itemUrl('Plugins/Sales'));
+    // By the plugin's identity, not its folder's name.
+    await waitFor(() => expect(screen.getByLabelText('pathname')).toHaveTextContent('/skills-and-tools/plugins/sales'));
+  });
+
+  /**
+   * One segment after the space, spelled like an id, is asked as an id
+   * first. The page is chosen from the file the id names, and from the
+   * folder the segment also spells only when nobody has that id.
+   */
+  describe('an id after the space', () => {
+    it('renders the page of the file the id names, and the address stays the id', async () => {
+      serve({ [DEFAULT_BRANCH]: { 'deck-lessons': `${KB}/Plugins/Sales/create-sales-deck/reference/LESSONS.md` } });
+      renderAt('/skills-and-tools/Plugins/deck-lessons');
+      expect(await screen.findByLabelText('skill-page')).toHaveTextContent('create-sales-deck::reference/LESSONS.md');
+      expect(screen.getByLabelText('pathname')).toHaveTextContent('/skills-and-tools/Plugins/deck-lessons');
+    });
+
+    it('is the plugin folder it also spells when nobody has that id', async () => {
+      const { asked } = serve({});
+      vi.mocked(listPlugins).mockResolvedValue(listed('support'));
+      renderAt('/skills-and-tools/Plugins/support');
+      await waitFor(() => expect(screen.getByLabelText('pathname')).toHaveTextContent('/skills-and-tools/plugins/support'));
+      expect(asked).toEqual([`${DEFAULT_BRANCH} resolve-id support`]);
+    });
+
+    it('is put on the space its file is in when the address names another', async () => {
+      serve({ [DEFAULT_BRANCH]: { 'style-guide': `${KB}/Skills/writing/STYLE.md` } });
+      renderAt('/skills-and-tools/Plugins/style-guide#tone');
+      await waitFor(() => expect(screen.getByLabelText('pathname')).toHaveTextContent('/skills-and-tools/Skills/style-guide'));
+      expect(screen.getByLabelText('hash')).toHaveTextContent('#tone');
+    });
+  });
+
+  describe('a space kept in a repository of its own', () => {
+    const FIELD = spaceFixture({
+      id: 'sp-field',
+      app: 'skills',
+      name: 'Field Skills',
+      source: 'hexis',
+      repositoryKey: 'field-skills',
+      defaultBranch: '~field-skills~main',
+      folder: '',
+    });
+    beforeEach(() => {
+      configureSpaces([...firstSpaces(), FIELD]);
+    });
+
+    it('opens a released skill file of it as the skill page, named by the catalogue', async () => {
+      dataMock.useLibraryData.mockReturnValue({
+        ...CATALOG,
+        skills: [{ name: 'site-check', description: '', path: 'Field Skills/onsite/site-visit' }],
+      });
+      renderAt('/skills-and-tools/Field%20Skills/onsite/site-visit/notes.md');
+      // The catalogue's id, not the folder's name.
+      expect(await screen.findByLabelText('skill-page')).toHaveTextContent('site-check::notes.md');
+      expect(screen.getByRole('button', { name: /^Everything/ })).toBeInTheDocument();
+    });
+
+    it('opens a tool of it as the tool page', async () => {
+      dataMock.useLibraryData.mockReturnValue({
+        ...CATALOG,
+        tools: [{ ...CATALOG.tools[0]!, slug: 'crm-id', name: 'crm', path: 'Field Skills/crm/crm.tool' }],
+      });
+      renderAt('/skills-and-tools/Field%20Skills/crm/crm.tool');
+      expect(await screen.findByLabelText('tool-page')).toHaveTextContent('crm-id');
+    });
+
+    it('is no plugin of the first repository, for a folder named like one', async () => {
+      vi.mocked(listPlugins).mockResolvedValue([SALES]);
+      renderAt('/skills-and-tools/Field%20Skills/Plugins/Sales/create-sales-deck/SKILL.md');
+      expect(await screen.findByLabelText('skill-page')).toHaveTextContent('create-sales-deck::SKILL.md');
+      expect(screen.queryByRole('link', { name: 'Open plugin' })).not.toBeInTheDocument();
+    });
+
+    it('opens a file of it on a draft as the file it is', async () => {
+      renderAt('/skills-and-tools/Field%20Skills/onsite/site-visit/SKILL.md?draft=~field-skills~ali%2Fwip');
+      await waitFor(() => expect(screen.getByLabelText('file-view')).toBeInTheDocument());
+      expect(screen.queryByLabelText('skill-page')).not.toBeInTheDocument();
+    });
+
+    it('is not judged by a folder of the same path in the first repository', async () => {
+      dataMock.useLibraryData.mockReturnValue({ ...CATALOG, skills: [] });
+      // The first repository's checkout has `Plugins/Sales/create-sales-deck/` with no SKILL.md in it;
+      // the second repository's folder of that path is a skill the catalogue has not caught up with.
+      renderAt(
+        '/skills-and-tools/Field%20Skills/Plugins/Sales/create-sales-deck/SKILL.md',
+        treeOf('Plugins/Sales/create-sales-deck/notes.md'),
+      );
+      expect(await screen.findByLabelText('skill-page')).toHaveTextContent('create-sales-deck::SKILL.md');
+    });
+  });
+
+  describe('a space named unlike its folder', () => {
+    const TEAM = spaceFixture({ id: 'sp-team', app: 'skills', name: 'Team Skills', folder: 'Skills' });
+    beforeEach(() => {
+      configureSpaces([...firstSpaces().filter((space) => space.name !== 'Skills'), TEAM]);
+    });
+
+    it('opens its skill by the catalogue path that starts with the space name', async () => {
+      dataMock.useLibraryData.mockReturnValue({
+        ...CATALOG,
+        skills: [{ name: 'deploy-id', description: '', path: 'Team Skills/ops/deploy' }],
+      });
+      renderAt('/skills-and-tools/Team%20Skills/ops/deploy/SKILL.md');
+      expect(await screen.findByLabelText('skill-page')).toHaveTextContent('deploy-id::SKILL.md');
+    });
+
+    it('sends a folder of a listed plugin of it to the plugin page', async () => {
+      vi.mocked(listPlugins).mockResolvedValue([{ ...SALES, name: 'ops', folders: ['Team Skills/ops'] }]);
+      renderAt('/skills-and-tools/Team%20Skills/ops');
+      await waitFor(() => expect(screen.getByLabelText('pathname')).toHaveTextContent('/skills-and-tools/plugins/ops'));
+    });
+  });
+
+  it('an address that names no space of Skills & Tools goes to its home', async () => {
+    renderAt('/skills-and-tools/Gone/some/file.md');
+    await waitFor(() => expect(screen.getByLabelText('pathname')).toHaveTextContent(/^\/skills-and-tools$/));
+    cleanup();
+    // A space of the other app is no space here.
+    renderAt('/skills-and-tools/KnowledgeBase/Home.md');
+    await waitFor(() => expect(screen.getByLabelText('pathname')).toHaveTextContent(/^\/skills-and-tools$/));
   });
 });
 
@@ -890,14 +1074,14 @@ describe('isLibraryLocation — the surface rule', () => {
     ['/skills-and-tools/plugins/Sales', true],
     [itemUrl('Plugins/Sales/create-sales-deck/SKILL.md'), true],
     [itemUrl('Plugins/Support/notion.tool'), true],
-    // KnowledgeBase paths are the Knowledge app's, whatever the file.
-    [`/workspace/${DEFAULT_BRANCH}/${KB}/KnowledgeBase/Handbook/Tone of voice.md`, false],
-    // Drafts review raw, in Knowledge — the library speaks the default branch.
-    [itemUrl('Plugins/Sales/create-sales-deck/SKILL.md', 'razvan/draft'), false],
-    // Too shallow to name an item (`Plugins/` itself, a plugin folder alone).
-    [`/workspace/${DEFAULT_BRANCH}/${KB}/Plugins`, false],
-    [`/workspace/${DEFAULT_BRANCH}/${KB}/Plugins/Sales`, false],
-    ['/workspace', false],
+    // A space of Skills & Tools, and a folder of it, whatever is in them.
+    ['/skills-and-tools/Plugins', true],
+    ['/skills-and-tools/Field%20Skills/onsite/site-visit/SKILL.md', true],
+    // A space of Knowledge is the Knowledge app's, whatever the file.
+    ['/knowledge/KnowledgeBase/Handbook/Tone%20of%20voice.md', false],
+    ['/knowledge', false],
+    // A name that only starts like the app's.
+    ['/skills-and-tools-archive/x', false],
     ['/secrets', false],
   ])('%s → %s', (pathname, expected) => {
     expect(isLibraryLocation(pathname)).toBe(expected);

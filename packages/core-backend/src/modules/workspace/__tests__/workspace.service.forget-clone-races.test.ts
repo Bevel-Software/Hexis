@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -18,7 +19,7 @@ import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
  * check that before publishing anything.
  */
 
-const BRANCH = 'main';
+const BRANCH = primaryBranch('main');
 const WORKSPACE_ID = encodeURIComponent(BRANCH);
 
 let root: string;
@@ -59,7 +60,7 @@ function service(runner: IGitRunner) {
   return newWorkspaceService(
     workspacesRoot,
     () => `${root}/configured.git`,
-    testKbContext({ branchModel: { defaultBranch: BRANCH, protectedBranches: [BRANCH] } }),
+    testKbContext({ branchModel: { defaultBranch: BRANCH.replace(/^~primary~/, ''), protectedBranches: [BRANCH.replace(/^~primary~/, '')] } }),
     new NodeFs(),
     runner,
   );
@@ -134,6 +135,8 @@ describe('a bootstrap in flight when the working copy is taken away', () => {
     // with no handler on it across a turn is what Vitest reports as unhandled
     // — a flake that failed the suite on CI with every test green.
     const refused = expect(opening).rejects.toThrow(/replaced while the "main" working copy was being created/);
+    // Keep the expected-failure assertion handled while the fake git calls are released.
+    void refused.catch(() => undefined);
     await vi.waitFor(() => expect(calls.length).toBeGreaterThan(0));
 
     // The replacement lands while the clone runs.

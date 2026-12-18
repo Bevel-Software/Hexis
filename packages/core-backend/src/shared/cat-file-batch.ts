@@ -10,7 +10,7 @@ import { assertOneSpecPerLine, type IGitRunner } from './git.contract.js';
 export type CatFileBytes =
   | { kind: 'blob'; bytes: Buffer; objectId: string }
   | { kind: 'missing' }
-  | { kind: 'non-blob'; type: string };
+  | { kind: 'non-blob'; type: string; bytes: Buffer };
 
 /**
  * Read many objects from a git repo in ONE `git cat-file --batch` process:
@@ -57,11 +57,11 @@ export async function catFileBatchBytes(runner: IGitRunner, repoDir: string, spe
       throw new Error(`unexpected git cat-file header: ${header}`);
     }
     // A non-blob (a directory path resolves to a tree) is reported as such,
-    // and its payload still has to be skipped to stay aligned.
+    // with its bytes as git stores the object (`GitStoreObjects` reads folders so).
     results.push(
       parts[1] === 'blob'
         ? { kind: 'blob', bytes: out.subarray(off, off + size), objectId: parts[0]! }
-        : { kind: 'non-blob', type: parts[1]! },
+        : { kind: 'non-blob', type: parts[1]!, bytes: out.subarray(off, off + size) },
     );
     off += size + 1; // payload + trailing LF
   }

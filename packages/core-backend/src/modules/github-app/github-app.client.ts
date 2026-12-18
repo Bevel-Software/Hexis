@@ -36,7 +36,11 @@ export interface InstallationRepository {
   fullName: string;
   private: boolean;
   defaultBranch: string;
-  /** Whether the installation may push to it. */
+}
+
+/** A repository as one person reaches it. */
+export interface PersonsRepository extends InstallationRepository {
+  /** Whether that person may push to it. */
   writable: boolean;
 }
 
@@ -185,9 +189,14 @@ export class GitHubAppClient {
     return { token: body.token, expiresAt };
   }
 
-  /** The repositories the installation reaches, and whether the list was cut short. */
-  repositories(installationToken: string): Promise<{ repositories: InstallationRepository[]; more: boolean }> {
-    return this.listRepositories(`${API}/installation/repositories`, installationToken);
+  /**
+   * The repositories the installation reaches, and whether the list was cut
+   * short. Not whether it may push to one: the permissions GitHub lists with
+   * a repository are a person's, and say nothing reliable about an app.
+   */
+  async repositories(installationToken: string): Promise<{ repositories: InstallationRepository[]; more: boolean }> {
+    const { repositories, more } = await this.listRepositories(`${API}/installation/repositories`, installationToken);
+    return { repositories: repositories.map(({ fullName, private: hidden, defaultBranch }) => ({ fullName, private: hidden, defaultBranch })), more };
   }
 
   /**
@@ -197,12 +206,44 @@ export class GitHubAppClient {
    * installation may. An installation the person does not reach at all is
    * GitHub's to refuse.
    */
-  repositoriesOf(userToken: string, installationId: string): Promise<{ repositories: InstallationRepository[]; more: boolean }> {
+  repositoriesOf(userToken: string, installationId: string): Promise<{ repositories: PersonsRepository[]; more: boolean }> {
     return this.listRepositories(`${API}/user/installations/${encodeURIComponent(installationId)}/repositories`, userToken);
   }
 
-  private async listRepositories(url: string, token: string): Promise<{ repositories: InstallationRepository[]; more: boolean }> {
-    const repositories: InstallationRepository[] = [];
+  /** The branches of a repository, by name: the first hundred. `fullName` is `owner/name`, checked by the caller. */
+  async branchesOf(token: string, fullName: string): Promise<string[]> {
+    const body = await this.call<unknown>(`${API}/repos/${repositoryPath(fullName)}/branches?per_page=100`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    return (Array.isArray(body) ? body : [])
+      .map((item) => (item as { name?: unknown }).name)
+      .filter((name): name is string => typeof name === 'string');
+  }
+
+  /**
+   * The folders at the root of a repository on one branch, by name. A
+   * repository with nothing in it yet has none: GitHub answers 404 for its
+   * contents, as it does for a branch it does not have.
+   */
+  async rootFoldersOf(token: string, fullName: string, branch: string): Promise<string[]> {
+    let body: unknown;
+    try {
+      body = await this.call<unknown>(`${API}/repos/${repositoryPath(fullName)}/contents?ref=${encodeURIComponent(branch)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    } catch (err) {
+      if (err instanceof GitHubAppError && err.kind === 'not-found') return [];
+      throw err;
+    }
+    return (Array.isArray(body) ? body : [])
+      .filter((item) => (item as { type?: unknown }).type === 'dir')
+      .map((item) => (item as { name?: unknown }).name)
+      .filter((name): name is string => typeof name === 'string')
+      .sort((a, b) => a.localeCompare(b));
+  }
+
+  private async listRepositories(url: string, token: string): Promise<{ repositories: PersonsRepository[]; more: boolean }> {
+    const repositories: PersonsRepository[] = [];
     let total = 0;
     for (let page = 1; repositories.length < MAX_REPOSITORIES; page += 1) {
       const body = await this.call<{ total_count?: unknown; repositories?: unknown[] }>(
@@ -255,6 +296,11 @@ export class GitHubAppClient {
     }
     return (await res.json().catch(() => ({}))) as T;
   }
+}
+
+/** `owner/name` as two path segments of an address. */
+function repositoryPath(fullName: string): string {
+  return fullName.split('/').map(encodeURIComponent).join('/');
 }
 
 function installationOf(raw: unknown): Installation {

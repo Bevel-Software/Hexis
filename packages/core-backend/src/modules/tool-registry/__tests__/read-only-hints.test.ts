@@ -1,3 +1,4 @@
+import { releasedPlacesOf } from '../../../__tests__/released-places.js';
 import type { Server as HttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
@@ -18,6 +19,7 @@ import { registerChangeRequestReadTools } from '../../version-control/agent-tool
 import { registerWorkspaceTools } from '../../workspace/workspace.tools.js';
 import { registerSkillsTools } from '../../skills/index.js';
 import { registerPluginsTools } from '../../plugins/index.js';
+import { registerSpacesTools } from '../../spaces/index.js';
 import { registerToolManualsTools } from '../../tool-manuals/index.js';
 import { registerEmbedTools } from '../../embed/embed.tools.js';
 import { registerAgentGuideTool } from '../../agent-guide/index.js';
@@ -88,6 +90,7 @@ const WRITERS = [
   'open_change_request',
   'update_change_request',
   'create_plugin',
+  'create_space',
   'my_plugin',
 ];
 
@@ -98,7 +101,7 @@ const INTERNAL_ONLY = new Set(['switch_branch']);
 function platformRegistry(): ToolRegistry {
   const registry = new ToolRegistry();
   const kb = testKbContext();
-  registerVersionControlTools(registry, express.Router(), pass, handler, kb, async () => true);
+  registerVersionControlTools(registry, express.Router(), pass, handler, kb, async () => true, {} as Parameters<typeof registerVersionControlTools>[6], {} as Parameters<typeof registerVersionControlTools>[7]);
   registerChangeRequestReadTools(registry, express.Router(), pass, handler, nothing, kb);
   registerWorkspaceTools(
     registry,
@@ -114,7 +117,6 @@ function platformRegistry(): ToolRegistry {
     undefined,
     undefined,
     nothing,
-    undefined,
     nothing,
     undefined,
     undefined,
@@ -124,6 +126,7 @@ function platformRegistry(): ToolRegistry {
   );
   registerSkillsTools(registry, express.Router(), pass, handler, nothing);
   registerPluginsTools(registry, kb);
+  registerSpacesTools(registry, express.Router(), pass, handler, { spaces: nothing, mayManage: nothing, kbDirName: kb.kbDirName, publicFrontendUrl: 'https://kb.example' });
   registerEmbedTools(registry, express.Router(), pass, handler, {
     embedService: nothing,
     kb,
@@ -132,7 +135,7 @@ function platformRegistry(): ToolRegistry {
     appUrlFor: (repoRelative) => `https://example.test/${repoRelative}`,
     notes: new ToolDescriptionNotes(),
   });
-  registerToolManualsTools(registry, express.Router(), pass, handler, nothing, {
+  registerToolManualsTools(registry, express.Router(), pass, handler, nothing, {places: releasedPlacesOf(testKbContext()),plugins: { catalog: async () => [] },
     publicFrontendUrl: 'https://kb.example',
     accessControl: nothing,
     variableStatus: nothing,

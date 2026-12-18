@@ -40,6 +40,14 @@ export class PendingSkillsService implements IPendingSkillService {
     private readonly kb: KbContext,
   ) {}
 
+  /** See `ProposalSources.listedAs`. Until told: every path is its own catalogue path. */
+  private listedAs: ((base: string, repoRelPath: string) => string | null) | null = null;
+
+  /** Say how a repository path is named in the catalogue. The spaces are built after this service. */
+  setSpaces(listedAs: (base: string, repoRelPath: string) => string | null): void {
+    this.listedAs = listedAs;
+  }
+
   async listPendingSkills(userEmail: string): Promise<PendingSkill[]> {
     // The released set, UNFILTERED by the caller's read access. A skill someone
     // else can read and this caller cannot is still released — counting it as
@@ -59,13 +67,14 @@ export class PendingSkillsService implements IPendingSkillService {
         accessControl: this.accessControl,
         versionControl: this.versionControl,
         kb: this.kb,
+        listedAs: this.listedAs ?? undefined,
       },
       userEmail,
-      (p) => isSkillDoc(p, layout) && !released.has(folderOf(p)),
+      (p) => isSkillDoc(p) && !released.has(folderOf(p)),
     );
 
-    const out: PendingSkill[] = proposed.map(({ cr, path, content, isAuthor }) => {
-      const folder = folderOf(path);
+    const out: PendingSkill[] = proposed.filter(({ cr, path }) => !isOldPluginFolderDoc(path, layout, this.kb.reservedRootsOf(cr.base))).map(({ cr, listed, content, isAuthor }) => {
+      const folder = folderOf(listed);
       const fm = parseSkillFrontmatter(content);
       const folderName = folder.split('/').pop() ?? folder;
       const declared = resolveDeclaredId(fm.frontmatter, folderName);
@@ -88,20 +97,24 @@ export class PendingSkillsService implements IPendingSkillService {
   }
 }
 
+/** Is this touched path a skill's own SKILL.md, in a Skills & Tools space (`<Space>/…/<skill>/SKILL.md`)? */
+function isSkillDoc(listedPath: string): boolean {
+  const segments = listedPath.split('/');
+  // In a Skills & Tools space a skill may sit directly below its top: `<Space>/<skill>/SKILL.md`.
+  return segments[segments.length - 1] === SKILL_DOC && segments.length >= 3;
+}
+
 /**
- * Is this touched path a skill's own SKILL.md?
- *
- * `Plugins/<plugin>/<skill>/SKILL.md` is the shallowest shape, hence four
- * segments; deeper ones are skills nested in a category subfolder, which the
- * catalog already supports. `Plugins/<plugin>/SKILL.md` is NOT a skill — a plugin
- * folder is not itself one.
+ * `Plugins/<plugin>/SKILL.md` in the plugins folder of the repository from
+ * before spaces (`reservedRoots`, that repository's reserved top folders):
+ * the folder directly below is a plugin, which is no skill itself. Asked of
+ * the path in the repository: the space over that folder may have any name,
+ * and a space of any other repository may be called `Plugins` and keep a
+ * skill at its top.
  */
-function isSkillDoc(repoRelPath: string, layout: KbLayout): boolean {
-  const segments = repoRelPath.split('/');
-  if (segments[segments.length - 1] !== SKILL_DOC) return false;
-  // Under `Skills/` a skill may sit directly below the root: `Skills/<skill>/SKILL.md`.
-  if (segments[0] === layout.skillsDir) return segments.length >= 3;
-  return segments.length >= 4 && segments[0] === layout.pluginsDir;
+function isOldPluginFolderDoc(repositoryPath: string, layout: KbLayout, reservedRoots: ReadonlySet<string>): boolean {
+  const segments = repositoryPath.split('/');
+  return segments[0] === layout.pluginsDir && reservedRoots.has(layout.pluginsDir) && segments.length < 4;
 }
 
 /** The skill folder holding a SKILL.md. */

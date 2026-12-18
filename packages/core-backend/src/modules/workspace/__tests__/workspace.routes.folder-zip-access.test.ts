@@ -13,7 +13,7 @@ import type { ICreatorAccess } from '../../access-model/creator.js';
 import type { IAdminAccessService } from '../../admin/admin.interface.js';
 import type { VersionControlEventBus } from '../../version-control/event-bus.js';
 import type { AuthService } from '../../auth/auth.service.js';
-import { AccessControlService } from '../../access/access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 import { createWorkspaceRoutes } from '../workspace.routes.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 
@@ -31,13 +31,10 @@ import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
  */
 
 const KB = 'knowledge-base';
-const WORKSPACE_ID = 'target-company-state';
+// The default branch, by its reference: only it has a working copy.
+const WORKSPACE_ID = encodeURIComponent('~primary~target-company-state');
 
-const stubCreatorAccess: ICreatorAccess = {
-  planForCreate: async () => null,
-  grantInExtractedFile: async () => null,
-  noteAccessFileWritten: () => {},
-};
+const stubCreatorAccess: ICreatorAccess = { grantForCreate: async () => {} };
 
 let caller = { id: 'user-1', email: 'ana@x.io', name: 'Ana' };
 
@@ -143,7 +140,8 @@ describe('GET /folder/zip judges every file it packs (real resolver, real zip)',
     expect(res.headers.get('content-type')).toBe('application/zip');
     // Ana's archive, with Ana's verdicts: never served to anyone else from a cache.
     expect(res.headers.get('cache-control')).toBe('private, no-store');
-    expect(await entriesOf(res)).toEqual(['Shared/Open.md', 'Shared/access.md']);
+    // `access.md` is never content (the platform's own ignore rules, 6a13f07e6), so no archive carries it.
+    expect(await entriesOf(res)).toEqual(['Shared/Open.md']);
     // One file Ana can see but not save is counted; the two she cannot see
     // and the closed folder are not — the count says nothing the tree does not.
     expect(res.headers.get('x-withheld-files')).toBe('1');
@@ -169,13 +167,9 @@ describe('GET /folder/zip judges every file it packs (real resolver, real zip)',
     expect(res.status).toBe(403);
   });
 
-  // `access.md` itself stays in HERE: this fixture's declares nothing for
-  // itself (its frontmatter is empty), so the folder's rules — which admit
-  // the caller — admit the file too. That is not a guarantee: an `access.md`
-  // is judged like any file, by its own frontmatter and the folder chain, and
-  // one whose frontmatter denies the caller its read is left out of the
-  // archive exactly as the single-file route would refuse it.
-  it('answers an archive holding only the grant file, not an error, when every content file is withheld', async () => {
+  // The folder's `access.md` is never packed (it is never content), so withholding every
+  // content file leaves an empty archive: still an answer, not an error.
+  it('answers an empty archive, not an error, when every content file is withheld', async () => {
     h = await makeHarness({
       'Shared/access.md': '---\n---\ndownload:\n  - Ana <ana@x.io>\n',
       'Shared/Only.md': '---\ndownload:\n  - deny Ana <ana@x.io>\n---\n# no save\n',
@@ -184,7 +178,7 @@ describe('GET /folder/zip judges every file it packs (real resolver, real zip)',
     const res = await zipOf(h.baseUrl, `${KB}/Shared`);
 
     expect(res.status).toBe(200);
-    expect(await entriesOf(res)).toEqual(['Shared/access.md']);
+    expect(await entriesOf(res)).toEqual([]);
     expect(res.headers.get('x-withheld-files')).toBe('1');
   });
 });

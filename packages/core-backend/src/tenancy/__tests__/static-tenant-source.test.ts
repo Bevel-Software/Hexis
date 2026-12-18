@@ -3,6 +3,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { StaticTenantSource, tenantConfigFrom, tenantHostEnv, type TenantHostSettings } from '../static-tenant-source.js';
+import { DeploymentSettingsService } from '../../modules/settings/deployment-settings.service.js';
+import { firstRepositoryFactsFrom } from '../../modules/settings/repository-source.js';
 
 const settings: TenantHostSettings = {
   databaseUrl: 'postgresql://u:p@db:5432/hexis',
@@ -10,7 +12,6 @@ const settings: TenantHostSettings = {
   nodeEnv: 'production',
   trustProxy: '1',
   workspacesRoot: path.resolve('/srv/hexis/workspaces'),
-  kbTemplateDir: '/srv/hexis/template',
   starterPacksDir: '/srv/hexis/starter-packs',
   gitTimeoutMs: 120_000,
   updateCheckEnabled: false,
@@ -51,7 +52,9 @@ describe('tenantConfigFrom', () => {
         kbRepoUrl: 'https://github.com/acme/kb.git',
         gitToken: 'ghp_acme',
         defaultBranch: 'main',
-        protectedBranches: ['main', 'staging'],
+        // A record written before only the default branch was protected (D124):
+        // its list is read by nothing and handed on as nothing.
+        ...({ protectedBranches: ['main', 'staging'] } as object),
         allowedEmailDomains: ['@Acme.com'],
         oidc: { issuerUrl: 'https://login.acme.com', clientId: 'cid', clientSecret: 'sec' },
       },
@@ -61,7 +64,6 @@ describe('tenantConfigFrom', () => {
       KB_REPO_URL: 'https://github.com/acme/kb.git',
       GIT_TOKEN: 'ghp_acme',
       DEFAULT_BRANCH: 'main',
-      PROTECTED_BRANCHES: 'main,staging',
       OIDC_ISSUER_URL: 'https://login.acme.com',
       OIDC_CLIENT_ID: 'cid',
       OIDC_CLIENT_SECRET: 'sec',
@@ -82,7 +84,7 @@ describe('tenantConfigFrom', () => {
     );
     const domains = ['acme.com', 'eu.acme.com', 'globex.test', 'initech.test'];
     expect(config.allowedEmailDomains).toEqual(domains);
-    expect(config.settingsEnv.ALLOWED_EMAIL_DOMAINS).toBe(domains.join(','));
+    expect(config.settingsEnv!.ALLOWED_EMAIL_DOMAINS).toBe(domains.join(','));
     // Entries that name nothing pin nothing.
     const blank = tenantConfigFrom({ ...acme, allowedEmailDomains: ['', ' , '] }, settings);
     expect(blank.allowedEmailDomains).toEqual([]);
@@ -193,5 +195,60 @@ describe('tenantHostEnv', () => {
   it('is not a host without a tenants file, and refuses one without a master key', () => {
     expect(tenantHostEnv({ DATABASE_URL: 'postgresql://x' }).tenantsFile).toBeNull();
     expect(() => tenantHostEnv({ TENANTS_FILE: '/x.json', DATABASE_URL: 'postgresql://x' })).toThrow(/TENANT_MASTER_KEY/);
+  });
+});
+
+/**
+ * A tenant record's repository values reach the one-time copy into the
+ * first repository's row through the environment the record is turned into
+ * (`settingsEnv`, and `gitToken`/`gitUsername` beside it), exactly as a
+ * single-tenant deployment's variables do.
+ */
+describe('tenantConfigFrom: a tenant record and the first repository', () => {
+  const read = (config: ReturnType<typeof tenantConfigFrom>) => {
+    const db = { select: () => ({ from: () => Promise.resolve([]) }) } as never;
+    const service = new DeploymentSettingsService(db, config.secretsEncKey, undefined, { env: config.settingsEnv });
+    return firstRepositoryFactsFrom({
+      read: (key) => service.resolve(key),
+      fallback: { username: config.gitUsername, token: config.gitToken },
+      githubAppUrl: () => '',
+      seal: (token) => `sealed(${token})`,
+    });
+  };
+
+  it('copies the address, the token and the default branch of the record', async () => {
+    const config = tenantConfigFrom(
+      { ...acme, kbRepoUrl: 'https://git.example/acme/kb.git', gitToken: 'made-up-tenant-token', gitUsername: 'tenant-bot', defaultBranch: 'main' },
+      settings,
+    );
+    expect(read(config)).toEqual({
+      facts: { source: 'external', url: 'https://git.example/acme/kb.git', defaultBranch: 'main', credentialSealed: 'sealed(made-up-tenant-token)', username: 'tenant-bot' },
+      ignored: null,
+    });
+  });
+
+  it('gives the row no username when the record names none, so the address answers it', async () => {
+    const config = tenantConfigFrom(
+      { ...acme, kbRepoUrl: 'https://gitlab.com/acme/kb.git', gitToken: 'made-up-tenant-token', defaultBranch: 'main' },
+      settings,
+    );
+    // The default `x-access-token` is no choice: frozen into the row it would
+    // outrank the username the address implies (`oauth2` for GitLab).
+    expect(read(config).facts.username).toBeNull();
+  });
+
+  it('gives the row no username when the record names the default one', async () => {
+    const config = tenantConfigFrom(
+      { ...acme, kbRepoUrl: 'https://gitlab.com/acme/kb.git', gitToken: 'made-up-tenant-token', gitUsername: 'x-access-token', defaultBranch: 'main' },
+      settings,
+    );
+    expect(read(config).facts.username).toBeNull();
+  });
+
+  it('keeps its own repository on main when the record names no default branch, and says why', async () => {
+    const config = tenantConfigFrom({ ...acme, kbRepoUrl: 'https://git.example/acme/kb.git', gitToken: 'made-up-tenant-token' }, settings);
+    const { facts, ignored } = read(config);
+    expect(facts).toEqual({ source: 'managed', url: null, defaultBranch: 'main' });
+    expect(ignored).toContain('without a default branch');
   });
 });

@@ -136,8 +136,8 @@ describe('ToolConnectionSection', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit the tool file' }));
     await waitFor(() =>
-      expect(screen.getByLabelText('pathname').textContent).toContain(
-        'knowledge-base/Plugins/Engineering/github.tool',
+      expect(screen.getByLabelText('pathname').textContent).toBe(
+        '/skills-and-tools/Plugins/Engineering/github.tool',
       ),
     );
   });

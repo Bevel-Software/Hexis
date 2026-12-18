@@ -1,4 +1,8 @@
 import { randomBytes } from 'node:crypto';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { closeDb, createDb, type Database } from '../modules/database/connection.js';
 import { runCoreMigrations } from '../modules/database/migrate.js';
@@ -52,16 +56,19 @@ export async function scratchDatabaseUrl(prefix: string): Promise<string> {
  * migration run — as a module's test wants it. `url` reaches the same
  * database, for a test that opens a connection of its own. `close` ends the connection;
  * {@link dropScratchDatabases} drops the database afterwards as for any other.
+ * With `before`, only the steps before that number are applied: the database
+ * an earlier release left.
  */
 export async function openMigratedScratchDb(
   prefix: string,
-  opts: { piiKey?: string } = {},
+  opts: { piiKey?: string; before?: number } = {},
 ): Promise<{ db: Database; url: string; close: () => Promise<void> }> {
   const piiKey = opts.piiKey ?? randomBytes(32).toString('base64');
   const url = await scratchDatabaseUrl(prefix);
   const db = createDb(url, { piiKey });
   try {
-    await runCoreMigrations(db, coreMigrationsDir());
+    if (opts.before === undefined) await runCoreMigrations(db, coreMigrationsDir());
+    else await migrateBefore(db, opts.before);
   } catch (err) {
     // The caller never receives the handle on this path, so the pool is
     // closed here; the database itself is dropped with the others.
@@ -69,6 +76,20 @@ export async function openMigratedScratchDb(
     throw err;
   }
   return { db, url, close: () => closeDb(db) };
+}
+
+/** The core history up to, and without, step number `before`. */
+async function migrateBefore(db: Database, before: number): Promise<void> {
+  const folder = await mkdtemp(path.join(tmpdir(), 'core-history-'));
+  try {
+    await cp(coreMigrationsDir(), folder, { recursive: true });
+    const file = path.join(folder, 'meta', '_journal.json');
+    const journal = JSON.parse(await readFile(file, 'utf8')) as { entries: { idx: number }[] };
+    await writeFile(file, JSON.stringify({ ...journal, entries: journal.entries.filter((entry) => entry.idx < before) }));
+    await migrate(db, { migrationsFolder: folder, migrationsTable: '__drizzle_migrations_core' });
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
 }
 
 /** Drop every scratch database this file made; for `afterAll`, with {@link PG_TEST_TIMEOUT}. */

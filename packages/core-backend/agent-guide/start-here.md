@@ -67,7 +67,7 @@ a skill on a draft, pass the draft as `branch` to `list_skills` or
 | What do the platform's folders hold? | `directory-structure` |
 | Where does a new file go? How do I lay out a team's first project? | `where-a-new-file-goes` |
 | What may the file tools do: content kinds, write modes, moves, deletes? | `working-with-files` |
-| Who may read or change what: roles, groups, `access.md`? | `access-control` |
+| Who may read or change what: roles, groups, access rules? | `access-control` |
 | How do I propose, sync or delete a draft, or settle a conflict? | `drafts-and-change-requests` |
 | How do I write a skill, or one for people who are not technical? | `skills` |
 | When can I use a tool, and what does it need set up? | `tools` |

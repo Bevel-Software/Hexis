@@ -2,7 +2,6 @@ import { useMemo, useCallback, useContext, useEffect, useLayoutEffect, useRef, u
 import { Check, XCircle, Pencil, AlertTriangle, ArrowLeft, FileText, History, Users } from 'lucide-react';
 import {
   KNOWLEDGE_BASE_DIR,
-  currentBranchModel,
   type FileTreeEntry,
   type PullRequestSummary,
 } from '@bevel-software/platform-shared';
@@ -15,8 +14,10 @@ import { Banner, Button, IconButton, Surface, useFocusHandoff } from '../../../s
 import { displayFileName, fileNameTooltip, isAccessRulesFile } from '../utils/display-file-name';
 import { useGit } from '../../git';
 import { LayoutContext } from '../../layout';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { useCanonicalFileUrl, useFileNav } from '../routing/kb-routes';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { fileIsKnowledge, useAddressedFile, useCanonicalFileUrl, useFileNav } from '../routing/kb-routes';
+import { SPACE_APP_ROOT, addressInSpace, defaultBranchNear, hasDrafts, isDefaultBranchOfItsRepository, isReachable, spacesOfApp, useSpaceLocation, useSpaces } from '../../spaces';
+import { NewSpaceDialog } from '../../spaces/components/NewSpaceDialog';
 import { PullNeededBanner } from '../../git/components/PullNeededBanner';
 import { GitSyncFailedBanner } from '../../git/components/GitSyncFailedBanner';
 import { ManageAccessDialog } from '../../access/components/ManageAccessDialog';
@@ -43,7 +44,7 @@ import { othersPendingBesides } from '../../change-requests';
 import { ChangeRequestDialog } from '../../change-requests/components/ChangeRequestDialog';
 import { PR_STALE_EVENT } from '../../../core/events';
 import { suggestedPages } from '../utils/fileTree';
-import { PageToolsContext, getRendererLayout, isViewOnlyFile, pickFileRenderer } from './renderers';
+import { HostGrowsWithContentContext, PageToolsContext, getRendererLayout, isViewOnlyFile, pickFileRenderer } from './renderers';
 import { READ_PANE } from './renderers/readPane';
 import { CanDownloadContext } from './renderers/DownloadFileButton';
 import type { RendererSaveState } from './renderers';
@@ -153,7 +154,7 @@ export function FileViewer() {
     readPendingContent: () => openFileContentRef.current,
     persistToDisk,
   });
-  // Editability is governed by roles.yaml + access.md, but only on
+  // Editability is governed by the roles, the groups and access.md, but only on
   // protected branches — drafts are free-for-all and the hook returns
   // canWrite=true for them without a network call. The hook returns
   // `canWrite: null` while the lookup is in flight; we treat that as
@@ -599,10 +600,7 @@ export function FileViewer() {
    * (`canWrite` null is "not asked yet", and acting on it would be a guess).
    *
    * "The file it was made for" is `startEditingPath` when the request names
-   * one, and the URL's path otherwise. The URL alone is not enough: a path
-   * URL is canonicalised to the node's id URL (`FileRoute`), sometimes before
-   * the file's bytes land, and from then on the URL names the id, not the
-   * path that is open.
+   * one, and the file the address names otherwise.
    *
    * Then it is CONSUMED — replaced out of the history entry, other state
    * kept — whether or not editing was allowed, so a refresh or a Back to this
@@ -611,7 +609,9 @@ export function FileViewer() {
    */
   const location = useLocation();
   const navigate = useNavigate();
-  const routePath = useParams<{ '*': string }>()['*'] ?? '';
+  const here = useSpaceLocation();
+  // The file the address names, by its id or its path.
+  const routePath = useAddressedFile().path;
   const editRequest = location.state as { startEditing?: boolean; startEditingPath?: string } | null;
   const startEditingRequested = editRequest?.startEditing === true;
   const startEditingPath = editRequest?.startEditingPath ?? routePath;
@@ -753,7 +753,7 @@ export function FileViewer() {
       if (user && prefix && targetPath.startsWith(prefix)) {
         let existing = null;
         try {
-          const branch = knowledgeSuggestionBranchFor(user);
+          const branch = knowledgeSuggestionBranchFor(user, defaultBranchNear(workspaceBranch));
           const mine = await listMyChangeRequests();
           existing = mine.find((c) => c.state === 'open' && c.branch === branch) ?? null;
           if (existing) {
@@ -788,7 +788,7 @@ export function FileViewer() {
       proposeBufferRef.current = seed ?? openFileContentRef.current;
       setProposeMode(true);
     })().finally(() => setIsEnteringPropose(false));
-  }, [proposeMode, isEnteringPropose, openFilePath, auth.user, kbDirName]);
+  }, [proposeMode, isEnteringPropose, openFilePath, auth.user, kbDirName, workspaceBranch]);
 
   /** Leave propose mode, throwing the typed text away and re-reading disk. */
   const handleDiscardProposal = useCallback(() => {
@@ -835,6 +835,7 @@ export function FileViewer() {
     try {
       await proposeKnowledgeChange({
         repoRelativePath: path.slice(prefix.length),
+        homeBranch: defaultBranchNear(workspaceBranch),
         content,
         userEmail: auth.user.email,
         userId: auth.user.id,
@@ -860,7 +861,7 @@ export function FileViewer() {
     } finally {
       setProposalBusy(false);
     }
-  }, [kbDirName, auth.user, proposalBusy, proposeSeed, reloadTabFromDisk]);
+  }, [kbDirName, auth.user, proposalBusy, proposeSeed, reloadTabFromDisk, workspaceBranch]);
 
   // Save flow (PLAN §2):
   //   - Lock is already held because we're in edit mode (handleEnterEditMode
@@ -943,6 +944,7 @@ export function FileViewer() {
   // document to be back (`filling`).
   const fullScreen = useFullScreenView();
   const filling = fullScreen.fullscreen && activeTab === 'content';
+  const hostGrowsWithContent = useContext(HostGrowsWithContentContext);
   const readPaneRef = useRef<HTMLDivElement>(null);
   // How far into the document the reader was when the view switched. The
   // pane leaving the shell's flow collapses the shell's scroll height (and
@@ -1055,8 +1057,7 @@ export function FileViewer() {
     setPendingDeferred(false);
   }, [waitingOnAgentUpdate, isManualDirty]);
 
-  // Canonical link for the open file: the node's id URL when it's a node, else
-  // its path URL (resolved in the background, falls back to the path meanwhile).
+  // Canonical link for the open file: its address in its space.
   const canonicalFileUrl = useCanonicalFileUrl(openFilePath);
   // Each copy resolves to whether it actually landed. `navigator.clipboard`
   // rejects outright on a non-secure origin, and the header says so on the
@@ -1105,10 +1106,11 @@ export function FileViewer() {
     });
   }, [openFilePath]);
 
-  // An access rules file is its FOLDER's access, written down. Its page says
-  // so, and hands over the sheet that edits it: Manage access on the folder,
-  // the same sheet the folder's row in the tree opens. (Share in the header
-  // stays what it is on every page, access to this one file.)
+  // An access rules file is its FOLDER's access, written down by Hexis and
+  // never edited. Its page says so, and hands over the sheet that changes
+  // the access: Manage access on the folder, the same sheet the folder's row
+  // in the tree opens. (Share in the header stays what it is on every page,
+  // access to this one file.)
   const accessFolder =
     openFilePath && isAccessRulesFile(openFilePath) && openFilePath.includes('/')
       ? openFilePath.slice(0, openFilePath.lastIndexOf('/'))
@@ -1126,8 +1128,15 @@ export function FileViewer() {
   // in the empty branch below because that branch is a `return` and this is a
   // hook — and it costs nothing while a file IS open, which is the common case.
   const suggestions = useMemo(
-    () => suggestedPages(fileTree, kbDirName, SUGGESTION_LIMIT),
-    [fileTree, kbDirName],
+    () =>
+      suggestedPages(
+        fileTree,
+        kbDirName,
+        SUGGESTION_LIMIT,
+        // A page of a Knowledge space: a file with no address cannot be opened, and is not suggested.
+        (path) => fileIsKnowledge(currentBranch, path),
+      ),
+    [fileTree, kbDirName, currentBranch],
   );
   // A new knowledge base's admin is asked "What does your team do?" here in
   // place of the empty state, for as long as the server offers it (admins
@@ -1142,13 +1151,18 @@ export function FileViewer() {
   // default one.
   const starterPacks = useStarterPacks();
   const [starterNote, setStarterNote] = useState<string | null>(null);
-  const onDefaultBranch = workspaceBranch !== null && workspaceBranch === currentBranchModel().defaultBranch;
+  // The default branch of the repository on screen, or no repository at all (a deployment with no space yet).
+  const onDefaultBranch = workspaceBranch !== null && (workspaceBranch === '' || isDefaultBranchOfItsRepository(workspaceBranch));
   const starterOffer = starterPacks.answer?.offered && onDefaultBranch ? starterPacks.answer.packs : [];
   // Until the server has answered (and, when it offers the question, until
   // the branch is known) the pane shows neither: the reading empty state
   // would flash under an admin for the length of one request, suggestions
   // and all, before the question replaced it.
   const starterPending = !starterPacks.settled || (starterPacks.answer?.offered === true && workspaceBranch === null);
+  // The list of spaces was read and Knowledge has none: nothing to open yet.
+  const { spaces: allSpaces, known: spacesKnown, mayManage: mayManageSpaces } = useSpaces();
+  const noKnowledgeSpace = spacesKnown && spacesOfApp(allSpaces, 'knowledge').length === 0;
+  const [makingSpace, setMakingSpace] = useState(false);
   // Opening a suggestion is NAVIGATION, the same as clicking the file in the
   // explorer or a tab: the URL is the canonical record of what is open, and a
   // refresh, share or back-press must land on the page — not on the empty
@@ -1159,14 +1173,10 @@ export function FileViewer() {
   const { openWorkspacePath } = useFileNav();
   // "Ready" is the same predicate `FileRoute` uses to decide the workspace is
   // actually backing this route: the branch is known AND it is the branch the
-  // URL names. Mid-switch the status still reports the branch being left, and
-  // navigating on that would send the reader back to the branch they just
+  // address names. Mid-switch the status still reports the branch being left,
+  // and navigating on that would send the reader back to the branch they just
   // left — a worse outcome than a button that waits a moment.
-  // The param arrives ALREADY decoded — the router percent-decodes path params
-  // — so it is compared as-is. Decoding again would turn a branch named
-  // `my%20branch` into `my branch`, which matches nothing and would leave the
-  // offers disabled for good on that deployment.
-  const routeBranch = useParams<{ branch: string }>().branch;
+  const routeBranch = here?.branch;
   const navReady = !!git.status?.branch && (!routeBranch || git.status.branch === routeBranch);
 
   // ALL open requests, not just the ones scoped to you — a colleague's request
@@ -1186,9 +1196,42 @@ export function FileViewer() {
         <div className="flex-1 flex items-center justify-center px-6">
           {starterOffer.length > 0 ? (
             <div className="w-full max-w-md">
-              <StarterPackCard packs={starterOffer} onDone={(applied) => setStarterNote(applied.summary || null)} />
+              <StarterPackCard
+                packs={starterOffer}
+                onDone={(applied) => {
+                  setStarterNote(applied.summary || null);
+                  // A pack's pages are in the space it made: that is where the person goes on.
+                  const space = applied.spaces[0];
+                  if (space) navigate(`${SPACE_APP_ROOT.knowledge}/${encodeURIComponent(space)}`);
+                }}
+              />
             </div>
-          ) : starterPending ? null : (
+          ) : starterPending ? null : noKnowledgeSpace ? (
+            // No space to read in (D114): the first step is to make one.
+            <div className="w-full max-w-md text-center">
+              <h2 className="mb-2 text-head text-ink">Create your first space.</h2>
+              <p className="mb-6 text-ui text-ink-muted">
+                {mayManageSpaces
+                  ? 'A space holds a team’s pages. Make one, then write in it or connect a repository.'
+                  : 'No space is shared with you yet. Ask an admin to make one or to share one with you.'}
+              </p>
+              {mayManageSpaces && (
+                <Button variant="primary" onClick={() => setMakingSpace(true)}>
+                  New space
+                </Button>
+              )}
+              {makingSpace && (
+                <NewSpaceDialog
+                  app="knowledge"
+                  onClose={() => setMakingSpace(false)}
+                  // A space with no repository yet cannot be opened: the list shows it once it can.
+                  onCreated={(space) => {
+                    if (isReachable(space)) navigate(addressInSpace(space));
+                  }}
+                />
+              )}
+            </div>
+          ) : (
             <div className="w-full max-w-md text-center">
               {starterNote && (
                 <p role="status" className="mb-4 text-ui text-ok">
@@ -1209,7 +1252,10 @@ export function FileViewer() {
               {suggestions.length > 0 && (
                 <div className="flex flex-col gap-2 text-left">
                   {suggestions.map((page) => {
-                    const folder = parentFolder(page.relativePath);
+                    // At the top of a space that is its whole repository the "folder" is the
+                    // checkout's own name, which is not a place a reader knows: said as nothing.
+                    const parent = parentFolder(page.relativePath);
+                    const folder = parent === kbDirName ? '' : parent;
                     return (
                       <Surface
                         key={page.relativePath}
@@ -1274,7 +1320,7 @@ export function FileViewer() {
   // because the bar is the technical label (`SKILL.md`, `How to get
   // started.md`) exactly as the skill page's file bar renders it. A platform
   // file is the exception: it reads by its plain name, its real one on hover.
-  const fileBaseName = displayFileName(openFilePath, kbDirName);
+  const fileBaseName = displayFileName(openFilePath, kbDirName, workspaceBranch);
 
   // The repo-relative path (kbDirName stripped) — what the change-request
   // machinery speaks. Null for files outside the KB clone, which cannot have
@@ -1300,6 +1346,10 @@ export function FileViewer() {
     // renderer without widening the renderer contract. The page-tools
     // provider is what answers an HTML page's `window.bevel.tools` here,
     // under its own path (`htmlToolBridge.ts` lists every host that does).
+    // Filling the window, the read pane is a pane of the window's height
+    // wherever the file was opened, so its host no longer grows with the
+    // content: a page's frame fills it instead of keeping a height of its own.
+    <HostGrowsWithContentContext.Provider value={hostGrowsWithContent && !filling}>
     <CanDownloadContext.Provider value={access.canDownload}>
     <PageToolsContext.Provider value={{ pagePath: repoRelativePath ?? openFilePath }}>
     {/* eslint-disable-next-line react-hooks/static-components */}
@@ -1360,11 +1410,13 @@ export function FileViewer() {
     />
     </PageToolsContext.Provider>
     </CanDownloadContext.Provider>
+    </HostGrowsWithContentContext.Provider>
   );
 
   // The pane bar's write action — the labelled button at the frame's top
   // left, same slot the skill page uses. What it says is the access answer:
-  // `Edit` when you may write the file, `Propose changes` when you may not
+  // `Edit` when you may write the file, `Propose changes` when you may not,
+  // and nothing when you may not in a space with no drafts (`hasDrafts`)
   // (null = lookup in flight = optimistic Edit, exactly the header's old
   // rule). While a mode is OPEN it shows the way out instead. The header's
   // own cluster is suppressed for prose files (`writeActionInPane`).
@@ -1396,7 +1448,7 @@ export function FileViewer() {
     >
       Done
     </Button>
-  ) : accessRestricted ? (
+  ) : accessRestricted ? hasDrafts(workspaceBranch) && (
     <Button
       variant="outline"
       size="tiny"
@@ -1493,6 +1545,7 @@ export function FileViewer() {
             path={openFilePath}
             kbDirName={kbDirName}
             canWrite={access.canWrite}
+            canPropose={hasDrafts(workspaceBranch)}
             editMode={editMode}
             entering={isEnteringEdit}
             proposeMode={proposeMode}
@@ -1587,9 +1640,9 @@ export function FileViewer() {
             <Banner role="note" tone="neutral" icon={<Users size={14} />} className="mb-4 flex-none">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                 <span className="flex-1">
-                  This file controls who can see and change{' '}
+                  This file is written by Hexis from the access settings of{' '}
                   <span className="font-medium">{governedFolderLabel(accessFolder, kbDirName)}</span>.
-                  Change it with Manage access.
+                  Change them with Manage access.
                 </span>
                 <Button variant="outline" size="sm" onClick={handleManageFolderAccess}>
                   Manage access
@@ -1793,7 +1846,7 @@ export function FileViewer() {
               <>
                 <FilePaneCard
                   file={fileBaseName}
-                  fileTitle={fileNameTooltip(openFilePath, kbDirName)}
+                  fileTitle={fileNameTooltip(openFilePath, kbDirName, workspaceBranch)}
                   actions={paneActions}
                   chromeless={filling}
                   className={filling ? DOCUMENT_COLUMN_CONTENT : undefined}

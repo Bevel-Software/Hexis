@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useState } from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
@@ -64,7 +65,7 @@ describe('AddMemberInput', () => {
 
     await userEvent.type(input, 'l');
     await waitFor(() => expect(suggestPrincipals).toHaveBeenCalledTimes(1));
-    expect(suggestPrincipals).toHaveBeenCalledWith('target-company-state', 'al');
+    expect(suggestPrincipals).toHaveBeenCalledWith(primaryBranch('target-company-state'), 'al');
     expect(await screen.findByText('Alice Green')).toBeInTheDocument();
     expect(screen.getByText('alice@example.com')).toBeInTheDocument();
   });

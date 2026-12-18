@@ -68,6 +68,8 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=3001
+      - GIT_MODE
+      - GITHUB_APP_REPOSITORY
       - GIT_TOKEN
       - GIT_USERNAME
       - JWT_SECRET=${JWT_SECRET}
@@ -86,7 +88,6 @@ services:
       - KB_REPO_URL
       - KB_DIR_NAME
       - DEFAULT_BRANCH
-      - PROTECTED_BRANCHES
       - KB_SYNC_SECRET
       - KB_KNOWLEDGE_BASE_DIR
       - KB_SKILLS_DIR

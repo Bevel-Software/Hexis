@@ -11,10 +11,18 @@ import { authFetch } from '../../../lib/api';
  */
 export class WorkspaceApiError extends Error {
   readonly status: number;
-  constructor(status: number, message?: string) {
+  /**
+   * The refusal's `kind`, when the server named one: `access-file-not-edited`
+   * (an `access.md` is written by Hexis and never by a person),
+   * `ruled-move-in-draft` (content with access rules of its own is not moved
+   * or renamed in a draft). The message is the server's own sentence.
+   */
+  readonly kind?: string;
+  constructor(status: number, message?: string, kind?: string) {
     super(message ?? `HTTP ${status}`);
     this.name = 'WorkspaceApiError';
     this.status = status;
+    this.kind = kind;
   }
 }
 
@@ -31,12 +39,26 @@ export class WorkspaceApiError extends Error {
  * forces the backend to bootstrap (clone) the workspace if it's the
  * first access, so it's the safer choice on initial load and on branch
  * switches.
+ *
+ * The answer carries the branch's whole file tree, which takes seconds on a
+ * large knowledge base: a caller that goes on to one file uses
+ * {@link openBranch}.
  */
 export async function getOrCreateWorkspace(
   branch?: string,
 ): Promise<{ workspace: WorkspaceInfo; fileTree: FileTreeEntry }> {
   const qs = branch ? `?branch=${encodeURIComponent(branch)}` : '';
   const res = await authFetch(`/api/workspace${qs}`);
+  if (!res.ok) throw new WorkspaceApiError(res.status);
+  return res.json();
+}
+
+/**
+ * {@link getOrCreateWorkspace} without the file tree, for a caller that reads
+ * or writes files it already has the paths of.
+ */
+export async function openBranch(branch: string): Promise<{ workspace: WorkspaceInfo }> {
+  const res = await authFetch(`/api/workspace?branch=${encodeURIComponent(branch)}&tree=0`);
   if (!res.ok) throw new WorkspaceApiError(res.status);
   return res.json();
 }
@@ -163,13 +185,15 @@ export async function writeFile(
  */
 async function toApiError(res: Response): Promise<WorkspaceApiError> {
   let msg = `HTTP ${res.status}`;
+  let kind: string | undefined;
   try {
     const body = await res.json();
     if (body?.error) msg = body.error;
+    if (typeof body?.kind === 'string') kind = body.kind;
   } catch {
     // body wasn't JSON — fall through with the HTTP status message
   }
-  return new WorkspaceApiError(res.status, msg);
+  return new WorkspaceApiError(res.status, msg, kind);
 }
 
 export async function createDirectory(
@@ -233,11 +257,31 @@ export async function moveEntry(workspaceId: string, oldPath: string, newPath: s
   if (!res.ok) throw await toApiError(res);
 }
 
-export async function deleteFile(workspaceId: string, relativePath: string): Promise<void> {
-  const res = await authFetch(`/api/workspace/${workspaceId}/file?path=${encodeURIComponent(relativePath)}`, {
-    method: 'DELETE',
-  });
+/**
+ * `permanently`: a file kept in the object storage also goes from there for
+ * good, with every earlier version. Any other file is deleted as always.
+ */
+export async function deleteFile(workspaceId: string, relativePath: string, options: { permanently?: boolean } = {}): Promise<void> {
+  const res = await authFetch(
+    `/api/workspace/${workspaceId}/file?path=${encodeURIComponent(relativePath)}${options.permanently ? '&permanently=true' : ''}`,
+    { method: 'DELETE' },
+  );
   if (!res.ok) throw await toApiError(res);
+}
+
+/** Whether the file is kept in the object storage, so it can be deleted permanently. */
+export async function isInObjectStorage(workspaceId: string, relativePath: string): Promise<boolean> {
+  const res = await authFetch(`/api/workspace/${workspaceId}/file/in-object-storage?path=${encodeURIComponent(relativePath)}`);
+  if (!res.ok) throw await toApiError(res);
+  return ((await res.json()) as { inObjectStorage?: boolean }).inObjectStorage === true;
+}
+
+/** What every download link of a file starts with: where an HTML page's images may load from. */
+export async function fetchPageImageSources(): Promise<unknown[]> {
+  const res = await authFetch('/api/page-image-sources');
+  if (!res.ok) throw await toApiError(res);
+  const { sources } = (await res.json()) as { sources?: unknown };
+  return Array.isArray(sources) ? sources : [];
 }
 
 export interface UnzipResult {
@@ -265,18 +309,3 @@ export async function deleteWorkspace(workspaceId: string): Promise<void> {
   if (!res.ok) throw await toApiError(res);
 }
 
-/**
- * Ensure the caller's personal knowledge folder
- * (`<knowledge root>/personal/<email part>-<id>/`) exists — what the tree calls
- * before the first item added under "Personal". Idempotent; the server answers
- * once the folder's private `access.md` is COMMITTED, so the item may follow at
- * once. `path` is repo-relative.
- */
-export async function ensurePersonalKnowledgeFolder(): Promise<{ path: string; created: boolean }> {
-  const res = await authFetch('/api/knowledge/personal', { method: 'POST' });
-  if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error ?? "Couldn't prepare your personal folder.");
-  }
-  return (await res.json()) as { path: string; created: boolean };
-}

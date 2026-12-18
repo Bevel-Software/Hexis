@@ -4,7 +4,6 @@ import { GET_AGENT_GUIDE_TOOL, TOOL_DESCRIPTION_CAP } from '../tool-registry/ind
 import { ToolError, toolDef } from '../tool-helpers/index.js';
 import type { ToolHandlerFactory } from '../tool-helpers/index.js';
 import {
-  AGENT_GUIDE_FILE,
   START_HERE_SECTION_ID,
   WHOLE_GUIDE_SECTION,
   joinGuideSections,
@@ -21,10 +20,8 @@ export { GET_AGENT_GUIDE_TOOL };
  * the whole guide made the most-read text the platform has also its longest.
  * It takes nothing else: the guide is the platform's text for this
  * deployment, the same for every caller and every branch, and reading it
- * touches no file — so no `branch`, no `sessionId`, and no access gate. The
- * other way to the same text is a `read_file` of `AGENTS.md` at the
- * repository root, which also carries the knowledge base's own `AGENTS.md`
- * when it has one (see `agent-guide.ts`).
+ * touches no file — so no `branch`, no `sessionId`, and no access gate. It
+ * is the only way to the guide: no file path answers with it (D122).
  *
  * Registered as a PROVIDER on both surfaces, so the description names the
  * sections the guide has NOW — a distribution's hook may add its own — and
@@ -43,16 +40,12 @@ export function registerAgentGuideTool(
   const build = async (): Promise<UtcpTool> => {
     const list = await sections();
     const describe = (sectionList: string) =>
-      "The platform's guide to this knowledge base. ALWAYS call this first, before anything else in the " +
-      'platform. With no `section` it returns the start section: the default branch every file tool takes, the ' +
+      "The platform's guide to this knowledge base. ALWAYS call this first. " +
+      'With no `section` it returns the start section: the default branch every file tool takes, the ' +
       'first-call rules, and which section answers which question. Then fetch only the section a task needs, by ' +
       '`section`; only `"' +
       WHOLE_GUIDE_SECTION +
-      '"` returns the whole guide. `read_file` on `' +
-      AGENT_GUIDE_FILE +
-      "` at the KB root answers with the same start section (after the knowledge base's own " +
-      AGENT_GUIDE_FILE +
-      ` when it has one). Returns \`{ guide }\` as markdown. Sections: ${sectionList}.`;
+      `"\` returns the whole guide. Returns \`{ guide }\` as markdown. Sections: ${sectionList}.`;
     // The description stays under the cap WHATEVER a distribution adds, in
     // three steps: every id with its title; every id alone; as many ids as
     // fit and a count of the rest. An id a client cut off the end would be a

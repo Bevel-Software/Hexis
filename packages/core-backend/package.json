@@ -1,6 +1,6 @@
 {
   "name": "@bevel-software/platform-core-backend",
-  "version": "0.46.0",
+  "version": "1.0.0",
   "description": "Open-source core backend of the Bevel platform: git-backed knowledge workspace, version control (branches/change requests/locks/SSE), skills, tools, secrets vault, access control and the remote MCP surface.",
   "type": "module",
   "main": "./dist/index.js",
@@ -27,7 +27,6 @@
     "dist",
     "src",
     "migrations",
-    "kb-template",
     "agent-guide",
     "mcp-app",
     "starter-packs",
@@ -39,13 +38,18 @@
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run",
-    "test:live": "vitest run .live.test",
+    "test": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "test:server": "vitest run --project server",
+    "test:all": "vitest run",
+    "test:live": "vitest run --project integration .live.test",
     "probe:first-call": "tsx src/modules/mcp/first-call-probe.cli.ts",
     "measure:access-map": "pnpm --filter @bevel-software/platform-shared --filter @bevel-software/platform-mcp-core run build && node --expose-gc --import tsx src/modules/access/__tests__/access-map-measure.cli.ts",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1193.0",
+    "@aws-sdk/s3-request-presigner": "3.1193.0",
     "@bevel-software/platform-mcp-core": "workspace:*",
     "@bevel-software/platform-shared": "workspace:*",
     "@kenjiuno/msgreader": "^1.28.0",

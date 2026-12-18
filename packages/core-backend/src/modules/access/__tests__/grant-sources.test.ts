@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 
 const PROCESS_MAP_DIR = 'knowledge-base';
 
@@ -70,7 +70,7 @@ describe('AccessControlService.grantSources', () => {
     await writeFile(repo, 'Knowledge/access.md', '---\nwrite:\n  - Felix <felix@example.com>\n---\n');
     // Resolve for a file UNDER Knowledge — the write grant is inherited from Knowledge/access.md.
     const src = await svc.grantSources(workspaceId, 'file', 'Knowledge/Deal.md', FELIX);
-    expect(src.write).toEqual([{ kind: 'ancestor', path: 'Knowledge/access.md' }]);
+    expect(src.write).toEqual([{ kind: 'ancestor', path: 'Knowledge' }]);
     // The path is repo-relative — no `knowledge-base/` workspace prefix.
     const first = src.write![0] as { path: string };
     expect(first.path.startsWith(`${PROCESS_MAP_DIR}/`)).toBe(false);
@@ -84,7 +84,7 @@ describe('AccessControlService.grantSources', () => {
     await writeFile(repo, 'Knowledge/access.md', '---\nwrite:\n  - Felix <felix@example.com>\n---\n');
     const src = await svc.grantSources(workspaceId, 'folder', 'Knowledge', FELIX);
     // Closest-first: Knowledge/access.md (direct) then the root access.md (ancestor).
-    expect(src.write).toEqual([{ kind: 'direct' }, { kind: 'ancestor', path: 'access.md' }]);
+    expect(src.write).toEqual([{ kind: 'direct' }, { kind: 'ancestor', path: '' }]);
     expect(src.write![0]).toEqual({ kind: 'direct' }); // the effective/winning source
   });
 
@@ -107,7 +107,7 @@ describe('AccessControlService.grantSources', () => {
     );
     const src = await svc.grantSources(workspaceId, 'file', 'Knowledge/Deal.md', FELIX);
     expect(src.download).toEqual([{ kind: 'direct' }]);
-    expect(src.write).toEqual([{ kind: 'ancestor', path: 'Knowledge/access.md' }]);
+    expect(src.write).toEqual([{ kind: 'ancestor', path: 'Knowledge' }]);
   });
 
   it('a USER who holds a verb only via a plugin they belong to has NO source (the plugin row carries it)', async () => {
@@ -239,7 +239,7 @@ describe('grantSources — principal kind when a group shares a role name', () =
       role: 'role/Engineer',
     });
     // The ROLE's only entry is the ancestor role/ grant.
-    expect(roleSrc.write).toEqual([{ kind: 'ancestor', path: 'access.md' }]);
+    expect(roleSrc.write).toEqual([{ kind: 'ancestor', path: '' }]);
 
     const groupSrc = await svc.grantSources(workspaceId, 'folder', 'Knowledge', {
       kind: 'role',
@@ -272,6 +272,6 @@ describe('grantSources — principal kind when a group shares a role name', () =
       kind: 'role',
       role: 'Engineer',
     });
-    expect(src.write).toEqual([{ kind: 'direct' }, { kind: 'ancestor', path: 'access.md' }]);
+    expect(src.write).toEqual([{ kind: 'direct' }, { kind: 'ancestor', path: '' }]);
   });
 });

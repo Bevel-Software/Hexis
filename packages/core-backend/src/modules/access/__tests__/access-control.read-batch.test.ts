@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 
 const PROCESS_MAP_DIR = 'knowledge-base';
 
@@ -116,6 +116,44 @@ describe('AccessControlService.canReadBatch — tree/content parity', () => {
     const { svc } = await seed();
     const m = await svc.canReadBatch(workspaceId, ali, ['Knowledge/Open/Normal.md']);
     expect(m.get('Knowledge/Open/Normal.md')).toBe(true);
+  });
+
+  it('answers for many paths what it answers for each alone, whatever rules lie along them', async () => {
+    const { svc, repo } = await seed();
+    // Rules of a file beside files with none, in one folder, and folders with rules inside folders without.
+    await writeFile(repo, 'Knowledge/Secret/Plain/Deep/a.md', '# a\n');
+    await writeFile(repo, 'Knowledge/Open/Plain/b.md', '# b\n');
+    await writeFile(repo, 'Knowledge/Open/Plain/Shut/access.md', '---\nread:\n  - deny everyone\n  - Product Manager\n---\n');
+    await writeFile(repo, 'Knowledge/Open/Plain/Shut/c.md', '# c\n');
+    svc.invalidate(workspaceId);
+    const paths = [
+      '',
+      'top.md',
+      'access.md',
+      'Knowledge',
+      'Knowledge/Open',
+      'Knowledge/Open/access.md',
+      'Knowledge/Open/Normal.md',
+      'Knowledge/Open/SelfRestricted.md',
+      'Knowledge/Open/Another.md',
+      'Knowledge/Open/Plain',
+      'Knowledge/Open/Plain/b.md',
+      'Knowledge/Open/Plain/Shut',
+      'Knowledge/Open/Plain/Shut/access.md',
+      'Knowledge/Open/Plain/Shut/c.md',
+      'Knowledge/Open/Plain/Shut/not-there/d.md',
+      'Knowledge/Open//Plain//Shut//c.md',
+      'Knowledge/Closed/SelfGranted.md',
+      'Knowledge/Closed/Beside.md',
+      'Knowledge/Secret/Foo.md',
+      'Knowledge/Secret/Plain/Deep/a.md',
+    ];
+    for (const user of [ali, felix, 'razvan@bevel.software']) {
+      const batch = await svc.canReadBatch(workspaceId, user, paths);
+      const alone = new Map<string, boolean>();
+      for (const p of paths) alone.set(p, await svc.canRead(workspaceId, user, p));
+      expect(Object.fromEntries(batch), user).toEqual(Object.fromEntries(alone));
+    }
   });
 
   it('memoizes frontmatter reads per workspace and re-reads after invalidate()', async () => {

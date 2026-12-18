@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { SpacesContext, configureSpaceAddresses, currentSpaceAddresses, type ReachableSpace, type SpacesState } from '../../spaces';
+import { firstSpaces, spaceFixture } from '../../../__tests__/space-addresses';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -74,9 +76,6 @@ function admin(over: Partial<AdminContextValue> = {}): AdminContextValue {
     lastSeen: null,
     markSeen: vi.fn(),
     refresh: vi.fn(),
-    rolesConfigCorrupted: false,
-    rolesConfigErrors: [],
-    runRolesRecovery: vi.fn(),
     ...over,
   };
 }
@@ -87,7 +86,7 @@ function LocationProbe() {
 
 function providers(
   children: ReactNode,
-  options: { admin?: Partial<AdminContextValue>; library?: Partial<LibraryContextValue> } = {},
+  options: { admin?: Partial<AdminContextValue>; library?: Partial<LibraryContextValue>; spaces?: Partial<SpacesState> } = {},
 ) {
   return (
     <AuthContext.Provider
@@ -101,11 +100,13 @@ function providers(
       })}
     >
       <AdminContext.Provider value={admin(options.admin)}>
+        <SpacesContext.Provider value={{ spaces: firstSpaces(), mayManage: true, loading: false, known: true, refresh: async () => {}, put: () => {}, ...options.spaces }}>
         <WorkspaceContext.Provider value={makeWorkspaceFixture()}>
           <LibraryContext.Provider value={library(options.library)}>
             <LibraryToastProvider>{children}</LibraryToastProvider>
           </LibraryContext.Provider>
         </WorkspaceContext.Provider>
+        </SpacesContext.Provider>
       </AdminContext.Provider>
     </AuthContext.Provider>
   );
@@ -116,6 +117,8 @@ interface WelcomeOptions {
   filter?: LibraryFilter;
   admin?: Partial<AdminContextValue>;
   library?: Partial<LibraryContextValue>;
+  /** The spaces as the provider says them; the first spaces of an older deployment, read, unless said. */
+  spaces?: Partial<SpacesState>;
 }
 
 /**
@@ -157,6 +160,22 @@ const ROADMAP_SKILL: LibraryContextValue['items'][number] = {
   path: 'Skills/roadmap',
 };
 
+const OWN_SPACE = spaceFixture({
+  id: 'ps-juan', app: 'skills', name: 'Juan', kind: 'personal', source: 'database',
+  repositoryKey: null, defaultBranch: '~~5f0c1a52-3f0e-4c1b-9b7e-0a1b2c3d4e5f', folder: '',
+});
+const PERSONAL_SKILL = {
+  repoRelativePath: 'weekly-report/SKILL.md',
+  workspacePath: 'knowledge-base/weekly-report/SKILL.md',
+  branch: OWN_SPACE.defaultBranch,
+  direct: true,
+  space: OWN_SPACE,
+};
+/** As the provider does with a space it is handed: an address can name it from then on. */
+const putOwn: SpacesState['put'] = (space) => configureSpaceAddresses({ spaces: [...firstSpaces(), space as ReachableSpace] });
+const addressesBefore = currentSpaceAddresses().spaces;
+afterEach(() => configureSpaceAddresses({ spaces: addressesBefore }));
+
 const isCreatorWelcome = () => screen.queryByText(/Build the shared library/) !== null;
 const isGallery = () => screen.queryByRole('heading', { name: 'Everything', level: 1 }) !== null;
 
@@ -165,12 +184,8 @@ beforeEach(() => {
   serviceMocks.createPlugin.mockReset();
   serviceMocks.createPlugin.mockResolvedValue({ folder: 'Design', name: 'design' });
   serviceMocks.createEmptySkill.mockReset();
-  serviceMocks.createEmptySkill.mockResolvedValue({
-    repoRelativePath: 'Plugins/personal-u1/weekly-report/SKILL.md',
-    workspacePath: 'knowledge-base/Plugins/personal-u1/weekly-report/SKILL.md',
-    branch: 'dev',
-    direct: true,
-  });
+  // A personal skill lands in the personal Skills and Tools space (D121), on no branch.
+  serviceMocks.createEmptySkill.mockResolvedValue(PERSONAL_SKILL);
 });
 
 describe('creator welcome: the empty state of Skills & Tools', () => {
@@ -212,7 +227,7 @@ describe('creator welcome: the empty state of Skills & Tools', () => {
               writers: { roles: [], users: [] },
               readers: { roles: [], users: [], restricted: false },
               hasRequested: false,
-              requestNumber: null,
+              requestId: null,
             },
           ],
         },
@@ -246,6 +261,44 @@ describe('creator welcome: the empty state of Skills & Tools', () => {
   });
 });
 
+/**
+ * A new deployment starts with no space (D114), and a plugin lives in a
+ * space: while there is no Skills and Tools space, the first step offered
+ * is the space.
+ */
+describe('creator welcome on a deployment with no space', () => {
+  const NO_SPACE: Partial<SpacesState> = { spaces: [], known: true };
+
+  it('offers "Create a space" in place of "Create a plugin"', () => {
+    renderWelcome({ spaces: NO_SPACE });
+    expect(screen.getByRole('heading', { name: 'Create a space' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create a space' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create a plugin' })).toBeNull();
+    // The other door stays: a skill of one's own needs no space of the team.
+    expect(screen.getByRole('button', { name: 'Create a skill' })).toBeInTheDocument();
+  });
+
+  it('counts only Skills and Tools spaces: a Knowledge space is no place for a plugin', () => {
+    renderWelcome({ spaces: { spaces: firstSpaces().filter((space) => space.app === 'knowledge'), known: true } });
+    expect(screen.getByRole('button', { name: 'Create a space' })).toBeInTheDocument();
+  });
+
+  it('offers "Create a plugin" while the list is not known: an unread list is not an empty one', () => {
+    renderWelcome({ spaces: { spaces: [], known: false } });
+    expect(screen.getByRole('button', { name: 'Create a plugin' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create a space' })).toBeNull();
+  });
+
+  it('opens the dialog for a new space of Skills and Tools', async () => {
+    const user = userEvent.setup();
+    renderWelcome({ spaces: NO_SPACE });
+    await user.click(screen.getByRole('button', { name: 'Create a space' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('New space');
+    expect(dialog).toHaveTextContent('Skills');
+  });
+});
+
 describe('creator welcome actions', () => {
   it('creates a plugin through the shared dialog and refreshes both indexes', async () => {
     const data = library();
@@ -253,10 +306,11 @@ describe('creator welcome actions', () => {
     renderWelcome({ library: data });
 
     await user.click(screen.getByRole('button', { name: 'Create a plugin' }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Space' }), 'Plugins');
     await user.type(screen.getByRole('textbox', { name: 'Plugin name' }), 'Design');
     await user.click(screen.getByRole('button', { name: 'Create plugin' }));
 
-    await waitFor(() => expect(serviceMocks.createPlugin).toHaveBeenCalledWith('Design', ''));
+    await waitFor(() => expect(serviceMocks.createPlugin).toHaveBeenCalledWith('Design', 'Plugins'));
     // The navigation is the LAST link of the create chain (create -> refresh
     // indexes -> navigate), so it is the settled state to wait for; asserting
     // it immediately races the refresh microtasks and flakes under CI load.
@@ -273,7 +327,7 @@ describe('creator welcome actions', () => {
   it('creates a personal skill and opens its skill page', async () => {
     const data = library();
     const user = userEvent.setup();
-    renderWelcome({ library: data });
+    renderWelcome({ library: data, spaces: { put: putOwn } });
 
     await user.click(screen.getByRole('button', { name: 'Create a skill' }));
     expect(screen.getByRole('dialog', { name: 'New skill' })).toBeInTheDocument();
@@ -288,15 +342,15 @@ describe('creator welcome actions', () => {
         userName: 'Juan Viera',
       }),
     );
-    // The skill's canonical address is its workspace FILE url, not the legacy
-    // `skills/:name` route — that one survives only as a redirect. The dialog
+    // The skill's canonical address is its file's, in the personal space,
+    // not the by-name `skills/:name` route, which is only a redirect. The dialog
     // owns this navigation, so the welcome page inherits whatever the rest of
     // the Library does, which is the point of routing through it. Waited for,
     // not asserted immediately: navigation is the last link of the create
     // chain and racing its microtasks is what made this test flake in CI.
     await waitFor(() =>
       expect(screen.getByLabelText('pathname')).toHaveTextContent(
-        '/workspace/target-company-state/knowledge-base/Plugins/personal-u1/weekly-report/SKILL.md',
+        '/skills-and-tools/Juan/weekly-report/SKILL.md',
       ),
     );
     expect(data.reload).toHaveBeenCalledOnce();
@@ -311,16 +365,11 @@ describe('creator welcome actions', () => {
       () =>
         new Promise((resolve) => {
           release = () =>
-            resolve({
-              repoRelativePath: 'Plugins/personal-u1/weekly-report/SKILL.md',
-              workspacePath: 'knowledge-base/Plugins/personal-u1/weekly-report/SKILL.md',
-              branch: 'dev',
-              direct: true,
-            });
+            resolve(PERSONAL_SKILL);
         }),
     );
     const user = userEvent.setup();
-    renderWelcome();
+    renderWelcome({ spaces: { put: putOwn } });
 
     await user.click(screen.getByRole('button', { name: 'Create a skill' }));
     await user.type(screen.getByRole('textbox', { name: 'Skill name' }), 'weekly-report');
@@ -333,7 +382,7 @@ describe('creator welcome actions', () => {
     release();
     await waitFor(() =>
       expect(screen.getByLabelText('pathname')).toHaveTextContent(
-        '/workspace/target-company-state/knowledge-base/Plugins/personal-u1/weekly-report/SKILL.md',
+        '/skills-and-tools/Juan/weekly-report/SKILL.md',
       ),
     );
   });

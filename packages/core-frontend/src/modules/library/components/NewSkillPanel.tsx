@@ -1,9 +1,10 @@
 import { useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { Button, Surface, TextField } from '../../../shared/components';
 import { useAuth } from '../../auth';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
-import { kbFileUrl } from '../../workspace';
+import { useSpaces } from '../../spaces';
+import { urlForWorkspaceFile } from '../routes/library-paths';
 import { createEmptySkill } from '../services/library.api';
 import { useLibraryReload } from '../state/library-context';
 import { useLibraryToast } from '../state/toast.context';
@@ -15,9 +16,11 @@ import { useLibraryToast } from '../state/toast.context';
  *     on it. `canWrite: null` (verdict not in yet) is treated as "not a
  *     writer", same rule the surrounding dialogs use: the cautious path —
  *     a change request — is correct either way, the confident one is not.
- *   - PERSONAL means the caller's own folder (`Plugins/personal/<email part>-<id>/`),
- *     which `createEmptySkill` ensures via the provisioning endpoint before
- *     writing. Always direct: the ensured folder is theirs by construction.
+ *   - PERSONAL means the caller's personal Skills & Tools space, which
+ *     `createEmptySkill` makes when they have none. Always direct: the
+ *     space is theirs alone.
+ *
+ * A plugin's folder is named as the catalogue names it (`<Space>/<folder>`).
  */
 export type NewSkillDestination =
   | { parentPath: string; canWrite: boolean | null }
@@ -62,6 +65,7 @@ export function NewSkillPanel({
 }: NewSkillPanelProps) {
   const { user } = useAuth();
   const reloadLibrary = useLibraryReload();
+  const { put: putSpace } = useSpaces();
   const navigate = useNavigate();
   const toast = useLibraryToast();
   const [name, setName] = useState('');
@@ -107,15 +111,19 @@ export function NewSkillPanel({
       // Settled, and said so BEFORE handing back: the panel owns the whole
       // lifecycle it advertises. Leaving the success case to the host works
       // only while every host remembers to clear the flag in `onCreated` — a
-      // host that merely closes its dialog there (as `PersonalAddDialog` does
-      // with `onCreated={onClose}`) would stay busy forever.
+      // host that merely closes its dialog there (with `onCreated={onClose}`)
+      // would stay busy forever.
       onBusyChange?.(false);
       onCreated();
       if (created.direct) {
+        toast(`Created ${trimmed}: opening it.`, 'ok');
+        // The personal space may have been made just now: the list has to hold
+        // it before the skill has an address, so the address is asked after
+        // the next draw.
+        if (created.space) flushSync(() => putSpace(created.space!));
         // Straight into the new skill's page, editor open: an empty SKILL.md
         // is an invitation to write, not a page to admire.
-        toast(`Created ${trimmed}: opening it.`, 'ok');
-        navigate(kbFileUrl(DEFAULT_BRANCH, created.workspacePath), { state: { startEditing: true } });
+        navigate(urlForWorkspaceFile(created.workspacePath, created.branch), { state: { startEditing: true } });
       } else {
         // A proposal has no page yet — the skill exists only on the author's
         // branch. It appears right here as an "In review" card (the pending

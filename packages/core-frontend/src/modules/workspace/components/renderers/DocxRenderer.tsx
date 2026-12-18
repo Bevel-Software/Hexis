@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
 import mammoth from 'mammoth/mammoth.browser.js';
 import { RetryReadButton } from './RetryReadButton';
 import { useReadRetry } from './useReadRetry';
-import { useRendererRawRead } from './rendererRawRead';
+import { readFailure, useRendererRawRead } from './rendererRawRead';
 import { sanitizeDocxHtml } from './sanitizeDocxHtml';
 import { DownloadFileButton } from './DownloadFileButton';
 import type { FileRendererProps } from './types';
@@ -55,7 +55,8 @@ export function DocxRenderer({ filePath }: FileRendererProps) {
         const res = await rawRead.fetch(filePath);
         if (cancelled) return;
         if (!res.ok) {
-          setError(`Failed to load Word document (HTTP ${res.status})`);
+          const failure = await readFailure(res, `Failed to load Word document (HTTP ${res.status})`);
+          if (!cancelled) setError(failure);
           return;
         }
         const buffer = await res.arrayBuffer();

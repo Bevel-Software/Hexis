@@ -2,8 +2,8 @@
  * What a connected agent is told at the start of an MCP session, composed
  * from three layers: a platform header the code owns, the rules every file tool
  * shares (`shared-file-rules.ts`, the same text the managed guide carries), and
- * the deployment preamble an admin writes in `mcp-description.md` at the
- * repository root.
+ * the deployment's own description, which an admin writes on the External
+ * agent access page (`description.ts`).
  *
  * Two channels carry the result. The full text goes out as `instructions` on
  * the initialize handshake, which Claude Code, Claude Desktop and Cursor place
@@ -12,8 +12,8 @@
  * the four knowledge-base tools (the one pre-call channel every client shows
  * the model). Both are capped, because both land in every conversation.
  *
- * Pure: no IO, no clock. The reader beside it (`read-preamble.ts`) does the
- * file access; the hosted proxy, the agent-facing route and the local bridge
+ * Pure: no IO, no clock. The description beside it (`description.ts`) reads
+ * what the deployment saved; the hosted proxy, the agent-facing route and the local bridge
  * all read this one composer's output.
  */
 
@@ -141,7 +141,7 @@ export function platformInstructions(layout: KbLayout, defaultBranch = ''): stri
 export const INSTRUCTIONS_CAP = 15_100;
 
 /** The one-line marker that replaces everything past the preamble cap. */
-export const PREAMBLE_TRUNCATION_MARKER = `[preamble truncated at ${PREAMBLE_CAP.toLocaleString('en-US')} characters; shorten ${PREAMBLE_FILE}]`;
+export const PREAMBLE_TRUNCATION_MARKER = `[preamble truncated at ${PREAMBLE_CAP.toLocaleString('en-US')} characters; shorten the agent description in External agent access]`;
 
 export interface ComposedAgentInstructions {
   /** The platform text, then the preamble body when there is one. Sent on the initialize handshake. */

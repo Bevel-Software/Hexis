@@ -101,7 +101,7 @@ describe('AccountPage', () => {
 /**
  * The three account kinds the page has to tell apart — and it is only two
  * renderings, because role is not one of the distinctions. The Admin role is a
- * `roles.yaml` fact that gates the admin screens; it has never had anything to
+ * fact of the roles that gates the admin screens; it has never had anything to
  * do with changing your own password, which is what the original report got
  * wrong. The deployment admin is the one that differs.
  */

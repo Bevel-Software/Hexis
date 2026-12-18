@@ -1,4 +1,5 @@
-import { DEFAULT_BRANCH, type PullRequestSummary } from '@bevel-software/platform-shared';
+import type { PullRequestSummary } from '@bevel-software/platform-shared';
+import { defaultBranchNear } from '../../spaces';
 import { ChangeRequestDialog } from '../../change-requests/components/ChangeRequestDialog';
 import { useLibrary, type LibraryItem } from '../state/library-data';
 
@@ -60,7 +61,8 @@ function standInFor(
     author: { login: '', name: pending.authorName },
     appAuthor: { name: pending.authorName },
     branch: pending.branch,
-    base: DEFAULT_BRANCH,
+    // Proposed into the default branch of the repository its draft is in.
+    base: defaultBranchNear(pending.branch),
     state: 'open',
     createdAt: '',
     touchedNodePaths: [],

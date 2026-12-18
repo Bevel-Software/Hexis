@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, type ReactNode } from 'react';
-import { useLocation, useMatch, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { X } from 'lucide-react';
 import { LayoutContext, type LayoutController } from '../state/layout.context';
-import { kbFileUrl, KB_ROUTE_PREFIX } from '../../workspace';
+import { addressInSpace, useSpaceLocation } from '../../spaces';
 import { SlideOverlay } from './SlideOverlay';
 import { SidebarFrame } from './SidebarFrame';
 import {
@@ -91,22 +91,16 @@ export function MobileChatLayout({
     return () => onController?.(null);
   }, [controller, onController]);
 
-  // Viewer sheet visibility is URL-driven: open iff the URL is on the KB route
-  // AND points at a file (the `*` segment is non-empty). Closing the sheet
-  // navigates back to the branch root, which the same match treats as closed.
-  //
-  // `useMatch` returns params already URI-decoded (React Router v6+), so use
-  // them as-is — re-decoding would throw URIError on legitimate names like
-  // `release-50%` whose URL form is `release-50%25`.
-  const match = useMatch(`${KB_ROUTE_PREFIX}/:branch/*`);
-  const branch = match?.params.branch ?? null;
-  const filePath = match?.params['*'] ?? '';
-  const isViewerOpen = !!branch && filePath.length > 0;
+  // Viewer sheet visibility is URL-driven: open iff the address names a file
+  // of a space. Closing the sheet navigates to the space's root on the same
+  // branch, which the same reading treats as closed.
+  const here = useSpaceLocation();
+  const isViewerOpen = here !== null && here.inside !== '';
 
   const closeViewer = useCallback(() => {
-    if (!branch) return;
-    navigate(kbFileUrl(branch));
-  }, [branch, navigate]);
+    if (!here) return;
+    navigate(addressInSpace(here.space, '', here.branch));
+  }, [here, navigate]);
 
   return (
     <LayoutContext.Provider value={controller}>

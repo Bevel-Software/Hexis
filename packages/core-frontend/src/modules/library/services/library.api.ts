@@ -1,15 +1,23 @@
-import { DEFAULT_BRANCH, PLUGINS_DIR, type PullRequestSummary } from '@bevel-software/platform-shared';
+import type { PullRequestSummary } from '@bevel-software/platform-shared';
 import { authFetch } from '../../../lib/api';
 import { handleApiResponse, createBranch } from '../../git';
 import {
   deleteFile,
-  getOrCreateWorkspace,
+  openBranch,
   writeFile,
   type SkillToolWarning,
 } from '../../workspace';
 import { openChangeRequest, updateChangeRequest } from '../../pr';
 import { branchSegment } from '../../change-requests';
-import { ensurePersonalPlugin, type JoinRequest } from './plugins.api';
+import type { AccessRequestRow } from '../../access';
+import {
+  cataloguePlaceOf,
+  ensurePersonalSpace,
+  isReachable,
+  siblingBranch,
+  anyDefaultBranch,
+  type SpaceSummary,
+} from '../../spaces';
 
 /**
  * Library data access. Skills come from the browser skill routes
@@ -19,15 +27,6 @@ import { ensurePersonalPlugin, type JoinRequest } from './plugins.api';
  * routes, which the pr module already talks to. Integration (tool) data is NOT here — the Library reuses
  * `secrets-vault/services/tool-secrets.api.ts` directly.
  */
-
-/** The default-branch workspace id — derivable client-side (id = encodeURIComponent(branch)). */
-/**
- * The default branch's workspace id. A FUNCTION because the branch model is
- * applied during boot from `/api/config`: a module-scope constant would capture
- * the empty string that exists before it, and being exported would spread that
- * snapshot to every importer.
- */
-export const defaultWorkspaceId = () => encodeURIComponent(DEFAULT_BRANCH);
 
 /**
  * One plugin a skill belongs to — inside the plugin folder (`linked: false`)
@@ -52,30 +51,33 @@ export interface LibrarySkillSummary {
   plugins?: PluginMembership[];
 }
 
-/** The open write-access requests on a skill — `[]` to anyone but its editors. */
-export async function listSkillAccessRequests(name: string): Promise<JoinRequest[]> {
-  const data = await handleApiResponse<{ requests: JoinRequest[] }>(
+/** The pending write-access requests on a skill — `[]` to anyone but its editors. */
+export async function listSkillAccessRequests(name: string): Promise<AccessRequestRow[]> {
+  const data = await handleApiResponse<{ requests: AccessRequestRow[] }>(
     await authFetch(`/api/skills/${encodeURIComponent(name)}/access-requests`),
   );
   return data.requests;
 }
 
-/** Settle one request if every proposal has landed. Returns whether it closed. */
-export async function reconcileSkillAccessRequest(name: string, number: number): Promise<boolean> {
-  const data = await handleApiResponse<{ closed: boolean }>(
-    await authFetch(`/api/skills/${encodeURIComponent(name)}/access-requests/${number}/reconcile`, {
-      method: 'POST',
-    }),
+/** Approve or decline one pending request on a skill. Either applies at once. */
+export async function answerSkillAccessRequest(
+  name: string,
+  requestId: string,
+  answer: 'approve' | 'decline',
+): Promise<void> {
+  await handleApiResponse(
+    await authFetch(
+      `/api/skills/${encodeURIComponent(name)}/access-requests/${encodeURIComponent(requestId)}/${answer}`,
+      { method: 'POST' },
+    ),
   );
-  return data.closed;
 }
 
 /**
- * Ask the skill's editors for write on it — a change request that proposes
- * the grant, exactly like asking to join a plugin. Idempotent: a second ask
- * returns the open request.
+ * Ask the skill's editors for write on it, exactly like asking to join a
+ * plugin. Idempotent: a second ask answers with the pending request.
  */
-export async function requestSkillAccess(name: string): Promise<{ number: number }> {
+export async function requestSkillAccess(name: string): Promise<{ id: string }> {
   const res = await authFetch(`/api/skills/${encodeURIComponent(name)}/access-request`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -85,7 +87,7 @@ export async function requestSkillAccess(name: string): Promise<{ number: number
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(body.error ?? "Couldn't request access.");
   }
-  return (await res.json()) as { number: number };
+  return (await res.json()) as { id: string };
 }
 
 export interface LibrarySkill extends LibrarySkillSummary {
@@ -193,6 +195,8 @@ export interface ProposeChangeInput {
   userName: string;
   /** The caller's open change request for this skill, if any. */
   existingCr?: PullRequestSummary | null;
+  /** The default branch of the repository the file is kept in: what the proposal starts from and is proposed into. */
+  homeBranch?: string;
 }
 
 /**
@@ -211,18 +215,20 @@ export interface ProposeChangeInput {
 export async function proposeChange(
   input: ProposeChangeInput,
 ): Promise<{ branch: string; kbDirName: string; warnings?: SkillToolWarning[] }> {
-  const branch = input.existingCr?.branch ?? suggestionBranchFor(input.userEmail, input.skillName);
+  const home = input.homeBranch ?? anyDefaultBranch();
+  // The suggestion branch is made in the repository that keeps the file.
+  const branch = input.existingCr?.branch ?? siblingBranch(home, suggestionBranchFor(input.userEmail, input.skillName));
 
   if (!input.existingCr) {
     try {
-      await createBranch(defaultWorkspaceId(), branch, DEFAULT_BRANCH);
+      await createBranch(encodeURIComponent(home), branch, home);
     } catch {
       // Branch may already exist from an earlier (merged/cancelled) round —
       // reuse it; the change request below is what makes it reviewable again.
     }
   }
 
-  const { workspace } = await getOrCreateWorkspace(branch);
+  const { workspace } = await openBranch(branch);
   const saved = await writeFile(
     workspace.id,
     `${workspace.kbDirName}/${input.repoRelativePath}`,
@@ -240,7 +246,7 @@ export async function proposeChange(
   } else {
     await openChangeRequest({
       sourceBranch: branch,
-      targetBranch: DEFAULT_BRANCH,
+      targetBranch: home,
       title: `Changes from ${input.userName}. ${input.skillName}`,
       description: input.note || undefined,
     });
@@ -277,28 +283,23 @@ export type CreateSkillInput = {
   userName: string;
 } & (
   | {
-      /** Repo-root-relative plugin folder the skill lands in — `Plugins/GTM`. */
+      /** The folder the skill lands in, as the catalogue names it: `<Space>/<folder>`. */
       parentPath: string;
       /** False (or unknown) routes the new file through a change request instead. */
       canWrite: boolean;
     }
   | {
       /**
-       * The skill is the caller's own: it lands in their personal folder
-       * (`Plugins/personal/<email part>-<id>/`, or the legacy
-       * `Plugins/personal-<id>/` while the start-up move could not move it,
-       * or a plugin already holds `Plugins/personal`: use the path the
-       * endpoint answers, never this one), which the provisioning endpoint ensures —
-       * and commits — first. Always a direct write: the ensured folder's
-       * access.md names the caller as owner, so the write gate passes on its
-       * own, with no permission special-case anywhere.
+       * The skill is the caller's own: it lands in their personal Skills &
+       * Tools space (D121), which is made when they have none. Always a
+       * direct write: the space is theirs.
        */
       personal: true;
     }
 );
 
 export interface CreatedSkill {
-  /** Repo-root-relative path of the new `SKILL.md`. */
+  /** Repo-root-relative path of the new `SKILL.md`; for a personal skill, its path inside the personal space. */
   repoRelativePath: string;
   /** Workspace-relative path — what the file route wants. */
   workspacePath: string;
@@ -306,6 +307,27 @@ export interface CreatedSkill {
   branch: string;
   /** True when it went in directly; false when it arrived as a change request. */
   direct: boolean;
+  /** For a personal skill: the space it is in, which may have been made just now and be in no list yet. */
+  space?: SpaceSummary;
+}
+
+/** The person's own skill, written into their personal Skills & Tools space. */
+async function createPersonalSkill(name: string): Promise<CreatedSkill> {
+  const space = await ensurePersonalSpace('skills');
+  if (!isReachable(space)) throw new Error('Your personal space could not be opened. Try again.');
+  return { ...(await writeNewSkill(space.defaultBranch, `${name}/SKILL.md`, name)), space };
+}
+
+/** Write the new skill straight onto a default branch. */
+async function writeNewSkill(branch: string, repoRelativePath: string, name: string): Promise<CreatedSkill> {
+  const { workspace } = await openBranch(branch);
+  const workspacePath = `${workspace.kbDirName}/${repoRelativePath}`;
+  // Exclusive create: the panel's collision check runs against a skill list
+  // that can be stale, so the backend must be the one to refuse a name that
+  // was claimed since — a plain write here would silently empty the existing
+  // SKILL.md. The 409 surfaces through the panel's normal error toast.
+  await writeFile(workspace.id, workspacePath, newSkillMarkdown(name), { ifAbsent: true });
+  return { repoRelativePath, workspacePath, branch, direct: true };
 }
 
 /**
@@ -322,20 +344,21 @@ export interface CreatedSkill {
  * back so they can say which of the two happened rather than guess.
  */
 export async function createEmptySkill(input: CreateSkillInput): Promise<CreatedSkill> {
-  const parentPath =
-    'personal' in input
-      ? `${PLUGINS_DIR}/${(await ensurePersonalPlugin()).folder}`
-      : input.parentPath;
-  const repoRelativePath = `${parentPath}/${input.name}/SKILL.md`;
-  const content = newSkillMarkdown(input.name);
+  if ('personal' in input) return createPersonalSkill(input.name);
+  const parentPath = input.parentPath;
+  // Kept where its folder's space is: that space's default branch, at the path from its repository's root.
+  const place = cataloguePlaceOf(parentPath);
+  if (!place) throw new Error(`${parentPath} is in no space.`);
+  const repoRelativePath = `${place.path}/${input.name}/SKILL.md`;
 
-  if (!('personal' in input) && !input.canWrite) {
+  if (!input.canWrite) {
     const { branch, kbDirName } = await proposeChange({
       skillName: input.name,
       repoRelativePath,
-      content,
+      content: newSkillMarkdown(input.name),
       userEmail: input.userEmail,
       userName: input.userName,
+      homeBranch: place.branch,
     });
     return {
       repoRelativePath,
@@ -345,24 +368,20 @@ export async function createEmptySkill(input: CreateSkillInput): Promise<Created
     };
   }
 
-  const { workspace } = await getOrCreateWorkspace(DEFAULT_BRANCH);
-  const workspacePath = `${workspace.kbDirName}/${repoRelativePath}`;
-  // Exclusive create: the panel's collision check runs against a skill list
-  // that can be stale, so the backend must be the one to refuse a name that
-  // was claimed since — a plain write here would silently empty the existing
-  // SKILL.md. The 409 surfaces through the panel's normal error toast.
-  await writeFile(workspace.id, workspacePath, content, { ifAbsent: true });
-  return { repoRelativePath, workspacePath, branch: DEFAULT_BRANCH, direct: true };
+  return writeNewSkill(place.branch, repoRelativePath, input.name);
 }
 
 /**
- * Delete a skill folder or tool file from the default branch — the plugin
- * manager's "remove from plugin". One call for both shapes: the backend's
- * delete route recurses a folder into per-file lock+commit cycles, and every
- * one of those locks runs the per-path ACL gate, so a caller who does not
- * manage the plugin is refused by the same rule that governs editing it.
+ * Delete a skill folder or tool file, named by its catalogue path, from its
+ * space's default branch — the plugin manager's "remove from plugin". One
+ * call for both shapes: the backend's delete route recurses a folder into
+ * per-file lock+commit cycles, and every one of those locks runs the
+ * per-path ACL gate, so a caller who does not manage the plugin is refused
+ * by the same rule that governs editing it.
  */
-export async function removeLibraryItem(repoRelativePath: string): Promise<void> {
-  const { workspace } = await getOrCreateWorkspace(DEFAULT_BRANCH);
-  await deleteFile(workspace.id, `${workspace.kbDirName}/${repoRelativePath}`);
+export async function removeLibraryItem(cataloguePath: string): Promise<void> {
+  const place = cataloguePlaceOf(cataloguePath);
+  if (!place) throw new Error(`${cataloguePath} is in no space.`);
+  const { workspace } = await openBranch(place.branch);
+  await deleteFile(workspace.id, `${workspace.kbDirName}/${place.path}`);
 }

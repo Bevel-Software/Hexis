@@ -30,15 +30,17 @@
 
 import nodeFs from 'node:fs/promises';
 import { join } from 'node:path';
+import { setFrontmatterField } from '@bevel-software/platform-shared';
 import type { ITreeWalker } from '../../shared/fs.contract.js';
+import { extractFrontmatterId } from '../../shared/frontmatter-id.js';
 import { NEW_KNOWLEDGE_BASE_SECTION_ID } from '../agent-guide/index.js';
-import { BevelIgnoreStack } from '../kb-fs/index.js';
 
 /**
- * The starter guide the template seeds at the top of the knowledge folder
- * (`kb-template/KnowledgeBase/How to get started.md`). The one page that does
- * not make a knowledge base established. A test holds this to the template, so
- * renaming one without the other fails there.
+ * The starter guide at the top of the knowledge folder
+ * of a deployment made before spaces existed (the template of that time had
+ * `KnowledgeBase/How to get started.md`; a new deployment gets no knowledge
+ * folder, D114). The one page that does not make such a knowledge base
+ * established.
  */
 export const STARTER_GUIDE_FILE = 'How to get started.md';
 
@@ -50,13 +52,17 @@ export const FIRST_RUN_SECTION_ID = NEW_KNOWLEDGE_BASE_SECTION_ID;
 
 /**
  * The starter pack a knowledge base was filled from, as far as the first-run
- * check cares: what the team chose, the pages it suggests drafting, and the
- * pages it wrote — by path below the knowledge folder, with the text each was
- * written with.
+ * check cares: what the team chose, the pages it suggests drafting, the
+ * Knowledge space the pack made for them (D126), and the pages it wrote — by
+ * path inside that space, with the text each was written with.
  */
 export interface FirstRunStarter {
   name: string;
   suggestedPages: readonly string[];
+  /** The pack's Knowledge space, by name: the first part of every path into it. */
+  space: string;
+  /** The branch people read that space on, as a branch reference. */
+  branch: string;
   pages: ReadonlyMap<string, string>;
 }
 
@@ -100,10 +106,9 @@ export type MayRead = (relPaths: string[]) => Promise<ReadonlyMap<string, boolea
  * THE knowledge-base walk does the walking ({@link ITreeWalker.walkKb}, see
  * `shared/fs.contract.ts`), the way the explorer's does: dot-entries never
  * shown, a link or a socket never entered nor counted as a file, and
- * `.bevelignore` honoured — the repository root's rules and every folder's on
- * the way down — so what the explorer hides this check does not see either,
- * and a knowledge folder those rules hide is not greeted. A folder that
- * cannot be listed is the answer: not new, since it cannot say.
+ * `.bevelignore` honoured — the folder's own rules and every folder's on the
+ * way down — so what the explorer hides this check does not see either. A
+ * folder that cannot be listed is the answer: not new, since it cannot say.
  *
  * With `mayRead`, the answer is the CALLER'S: a file they may not read is not
  * theirs to know of, so it does not make the folder old for them. Every
@@ -115,7 +120,8 @@ export type MayRead = (relPaths: string[]) => Promise<ReadonlyMap<string, boolea
  * folders end it too: that many and no page is not a new knowledge base.
  */
 export async function knowledgeFolderIsNew(
-  disk: ITreeWalker,
+  /** What lists the folder and, when it can, reads its files: a default branch as it is now (its spaces' nodes), or the disk. */
+  disk: ITreeWalker & { readTextFile?: (abs: string) => Promise<string> },
   repoRoot: string,
   knowledgeDir: string,
   starterPages?: ReadonlyMap<string, string>,
@@ -130,11 +136,8 @@ export async function knowledgeFolderIsNew(
     return pages.some((p) => verdicts.get(p) === true);
   };
   try {
-    // The rules in force above the knowledge folder — the repository root's
-    // file — which a walk starting below it would not see on its own.
-    const above = await BevelIgnoreStack.empty().extendedWith(repoRoot);
+    // The knowledge folder is a space: ignore rules start at its root, which the walk layers itself.
     const dir = join(repoRoot, knowledgeDir);
-    if (above.isIgnored(dir, true)) return false;
     await disk.walkKb(
       dir,
       [
@@ -150,7 +153,8 @@ export async function knowledgeFolderIsNew(
               if (!entry.isFile() || NOT_CONTENT.has(entry.name)) continue;
               if (rel === '' && entry.name === STARTER_GUIDE_FILE) continue;
               const childRel = rel ? `${rel}/${entry.name}` : entry.name;
-              if (await isUntouchedStarterPage(join(folder.abs, entry.name), starterPages?.get(childRel))) continue;
+              const read = disk.readTextFile ? (file: string) => disk.readTextFile!(file) : undefined;
+              if (await isUntouchedStarterPage(join(folder.abs, entry.name), starterPages?.get(childRel), read)) continue;
               // A page, with nobody to ask: something someone put there.
               if (!mayRead) {
                 established = true;
@@ -169,7 +173,7 @@ export async function knowledgeFolderIsNew(
           },
         },
       ],
-      { ignore: above, until: () => established, unreadable: 'throw' },
+      { ignore: true, until: () => established, unreadable: 'throw' },
     );
   } catch {
     return false;
@@ -183,13 +187,24 @@ const JUDGE_CHUNK = 200;
 /**
  * Whether the file at `file` still holds exactly `written`, the text a starter
  * pack put there (line endings aside: a CRLF checkout of the same text is the
- * same page). No `written` means no pack wrote it.
+ * same page), or that text with the id the platform gave the page since: a
+ * page with no `id` gets one written into its frontmatter by the platform,
+ * which is nobody's writing. No `written` means no pack wrote it.
  */
-export async function isUntouchedStarterPage(file: string, written: string | undefined): Promise<boolean> {
+export async function isUntouchedStarterPage(
+  file: string,
+  written: string | undefined,
+  /** How the file is read: left out, from the disk. */
+  read?: (file: string) => Promise<string>,
+): Promise<boolean> {
   if (written === undefined) return false;
   const norm = (text: string) => text.replace(/\r\n?/g, '\n');
   try {
-    return norm(await nodeFs.readFile(file, 'utf8')) === norm(written);
+    const now = norm(await (read ? read(file) : nodeFs.readFile(file, 'utf8')));
+    const then = norm(written);
+    if (now === then) return true;
+    const id = extractFrontmatterId(now);
+    return id !== null && now === norm(setFrontmatterField(then, 'id', id));
   } catch {
     return false;
   }
@@ -200,22 +215,11 @@ export async function isUntouchedStarterPage(file: string, written: string | und
  * its own, for the agent that reads no further: what the state is, what to
  * offer, and that the person's own request comes first.
  */
-export function firstRunNote(
-  knowledgeFolder: string,
-  starter?: Pick<FirstRunStarter, 'name' | 'suggestedPages'>,
-): string {
-  if (starter) {
-    const pages = starter.suggestedPages.length > 0 ? ` (${starter.suggestedPages.join(', ')})` : '';
-    return (
-      `This knowledge base is new: \`${knowledgeFolder}/\` holds the starter guide and the ${starter.name} starter pages, which are short placeholders to fill in. ` +
-      `Once in this conversation, offer to draft its first pages${pages} from the person's website, repository or a few sentences of theirs, for them to review. ` +
-      'If they asked for something else, answer that first and make the offer in one line. ' +
-      `The guide's \`${FIRST_RUN_SECTION_ID}\` section says how.`
-    );
-  }
+export function firstRunNote(starter: Pick<FirstRunStarter, 'name' | 'suggestedPages' | 'space'>): string {
+  const pages = starter.suggestedPages.length > 0 ? ` (${starter.suggestedPages.join(', ')})` : '';
   return (
-    `This knowledge base is new: \`${knowledgeFolder}/\` has no pages yet, the starter guide aside. ` +
-    "Once in this conversation, offer to draft its first pages (what the organisation does, its customers, its products, a glossary, how it works) from the person's website or a few sentences of theirs, for them to review. " +
+    `This knowledge base is new: the space \`${starter.space}/\` holds the ${starter.name} starter pages, which are short placeholders to fill in. ` +
+    `Once in this conversation, offer to draft its first pages${pages} from the person's website, repository or a few sentences of theirs, for them to review. ` +
     'If they asked for something else, answer that first and make the offer in one line. ' +
     `The guide's \`${FIRST_RUN_SECTION_ID}\` section says how.`
   );

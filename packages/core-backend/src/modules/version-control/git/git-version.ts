@@ -5,8 +5,8 @@
  * option that keeps one clone's fetches from steering a concurrent refresh
  * through the shared `.git/FETCH_HEAD` (see `GitService.pull`) — and git only
  * learned it in 2.29. On an older binary every one of those fetches dies with
- * `unknown option`, which takes out `pull`, `resetToRemote` and
- * `mergeChangeRequest` at once.
+ * `unknown option`, which takes out `pull` and `mergeChangeRequest` at
+ * once.
  *
  * The production image installs git from Debian via `node:22-slim`, which is
  * well past the floor, so this guard is about a re-based or swapped runtime

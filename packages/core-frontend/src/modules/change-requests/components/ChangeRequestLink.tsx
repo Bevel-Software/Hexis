@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { PullRequestSummary } from '@bevel-software/platform-shared';
 import { getPullRequest, GitApiError } from '../../git';
-import { KB_ROUTE_PREFIX } from '../../workspace';
+import { KNOWLEDGE_HOME } from '../../workspace';
 import { ChangeRequestDialog } from './ChangeRequestDialog';
 
 /**
@@ -87,7 +87,7 @@ function OpenRequest({ number }: { number: number }) {
 
   // `replace`: the link's entry leaves history with the view, so Back after
   // closing does not land on the address again and reopen the request.
-  const leave = () => navigate(KB_ROUTE_PREFIX, { replace: true });
+  const leave = () => navigate(KNOWLEDGE_HOME, { replace: true });
 
   if (lookup.kind === 'missing') return <NoSuchRequest raw={String(number)} />;
   if (lookup.kind === 'failed') {
@@ -143,7 +143,7 @@ function Quiet({ children }: { children: React.ReactNode }) {
 /** The way out of the quiet page. `replace`, like the dialog's exits: the link's entry leaves with the page. */
 function BackToKnowledge() {
   return (
-    <Link to={KB_ROUTE_PREFIX} replace className="underline hover:text-ink">
+    <Link to={KNOWLEDGE_HOME} replace className="underline hover:text-ink">
       Back to the knowledge base
     </Link>
   );

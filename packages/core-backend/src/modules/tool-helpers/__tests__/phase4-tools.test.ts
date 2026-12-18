@@ -72,7 +72,7 @@ let httpServer: HttpServer | undefined;
 async function start(): Promise<string> {
   const registry = new ToolRegistry();
   const toolAuth = createToolAuthMiddleware(externalApiKeyService, internalToken);
-  const resolve = createToolContextResolver({ authService, workspaceService, versionControlService, events, kbDirName: 'knowledge-base', creatorAccess: { planForCreate: async () => null, grantInExtractedFile: async () => null, noteAccessFileWritten: () => {} } });
+  const resolve = createToolContextResolver({ authService, workspaceService, versionControlService, events, kbDirName: 'knowledge-base', creatorAccess: { grantForCreate: async () => {} } });
   const th = createToolHandlerFactory(resolve);
   const router = express.Router();
   // NOTE (core split): this suite used to register the search, feedback and
@@ -117,18 +117,6 @@ describe('Phase 4 tools (core subset)', () => {
     // The archive is named without the clone-folder prefix; the normaliser
     // places it inside the checkout, and THAT is the path the service is given.
     expect(recorded).toContainEqual(['unzip', WS, 'knowledge-base/a.zip', undefined]);
-  });
-
-  it('unzip refuses an archive carrying a root roles.yaml whole: the archive judge never lands one from an archive', async () => {
-    archiveEntries = ['knowledge-base/KnowledgeBase/notes.md', 'knowledge-base/roles.yaml'];
-    const base = await start();
-    const res = await post(`${base}/api/agent/tools/unzip`, { path: 'knowledge-base/a.zip', branch: WS });
-    expect(res.status).toBe(422);
-    const body = (await res.json()) as { error: string; kind: string };
-    expect(body.kind).toBe('archive-refused');
-    expect(body.error).toBe(
-      'roles.yaml never comes from an archive: edit the file itself, where the change is checked. Nothing in the archive was landed.',
-    );
   });
 
   it('the registered core tool appears in the internal manual', async () => {

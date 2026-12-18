@@ -7,16 +7,15 @@ import type { Database } from '../database/index.js';
 import { users } from '../database/index.js';
 
 /**
- * Synthetic identity for the synced-groups materializer's commits: every
- * `synced-groups.yaml` regeneration lands attributed to this bot, so the git
- * history reads as "the system mirrored the IdP", never as any human.
+ * Synthetic identity for the directory sync's saves: every group the sync
+ * writes is saved as this bot, so a group's versions read as "the system
+ * mirrored the IdP", never as any human.
  * Same `<role>-bot@<host>` convention (and race-safe ensure shape) as the
  * recovery bot.
  */
 
 // Trimmed BEFORE the empty-fallback so a whitespace-only override falls back,
-// and so the constant always compares equal to a trimmed caller email (the
-// machine-owned write rule trims the caller's side).
+// and so the constant always compares equal to a trimmed caller email.
 export const DIRECTORY_SYNC_BOT_EMAIL = (
   process.env.DIRECTORY_SYNC_BOT_EMAIL?.trim() || 'directory-sync@bevel.local'
 ).toLowerCase();
@@ -48,13 +47,11 @@ export async function ensureDirectorySyncBot(db: Database): Promise<AuthUser> {
       `directory-sync bot (${DIRECTORY_SYNC_BOT_EMAIL}) disappeared between insert-conflict and re-select`,
     );
   }
-  // The bot's IDENTITY is its email: the machine-owned write rule on
-  // synced-groups.yaml authorizes by DIRECTORY_SYNC_BOT_EMAIL alone. If the
+  // The bot's IDENTITY is its email. If the
   // email already belongs to a pre-existing HUMAN account (a person signed up
   // with it, or the override points at someone's address), silently binding
-  // the materializer to that row would attribute every sync commit to them —
-  // and, worse, hand their interactive session the bot's exclusive write
-  // authority. The users schema carries no dedicated bot/provenance column,
+  // the sync to that row would attribute every synced group's save to them.
+  // The users schema carries no dedicated bot/provenance column,
   // so adoption gates on the strongest invariants the row can carry:
   //   1. NO PASSWORD. The bot is only ever created by this function, without
   //      credentials, and never signs in — nothing legitimate ever provisions

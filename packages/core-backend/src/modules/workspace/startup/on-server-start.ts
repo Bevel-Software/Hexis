@@ -45,8 +45,6 @@ export type StepResult =
   | { outcome: 'stopBoot'; message: string };
 
 export interface ServerStartContext {
-  /** The resolved template directory this build ships. */
-  readonly templateDir: string;
   /** Handles are lazy — the clone happens on first `repoDir()`. */
   defaultBranch(): Promise<KbBranch>;
   protectedBranches(): Promise<KbBranch[]>;

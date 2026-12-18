@@ -52,9 +52,13 @@ export interface UploadError {
  * deliberately draws no overlay. That silence is what "I dropped a file and
  * nothing happened" was. It is replaced by `suggestion`, or cleared, once the
  * upload settles.
+ *
+ * `skipped` is a warning about an upload that went through: the server left
+ * some of its files out on purpose (an `access.md`, which Hexis writes
+ * itself), and the message carries the server's reason.
  */
 export interface UploadNotice {
-  kind: 'progress' | 'suggestion';
+  kind: 'progress' | 'suggestion' | 'skipped';
   message: string;
 }
 
@@ -360,7 +364,7 @@ export interface WorkspaceContextValue {
    * when there is no workspace or it moved to another branch meanwhile.
    * Rejects when the delete failed.
    */
-  deleteEntry: (relativePath: string) => Promise<DeleteLanded | false | void>;
+  deleteEntry: (relativePath: string, options?: { permanently?: boolean }) => Promise<DeleteLanded | false | void>;
   /**
    * Whether `path` is in, or under, a delete this page is running in
    * `workspaceId`. A page that watches for files deleted by someone else

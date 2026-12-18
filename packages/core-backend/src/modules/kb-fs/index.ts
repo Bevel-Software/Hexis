@@ -1,9 +1,7 @@
 /**
  * What the kb-fs module offers the other modules. The filesystem and the
- * locks are wired by the composition root; a module that writes through the
- * workspace needs only the shape of the gate every write passes first.
+ * locks are wired by the composition root.
  */
-export type { WriteValidator } from './locking-filesystem.js';
 export { WorkspaceMutex, WorkspaceIdMutex } from './mutex.js';
 export { readRefSha, readRevSha, type RefFileAnswer } from './ref-files.js';
 export { gitDirOf, readGitfile, leftoverIndexLockRemover, checkoutUnderRoot, sharedCheckoutFlock } from './git-dir.js';
@@ -20,6 +18,7 @@ export type { FileChangeNotifier } from './file-change-notifier.js';
 export { GitGuardedFilesystem } from './git-guarded-filesystem.js';
 export { LockingFilesystem, MoveLockedError, MoveRacedError, PathHeldError, type LockingFilesystemContext } from './locking-filesystem.js';
 export { ReadOnlyFilesystem } from './read-only-filesystem.js';
+export { ACCESS_FILE_REFUSAL, AccessFileNotEditedError, isAccessFile } from './access-file.js';
 export { normalizeRepositoryAddress, sameRepository } from './remote-url.js';
 export { assertInsideRepo, assertKbDirNameFree, assertRepoRootNameFree, assertRepoRootNameFreeArgs, hasControlCharacter, isInsideRepo, normalizePathArgs } from './repo-path.js';
 export type { NormalizePathArgsOptions } from './repo-path.js';

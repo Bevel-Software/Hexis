@@ -3,6 +3,7 @@ import { createCoreServices, type CoreServices } from '../core/create-core-servi
 import { createCoreServer } from '../core/create-core-server.js';
 import { stopCore } from '../core/lifecycle.js';
 import { logger } from '../shared/logging.js';
+import { workspaceIdForBranch } from '../shared/workspace-id.js';
 import type { TenantDescriptor } from './tenant-source.contract.js';
 
 const log = logger('tenancy');
@@ -54,8 +55,9 @@ async function activateWithCore(descriptor: TenantDescriptor): Promise<TenantGra
   }
 }
 
+/** Changes to a default branch that are not in git yet. A draft's saves are kept in the database and may wait for days: they keep no tenant running. */
 async function queuedCommits(graph: TenantGraph): Promise<boolean> {
-  return (await graph.core.pendingCommitsService.oldestQueuedAt()) !== null;
+  return (await graph.core.changeQueue.oldestWaitingAt(graph.core.kb.defaultBranches().map(workspaceIdForBranch))) !== null;
 }
 
 /**

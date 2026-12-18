@@ -13,33 +13,29 @@ import {
   canonicalRelativePath,
   folderPlaceholderPath,
   isPlatformFile,
-  isPlatformFolder,
-  isPlatformRestoreShape,
-  isRepositoryOwnFile,
-  repositoryOwnFileDeleteRefusal,
   platformFileCreationRefusal,
   platformFileRefusal,
   platformFolderRefusal,
-  reservedRootDirNames,
 } from '@bevel-software/platform-shared';
 import { FolderTooLargeError, type ArchiveLandingFor, type ReadTreeFilter, EntryExistsError, type WorkspaceService } from './workspace.service.js';
 import { branchForWorkspaceId } from '../../shared/workspace-id.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import type { AuthService } from '../auth/index.js';
-import { frontmatterHead, frontmatterHeadOfBytes, frontmatterHeadOfStart, type IAccessControl } from '../access/index.js';
-import { canReadWorkspacePath, resolveReadableMap, toKbRelative, isRolesYamlPath, assertRolesYamlParsable, decidesListing, fencedHead } from '../access-model/index.js';
+import type { IAccessControl } from '../access/index.js';
+import { canReadWorkspacePath, resolveReadableMap, toKbRelative, decidesListing } from '../access-model/index.js';
 import type { ICreatorAccess, IChangeReadGate } from '../access-model/index.js';
 import type { VersionControlEventBus } from '../version-control/index.js';
 import { PathTraversalError, PushNeedsAgentResolutionError, VersionControlDomainError } from '../../shared/domain-errors.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
+import { StoredFileError } from '../file-storage/index.js';
 import { assertWithinDirectory } from '../../shared/path-containment.js';
-import { normalizeWorkspacePath } from '../kb-fs/index.js';
+import { AccessFileNotEditedError, isAccessFile, normalizeWorkspacePath } from '../kb-fs/index.js';
+import { RuledMoveInDraftError, ruledMoveInDraft } from './ruled-move.js';
 import { hasGitInternalsSegment } from '../../shared/git-internals.js';
 import { createGitInternalsRouteGuard } from './git-internals.middleware.js';
 import { removeEmptyDirs } from './empty-dirs.js';
 import '../auth/index.js'; // Express Request augmentation
 import { archiveEntryJudge, type SkillSaveCheck } from './workspace.tools.js';
-import { MAX_UPLOAD_BYTES } from './upload-limits.js';
 import { OCTET_STREAM, rawExtensionOf, rawMimeFor } from './file-readers/raw-mime.js';
 
 /**
@@ -60,11 +56,6 @@ import { OCTET_STREAM, rawExtensionOf, rawMimeFor } from './file-readers/raw-mim
 function requestPath(value: unknown): string | null {
   if (typeof value !== 'string' || value.length === 0) return null;
   return canonicalRelativePath(value);
-}
-
-/** The access.md a creation plan would write, or `null` when it writes none. */
-function seededBy(plan: { kind: string; wsRelPath: string } | null): string | null {
-  return plan?.kind === 'seed-access-md' ? plan.wsRelPath : null;
 }
 
 /**
@@ -271,14 +262,8 @@ export function createWorkspaceRoutes(
      */
     options?: {
       skipFsTreeEvent?: boolean;
-      /**
-       * This acquire is the destination side of an admin putting a misplaced
-       * platform file back, coming from `source`. Passed straight to
-       * `acquireLock`, which VERIFIES both halves — that the move is a restore
-       * at all, and that this caller may make it — rather than believing
-       * either. See the `IVersionControlService.acquireLock` contract.
-       */
-      platformRestore?: { source: string };
+      /** The file is deleted with its whole folder, so the folder's `access.md` goes too. */
+      withFolder?: boolean;
     },
   ): Promise<T> {
     const branch = branchForWorkspaceId(workspaceId);
@@ -300,7 +285,7 @@ export function createWorkspaceRoutes(
     // back what was there before that save would be announced as changing
     // nothing.
     const mark = async (before: string | null): Promise<{ listingUnchanged?: true }> => {
-      if (before === null || decidesListing(toKbRelative(targetPath, kbDirName) ?? targetPath, kb.layout.pluginsDir)) return {};
+      if (before === null || decidesListing(toKbRelative(targetPath, kbDirName) ?? targetPath)) return {};
       return (await listingProbe(workspaceId, targetPath)) === before ? { listingUnchanged: true } : {};
     };
     const existing = await versionControlService.getLock(workspaceId, branch, targetPath);
@@ -329,9 +314,9 @@ export function createWorkspaceRoutes(
       eventBus.emit({ kind: 'fs-tree-changed', workspaceId, branch, ...listing });
       return result;
     }
-    const acquired = await versionControlService.acquireLock(workspaceId, branch, targetPath, user, {
-      platformRestore: options?.platformRestore,
-    });
+    const acquired = options?.withFolder
+      ? await versionControlService.acquireLock(workspaceId, branch, targetPath, user, { withFolder: true })
+      : await versionControlService.acquireLock(workspaceId, branch, targetPath, user);
     if (!acquired.acquired) {
       const holder = acquired.lock.holderName || 'another user';
       const err: Error & { status?: number } = new Error(
@@ -409,34 +394,20 @@ export function createWorkspaceRoutes(
     return result;
   }
 
-  /** How much of a draft's file the probe reads for its leading block before it reads the rest. */
-  const PROBE_HEAD_BYTES = 64 * 1024;
-
   /**
-   * What a listing depends on at `targetPath` as it is on disk now: `null`
-   * when there is no file there (nothing, a folder, a link, a path outside
-   * the repository), otherwise the file's leading `---` block, read as the
-   * access gate reads a file's own entries: for every kind of file, not only
-   * the kinds whose entries the memo keeps, because a `.txt` or `.csv` that
-   * opens with one is enforced too. Two equal answers around a write mean the
-   * write added and removed nothing and changed nobody's access through this
-   * file's own entries.
+   * What a listing depends on at `targetPath` as it is now: `null` when
+   * there is no file there (nothing, a folder, a link, a path outside the
+   * repository), otherwise `'file'`. Two equal answers around a write mean
+   * the write added and removed nothing.
    */
   async function listingProbe(workspaceId: string, targetPath: string): Promise<string | null> {
     try {
       // A draft whose writes are saves is read where they are, with no checkout made.
       if (await workspaceService.writesToStore(workspaceId)) {
-        if ((await workspaceService.kindAt(workspaceId, targetPath)) !== 'file') return null;
-        // Its start alone, as the disk's probe reads a file's: the block is at the start, and the
-        // file may be large. All of it only when the block is still open where the start ends.
-        const start = await workspaceService.readFileHead(workspaceId, targetPath, PROBE_HEAD_BYTES);
-        // Whether the start holds the whole block is the shared scanner's to say, by the one fence rule.
-        const head = frontmatterHeadOfStart(start, start.length < PROBE_HEAD_BYTES);
-        return fencedHead(head ?? frontmatterHeadOfBytes(await workspaceService.readFileBinary(workspaceId, targetPath)));
+        return (await workspaceService.kindAt(workspaceId, targetPath)) === 'file' ? 'file' : null;
       }
       const absolute = await absoluteInRepo(workspaceId, targetPath);
-      if (!(await fs.lstat(absolute)).isFile()) return null;
-      return fencedHead(await frontmatterHead(absolute));
+      return (await fs.lstat(absolute)).isFile() ? 'file' : null;
     } catch {
       return null;
     }
@@ -517,7 +488,7 @@ export function createWorkspaceRoutes(
     res.status(500).json({ error: msg });
   }
 
-  // GET /api/workspace[?branch=<branch>]
+  // GET /api/workspace[?branch=<branch>][&tree=0]
   // Bootstrap (or fetch) the workspace for a branch. Defaults to the
   // platform's working branch when no `branch` query param is given —
   // matches the previous "just give me a workspace" behavior except now
@@ -535,10 +506,25 @@ export function createWorkspaceRoutes(
       }
       const branch = typeof req.query.branch === 'string' && req.query.branch.length > 0
         ? req.query.branch
-        : kb.defaultBranch;
+        : kb.landingBranch;
+      // A deployment with no space yet has no repository, so no branch to
+      // open: the interface gets an empty workspace, and offers the first space.
+      if (branch === '') {
+        res.json({
+          workspace: { id: '', name: '', absolutePath: '', createdAt: new Date(0).toISOString(), kbDirName: kb.kbDirName },
+          fileTree: { name: '', relativePath: '', type: 'directory', children: [] },
+        });
+        return;
+      }
       // Opening a branch reads it: a draft with no checkout is read from the
       // repository, and gets none made for it here.
       const workspace = await workspaceService.openForReading(branch);
+      // `tree=0`: the caller goes on to one file of the branch. Building and
+      // sending the whole tree takes seconds on a large knowledge base.
+      if (req.query.tree === '0') {
+        res.json({ workspace });
+        return;
+      }
       // Bootstrap must use the same read-filtered tree as GET /workspace/:id/files.
       // Otherwise the first sidebar render can expose restricted nodes until the
       // next explicit tree refresh, and clicking one then correctly 403s.
@@ -585,8 +571,8 @@ export function createWorkspaceRoutes(
       const fileTree = await workspaceService.listFiles(id, buildTreeReadFilter(id, user.email));
       res.json(fileTree);
     } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Unknown error';
-      res.status(500).json({ error: msg });
+      // A branch the deployment does not have is the caller's to act on (404), not a failure of ours.
+      sendError(res, error);
     }
   });
 
@@ -624,21 +610,17 @@ export function createWorkspaceRoutes(
   // enterprise server extension. Same paths, so the frontend is unchanged.)
 
   /**
-   * Gate a download request on the dedicated `Download` role from roles.yaml.
+   * Gate a download request on the `download` permission of the path.
    * Returns `true` if the request was authorised (the caller proceeds);
    * returns `false` if a response was already sent (401 / 403 / 500) and the
    * caller should bail. Centralised so the file and folder download routes
-   * can't drift on the check, the role name, or the error wording.
+   * can't drift on the check or the error wording.
    *
-   * Orthogonal to admin: a user listed in `Admin` does NOT implicitly get
-   * Download. The two roles are independent grants in roles.yaml.
+   * Orthogonal to admin: an Admin does NOT implicitly get download.
    *
-   * `hasRole` can throw `AccessConfigError` when `roles.yaml` / `access.md`
-   * fails to load (missing role refs, malformed YAML). Without a catch the
-   * async rejection bubbles past Express and the request hangs. Route it
-   * through `sendError` so the rich `VersionControlDomainError` payload (status +
-   * `accessConfigErrors`) surfaces to the caller — same shape the
-   * `/access/has-role` endpoint returns.
+   * The check can throw. Without a catch the async rejection bubbles past
+   * Express and the request hangs. Route it through `sendError` so a
+   * `VersionControlDomainError` answers with its status and payload.
    */
   async function requireDownloadPermission(
     req: express.Request,
@@ -731,16 +713,16 @@ export function createWorkspaceRoutes(
         kbDirName,
         wsRelPaths,
       );
-      // The structural top-level folders are always shown as folders, even to
-      // a user who can't read into them. Their existence isn't sensitive
-      // (every KB has them), and keeping them visible lets the explorer render
-      // its Knowledge/Plugins section view instead of collapsing to an empty
-      // flat tree. A ROOT-LEVEL `Knowledge/` is the legacy pre-split layout's
-      // knowledge root (kb-layout.ts calls it the neutral bucket) and gets the
-      // same treatment so legacy clones don't collapse. Only the folders
-      // themselves are forced visible — their contents stay gated by the
-      // verdict above.
-      const structuralRoots = new Set([...reservedRootDirNames(kb.layout), KNOWLEDGE_DIR]);
+      // In the repository a deployment had before spaces, the top folders its
+      // layout names are always shown as folders, even to a user who can't
+      // read into them: every such deployment has them, so their existence
+      // tells nothing. A ROOT-LEVEL `Knowledge/` is the legacy pre-split
+      // layout's knowledge root and gets the same treatment. Only the folders
+      // themselves are forced visible; their contents stay gated by the
+      // verdict above. In any other repository the top is a space's own, and
+      // a folder of one of those names is shown by its rules like any other.
+      const reserved = kb.reservedRootsOf(branchForWorkspaceId(workspaceId));
+      const structuralRoots = reserved.size === 0 ? reserved : new Set([...reserved, KNOWLEDGE_DIR]);
       for (const wp of wsRelPaths) {
         const rel = toKbRelative(wp, kbDirName);
         if (rel !== null && structuralRoots.has(rel)) verdict.set(wp, true);
@@ -751,46 +733,6 @@ export function createWorkspaceRoutes(
       // the file may find it in the tree.
       return verdict;
     };
-  }
-
-  /**
-   * Land a `seed-access-md` creation-grant plan: merge the grant into the new
-   * directory's `access.md` through the same lock+commit cycle as any other
-   * save, then drop the resolver cache so the very next tree build sees the
-   * grant. The current bytes are re-read UNDER the lock and the grant spliced
-   * into them — never a blind overwrite, so a concurrent creator's just-landed
-   * grant on the same new directory survives. Runs BEFORE the creation itself
-   * so the explorer never shows-then-hides the new subtree; if the creation
-   * subsequently fails, the leftover is an empty new folder readable only by
-   * its creator.
-   *
-   * A failure here FAILS the creation, and propagates as it is. The seed is
-   * planned only for a new folder at a root the creator cannot read — the one
-   * creation the read gate lets past an unreadable spot — so without the
-   * grant the folder would come into existence invisible to the person who
-   * made it, which is exactly what the gate exists to prevent. The seed's
-   * own lock passes that gate too: if the folder appeared under someone else
-   * between the plan and this write, the refusal is theirs to see, and
-   * nothing lands.
-   */
-  async function seedCreatorAccessMd(
-    workspaceId: string,
-    user: AuthUser,
-    plan: { wsRelPath: string; apply: (current: string) => string },
-  ): Promise<void> {
-    await withLock(workspaceId, user, plan.wsRelPath, async () => {
-      let current = '';
-      try {
-        current = await workspaceService.readFile(workspaceId, plan.wsRelPath);
-      } catch {
-        // Not there yet — the normal case for a brand-new directory.
-      }
-      const next = plan.apply(current);
-      if (next !== current) {
-        await workspaceService.writeFile(workspaceId, plan.wsRelPath, next, { author: user });
-      }
-    });
-    creatorAccess.noteAccessFileWritten(workspaceId);
   }
 
   /**
@@ -958,8 +900,8 @@ export function createWorkspaceRoutes(
       // save from another branch is answered with
       // `VERSION_NOT_ON_BRANCH_MESSAGE`, and flattening it into the generic
       // "File not found" would tell a reader their file had vanished. Only
-      // the ref branch can raise one, so the working-tree read keeps the
-      // blanket 404 it has always answered with.
+      // the ref branch can raise one. A working-tree read answers a blanket
+      // 404, except for a file the object storage can no longer give (below).
       if (ref !== null && error instanceof VersionControlDomainError) {
         sendError(res, error);
         return;
@@ -977,6 +919,11 @@ export function createWorkspaceRoutes(
           )}`,
         );
         res.status(500).json({ error: 'Could not read this version of the file' });
+        return;
+      }
+      // A file the object storage held and can no longer give is there, and says why it cannot be shown.
+      if (error instanceof StoredFileError) {
+        sendError(res, error);
         return;
       }
       res.status(404).json({ error: 'File not found' });
@@ -1067,10 +1014,9 @@ export function createWorkspaceRoutes(
         res.status(413).json({ error: error.message });
         return;
       }
-      // A traversal refusal (`PathTraversalError`), or the access tree failing
-      // to load while the entries were judged (`AccessConfigError`): both are
-      // domain errors carrying their own status and payload, the same ones
-      // the single-file gate answers with.
+      // A traversal refusal (`PathTraversalError`), or another domain error
+      // raised while the entries were judged: each carries its own status
+      // and payload, the same ones the single-file gate answers with.
       if (error instanceof VersionControlDomainError) {
         sendError(res, error);
         return;
@@ -1134,6 +1080,26 @@ export function createWorkspaceRoutes(
     }
   });
 
+  // Whether the file can be deleted permanently (`DELETE …/file?permanently=true`): it is one
+  // the object storage holds, on a default branch. Asked by the app before it offers that.
+  router.get('/workspace/:id/file/in-object-storage', async (req, res) => {
+    const id = authenticated(req, res);
+    if (id === null) return;
+    const requested = requestPath(req.query.path);
+    if (requested === null) {
+      res.status(400).json({ error: 'path query parameter is required' });
+      return;
+    }
+    const filePath = inRepo(res, requested);
+    if (filePath === null) return;
+    if (!(await requireReadPermission(req, res, id, filePath))) return;
+    try {
+      res.json({ inObjectStorage: (await workspaceService.permanentRemovalOf(id, filePath)) !== null });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+
   router.delete('/workspace/:id/file', async (req, res) => {
     const id = authenticated(req, res);
     if (id === null) return;
@@ -1177,20 +1143,28 @@ export function createWorkspaceRoutes(
         }
       }
       if (stat?.isDirectory()) {
-        // A platform folder — the repository root, whose sweep would take the
-        // root's `access.md` and `roles.yaml` with it, or one of the reserved
+        if (req.query.permanently === 'true') {
+          res.status(400).json({ error: 'Only a file can be deleted permanently, one at a time. Nothing was deleted.' });
+          return;
+        }
+        // A platform folder — the repository root, or one of the reserved
         // top-level folders that hold a whole section of the knowledge base —
         // is refused here as `delete_folder` refuses it, by the same rule.
         const trimmedFolder = filePath.replace(/\/+$/, '');
         const folderRel = trimmedFolder === kbDirName ? '' : toKbRelative(trimmedFolder, kbDirName);
-        if (folderRel !== null && isPlatformFolder(folderRel, kb.layout)) {
+        const branch = branchForWorkspaceId(id);
+        if (folderRel !== null && kb.isPlatformFolder(branch, folderRel)) {
           res.status(409).json({ error: platformFolderRefusal(folderRel) });
           return;
         }
-        const branch = branchForWorkspaceId(id);
         // In the folder's turn: keeping a folder under this one (a file delete
         // racing this one) waits until the sweep is done, and then finds the
         // folder gone instead of writing it back.
+        // A space's default branch: the folder goes as ONE change, so one
+        // commit (D57). Each file is still asked for under its lock, so a file
+        // someone else is editing, or one the caller may not change, refuses
+        // the whole delete before anything is removed.
+        const asOne = workspaceService.changesAsNodes(id, filePath);
         let filesInDir: string[];
         try {
           filesInDir = await workspaceService.withFolderTurn(id, filePath, async () => {
@@ -1204,10 +1178,14 @@ export function createWorkspaceRoutes(
                 user,
                 relFile,
                 async () => {
-                  await workspaceService.deleteFile(id, relFile, user);
+                  if (!asOne) await workspaceService.deleteFile(id, relFile, user);
                 },
-                { skipFsTreeEvent: true },
+                { skipFsTreeEvent: true, withFolder: true },
               );
+            }
+            if (asOne) {
+              await workspaceService.deleteFile(id, filePath, user);
+              return files;
             }
             // No explicit push here — each per-file release enqueues a
             // pending-commits row, and the background worker drains them
@@ -1259,18 +1237,17 @@ export function createWorkspaceRoutes(
         res.json({ status: 'deleted', count: filesInDir.length });
         return;
       }
-      // The root's `access.md` and `roles.yaml` govern the whole repository:
-      // nobody deletes them, here or through the agent tools. A nested
-      // `access.md` is deleted like any file its caller may write.
-      const rel = toKbRelative(filePath, kbDirName);
-      if (rel !== null && isRepositoryOwnFile(rel, kb.layout)) {
-        res.status(409).json({ error: repositoryOwnFileDeleteRefusal(rel) });
-        return;
-      }
+      // `?permanently=true`: a file the object storage holds also goes from there for good, every
+      // state and version of it. What does that is asked for before the delete (afterwards nothing
+      // is at the path) and run after it. Any other file is deleted as always, and the answer says so.
+      const permanently = req.query.permanently === 'true';
+      const forGood = permanently ? await workspaceService.permanentRemovalOf(id, filePath) : null;
       await withLock(id, user, filePath, () => workspaceService.deleteFile(id, filePath, user));
+      // At once: once the file is deleted nothing else finds what to remove from the storage.
+      await forGood?.();
       // Deleting content is not deleting structure: an emptied folder stays.
       await keepFolderOf(id, user, filePath);
-      res.json({ status: 'deleted' });
+      res.json({ status: 'deleted', ...(permanently ? { permanently: forGood !== null } : {}) });
     } catch (err) {
       sendError(res, err);
     }
@@ -1307,38 +1284,27 @@ export function createWorkspaceRoutes(
     try {
       // A platform file stays in the folder the platform reads it from —
       // rename, move and drag all arrive here, and all three are refused.
-      // Moving one out is not a choice to confirm: once the root has no
-      // `access.md`, write on the root denies everyone and the move that
-      // would undo it is the move the gate refuses.
-      //
-      // The single exception is that repair: an admin putting a misplaced
-      // copy BACK. `isPlatformRestoreShape` says whether the MOVE is that
-      // repair — it is judged on the source's name and the destination, not
-      // on the source being a platform file where it currently sits, because
-      // a stray `roles.yaml` in a folder is ordinary content there and is
-      // still the copy the root is missing. `canRestorePlatformFile` then
-      // decides who may make it, and whether the disk agrees.
       const oldRel = toKbRelative(oldPath, kbDirName);
       const newRel = toKbRelative(newPath, kbDirName);
-      let platformRestore = false;
-      if (oldRel !== null && newRel !== null && isPlatformRestoreShape(oldRel, newRel, kb.layout)) {
-        platformRestore = await accessControl.canRestorePlatformFile(id, user.email, newRel);
+      // An `access.md` is refused with the lock's own sentence, at either end.
+      for (const end of [oldPath, newPath]) if (isAccessFile(end)) throw new AccessFileNotEditedError(end);
+      // In a draft, what has access rules stays where it is. Said only to a
+      // caller who may read the source. Anyone else is refused by the lock.
+      if (
+        oldRel !== null &&
+        (await ruledMoveInDraft(accessControl, kb, id, oldRel)) !== undefined &&
+        (await accessControl.canRead(id, user.email, oldRel))
+      ) {
+        throw new RuledMoveInDraftError(oldRel);
       }
       // A platform file stays where the platform reads it …
-      if (oldRel !== null && isPlatformFile(oldRel, kb.layout) && !platformRestore) {
+      if (oldRel !== null && isPlatformFile(oldRel, kb.layout)) {
         res.status(409).json({ error: platformFileRefusal(oldRel) });
         return;
       }
-      // … and nothing else becomes one. `moveEntry` is a plain rename, so
-      // without this a note renamed to `access.md` would come back as the
-      // folder's rules, and a note dragged ONTO the root's `access.md` would
-      // replace the rules that are there — neither of which the rule above,
-      // which reads only the SOURCE, says anything about. The agent's move
-      // tool has refused both since it shipped; this is the same sentence,
-      // from the same place. Only the restore lands on a platform path, and
-      // only where the file is missing (`canRestorePlatformFile` checked the
-      // disk; the destination lock below checks it again, under the lock).
-      if (newRel !== null && isPlatformFile(newRel, kb.layout) && !platformRestore) {
+      // … and nothing else becomes one. The agent's move tool refuses both
+      // with the same sentences.
+      if (newRel !== null && isPlatformFile(newRel, kb.layout)) {
         res.status(409).json({ error: platformFileCreationRefusal(newRel) });
         return;
       }
@@ -1362,45 +1328,8 @@ export function createWorkspaceRoutes(
       // not a single merge-style rename commit, but git's log/blame
       // rename detection still groups them visually after the fact.
       const [firstLock, secondLock] = oldPath < newPath ? [oldPath, newPath] : [newPath, oldPath];
-      // Only the DESTINATION side carries the restore claim. The source is an
-      // ordinary write the caller must already hold: the exception exists so a
-      // file can land where the platform reads it, not so an admin can take
-      // one out of a folder that denies them.
-      const restoreAt = (p: string) => ({
-        platformRestore: platformRestore && p === newPath ? { source: oldPath } : undefined,
-      });
-      // The restore was authorised against a destination that was missing when
-      // the access module looked. Both locks are in hand by the time this runs,
-      // so nothing else can take that path from under the rename — but between
-      // the two a writer still could, and a restore that lands on a platform
-      // file replaces the rules it came to bring back. So the last thing the
-      // move does before renaming is look again, inside the window it holds.
-      const move = async () => {
-        if (platformRestore) {
-          const taken = (await workspaceService.writesToStore(id))
-            ? (await workspaceService.kindAt(id, newPath)) !== null
-            : await fs.stat(await absoluteInRepo(id, newPath)).then(
-                () => true,
-                // Genuine absence is the only "free": anything else is not an
-                // answer, and an unanswered question does not clear the way onto
-                // a platform file.
-                (err: unknown) => !isAbsence(err),
-              );
-          if (taken) {
-            const err: Error & { status?: number } = new Error(platformFileRefusal(newPath));
-            err.status = 409;
-            throw err;
-          }
-        }
-        return workspaceService.moveEntry(id, oldPath, newPath, user);
-      };
-      await withLock(
-        id,
-        user,
-        firstLock,
-        () => withLock(id, user, secondLock, move, restoreAt(secondLock)),
-        restoreAt(firstLock),
-      );
+      const move = () => workspaceService.moveEntry(id, oldPath, newPath, user);
+      await withLock(id, user, firstLock, () => withLock(id, user, secondLock, move));
       // Moving the last entry out leaves its folder in place, like a delete.
       await keepFolderOf(id, user, oldPath);
       res.json({ status: 'moved' });
@@ -1449,50 +1378,15 @@ export function createWorkspaceRoutes(
     // save, just not ask questions about what is there.
     if (ifMatch !== undefined && !(await requireReadPermission(req, res, id, filePath))) return;
     try {
-      // Refuse a hand-edit that would leave roles.yaml unparseable BEFORE any
-      // byte hits disk — a broken roles.yaml is an app-wide admin lockout
-      // (loadModel hard-throws). The dedicated App roles surface has its
-      // own validate gate; this covers the raw-text editor path.
-      if (isRolesYamlPath(filePath, kbDirName)) assertRolesYamlParsable(content);
-      // One turn for the whole sequence, because the DECISION spans three
-      // steps that must agree about the same file: check the precondition,
-      // plan a creator-access grant that COMMITS, then write. A save landing
-      // in between would leave that grant behind for a write about to be
-      // refused, so the check is made here, before the plan, and nothing else
-      // in this process may touch the path until the write is done. The write
-      // inside takes the same turn re-entrantly.
-      //
-      // The grant is a write to a SECOND file, the new folder's access.md, and
-      // both files' turns are asked for together, as one set the lock takes
-      // in the same order for every caller: a turn asked for on its own while
-      // another is held is how two saves end up waiting for each other.
-      // Which access.md that is, is only known from the plan, so the plan is
-      // looked at once before the turns (it reads, it writes nothing) and made
-      // again inside them, where it is the one acted on.
-      const foreseen = seededBy(await creatorAccess.planForCreate(id, user, filePath, 'file'));
-      await workspaceService.withPathTurns(id, foreseen === null ? [filePath] : [filePath, foreseen], async () => {
-        // A stale `ifMatch` is refused before anything commits.
+      // One turn for the whole sequence: check the precondition, then write.
+      // Nothing else in this process may touch the path until the write is
+      // done. The write inside takes the same turn re-entrantly.
+      await workspaceService.withPathTurns(id, [filePath], async () => {
+        // A stale `ifMatch` is refused before anything is written.
         if (ifMatch !== undefined) await workspaceService.assertContentMatches(id, filePath, ifMatch);
-        // Creator read grant: a file that starts a new folder at a root the
-        // creator cannot read would vanish from their own explorer (read is
-        // default-deny). Plan BEFORE the write: the new folder gets its
-        // access.md seeded first. Anywhere else the lock's read gate has
-        // already decided — a creation the creator could not see is refused,
-        // and one they can see needs no grant.
-        const plan = await creatorAccess.planForCreate(id, user, filePath, 'file');
-        // Another save changed the folder between the look and the turns, and
-        // the grant now belongs in a file whose turn is not held. Rare, and
-        // the caller's next save sees the folder as it now is. (A plan that
-        // seeds nothing after all needs no turn beyond the ones held.)
-        const seeded = seededBy(plan);
-        if (seeded !== null && seeded !== foreseen) {
-          throw new VersionControlDomainError(
-            'The folder this file starts was changed by another save at the same moment. Save again.',
-            409,
-            { kind: 'folder-changed' },
-          );
-        }
-        if (plan?.kind === 'seed-access-md') await seedCreatorAccessMd(id, user, plan);
+        // A file that starts a new folder at the top of a space its creator
+        // cannot read: the folder gets the creator's read rule first.
+        await creatorAccess.grantForCreate(id, user, filePath, 'file');
         const toWrite = content;
         // `ifAbsent` = exclusive create: the service's `wx` write turns a
         // concurrent or stale create against an existing file into a 409
@@ -1536,14 +1430,10 @@ export function createWorkspaceRoutes(
     const user = await requireUser(req, res);
     if (!user) return;
     try {
-      // Creator read grant: a new folder in an unreadable spot gets its own
-      // (or its topmost new ancestor's) access.md seeded FIRST, naming the
-      // creator under `read:` — otherwise the default-deny tree filter hides
-      // the folder from its own creator the moment it appears. Seeding first
-      // also makes the dir non-empty, so the .gitkeep below is skipped and
-      // the folder's first committed file IS its access.md.
-      const plan = await creatorAccess.planForCreate(id, user, dirPath, 'dir');
-      if (plan?.kind === 'seed-access-md') await seedCreatorAccessMd(id, user, plan);
+      // The creator's read rule: a new folder at the top of a space its
+      // creator cannot read gets a read rule for them first. Otherwise the
+      // tree would hide the folder from its own creator the moment it appears.
+      await creatorAccess.grantForCreate(id, user, dirPath, 'dir');
       // `createDirectory` makes the dir and, if it ends up empty, drops a
       // `.gitkeep` so git can track the otherwise-untracked folder. The
       // lock-and-release on `<dir>/.gitkeep` commits whatever landed; if
@@ -1655,6 +1545,8 @@ export function createWorkspaceRoutes(
     // row and the worker drains commits + pushes out of band.
     const defer = req.query.defer === 'true';
     const declaredSize = parseInt(req.headers['content-length'] ?? '', 10);
+    // As it is when the upload starts: an admin may change it under Deployment, Object storage.
+    const MAX_UPLOAD_BYTES = workspaceService.maxUploadBytes();
     if (declaredSize > MAX_UPLOAD_BYTES) {
       res.status(413).json({ error: `File exceeds ${MAX_UPLOAD_BYTES} byte limit` });
       return;
@@ -1675,12 +1567,11 @@ export function createWorkspaceRoutes(
         chunks.push(buf);
       }
       const data = Buffer.concat(chunks);
-      // Creator read grant, mirroring PUT /file: an upload that starts a new
-      // folder at a root seeds that folder's access.md first. An upload into
+      // The creator's read rule, as in PUT /file: an upload that starts a new
+      // folder at the top of a space gives its creator a read rule first. An upload into
       // a folder the caller cannot read never gets this far — the lock's read
       // gate refuses it.
-      const plan = await creatorAccess.planForCreate(id, user, filePath, 'file');
-      if (plan?.kind === 'seed-access-md') await seedCreatorAccessMd(id, user, plan);
+      await creatorAccess.grantForCreate(id, user, filePath, 'file');
       await withLock(
         id,
         user,

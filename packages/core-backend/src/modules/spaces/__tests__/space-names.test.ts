@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import { spaceFolderProblem, spaceFoldersOverlap, spaceNameProblem } from '../index.js';
+import { personalSpaceLabel, personalSpaceName } from '../spaces.service.js';
+
+describe('spaceNameProblem', () => {
+  it('takes an ordinary name', () => {
+    for (const name of ['KnowledgeBase', 'Sales & Marketing', 'Q3 plans', 'Ünïcode', 'a.b', 'Nodes 2']) {
+      expect(spaceNameProblem(name), name).toBeNull();
+    }
+  });
+
+  it('refuses the reserved name in any case', () => {
+    for (const name of ['Nodes', 'nodes', 'NODES']) expect(spaceNameProblem(name), name).toMatch(/reserved/);
+  });
+
+  it('refuses a slash, a leading dot, an empty name and outer spaces', () => {
+    expect(spaceNameProblem('a/b')).toMatch(/slash/);
+    expect(spaceNameProblem('a\\b')).toMatch(/slash/);
+    expect(spaceNameProblem('.hidden')).toMatch(/dot/);
+    expect(spaceNameProblem('')).toMatch(/needs a name/);
+    expect(spaceNameProblem('   ')).toMatch(/needs a name/);
+    expect(spaceNameProblem(' Plans')).toMatch(/start or end/);
+    expect(spaceNameProblem('Plans ')).toMatch(/start or end/);
+  });
+
+  it('refuses a name longer than a part of a path may be, counted in bytes', () => {
+    expect(spaceNameProblem('n'.repeat(255))).toBeNull();
+    expect(spaceNameProblem('n'.repeat(256))).toBe('A space name cannot be longer than 255 bytes.');
+    // 128 letters of two bytes each.
+    expect(spaceNameProblem('ü'.repeat(127))).toBeNull();
+    expect(spaceNameProblem('ü'.repeat(128))).toMatch(/longer than 255 bytes/);
+  });
+});
+
+describe('personalSpaceName', () => {
+  it('is what the space holds and a code, and a name a space may take', () => {
+    expect(personalSpaceName('knowledge', '7f3a9c')).toBe('Personal Knowledge 7f3a9c');
+    expect(personalSpaceName('skills', '7f3a9c')).toBe('Personal Skills and Tools 7f3a9c');
+    for (const app of ['knowledge', 'skills'] as const) expect(spaceNameProblem(personalSpaceName(app, '7f3a9c'))).toBeNull();
+  });
+});
+
+describe('personalSpaceLabel', () => {
+  it("is the person's name and what the space holds", () => {
+    expect(personalSpaceLabel('Ada Lovelace', 'knowledge')).toBe("Ada Lovelace's Knowledge");
+    expect(personalSpaceLabel('Ada Lovelace', 'skills')).toBe("Ada Lovelace's Skills and Tools");
+    expect(personalSpaceLabel('  Ada   Lovelace ', 'knowledge')).toBe("Ada Lovelace's Knowledge");
+  });
+
+  it('is nothing for an account without a name, so the space shows its own', () => {
+    expect(personalSpaceLabel('', 'knowledge')).toBeNull();
+    expect(personalSpaceLabel('   ', 'skills')).toBeNull();
+  });
+});
+
+describe('spaceFolderProblem', () => {
+  it('takes the whole repository and a path from its root', () => {
+    for (const folder of ['', 'KnowledgeBase', 'teams/sales', '.github']) expect(spaceFolderProblem(folder), folder).toBeNull();
+  });
+
+  it('refuses what is not a path from the repository root', () => {
+    for (const folder of ['/abs', 'trailing/', 'a//b', 'a/../b', './a', 'a\\b', '..']) {
+      expect(spaceFolderProblem(folder), folder).not.toBeNull();
+    }
+  });
+});
+
+describe('spaceFoldersOverlap', () => {
+  it('is true for the same folder, and for one inside the other', () => {
+    expect(spaceFoldersOverlap('docs', 'docs')).toBe(true);
+    expect(spaceFoldersOverlap('docs', 'docs/sales')).toBe(true);
+    expect(spaceFoldersOverlap('docs/sales/emea', 'docs')).toBe(true);
+  });
+
+  it('is true for the whole repository against anything', () => {
+    expect(spaceFoldersOverlap('', 'docs')).toBe(true);
+    expect(spaceFoldersOverlap('docs', '')).toBe(true);
+    expect(spaceFoldersOverlap('', '')).toBe(true);
+  });
+
+  it('is false for folders side by side, also when one name starts with the other', () => {
+    expect(spaceFoldersOverlap('docs', 'skills')).toBe(false);
+    expect(spaceFoldersOverlap('docs', 'docs-old')).toBe(false);
+    expect(spaceFoldersOverlap('docs/a', 'docs/b')).toBe(false);
+    // Git paths are compared as they are written.
+    expect(spaceFoldersOverlap('Docs', 'docs')).toBe(false);
+  });
+});

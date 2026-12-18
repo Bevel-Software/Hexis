@@ -5,8 +5,7 @@ import type { FileApprovalState, PullRequestSummary } from '@bevel-software/plat
 
 /**
  * The dialog's degenerate state: a request whose detail reports ZERO files.
- * Real on dev — a branch whose changes have since landed on the target (or
- * whose only change was roles.yaml, which the review surface filters). The
+ * Real on dev — a branch whose changes have since landed on the target. The
  * old rendering was a blank file pill over an eternal "Loading…", which reads
  * as a hang; the dialog must state the truth and withdraw the Apply button.
  */
@@ -406,8 +405,9 @@ describe('ChangeRequestDialog: the apply gate and the per-file verbs', () => {
     const onResolved = vi.fn();
     render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={onResolved} />);
 
-    const approve = await screen.findByRole('button', { name: 'Approve this file' });
-    const decline = screen.getByRole('button', { name: 'Decline this file' });
+    // Settled first (`declineButton`): a press sent before the dialog's disarm effect is undone by it.
+    const decline = await declineButton();
+    const approve = screen.getByRole('button', { name: 'Approve this file' });
     // Beside Approve, so the reviewer finds both answers where they read.
     expect(approve.nextElementSibling).toBe(decline);
 

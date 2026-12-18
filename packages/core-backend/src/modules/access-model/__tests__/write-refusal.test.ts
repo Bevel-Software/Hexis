@@ -9,7 +9,7 @@ function gates(verdict: ChangeReadVerdict) {
   const judge = vi.fn(async () => verdict);
   const changeGate: IChangeReadGate = { judge, assertMayChange: vi.fn() };
   const accessControl = {
-    eligibleWritersAtRef: vi.fn(async () => ({ roles: ['Sales Lead'], users: [{ name: 'Owner', email: 'owner@x' }] })),
+    eligibleWriters: vi.fn(async () => ({ roles: ['Sales Lead'], users: [{ name: 'Owner', email: 'owner@x' }] })),
   };
   return { gates: { accessControl, changeGate }, judge, accessControl };
 }
@@ -21,18 +21,18 @@ describe('unwritableRefusal', () => {
     const err = await unwritableRefusal(g, WS, EMAIL, { wsPath: WS_PATH, repoRelative: 'Sales/Locked', kind: 'dir' });
 
     expect(judge).toHaveBeenCalledWith(WS, EMAIL, WS_PATH, 'dir');
-    expect(accessControl.eligibleWritersAtRef).not.toHaveBeenCalled();
+    expect(accessControl.eligibleWriters).not.toHaveBeenCalled();
     expect(err.status).toBe(403);
     expect(err.access).toEqual({ path: WS_PATH, eligibleRoles: [], eligibleUsers: [], unreadable: 'Sales/Locked', targetKind: 'dir' });
     expect(err.message).toContain('You don\'t have read access to "Sales/Locked"');
   });
 
-  it('names who may write a readable path at HEAD, asked at its repository-relative path', async () => {
+  it('names who may write a readable path, asked at its repository-relative path', async () => {
     const { gates: g, accessControl } = gates({ allowed: true, via: 'readable' });
 
     const err = await unwritableRefusal(g, WS, EMAIL, { wsPath: WS_PATH, repoRelative: 'Sales/Locked', kind: 'file' });
 
-    expect(accessControl.eligibleWritersAtRef).toHaveBeenCalledWith(WS, 'HEAD', 'Sales/Locked');
+    expect(accessControl.eligibleWriters).toHaveBeenCalledWith(WS, 'Sales/Locked');
     expect(err.status).toBe(403);
     expect(err.access).toEqual({
       path: WS_PATH,

@@ -1,49 +1,32 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
-import type { JoinRequest } from '../services/plugins.api';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import type { AccessRequestRow } from '../../access';
 
 /**
  * The manager-side join-request surface.
  *
- * The behaviour that matters is that accepting is a GRANT, not a merge: one
- * proposal at a time, through the ordinary access API, leaving the request's
- * branch untouched. The request then settles itself server-side, which this
- * surface only has to ask about.
+ * A request asks for one level for one person. Accept approves it and
+ * Decline declines it, each one call that applies at once; nothing else is
+ * written from here.
  */
 const pluginsMock = vi.hoisted(() => ({
   listJoinRequests: vi.fn(),
-  reconcileJoinRequest: vi.fn(),
+  answerJoinRequest: vi.fn(),
 }));
 vi.mock('../services/plugins.api', () => ({
   listJoinRequests: pluginsMock.listJoinRequests,
-  reconcileJoinRequest: pluginsMock.reconcileJoinRequest,
-}));
-
-const accessMock = vi.hoisted(() => ({ grantAccess: vi.fn() }));
-vi.mock('../../access/api', () => ({ grantAccess: accessMock.grantAccess }));
-
-const prMock = vi.hoisted(() => ({ cancelPullRequest: vi.fn() }));
-vi.mock('../../pr/services/pr-cancel.api', () => ({
-  cancelPullRequest: prMock.cancelPullRequest,
+  answerJoinRequest: pluginsMock.answerJoinRequest,
 }));
 
 import { LibraryToastProvider } from '../state/toast';
 import { PluginJoinRequests } from '../components/PluginJoinRequests';
 
-const request = (over: Partial<JoinRequest> = {}): JoinRequest => ({
-  number: 7,
-  branch: 'ali/join-gtm-abc1234',
+const request = (over: Partial<AccessRequestRow> = {}): AccessRequestRow => ({
+  id: 'req-7',
   requesterName: 'Ali Baba',
+  requesterEmail: 'ali@bevel.software',
+  level: 'read',
   createdAt: '2026-01-01T00:00:00.000Z',
-  proposals: [
-    {
-      verb: 'read',
-      id: 'user:ali@bevel.software',
-      principal: { kind: 'user', email: 'ali@bevel.software', displayName: 'Ali Baba' },
-      label: 'Ali Baba',
-    },
-  ],
   ...over,
 });
 
@@ -60,98 +43,46 @@ describe('PluginJoinRequests', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     pluginsMock.listJoinRequests.mockResolvedValue([request()]);
-    pluginsMock.reconcileJoinRequest.mockResolvedValue(true);
-    accessMock.grantAccess.mockResolvedValue({});
-    prMock.cancelPullRequest.mockResolvedValue({});
+    pluginsMock.answerJoinRequest.mockResolvedValue(undefined);
   });
 
-  it('names the requester and the exact grant being proposed', async () => {
+  it('names the requester and the level asked for', async () => {
     renderBanner();
     expect(await screen.findByText(/Ali Baba asked for access to GTM/)).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Grant read to Ali Baba' }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Grant read to Ali Baba' })).toBeInTheDocument();
   });
 
-  it('states the VERB when a request asks for more than read', async () => {
+  it('states the LEVEL when a request asks for more than read', async () => {
     // "asked for access to" must never hide a write/owner request.
-    pluginsMock.listJoinRequests.mockResolvedValue([
-      request({
-        proposals: [
-          {
-            verb: 'write',
-            id: 'role:finance team',
-            principal: { kind: 'role', role: 'Finance Team' },
-            label: 'Finance Team',
-          },
-        ],
-      }),
-    ]);
+    pluginsMock.listJoinRequests.mockResolvedValue([request({ level: 'write' })]);
     renderBanner();
-    expect(
-      await screen.findByRole('button', { name: 'Grant write to Finance Team' }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Grant write to Ali Baba' })).toBeInTheDocument();
   });
 
-  it('accepting GRANTS the one proposal on the default branch. It never merges', async () => {
+  it('accepting approves the request, and the line goes', async () => {
     renderBanner();
+    pluginsMock.listJoinRequests.mockResolvedValue([]);
     fireEvent.click(await screen.findByRole('button', { name: 'Grant read to Ali Baba' }));
-    await waitFor(() => expect(accessMock.grantAccess).toHaveBeenCalledTimes(1));
-    // The grant lands on the DEFAULT branch — that is where "the list" lives.
-    expect(accessMock.grantAccess).toHaveBeenCalledWith(encodeURIComponent(DEFAULT_BRANCH), {
-      path: 'Plugins/GTM',
-      kind: 'folder',
-      verb: 'read',
-      principal: { kind: 'user', email: 'ali@bevel.software', displayName: 'Ali Baba' },
-    });
-    // Then it asks the server to settle the request now rather than waiting
-    // for the next listing.
-    await waitFor(() => expect(pluginsMock.reconcileJoinRequest).toHaveBeenCalledWith('GTM', 7));
-  });
-
-  it('offers each proposal separately, so one request can be answered in parts', async () => {
-    pluginsMock.listJoinRequests.mockResolvedValue([
-      request({
-        proposals: [
-          ...request().proposals,
-          {
-            verb: 'read',
-            id: 'user:juan@bevel.software',
-            principal: { kind: 'user', email: 'juan@bevel.software', displayName: 'Juan Viera' },
-            label: 'Juan Viera',
-          },
-        ],
-      }),
-    ]);
-    renderBanner();
-    fireEvent.click(await screen.findByRole('button', { name: 'Grant read to Juan Viera' }));
-    await waitFor(() => expect(accessMock.grantAccess).toHaveBeenCalledTimes(1));
-    expect(accessMock.grantAccess.mock.calls[0][1]).toMatchObject({
-      principal: { email: 'juan@bevel.software' },
-    });
-  });
-
-  it('a failed grant keeps the proposal on offer and never asks to reconcile', async () => {
-    // The optimistic removal must not survive a grant that didn't land — the
-    // refetch restores the row, and reconciling would be asking the server to
-    // settle a request whose proposal is still pending.
-    accessMock.grantAccess.mockRejectedValue(new Error('Not allowed'));
-    renderBanner();
-    fireEvent.click(await screen.findByRole('button', { name: 'Grant read to Ali Baba' }));
-    await waitFor(() => expect(accessMock.grantAccess).toHaveBeenCalledTimes(1));
-    expect(
-      await screen.findByRole('button', { name: 'Grant read to Ali Baba' }),
-    ).toBeInTheDocument();
-    expect(pluginsMock.reconcileJoinRequest).not.toHaveBeenCalled();
-  });
-
-  it('declining rejects the change request', async () => {
-    renderBanner();
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Decline the request from Ali Baba' }),
+    await waitFor(() => expect(pluginsMock.answerJoinRequest).toHaveBeenCalledWith('GTM', 'req-7', 'approve'));
+    expect(pluginsMock.answerJoinRequest).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Grant read to Ali Baba' })).not.toBeInTheDocument(),
     );
-    await waitFor(() => expect(prMock.cancelPullRequest).toHaveBeenCalledWith(7));
-    expect(accessMock.grantAccess).not.toHaveBeenCalled();
+  });
+
+  it('a refused approval keeps the request on offer', async () => {
+    pluginsMock.answerJoinRequest.mockRejectedValue(new Error('Not allowed'));
+    renderBanner();
+    fireEvent.click(await screen.findByRole('button', { name: 'Grant read to Ali Baba' }));
+    await waitFor(() => expect(pluginsMock.answerJoinRequest).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole('button', { name: 'Grant read to Ali Baba' })).toBeInTheDocument();
+  });
+
+  it('declining declines the request, and approves nothing', async () => {
+    renderBanner();
+    fireEvent.click(await screen.findByRole('button', { name: 'Decline the request from Ali Baba' }));
+    await waitFor(() => expect(pluginsMock.answerJoinRequest).toHaveBeenCalledWith('GTM', 'req-7', 'decline'));
+    expect(pluginsMock.answerJoinRequest).not.toHaveBeenCalledWith('GTM', 'req-7', 'approve');
   });
 
   it('renders nothing when there is nothing pending', async () => {
@@ -176,10 +107,7 @@ describe('PluginJoinRequests', () => {
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
-  /**
-   * The answers sit where the question is. Accept and Decline used to sit on
-   * separate lines, and Manage access was a button on a line of its own.
-   */
+  /** The answers sit where the question is. */
   describe('layout', () => {
     /** The line (flex row) a control sits on. */
     const lineOf = (el: HTMLElement) => el.closest('div.flex-wrap') as HTMLElement;
@@ -195,30 +123,16 @@ describe('PluginJoinRequests', () => {
       expect(text).toHaveTextContent('Ali Baba asked for access to GTM: read');
     });
 
-    it('with several proposals, each proposal line ends in its own Accept and the request line in Decline', async () => {
+    it('gives each request its own line with its own answers', async () => {
       pluginsMock.listJoinRequests.mockResolvedValue([
-        request({
-          proposals: [
-            ...request().proposals,
-            {
-              verb: 'write',
-              id: 'user:juan@bevel.software',
-              principal: { kind: 'user', email: 'juan@bevel.software', displayName: 'Juan Viera' },
-              label: 'Juan Viera',
-            },
-          ],
-        }),
+        request(),
+        request({ id: 'req-8', requesterName: 'Juan Viera', requesterEmail: 'juan@bevel.software' }),
       ]);
       renderBanner();
-      const requestLine = lineOf(await screen.findByText('Ali Baba asked for access to GTM.'));
-      expect(within(requestLine).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
-        'Decline the request from Ali Baba',
-      ]);
-      const ali = screen.getByRole('button', { name: 'Grant read to Ali Baba' });
-      const juan = screen.getByRole('button', { name: 'Grant write to Juan Viera' });
-      expect(lineOf(ali)).not.toBe(requestLine);
+      const ali = await screen.findByRole('button', { name: 'Grant read to Ali Baba' });
+      const juan = screen.getByRole('button', { name: 'Grant read to Juan Viera' });
       expect(lineOf(juan)).not.toBe(lineOf(ali));
-      expect(lineOf(juan)).toHaveTextContent('Juan Viera: write');
+      expect(lineOf(juan)).toHaveTextContent('Juan Viera asked for access to GTM: read');
     });
 
     it('Manage access is a text link closing the last line, and opens the plugin folder', async () => {

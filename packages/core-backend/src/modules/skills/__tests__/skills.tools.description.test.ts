@@ -5,7 +5,6 @@ import { ToolRegistry } from '../../tool-registry/tool-registry.js';
 import { TOOL_DESCRIPTION_CAP, clientVisibleLength } from '../../tool-registry/description-length.js';
 import { GUIDE_FIRST_SENTENCE } from '../../tool-registry/guide-first.js';
 import { createToolHandlerFactory } from '../../tool-helpers/tool-handler.js';
-import type { ToolAuth } from '../../tool-auth/tool-auth.middleware.js';
 import { registerSkillsTools } from '../skills.tools.js';
 import type { ISkillService, Skill } from '../skills.contract.js';
 
@@ -21,7 +20,7 @@ describe('the skill tools name the available skills within the description cap',
   async function served(skills: readonly Skill[]) {
     const registry = new ToolRegistry();
     const skillService = { listSkills: async () => skills } as unknown as ISkillService;
-    registerSkillsTools(registry, express.Router(), ((_req, _res, next) => next()) as unknown as ToolAuth, createToolHandlerFactory(unused()), skillService);
+    registerSkillsTools(registry, express.Router(), ((_req, _res, next) => next()) as import('express').RequestHandler, createToolHandlerFactory(unused()), skillService);
     const tools = await registry.listExternal();
     return {
       list: tools.find((t) => t.name === 'list_skills')!,

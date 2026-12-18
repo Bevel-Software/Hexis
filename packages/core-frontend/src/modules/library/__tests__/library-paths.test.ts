@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect } from 'vitest';
 import {
   LIBRARY_ROOT,
   libraryFilterForPath,
@@ -6,7 +6,12 @@ import {
   pathForLibraryFilter,
   pathForPlugin,
   pathForTeam,
+  urlForItemFile,
+  urlForLibraryItem,
+  urlForSkillFile,
 } from '../routes/library-paths';
+import { configureSpaceAddresses, currentSpaceAddresses } from '../../spaces';
+import { spaceFixture } from '../../../__tests__/space-addresses';
 import type { LibraryFilter } from '../utils/status';
 
 /**
@@ -18,7 +23,6 @@ describe('libraryFilterForPath ↔ pathForLibraryFilter', () => {
     const filters: LibraryFilter[] = [
       { kind: 'all' },
       { kind: 'owned' },
-      { kind: 'ungrouped' },
       { kind: 'team', group: 'Sales & Ops' },
       { kind: 'group', plugin: 'gtm' },
     ];
@@ -28,8 +32,13 @@ describe('libraryFilterForPath ↔ pathForLibraryFilter', () => {
     expect(pathForLibraryFilter({ kind: 'all' })).toBe(LIBRARY_ROOT);
   });
 
-  it('keeps the old everything address as a second spelling of the root', () => {
-    expect(libraryFilterForPath(`${LIBRARY_ROOT}/everything`)).toEqual({ kind: 'all' });
+  // A space is named in the address by its name, so the app's own pages are
+  // told from a space by their exact spelling.
+  it('reads a filter only from a page spelled exactly: another case is a space', () => {
+    expect(libraryFilterForPath(`${LIBRARY_ROOT}/plugins/sales`)).toEqual({ kind: 'group', plugin: 'sales' });
+    expect(libraryFilterForPath(`${LIBRARY_ROOT}/Plugins/sales`)).toBeNull();
+    expect(libraryFilterForPath(`${LIBRARY_ROOT}/owned`)).toEqual({ kind: 'owned' });
+    expect(libraryFilterForPath(`${LIBRARY_ROOT}/Owned`)).toBeNull();
   });
 
   it('reads a team name back from its encoded segment, and a bad escape as itself', () => {
@@ -40,21 +49,20 @@ describe('libraryFilterForPath ↔ pathForLibraryFilter', () => {
   it('names no filter for a page that is not a slice of the catalog', () => {
     expect(libraryFilterForPath(`${LIBRARY_ROOT}/welcome`)).toBeNull();
     expect(libraryFilterForPath(`${LIBRARY_ROOT}/teams`)).toBeNull();
-    expect(libraryFilterForPath('/workspace/main/kb/Skills/x/SKILL.md')).toBeNull();
+    expect(libraryFilterForPath(`${LIBRARY_ROOT}/Skills/x/SKILL.md`)).toBeNull();
   });
 });
 
 /**
  * Where "back" goes from an item page. The plugin is named by its IDENTITY
- * (resolved by the caller through the catalog) but a personal shelf is a
- * place decided by the FOLDER — a personal item's identity is null, and it
- * must still go home to "Yours".
+ * (resolved by the caller through the catalog), else by its folder — an old
+ * personal plugin folder is named like any other.
  */
 describe('libraryHomeForItemPath', () => {
-  it('sends a personal item to Yours even though it has no plugin identity', () => {
+  it('names an old personal plugin folder like any plugin, never "Personal plugin"', () => {
     expect(libraryHomeForItemPath('Plugins/personal-u1/skills/notes', null)).toEqual({
-      label: 'Personal plugin',
-      path: `${LIBRARY_ROOT}/yours`,
+      label: 'personal-u1',
+      path: pathForPlugin('personal-u1'),
     });
   });
 
@@ -71,5 +79,38 @@ describe('libraryHomeForItemPath', () => {
 
   it('sends a shared skill to the root, which is Everything', () => {
     expect(libraryHomeForItemPath('Skills/Eng/deploy', null)).toEqual({ label: 'Everything', path: LIBRARY_ROOT });
+  });
+});
+
+/**
+ * A skill or tool of the person's own Skills and Tools space (D121) is listed
+ * in the catalogue under `<Space name>/…`, and opens at its address in that
+ * space, as an item of any space does.
+ */
+describe('the address of an item of the person\'s own space', () => {
+  const OWN = spaceFixture({
+    id: 'ps-alice', app: 'skills', name: "Alice's Skills and Tools", kind: 'personal', source: 'database',
+    repositoryKey: null, defaultBranch: '~~5f0c1a52-3f0e-4c1b-9b7e-0a1b2c3d4e5f', folder: '',
+  });
+  const KB = 'knowledge-base';
+  const AT = "/skills-and-tools/Alice's%20Skills%20and%20Tools";
+  const before = currentSpaceAddresses().spaces;
+
+  beforeEach(() => configureSpaceAddresses({ spaces: [OWN] }));
+  afterEach(() => configureSpaceAddresses({ spaces: before }));
+
+  it('opens a skill of the own space on its SKILL.md', () => {
+    expect(urlForLibraryItem(KB, { kind: 'skill', id: 'notes', path: "Alice's Skills and Tools/notes" })).toBe(`${AT}/notes/SKILL.md`);
+    expect(urlForSkillFile(KB, "Alice's Skills and Tools/team/notes")).toBe(`${AT}/team/notes/SKILL.md`);
+  });
+
+  it('opens a tool of the own space at its file', () => {
+    expect(urlForLibraryItem(KB, { kind: 'integration', id: 'lookup', path: "Alice's Skills and Tools/lookup.tool" })).toBe(`${AT}/lookup.tool`);
+    expect(urlForItemFile(KB, "Alice's Skills and Tools/lookup.tool")).toBe(`${AT}/lookup.tool`);
+  });
+
+  it('gives no address in a space the person cannot open: the path then leads to the Library home', () => {
+    configureSpaceAddresses({ spaces: [] });
+    expect(urlForItemFile(KB, "Alice's Skills and Tools/lookup.tool")).toBe(LIBRARY_ROOT);
   });
 });

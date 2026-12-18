@@ -20,11 +20,8 @@ export interface GroupRosterEntry {
   members: string[];
   /** The members that are bots: marked "Bot", never shown as people. Absent from older servers. */
   bots?: string[];
-  /**
-   * Every access rule referencing this group in a file the viewer can read —
-   * drives the delete warning.
-   */
-  referencedBy: { path: string; verb: string }[];
+  /** How many access rules name this group. Drives the delete warning. */
+  ruleCount: number;
   /**
    * Canonical names of roles carrying an assignment to this group — deleting
    * the group also unassigns it from these roles (they lose the members they
@@ -32,27 +29,11 @@ export interface GroupRosterEntry {
    * defensively: a skewed server may omit it, and rendering must not throw.
    */
   assignedToRoles?: string[];
-  /**
-   * Access rules naming this group's name BARE while a role of the same name
-   * exists — a bare name means the role, so these grant the role, not this
-   * group. Rewritten as `group/<Name>` if the group was meant. Optional
-   * defensively, like `assignedToRoles`.
-   */
-  bareNameResolvesToRole?: { path: string; verb: string }[];
 }
-
-/**
- * Health of the ACTIVE groups source. `ok: false` means the source file
- * exists but cannot be read/parsed — groups then contribute NOTHING to
- * access resolution until repaired, which the page banners loudly.
- */
-export type GroupsHealth = { ok: true } | { ok: false; file: string; reason: string };
 
 export interface GroupsRoster {
   mode: GroupsMode;
   groups: GroupRosterEntry[];
-  /** See {@link GroupsHealth}. Defaulted to ok when a skewed server omits it. */
-  groupsHealth: GroupsHealth;
 }
 
 /**
@@ -63,17 +44,11 @@ export interface GroupsRoster {
 export class GroupsApiError extends Error {
   status: number;
   kind?: string;
-  /** The broken source file (422 `broken-groups` payloads carry it). */
-  file?: string;
-  /** The parse/read failure message (422 `broken-groups` payloads carry it). */
-  reason?: string;
-  constructor(message: string, status: number, kind?: string, extra?: { file?: string; reason?: string }) {
+  constructor(message: string, status: number, kind?: string) {
     super(message);
     this.name = 'GroupsApiError';
     this.status = status;
     this.kind = kind;
-    this.file = extra?.file;
-    this.reason = extra?.reason;
   }
 }
 
@@ -81,21 +56,13 @@ async function parseRoster(res: Response): Promise<GroupsRoster> {
   const body = (await res.json().catch(() => ({}))) as Partial<GroupsRoster> & {
     error?: string;
     kind?: string;
-    file?: string;
-    reason?: string;
   };
   if (!res.ok) {
-    throw new GroupsApiError(
-      body.error || `Request failed (${res.status})`,
-      res.status,
-      body.kind,
-      { file: body.file, reason: body.reason },
-    );
+    throw new GroupsApiError(body.error || `Request failed (${res.status})`, res.status, body.kind);
   }
   return {
     mode: body.mode ?? 'manual',
     groups: body.groups ?? [],
-    groupsHealth: body.groupsHealth ?? { ok: true },
   };
 }
 
@@ -114,8 +81,8 @@ export async function createGroup(displayName: string): Promise<GroupsRoster> {
 }
 
 /**
- * Rename a group. Canonical-changing renames rewrite every grant reference
- * (and roles.yaml `group:` assignments) atomically server-side.
+ * Rename a group. Its access rules follow the group whatever it is called;
+ * the server rewrites the roles' assignments of it in the same change.
  */
 export async function renameGroup(
   canonical: string,

@@ -39,6 +39,12 @@
 
 import { sha256Base64, sha384Base64 } from '@bevel-software/platform-shared';
 import { isPageLinkExternalHref, normalizeHref } from '../../../../shared/markdown/hrefs';
+// The roots alone, not the spaces module: this file is bundled into the
+// frame's builder, which loads without React or the app.
+import { SPACE_APP_ROOT } from '../../../../shared/space-app-roots';
+
+/** Where a file's own address in the app starts: the root of each app that holds spaces. */
+const APP_ADDRESS_ROOTS = Object.values(SPACE_APP_ROOT);
 
 const DROP_ELEMENTS = new Set([
   'link',
@@ -104,7 +110,8 @@ function schemeOf(url: string): string | null {
  *
  *   - another document of the knowledge base — a `.md`, `.html` or `.htm`
  *     path, with an optional `#heading` (`../Reports/Q3.html#totals`);
- *   - an absolute `/workspace/<branch>/<path>` citation URL;
+ *   - a file's own address in the app, as a citation writes it
+ *     (`/knowledge/<Space>/<path>`, or the same under `/skills-and-tools`);
  *   - an external `http:`, `https:` or `mailto:` address, per
  *     {@link isPageLinkExternalHref}.
  *
@@ -134,7 +141,7 @@ function isKeptLink(rawUrl: string): boolean {
   if (url.startsWith('#')) return true; // a section of this same page
   if (url.startsWith('//')) return false; // protocol-relative
   if (schemeOf(url)) return isPageLinkExternalHref(url);
-  if (url.startsWith('/workspace/')) return true;
+  if (APP_ADDRESS_ROOTS.some((root) => url.startsWith(`${root}/`))) return true;
   return /\.(?:md|html|htm)(?:#|$)/i.test(url);
 }
 
@@ -222,7 +229,9 @@ export function sanitizeAgentHtml(html: string): string {
  *
  * - `default-src 'none'`         everything is denied unless explicitly allowed
  * - `style-src  'unsafe-inline'` only inline styles
- * - `img-src    data:`           only data: URIs (no remote pixels)
+ * - `img-src    data:`           only data: URIs (no remote pixels), and, where
+ *                                the host says so, the addresses a file's
+ *                                download links lead to (see `imageSources`)
  * - `font-src   data:`           only data: URIs (no font CDNs)
  * - `connect-src 'none'`         no fetch/XHR/EventSource/WebSocket/sendBeacon
  * - `form-action 'none'`         forms cannot submit anywhere
@@ -243,6 +252,32 @@ const CSP_DIRECTIVES = [
   "base-uri 'none'",
   "frame-src 'none'",
 ];
+
+/**
+ * Whether `source` can stand in a policy as a place images load from: an
+ * http(s) address of a folder, written the one way an address is written,
+ * with nothing a policy would read as a second source or a directive. The
+ * trailing slash makes it a path prefix: every link below it matches, and
+ * nothing else of that server.
+ */
+export function isPageImageSource(source: unknown): source is string {
+  if (typeof source !== 'string' || /[\s;,'"*]/.test(source) || !source.endsWith('/')) return false;
+  let url: URL;
+  try {
+    url = new URL(source);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
+  return url.username === '' && url.password === '' && url.search === '' && url.hash === '' && url.href === source;
+}
+
+/** `img-src` for a document: `data:` alone, or with the host's `imageSources` beside it. */
+function imgSrcFor(imageSources: readonly string[] | undefined): string {
+  const bad = imageSources?.find((source) => !isPageImageSource(source));
+  if (bad !== undefined) throw new Error('An image source must be an http(s) address of a folder, ending with "/".');
+  return ['img-src data:', ...(imageSources ?? [])].join(' ');
+}
 
 /**
  * The `script-src` of one document: the hash of every inline script and
@@ -663,6 +698,16 @@ interface BuildSandboxedHtmlOptions {
    * embed, a mail body), where the member is `null`.
    */
   branch?: string;
+  /**
+   * The addresses the page's images may load from, beside `data:` URLs: what
+   * every link of `request_file_download` starts with, as the server says it
+   * (its own download address, and the object storage's where that answers
+   * files itself). A page shows an image file by asking for such a link and
+   * setting it as an `<img>`'s `src`, so the browser loads the file itself.
+   * Given only where the page has the tools to ask with; absent, the frame
+   * loads no address at all.
+   */
+  imageSources?: readonly string[];
 }
 
 /**
@@ -717,7 +762,8 @@ ${opts.bodyHtml}
   // cannot disagree. Hash sources are base64 and keyword quotes, nothing that
   // could end the attribute.
   const scriptSrc = scriptPoliciesFor(head + rest);
-  const csp = [CSP_DIRECTIVES[0], scriptSrc.sha256, ...CSP_DIRECTIVES.slice(1)].join('; ');
+  const fixed = CSP_DIRECTIVES.map((directive) => (directive === 'img-src data:' ? imgSrcFor(opts.imageSources) : directive));
+  const csp = [fixed[0], scriptSrc.sha256, ...fixed.slice(1)].join('; ');
   const second = scriptSrc.sha384 === null ? '' : `<meta http-equiv="Content-Security-Policy" content="${scriptSrc.sha384}">
 `;
   return `${head}<meta http-equiv="Content-Security-Policy" content="${csp}">

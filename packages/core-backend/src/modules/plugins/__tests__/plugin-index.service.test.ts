@@ -13,6 +13,8 @@ import type { IAccessControl } from '../../access/access-control.interface.js';
 import type { ISkillService, SkillSummary } from '../../skills/skills.contract.js';
 import type { IToolManualService, ToolManualSummary } from '../../tool-manuals/tool-manuals.contract.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { FixtureAccessControlService } from '../../../__tests__/real-access.js';
+import { withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';
 
 const KB_DIR = 'knowledge-base';
 const wsId = workspaceIdForBranch(DEFAULT_BRANCH);
@@ -43,6 +45,7 @@ describe('PluginIndexService', () => {
     eligibleOwners: async () => ({ roles: [], users: [OLGA] }),
     eligibleWriters: async () => ({ roles: ['Admin'], users: [] }),
     eligibleReaders: async () => ({ restricted: true, roles: ['GTM Team'], users: [] }),
+    ownFolderRules: async () => ({ isPrivate: false, ownerEmails: [], readerEmails: [] }),
   } as unknown as IAccessControl;
 
   const skillService = (list: SkillSummary[] = []): ISkillService =>
@@ -51,13 +54,14 @@ describe('PluginIndexService', () => {
   const toolService = (list: ToolManualSummary[] = []): IToolManualService =>
     ({ listAllSummaries: async () => list }) as unknown as IToolManualService;
 
-  /**
-   * A link index that resolves no memberships — enough to put the service in
-   * the mode every real host runs in (counts follow links), without a tree to
-   * discover. Omit it to get the degraded, inline-only host.
-   */
-  const emptyLinks = () =>
-    ({ membership: async () => ({ bySkill: new Map(), byPlugin: new Map() }) }) as unknown as PluginLinkIndex;
+  /** A link index that resolves each named plugin's linked skill ids to these folders. */
+  const linksResolving = (rootsByPlugin: Record<string, string[]>) =>
+    ({
+      membership: async () => ({
+        bySkill: new Map(),
+        byPlugin: new Map(Object.entries(rootsByPlugin).map(([name, roots]) => [name, { name, roots }])),
+      }),
+    }) as unknown as PluginLinkIndex;
 
   const svc = (opts: {
     access?: IAccessControl;
@@ -67,24 +71,23 @@ describe('PluginIndexService', () => {
     /** Absent: the host that composes no link index — inline-only counts. */
     links?: PluginLinkIndex;
   } = {}) =>
-    new PluginIndexService(
-      opts.workspace ?? workspaceService,
-      opts.access ?? principals,
-      skillService(opts.skills),
-      toolService(opts.tools),
+    withSpaces(
+      new PluginIndexService(
+        withWorkingCopyReads(opts.workspace ?? workspaceService, KB_DIR),
+        opts.access ?? principals,
+        skillService(opts.skills),
+        toolService(opts.tools),
+        kbContext,
+        new KbPluginSource(new NodeFs(), kbContext),
+        Date.now,
+        opts.links,
+      ),
       kbContext,
-      new KbPluginSource(new NodeFs(), kbContext),
-      Date.now,
-      opts.links,
     );
 
   const kb = () => join(root, wsId, KB_DIR);
 
-  /**
-   * A REAL plugin: a folder carrying the manifest discovery reads AND the
-   * access.md that makes it exist to the index (a legacy folder without a
-   * manifest gets one from the boot step before the index ever runs).
-   */
+  /** A plugin: a folder carrying the manifest discovery reads. */
   const pluginDir = async (
     folder: string,
     linkedRoots: string[] = [],
@@ -105,7 +108,6 @@ describe('PluginIndexService', () => {
       manifest.extensions = { [HEXIS_EXTENSION_NS]: { [HEXIS_LINKED_SKILLS_KEY]: linkedRoots } };
     }
     await writeFile(join(kb(), 'Plugins', folder, 'plugin.json'), JSON.stringify(manifest));
-    await writeFile(join(kb(), 'Plugins', folder, 'access.md'), '---\nread:\n  - everyone\n---\n');
   };
 
   beforeEach(async () => {
@@ -114,7 +116,7 @@ describe('PluginIndexService', () => {
   });
   afterEach(() => rm(root, { recursive: true, force: true }));
 
-  test('enumerates Plugins/ folders carrying an access.md, sorted by name', async () => {
+  test('enumerates the Plugins/ folders that carry a manifest, sorted by name', async () => {
     await pluginDir('GTM');
     await pluginDir('Engineering');
     // A folder spelled like NEITHER of its names: both answers can only have
@@ -130,17 +132,15 @@ describe('PluginIndexService', () => {
     expect(catalog[2]).toMatchObject({ displayName: 'Marketing Platform', folders: ['Plugins/Mktg'] });
   });
 
-  test('a folder without an access.md is not a plugin', async () => {
+  test('a folder without a manifest is not a plugin, whatever else it holds', async () => {
     // The residue a deleted plugin leaves behind: git cannot record an empty
-    // directory, so the folder outlives its files on live checkouts — and a
-    // folder with content but no access.md is just as much a non-plugin.
+    // directory, so the folder outlives its files on live checkouts. A
+    // folder with content, or with an old rules file, and no manifest is
+    // just as much a non-plugin.
     await mkdir(join(kb(), 'Plugins', 'Ghost'), { recursive: true });
     await mkdir(join(kb(), 'Plugins', 'Residue'), { recursive: true });
     await writeFile(join(kb(), 'Plugins', 'Residue', 'notes.md'), 'leftover');
-    // A manifest alone is a plugin to discovery but not to the index: the
-    // access.md is what a deleted plugin's residue lacks.
-    await mkdir(join(kb(), 'Plugins', 'Manifest-only'), { recursive: true });
-    await writeFile(join(kb(), 'Plugins', 'Manifest-only', 'plugin.json'), '{"name":"manifest-only"}');
+    await writeFile(join(kb(), 'Plugins', 'Residue', 'access.md'), '---\n---\nread:\n  - everyone\n');
     await pluginDir('Real');
 
     const catalog = await svc().catalog();
@@ -157,9 +157,9 @@ describe('PluginIndexService', () => {
   });
 
   test('ignores loose files and dot-dirs under the plugin root', async () => {
-    // The dot filter wins even over a folder that carries an access.md.
+    // The dot filter wins even over a folder that carries a manifest.
     await mkdir(join(kb(), 'Plugins', '.hidden'), { recursive: true });
-    await writeFile(join(kb(), 'Plugins', '.hidden', 'access.md'), '---\nread:\n  - everyone\n---\n');
+    await writeFile(join(kb(), 'Plugins', '.hidden', 'plugin.json'), '{"name":"hidden"}');
     await pluginDir('GTM');
     await writeFile(join(kb(), 'Plugins', 'slack.tool'), '{}');
 
@@ -193,11 +193,11 @@ describe('PluginIndexService', () => {
    * which is why the tools it brings in are counted here too.
    */
   test("serves a plugin's linked roots, and counts the tools that reach it through them", async () => {
-    await pluginDir('GTM', ['Skills/Testing', 'Plugins/Shared/observability']);
+    await pluginDir('GTM', ['testing', 'observability']);
     await pluginDir('Product');
 
     const catalog = await svc({
-      links: emptyLinks(),
+      links: linksResolving({ gtm: ['Skills/Testing', 'Plugins/Shared/observability'] }),
       tools: tools(
         'Plugins/GTM/heyreach.tool',
         'Plugins/Shared/observability/grafana.tool',
@@ -217,9 +217,9 @@ describe('PluginIndexService', () => {
   });
 
   test('counts a tool ONCE for a plugin whose linked root sits inside its own folder', async () => {
-    await pluginDir('GTM', ['Plugins/GTM/tools']);
+    await pluginDir('GTM', ['tools']);
 
-    const catalog = await svc({ links: emptyLinks(), tools: tools('Plugins/GTM/tools/grafana.tool') }).catalog();
+    const catalog = await svc({ links: linksResolving({ gtm: ['Plugins/GTM/tools'] }), tools: tools('Plugins/GTM/tools/grafana.tool') }).catalog();
     expect(catalog.find((g) => g.name === 'gtm')!.toolCount).toBe(1);
   });
 
@@ -230,17 +230,17 @@ describe('PluginIndexService', () => {
    * uncounted would describe a plugin that exists on no screen.
    */
   test('counts tools inline-only when the host has no link index', async () => {
-    await pluginDir('GTM', ['Skills/Testing', 'Plugins/Shared/observability']);
+    await pluginDir('GTM', ['test-shared-linking', 'observability']);
 
     const catalog = await svc({
       skills: skills('Plugins/GTM/outreach', 'Skills/Testing/test-shared-linking'),
       tools: tools('Plugins/GTM/heyreach.tool', 'Plugins/Shared/observability/grafana.tool'),
     }).catalog();
 
-    // The roots are still SERVED — the page needs them to draw the pill; it is
-    // the counting that degrades, and it degrades the same way for both kinds.
+    // A manifest names skills by id, and only the link index resolves an id
+    // to a folder: without it no root is served, and only what the folder holds is counted.
     const gtm = catalog.find((g) => g.name === 'gtm')!;
-    expect(gtm.linkedRoots).toEqual(['Skills/Testing', 'Plugins/Shared/observability']);
+    expect(gtm.linkedRoots).toEqual([]);
     expect(gtm).toMatchObject({ skillCount: 1, toolCount: 1 });
   });
 
@@ -258,44 +258,51 @@ describe('PluginIndexService', () => {
       byPlugin: new Map(),
     }));
     const links = { membership } as unknown as PluginLinkIndex;
-    const catalog = await new PluginIndexService(
-      workspaceService,
-      principals,
-      skillService(skills('Skills/Eng/deploy', 'Skills/Eng/rollback', 'Plugins/Product/roadmap')),
-      toolService(),
+    const catalog = await withSpaces(
+      new PluginIndexService(
+        withWorkingCopyReads(workspaceService, KB_DIR),
+        principals,
+        skillService(skills('Skills/Eng/deploy', 'Skills/Eng/rollback', 'Plugins/Product/roadmap')),
+        toolService(),
+        kbContext,
+        new KbPluginSource(new NodeFs(), kbContext),
+        Date.now,
+        links,
+      ),
       kbContext,
-      new KbPluginSource(new NodeFs(), kbContext),
-      Date.now,
-      links,
     ).catalog();
 
     expect(catalog.find((g) => g.name === 'gtm')).toMatchObject({ skillCount: 2, brokenLinks: 1 });
     expect(catalog.find((g) => g.name === 'product')).toMatchObject({ skillCount: 1, brokenLinks: 0 });
-    // Both counts from ONE read of the index: its cache has no single-flight,
-    // so two concurrent reads of a cold catalog would build the tree twice.
-    expect(membership).toHaveBeenCalledTimes(1);
     // Without a link index there are no links to be broken.
     expect((await svc().catalog()).every((g) => g.brokenLinks === 0)).toBe(true);
   });
 
-  test("marks a plugin private when its access.md's own block denies everyone and names only people", async () => {
-    await pluginDir('GTM'); // read: everyone — discoverable, not private
+  // Fixed in 11a159d75: the catalogue reads membership once.
+  test('reads the link index once per catalogue build', async () => {
+    await pluginDir('GTM');
+    const membership = vi.fn(async () => ({ bySkill: new Map(), byPlugin: new Map() }));
+    await svc({ links: { membership } as unknown as PluginLinkIndex }).catalog();
+    // Its cache has no single-flight, so every read of a cold index builds the tree.
+    expect(membership).toHaveBeenCalledTimes(1);
+  });
+
+  test('marks a plugin private when the rules on its folder deny everyone and name only people', async () => {
+    const rules = (folder: string, body: string) => writeFile(join(kb(), 'Plugins', folder, 'access.md'), `---\n---\n${body}`);
+    await writeFile(join(kb(), 'roles.yaml'), 'roles:\n  Admin:\n    - admin@x.io\n  Sales Team:\n    - sal@x.io\n');
+    await pluginDir('GTM');
+    await rules('GTM', 'read:\n  - everyone\n');
     await pluginDir('Mine');
-    await writeFile(
-      join(kb(), 'Plugins', 'Mine', 'access.md'),
-      '---\n# the file\nread:\n  - deny everyone\n  - Ali Vega <ali@x.io>\n---\nread:\n  - deny everyone\n  - Ali Vega <ali@x.io>\n',
-    );
+    await rules('Mine', 'read:\n  - deny everyone\n  - Ali Vega <ali@x.io>\nowner:\n  - Ali Vega <ali@x.io>\n');
     // A role beside the denial is a roster, not a private list.
     await pluginDir('Team');
-    await writeFile(
-      join(kb(), 'Plugins', 'Team', 'access.md'),
-      '---\nread:\n  - deny everyone\n  - Sales Team\n---\nread:\n  - Sales Team\n',
-    );
-    // A frontmatter that never mentions everyone makes no statement.
+    await rules('Team', 'read:\n  - deny everyone\n  - Sales Team\n');
+    // Rules that never mention everyone make no statement.
     await pluginDir('Quiet');
-    await writeFile(join(kb(), 'Plugins', 'Quiet', 'access.md'), '---\nread: []\n---\nread:\n  - Ali Vega <ali@x.io>\n');
+    await rules('Quiet', 'read:\n  - Ali Vega <ali@x.io>\n');
 
-    const catalog = await svc().catalog();
+    // The real rules, read from those files.
+    const catalog = await svc({ access: new FixtureAccessControlService(workspaceService, KB_DIR) }).catalog();
     expect(Object.fromEntries(catalog.map((g) => [g.name, g.isPrivate]))).toEqual({
       gtm: false,
       mine: true,
@@ -332,6 +339,7 @@ describe('PluginIndexService', () => {
       },
       eligibleWriters: async () => ({ roles: [], users: [] }),
       eligibleReaders: async () => ({ restricted: false, roles: [], users: [] }),
+      ownFolderRules: async () => ({ isPrivate: false, ownerEmails: [], readerEmails: [] }),
     } as unknown as IAccessControl;
 
     const catalog = await svc({ access }).catalog();
@@ -393,8 +401,11 @@ describe('PluginIndexService', () => {
     const service = svc({ workspace: counting });
 
     await expect(service.catalog()).resolves.toEqual([]);
+    // One scan opens the branch once per Skills & Tools space.
+    const oneScan = scans;
+    expect(oneScan).toBeGreaterThan(0);
     await expect(service.catalog()).resolves.toEqual([]);
-    expect(scans).toBe(1);
+    expect(scans).toBe(oneScan);
   });
 
   test('caches for the TTL and rescans after invalidate()', async () => {

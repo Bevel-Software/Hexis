@@ -74,6 +74,14 @@ export interface ChangeRequestOpenedEvent {
    * when the push landed.
    */
   pushPending: boolean;
+  /**
+   * True when the platform opened the request itself, for changes saved on a
+   * default branch that conflict with the git host's. The draft holds the
+   * saved version, the target the host's, and merging the request as it is
+   * replaces the host's. A deployment that can settle such a conflict does
+   * it on the draft.
+   */
+  conflict: boolean;
 }
 
 /**

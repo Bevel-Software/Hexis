@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { realDisk } from '../../../__tests__/real-disk.js';
 import type { WorkspaceService } from '../../workspace/index.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 import { botAddressBook, type BotAddressBook } from '../../../__tests__/bot-address-book.js';
 
 /**
@@ -111,7 +111,7 @@ describe('a bot in the access model', () => {
     } as unknown as WorkspaceService;
     book = botAddressBook();
     book.replace(['release-helper']);
-    access = new AccessControlService(workspaceService, KB_DIR, realDisk(), [BOT], undefined, undefined, {}, undefined, undefined, undefined, undefined, book);
+    access = new AccessControlService(workspaceService, KB_DIR, realDisk(), [BOT], undefined, undefined, {}, undefined, undefined, undefined, book);
   });
   afterEach(async () => {
     await fs.rm(root, { recursive: true, force: true });
@@ -187,7 +187,7 @@ describe('a bot in the access model', () => {
   });
 
   it('is never an admin, though roles.yaml and the deployment owners list name it', async () => {
-    expect(await access.holdsAdminRootWrite(workspaceId, BOT)).toBe(false);
+    expect(await access.isAdmin(BOT)).toBe(false);
     expect(await access.canWrite(workspaceId, BOT, 'Anything.md')).toBe(false);
     expect(await access.canWrite(workspaceId, 'admin@x.io', 'Anything.md')).toBe(true);
   });

@@ -5,7 +5,7 @@ import os from 'node:os';
 
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 
 /**
  * `previewAccessAfterRelocation`: the caller's OWN verbs at a destination as
@@ -84,13 +84,6 @@ describe('AccessControlService.previewAccessAfterRelocation', () => {
     const dest = path.join(repo, to);
     await fs.mkdir(path.dirname(dest), { recursive: true });
     await fs.rename(path.join(repo, from), dest);
-  }
-
-  /** Copy `from` to `to` on disk, leaving the source where it is. */
-  async function reallyCopy(from: string, to: string): Promise<void> {
-    const dest = path.join(repo, to);
-    await fs.mkdir(path.dirname(dest), { recursive: true });
-    await fs.cp(path.join(repo, from), dest, { recursive: true });
   }
 
   const BASE = {
@@ -195,134 +188,30 @@ describe('AccessControlService.previewAccessAfterRelocation', () => {
     expect(await verbsAt(after, 'Legal/Team/Sub')).toMatchObject({ read: false });
   });
 
-  it('a copy leaves the source rules where they are and lands a second set', async () => {
+  it('a copy takes the rules of where it lands, and the source keeps its own', async () => {
     await write({
       ...BASE,
       'Sales/access.md': rules(`write:\n  - Mover <${MOVER}>\nowner:\n  - Mover <${MOVER}>\n`),
       'Sales/deal.md': '# Deal\n',
-      // A destination governed DIFFERENTLY from the source, so the answer can
-      // only come from the rules the copy carries: Legal grants read and
-      // nothing else, as the root does.
+      // A destination with other rules than the source: Legal grants read and nothing else.
       'Legal/access.md': rules('read:\n  - everyone\n'),
-    });
-
-    const svc = service();
-    const after = await svc.previewAccessAfterRelocation(
-      workspaceId, MOVER, 'Sales', 'Legal/Sales-Copy', { sourceRemains: true },
-    );
-
-    // The copied `access.md` governs the copy, which is the opposite of what
-    // the destination says today.
-    expect(after).toMatchObject({ write: true, owner: true });
-    expect(await verbsAt(svc, 'Legal')).toMatchObject({ write: false, owner: false });
-
-    await reallyCopy('Sales', 'Legal/Sales-Copy');
-    const done = service();
-    expect(await verbsAt(done, 'Legal/Sales-Copy')).toEqual(after);
-    // `sourceRemains`: both sets of rules are real afterwards, and the source
-    // keeps the access it always had.
-    expect(await verbsAt(done, 'Sales')).toMatchObject({ owner: true });
-  });
-
-  /**
-   * A lone `access.md` is a single FILE whose rules are a whole folder's.
-   * Keyed by the directory it sits in, it is not a path "under" the source,
-   * so the folder walk cannot see it — and `copy_file` will copy one, which
-   * is how a preview came to answer the destination's old rules about a
-   * directory that was about to be governed by the file landing in it.
-   */
-  it('a lone access.md governs the folder it is copied into', async () => {
-    await write({
-      ...BASE,
-      'Sales/access.md': rules(`write:\n  - Mover <${MOVER}>\nowner:\n  - Mover <${MOVER}>\n`),
       'Legal/note.md': '# Note\n',
     });
 
     const svc = service();
-    // `Legal/` has no rules of its own; the root grants read and nothing else.
-    expect(await verbsAt(svc, 'Legal')).toMatchObject({ write: false, owner: false });
-
-    const after = await svc.previewAccessAfterRelocation(
-      workspaceId, MOVER, 'Sales/access.md', 'Legal/access.md', { sourceRemains: true },
-    );
-    expect(after).toMatchObject({ write: true, owner: true });
-
-    await fs.copyFile(path.join(repo, 'Sales/access.md'), path.join(repo, 'Legal/access.md'));
-    const done = service();
-    expect(await verbsAt(done, 'Legal/access.md')).toEqual(after);
-    // What landed governs the folder, not only itself.
-    expect(await verbsAt(done, 'Legal')).toMatchObject({ write: true, owner: true });
+    for (const [from, to] of [
+      ['Sales', 'Legal/Sales-Copy'],
+      ['Sales/deal.md', 'Legal/deal.md'],
+    ] as const) {
+      const after = await svc.previewAccessAfterRelocation(workspaceId, MOVER, from, to, { sourceRemains: true });
+      // The copy is new content of Legal, so Legal's rules are its rules.
+      expect(after).toEqual(await verbsAt(svc, 'Legal/note.md'));
+      expect(after).toMatchObject({ read: true, write: false, owner: false });
+    }
+    expect(await verbsAt(svc, 'Sales')).toMatchObject({ owner: true });
   });
 
-  /**
-   * The name the bytes land under decides what they GOVERN, and it decides
-   * how they are PARSED: the same frontmatter is a folder's rules in an
-   * `access.md` and the file's own rules anywhere else. So these bytes
-   * govern no folder at `Legal/rules-copy.md` — and still grant the caller
-   * write and owner, on that one file. Reading them as the source's name said
-   * `write: false, owner: false`, and the copy then handed over both: a
-   * preview contradicting the operation it was previewing, which is the
-   * entire fault this ticket exists to kill.
-   */
-  it('a file copied under any other name governs no folder, but keeps its own grants', async () => {
-    await write({
-      ...BASE,
-      'Sales/access.md': rules(`write:\n  - Mover <${MOVER}>\nowner:\n  - Mover <${MOVER}>\n`),
-      'Legal/note.md': '# Note\n',
-    });
-
-    const svc = service();
-    const after = await svc.previewAccessAfterRelocation(
-      workspaceId, MOVER, 'Sales/access.md', 'Legal/rules-copy.md', { sourceRemains: true },
-    );
-    // Pinned, not merely equal to the outcome: both sides reading `false`
-    // would satisfy the comparison below and be wrong together.
-    expect(after).toMatchObject({ write: true, owner: true });
-
-    await reallyCopy('Sales/access.md', 'Legal/rules-copy.md');
-    const done = service();
-    expect(await verbsAt(done, 'Legal/rules-copy.md')).toEqual(after);
-    // The folder it landed in is untouched: an ordinary note governs nothing
-    // but itself, whatever its frontmatter says.
-    expect(await verbsAt(done, 'Legal')).toMatchObject({ write: false, owner: false });
-    expect(await verbsAt(done, 'Legal/note.md')).toMatchObject({ write: false, owner: false });
-  });
-
-  /**
-   * And the mirror, which `copy_file` also allows: ordinary bytes landing as
-   * a directory's `access.md` become that directory's rules the moment they
-   * land. The preview reads them as the destination will.
-   */
-  it('a file copied TO an access.md gives the destination folder its rules', async () => {
-    await write({
-      ...BASE,
-      'Draft/proposed-rules.md': rules(`write:\n  - Mover <${MOVER}>\nowner:\n  - Mover <${MOVER}>\n`),
-      'Legal/note.md': '# Note\n',
-    });
-
-    const svc = service();
-    expect(await verbsAt(svc, 'Legal')).toMatchObject({ write: false, owner: false });
-
-    const after = await svc.previewAccessAfterRelocation(
-      workspaceId, MOVER, 'Draft/proposed-rules.md', 'Legal/access.md', { sourceRemains: true },
-    );
-    expect(after).toMatchObject({ write: true, owner: true });
-
-    await reallyCopy('Draft/proposed-rules.md', 'Legal/access.md');
-    const done = service();
-    expect(await verbsAt(done, 'Legal/access.md')).toEqual(after);
-    // It governs the folder now, which is the whole difference the name makes.
-    expect(await verbsAt(done, 'Legal')).toMatchObject({ write: true, owner: true });
-    expect(await verbsAt(done, 'Legal/note.md')).toMatchObject({ write: true, owner: true });
-  });
-
-  /**
-   * The same rule for the other thing that travels with a file: its own
-   * frontmatter. Asking the DESTINATION for it always answered null — nothing
-   * is there yet — so a rename of a self-governing file previewed a loss the
-   * move hands straight back, and the preview contradicted the access the
-   * caller really has afterwards (Specification requirement 6).
-   */
+  /** A file that has rules of its own keeps them through a move: they are on its node. */
   it("a file's own frontmatter travels with its bytes, so a rename costs nothing", async () => {
     await write({
       ...BASE,
@@ -366,48 +255,12 @@ describe('AccessControlService.previewAccessAfterRelocation', () => {
    * (`sourceContent`), read exactly as a repository file's would be. Checked,
    * as every other case here, against the gates once the bytes really landed.
    */
-  describe('a source outside the repository, previewed by its content', () => {
-    const REF = '__tmp__/staged.md';
-
-    it('its own frontmatter governs the file it lands as', async () => {
-      await write({ ...BASE, 'Work/access.md': rules(`write:\n  - Mover <${MOVER}>\n`) });
-      const staged = rules(`read:\n  - deny everyone\n  - Other <other@x.io>\n`) + '# Staged\n';
-
-      const svc = service();
-      expect(await verbsAt(svc, 'Work/staged.md')).toMatchObject({ read: true, write: true });
-      const after = await svc.previewAccessAfterRelocation(
-        workspaceId, MOVER, REF, 'Work/staged.md', { sourceRemains: true, sourceContent: staged },
-      );
-      // The staged file shuts the caller out of what it becomes.
-      expect(after.read).toBe(false);
-
-      await write({ 'Work/staged.md': staged });
-      expect(await verbsAt(service(), 'Work/staged.md')).toEqual(after);
-    });
-
-    it('landing as an access.md, it gives the destination folder its rules', async () => {
-      await write({ ...BASE, 'Legal/note.md': '# Note\n' });
-      const staged = rules(`write:\n  - Mover <${MOVER}>\nowner:\n  - Mover <${MOVER}>\n`);
-
-      const svc = service();
-      expect(await verbsAt(svc, 'Legal/access.md')).toMatchObject({ write: false, owner: false });
-      const after = await svc.previewAccessAfterRelocation(
-        workspaceId, MOVER, REF, 'Legal/access.md', { sourceRemains: true, sourceContent: staged },
-      );
-      expect(after).toMatchObject({ write: true, owner: true });
-
-      await write({ 'Legal/access.md': staged });
-      expect(await verbsAt(service(), 'Legal/access.md')).toEqual(after);
-    });
-
-    it('nothing is read at the ref: a repository path spelled like it is not the source', async () => {
-      await write({ ...BASE, [REF]: rules(`read:\n  - deny everyone\n`) + '# Not the staged file\n' });
-
-      const after = await service().previewAccessAfterRelocation(
-        workspaceId, MOVER, REF, 'Work/staged.md', { sourceRemains: true, sourceContent: '# Staged\n' },
-      );
-      expect(after).toEqual(await verbsAt(service(), 'Work/staged.md'));
-    });
+  it('a file staged outside the repository lands under the rules of the destination', async () => {
+    await write({ ...BASE, 'Work/access.md': rules(`write:\n  - Mover <${MOVER}>\n`), 'Work/note.md': '# Note\n' });
+    const svc = service();
+    const after = await svc.previewAccessAfterRelocation(workspaceId, MOVER, '__tmp__/staged.md', 'Work/staged.md', { sourceRemains: true });
+    expect(after).toEqual(await verbsAt(svc, 'Work/note.md'));
+    expect(after).toMatchObject({ read: true, write: true });
   });
 
   it('answers the caller\'s own verbs and nothing else, and writes nothing', async () => {

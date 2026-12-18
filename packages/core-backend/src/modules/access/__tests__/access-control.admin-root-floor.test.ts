@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import fs from 'node:fs/promises';
@@ -9,10 +10,9 @@ import { NodeFs } from '../../kb-fs/node-fs.js';
 
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
 import type { AuthService } from '../../auth/auth.service.js';
-import type { VersionControlService } from '../../version-control/version-control.service.js';
 import type { VersionControlEventBus } from '../../version-control/event-bus.js';
 import { usersDbDouble } from './users-db-double.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 import {
   ADMIN_ROOT_WRITE_MESSAGE,
   AccessMutationError,
@@ -64,7 +64,7 @@ function stubWorkspace(workspaceDir: string): WorkspaceService {
     withPathTurn: async (_id: string, _p: string, op: () => Promise<unknown>) => op(),
     getOrCreateForBranch: async () => ({}) as unknown,
     // A draft with a checkout: opened as the stub opens it, the edit run as it is.
-    openForReading(branch: string) { return this.getOrCreateForBranch(branch); },
+    openForReading: async () => ({}),
     writingAs: async <T>(_author: unknown, op: () => Promise<T>) => op(),
     readFile: async (_id: string, wsRel: string) => fs.readFile(resolve(wsRel), 'utf-8'),
     readFileBinary: async (_id: string, wsRel: string) => fs.readFile(resolve(wsRel)),
@@ -77,7 +77,7 @@ function stubWorkspace(workspaceDir: string): WorkspaceService {
 }
 
 describe('Admin write floor at the repository root', () => {
-  const WS = workspaceIdForBranch('main');
+  const WS = workspaceIdForBranch(primaryBranch('main'));
   let root: string;
   let repo: string;
   let ws: WorkspaceService;
@@ -190,11 +190,31 @@ describe('Admin write floor at the repository root', () => {
       });
     });
 
-    it('holdsAdminRootWrite is true for an Admin member and the deployment owner only', async () => {
+    it('isAdmin is true for an Admin member and the deployment owner only', async () => {
       const svc = service();
-      expect(await svc.holdsAdminRootWrite(WS, ADMIN)).toBe(true);
-      expect(await svc.holdsAdminRootWrite(WS, OWNER)).toBe(true);
-      expect(await svc.holdsAdminRootWrite(WS, ENGINEER)).toBe(false);
+      expect(await svc.isAdmin(ADMIN)).toBe(true);
+      expect(await svc.isAdmin(OWNER)).toBe(true);
+      expect(await svc.isAdmin(ENGINEER)).toBe(false);
+    });
+
+    it('gives the spaces capability to an Admin, the deployment owner and a holder of "Create Spaces", directly or through a group', async () => {
+      const GROUPED = 'mira@bevel.software';
+      await write(
+        repo,
+        'roles.yaml',
+        `${ROLES_YAML}  Create Spaces:\n    - ${ENGINEER}\n    - group:Editors\n  Create Spaces Team:\n    - other@bevel.software\n`,
+      );
+      await write(repo, 'groups.yaml', `groups:\n  Editors:\n    - ${GROUPED}\n  Create Spaces:\n    - named@bevel.software\n`);
+      const svc = service();
+      for (const who of [ADMIN, OWNER, ENGINEER, GROUPED]) {
+        expect(await svc.holdsCapability(who, 'manage-spaces')).toBe(true);
+      }
+      // A role of another name, a group that only shares the role's name, and a stranger hold nothing.
+      for (const who of ['other@bevel.software', 'named@bevel.software', 'nobody@bevel.software']) {
+        expect(await svc.holdsCapability(who, 'manage-spaces')).toBe(false);
+      }
+      // The role opens spaces and nothing of Admin's.
+      expect(await svc.holdsCapability(ENGINEER, 'manage-roles')).toBe(false);
     });
   });
 
@@ -225,10 +245,25 @@ describe('Admin write floor at the repository root', () => {
     let mutation: AccessMutationService;
     const admin = { kind: 'role' as const, role: 'Admin' };
 
+    let access: ReturnType<typeof service>;
+    const by = { userId: 'u-admin' };
+    /** What the Admin role holds at the top of the space. */
+    const adminAtRoot = async (): Promise<string[]> =>
+      (await access.fixture.live.snapshot()).rules
+        .filter((rule) => rule.node.kind === 'space' && rule.principal.kind === 'role' && rule.principal.name === 'Admin')
+        .map((rule) => `${rule.deny ? 'deny ' : ''}${rule.verb}`)
+        .sort();
+
+    const start = async (rootRules: string): Promise<void> => {
+      await write(repo, 'access.md', `---\n---\n${rootRules}`);
+      access = service();
+      mutation = access.mutation();
+    };
+
     beforeEach(async () => {
-      await write(repo, 'access.md', '---\n---\nwrite:\n  - Admin\ndownload:\n  - Admin\n');
       await write(repo, 'README.md', '# Readme\n');
-      mutation = new AccessMutationService(ws, service(), KB);
+      await write(repo, 'HR/Salaries.md', '# Salaries\n');
+      await start('write:\n  - Admin\ndownload:\n  - Admin\n');
     });
 
     const refusal = (p: Promise<unknown>) =>
@@ -237,58 +272,60 @@ describe('Admin write floor at the repository root', () => {
       );
 
     it('refuses revoke, verb-scoped revoke, deny-here and role/Admin spellings at the root', async () => {
-      await refusal(mutation.revoke(WS, 'folder', '', admin, ADMIN, 'write'));
-      await refusal(mutation.revoke(WS, 'folder', '', admin, ADMIN));
-      await refusal(mutation.denyHere(WS, 'folder', '', admin, 'write'));
-      await refusal(mutation.denyHere(WS, 'folder', '', { kind: 'role', role: 'role/Admin' }));
-      await refusal(mutation.denyHere(WS, 'file', 'README.md', admin, 'write'));
-      expect(await fs.readFile(path.join(repo, 'access.md'), 'utf-8')).toContain('write:\n  - Admin');
+      await refusal(mutation.revoke(WS, 'folder', '', admin, by, 'write'));
+      await refusal(mutation.revoke(WS, 'folder', '', admin, by));
+      await refusal(mutation.denyHere(WS, 'folder', '', admin, by, 'write'));
+      await refusal(mutation.denyHere(WS, 'folder', '', { kind: 'role', role: 'role/Admin' }, by));
+      await refusal(mutation.denyHere(WS, 'file', 'README.md', admin, by, 'write'));
+      expect(await adminAtRoot()).toEqual(['download', 'write']);
     });
 
     it('lets the root drop a GROUP named Admin — group/Admin is never the role', async () => {
-      await write(repo, 'access.md', '---\n---\nwrite:\n  - Admin\n  - group/Admin\n');
+      await access.rolesGroups.edit({ id: null }, (draft) => {
+        draft.groups.push({ name: 'Admin', members: [ENGINEER], synced: false });
+      });
       const group = { kind: 'role' as const, role: 'group/Admin' };
-      await expect(mutation.revoke(WS, 'folder', '', group, ADMIN, 'write')).resolves.toMatchObject({
+      await mutation.grant(WS, 'folder', '', 'write', group, by);
+      expect(await access.canWrite(WS, ENGINEER, 'README.md')).toBe(true);
+      await expect(mutation.revoke(WS, 'folder', '', group, by, 'write')).resolves.toMatchObject({
         changed: true,
       });
-      const after = await fs.readFile(path.join(repo, 'access.md'), 'utf-8');
-      expect(after).not.toContain('group/Admin');
-      expect(after).toContain('write:\n  - Admin'); // the role's line is untouched
+      expect(await access.canWrite(WS, ENGINEER, 'README.md')).toBe(false);
+      expect(await adminAtRoot()).toEqual(['download', 'write']); // the role's rules are untouched
     });
 
     it('refuses deny-here on a PERSON who is an admin at the root, with the reason, and writes nothing', async () => {
-      const before = await fs.readFile(path.join(repo, 'access.md'), 'utf-8');
+      const before = (await access.fixture.live.snapshot()).rules.length;
       for (const email of [ADMIN, OWNER]) {
         const person = { kind: 'user' as const, email, displayName: 'Admin Person' };
-        await refusal(mutation.denyHere(WS, 'folder', '', person, 'write'));
-        await refusal(mutation.denyHere(WS, 'folder', '', person));
-        await refusal(mutation.denyHere(WS, 'file', 'README.md', person, 'write'));
+        await refusal(mutation.denyHere(WS, 'folder', '', person, by, 'write'));
+        await refusal(mutation.denyHere(WS, 'folder', '', person, by));
+        await refusal(mutation.denyHere(WS, 'file', 'README.md', person, by, 'write'));
       }
-      expect(await fs.readFile(path.join(repo, 'access.md'), 'utf-8')).toBe(before);
+      expect((await access.fixture.live.snapshot()).rules.length).toBe(before);
     });
 
     it('still lets deny-here restrict an admin person at the root on other verbs, and in a subfolder', async () => {
       const person = { kind: 'user' as const, email: ADMIN, displayName: 'Razvan' };
-      await expect(mutation.denyHere(WS, 'folder', 'HR', person, 'write')).resolves.toMatchObject({ changed: true });
-      await expect(mutation.denyHere(WS, 'folder', '', person, 'download')).resolves.toMatchObject({
+      await expect(mutation.denyHere(WS, 'folder', 'HR', person, by, 'write')).resolves.toMatchObject({ changed: true });
+      await expect(mutation.denyHere(WS, 'folder', '', person, by, 'download')).resolves.toMatchObject({
         changed: true,
       });
     });
 
     it('lets a whole-row Remove of Admin at the root strip its other verbs when no write line names it', async () => {
-      await write(repo, 'access.md', '---\n---\nread:\n  - Admin\ndownload:\n  - Admin\n');
-      await expect(mutation.revoke(WS, 'folder', '', admin, ADMIN)).resolves.toMatchObject({ changed: true });
-      const after = await fs.readFile(path.join(repo, 'access.md'), 'utf-8');
-      expect(after).not.toContain('Admin');
+      await start('read:\n  - Admin\ndownload:\n  - Admin\n');
+      await expect(mutation.revoke(WS, 'folder', '', admin, by)).resolves.toMatchObject({ changed: true });
+      expect(await adminAtRoot()).toEqual([]);
       // Write still comes from the floor.
-      expect(await service().canWrite(WS, ADMIN, 'README.md')).toBe(true);
+      expect(await access.canWrite(WS, ADMIN, 'README.md')).toBe(true);
     });
 
     it("still lets the root drop Admin's other verbs, and a subfolder exclude Admin", async () => {
-      await expect(mutation.revoke(WS, 'folder', '', admin, ADMIN, 'download')).resolves.toMatchObject({
+      await expect(mutation.revoke(WS, 'folder', '', admin, by, 'download')).resolves.toMatchObject({
         changed: true,
       });
-      await expect(mutation.denyHere(WS, 'folder', 'HR', admin, 'write')).resolves.toMatchObject({
+      await expect(mutation.denyHere(WS, 'folder', 'HR', admin, by, 'write')).resolves.toMatchObject({
         changed: true,
       });
     });
@@ -302,6 +339,8 @@ describe('Admin write floor at the repository root', () => {
       await write(repo, 'access.md', '---\n---\nwrite:\n  - Admin\ndownload:\n  - Admin\n');
       await write(repo, 'HR/access.md', '---\n---\nwrite:\n  - Engineer\n  - deny Admin\ndownload:\n  - deny Admin\n');
       const users = { 'u-admin': { id: 'u-admin', email: ADMIN, name: 'Razvan' } };
+      await write(repo, 'README.md', '# Readme\n');
+      const access = service();
       const app = express();
       app.use(express.json());
       app.use('/api', (req, _res, next) => {
@@ -311,20 +350,14 @@ describe('Admin write floor at the repository root', () => {
       app.use(
         '/api',
         createAccessRoutes(
-          service(),
-          { ...ws, getOrCreateForBranch: async () => ({ id: WS, kbDirName: KB }) } as unknown as WorkspaceService,
+          access,
+          access.mutation(),
+          access.fixture.live,
           { getUserById: async (id: string) => users[id as 'u-admin'] ?? null } as unknown as AuthService,
           { whileSwitchedOn: async (_email: string, write: () => Promise<void>) => write() },
-          {
-            getLock: async () => null,
-            acquireLock: async () => ({ acquired: true, lock: {} }),
-            releaseLock: async () => undefined,
-            releaseLockNoCommit: async () => undefined,
-          } as unknown as VersionControlService,
           { emit: () => {} } as unknown as VersionControlEventBus,
           usersDbDouble(),
           testKbContext({ kbDirName: KB }),
-          new NodeFs(),
         ),
       );
       server = await new Promise<Server>((resolve) => {
@@ -370,7 +403,6 @@ describe('Admin write floor at the repository root', () => {
       }
       const view = await fetch(`${baseUrl}/api/workspace/${WS}/access?path=./README.md&kind=file`);
       expect(view.status).toBe(400);
-      expect(await fs.readFile(path.join(repo, 'access.md'), 'utf-8')).toContain('write:\n  - Admin');
     });
 
     it('the dialog view of an Admin-excluded subfolder does not show Admin editing or downloading', async () => {

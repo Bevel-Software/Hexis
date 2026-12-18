@@ -1,13 +1,13 @@
 import { useContext, useEffect, useId, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
-import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { HEADER_BAND, HEADER_BAND_LEAD, PAGE_HEADER_TESTID, TITLE_INK_ROOM } from '../../../../shared/theme/header';
 import { cn } from '../../../../lib/utils';
 import { Banner, Button, buttonClasses } from '../../../../shared/components';
 import { announceToolCredentialsChanged } from '../../../../core/events';
 import { useToolPage } from '../../hooks/useToolPage';
 import { useToolSource } from '../../hooks/useToolSource';
+import { anyDefaultBranch, catalogueFileOf } from '../../../spaces';
 import { McpServerSection } from './McpServerSection';
 import { libraryHomeForItemPath, pathForPlugin, LIBRARY_ROOT } from '../../routes/library-paths';
 import { useLibrary } from '../../state/library-data';
@@ -46,7 +46,7 @@ export function ToolPage({
 }: {
   /**
    * Provided when the page is mounted at its canonical address — the `.tool`
-   * file's own /workspace URL (see `WorkspaceItemGate`). Absent on the legacy
+   * file's own address in its space (see `WorkspaceItemRoute`). Absent on the by-slug
    * `/skills-and-tools/tools/:slug` mount, which now only hosts the redirect
    * and the OAuth return.
    */
@@ -123,9 +123,11 @@ export function ToolPage({
    * meanwhile shows once the dialog closes without deleting.
    */
   const kbDirName = useContext(WorkspaceContext)?.kbDirName ?? null;
-  const toolFile = kbDirName && toolPath ? `${kbDirName}/${toolPath}` : null;
+  // The tool's file where its space keeps it.
+  const kept = kbDirName && toolPath ? catalogueFileOf(toolPath, kbDirName) : null;
+  const toolFile = kept?.workspacePath ?? null;
   const deletedBy = useDeletedElsewhere({
-    workspaceId: encodeURIComponent(DEFAULT_BRANCH),
+    workspaceId: kept?.workspaceId ?? encodeURIComponent(anyDefaultBranch()),
     itemPath: toolFile,
     keyFile: toolFile,
     suppressed: deleteOpen,
@@ -134,7 +136,7 @@ export function ToolPage({
     return (
       <DeletedFileNotice
         fileName={toolPath.slice(toolPath.lastIndexOf('/') + 1)}
-        branch={DEFAULT_BRANCH}
+        branch={kept?.branch ?? anyDefaultBranch()}
         deletedBy={deletedBy}
         edits={null}
         onClose={() => {
@@ -240,7 +242,7 @@ export function ToolPage({
             nameClassName={cn('text-display font-semibold text-ink', TITLE_INK_ROOM)}
           />
           {/* No `Manage access` here, deliberately. Access is decided at the
-              PLUGIN — a tool inherits its folder's `access.md`, so an editor
+              PLUGIN — a tool inherits its folder's rules, so an editor
               on this page would either duplicate the plugin's one or quietly
               write a per-file override that nobody looking at the plugin
               would see. The plugin's `Share` panel is the single place.

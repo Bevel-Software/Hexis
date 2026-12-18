@@ -38,7 +38,7 @@ import type { WorkspaceService } from '../workspace/index.js';
 import { branchForWorkspaceId } from '../../shared/workspace-id.js';
 import type { VersionControlEventBus } from './event-bus.js';
 import { VersionControlDomainError } from '../../shared/domain-errors.js';
-import { assertReadableAtCommits } from './read-on-branch.js';
+import { assertReadableOnBranch, workspaceInRepositoryOf } from './read-on-branch.js';
 import { assertValidRelativePath } from '../kb-fs/index.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
 import { canonicalFileIdentity } from '../../shared/canonical-file-identity.js';
@@ -79,6 +79,8 @@ export function createVersionControlRoutes(
   events: VersionControlEventBus,
   accessControl: IAccessControl,
   kbDirName: string,
+  /** A change request's pull request on its git host (host, address, state), or null. Absent: none is shown. */
+  mirrorLinkOf?: (changeRequestNumber: number) => Promise<{ host: string; url: string | null; state: string | null } | null>,
 ): express.Router {
   const router = express.Router({ mergeParams: true });
 
@@ -90,6 +92,14 @@ export function createVersionControlRoutes(
    * caller's `AuthUser` record; route bodies pass it to version-control methods
    * for per-operation auth.
    */
+  /**
+   * The workspace a change request into `base` is judged, approved and
+   * applied in: the caller's own when the request is of its repository, else
+   * one of the request's own repository.
+   */
+  const workspaceOfRequest = (callersWorkspaceId: string, base: string): Promise<string> =>
+    workspaceInRepositoryOf(workspaceService, callersWorkspaceId, base);
+
   async function requireUser(
     req: express.Request,
     res: express.Response,
@@ -186,13 +196,21 @@ export function createVersionControlRoutes(
   ): Promise<T[]> {
     const failing = items.filter((c) => c.lastApplyFailure);
     if (failing.length === 0) return items;
-    let readable: Map<string, boolean> | null = null;
+    // Per failing request: which of its paths the viewer may read. One
+    // lookup per repository, since each request's paths are read in its own.
+    let readable: Map<T, Map<string, boolean>> | null = null;
     try {
       const user = knownUser ?? (req.userId ? await authService.getUserById(req.userId) : null);
       if (user) {
         const workspace = await workspaceService.getOrCreateForUser(user);
-        const paths = [...new Set(failing.flatMap((c) => c.touchedNodePaths))];
-        readable = paths.length > 0 ? await accessControl.canReadBatch(workspace.id, user.email, paths) : new Map();
+        const at = new Map<T, string>();
+        for (const c of failing) at.set(c, await workspaceOfRequest(workspace.id, c.base));
+        const verdicts = new Map<string, Map<string, boolean>>();
+        for (const id of new Set(at.values())) {
+          const paths = [...new Set(failing.filter((c) => at.get(c) === id).flatMap((c) => c.touchedNodePaths))];
+          verdicts.set(id, paths.length > 0 ? await accessControl.canReadBatch(id, user.email, paths) : new Map());
+        }
+        readable = new Map(failing.map((c) => [c, verdicts.get(at.get(c)!)!]));
       }
     } catch (err) {
       log.warn('apply-failure read scope lookup failed; withholding reasons:', { err });
@@ -201,7 +219,8 @@ export function createVersionControlRoutes(
     return items.map((c) => {
       const failure = c.lastApplyFailure;
       if (!failure) return c;
-      const mayRead = readable !== null && readsEveryPath(readable, c.touchedNodePaths);
+      const own = readable?.get(c);
+      const mayRead = own !== undefined && readsEveryPath(own, c.touchedNodePaths);
       return mayRead ? c : { ...c, lastApplyFailure: { ...failure, reason: APPLY_FAILURE_REASON_WITHHELD } };
     });
   }
@@ -340,12 +359,10 @@ export function createVersionControlRoutes(
   });
 
   router.post('/workspace/:id/workflow/update-from-remote', async (req, res) => {
-    // The user is threaded through so a pull-conflict recovery row is
-    // attributed to whoever triggered the sync (see updateFromRemote).
     const user = await requireUser(req, res);
     if (!user) return;
     try {
-      await versionControl.updateFromRemote(req.params.id, user);
+      await versionControl.updateFromRemote(req.params.id);
       res.json({ status: 'updated' });
     } catch (err) {
       const { status, body } = toHttpError(err);
@@ -423,28 +440,15 @@ export function createVersionControlRoutes(
       return;
     }
     if (!(await requireReadPermission(req, res, req.params.id, pathParam))) return;
-    // The other history endpoints serve commits of the URL workspace's own
-    // branch, so its working-tree verdict covers what they return. This one
-    // serves content of TWO caller-named branches — the verdict must come
-    // from the commits actually served (`readableAtCommits`, the one rule
-    // this route and the agent's history tools share): the service pins the
-    // commit each side is read at and asks this verdict inside its
-    // reservation, before anything is said about the path at either, with
-    // every commit the branch resolves to — its local head and its published
-    // tip, all of which must grant, as this route has always required of
-    // both refs — never at a branch ref a fetch may move between a verdict
-    // and a read. (The
-    // working-tree side is additionally covered by the workspace `canRead`
-    // above.) An access-model failure keeps its own status: an unreadable
-    // access tree is the documented 503 a client retries, not a permanent
-    // 403 denial.
+    // This serves content of two caller-named branches. The rules are the
+    // same on both, so one verdict covers them; it is asked by the service
+    // before anything is said about the path on either.
     const user = await requireUser(req, res);
     if (!user) return;
     const repoRelative = toKbRelative(pathParam, kbDirName)!;
     try {
-      const compared = await versionControl.compareFile(req.params.id, pathParam, fromBranch, toBranch, async (sides) => {
-        await assertReadableAtCommits(accessControl, req.params.id, user.email, repoRelative, sides.from, fromBranch, pathParam);
-        await assertReadableAtCommits(accessControl, req.params.id, user.email, repoRelative, sides.to, toBranch, pathParam);
+      const compared = await versionControl.compareFile(req.params.id, pathParam, fromBranch, toBranch, async () => {
+        await assertReadableOnBranch(accessControl, req.params.id, user.email, repoRelative, fromBranch, pathParam);
       });
       res.json({ diff: compared.diff });
     } catch (err) {
@@ -653,6 +657,11 @@ export function createVersionControlRoutes(
     if (!user) return;
     const fresh = isTruthyQuery(req.query.fresh);
     try {
+      // A deployment with no space yet has no repository, so no request either.
+      if (workspaceService.landingBranch() === '') {
+        res.json([]);
+        return;
+      }
       const workspace = await workspaceService.getOrCreateForUser(user);
       res.json(
         await scopeApplyFailures(req, await versionControl.listChangeRequestsForUser(workspace.id, user.email, { fresh }), user),
@@ -740,7 +749,9 @@ export function createVersionControlRoutes(
         return;
       }
       const [scoped] = await scopeApplyFailures(req, [cr]);
-      res.json(scoped);
+      // Its pull request on the git host, for a repository that mirrors them (D12).
+      const mirror = mirrorLinkOf ? await mirrorLinkOf(num) : null;
+      res.json(mirror ? { ...scoped, mirror } : scoped);
     } catch (err) {
       const { status, body } = toHttpError(err);
       res.status(status).json(body);
@@ -994,14 +1005,8 @@ export function createVersionControlRoutes(
         res.status(404).json({ error: 'change request not found' });
         return;
       }
-      const workspace = await workspaceService.getOrCreateForUser(user);
-      const allowed = await accessControl.canReadAtRef(
-        workspace.id,
-        `origin/${cr.base}`,
-        user.email,
-        repoPath,
-      );
-      if (allowed !== true) {
+      const workspace = { id: await workspaceOfRequest((await workspaceService.getOrCreateForUser(user)).id, cr.base) };
+      if (!(await accessControl.canRead(workspace.id, user.email, repoPath))) {
         res.status(403).json({ error: `You don't have permission to read "${repoPath}".` });
         return;
       }
@@ -1058,7 +1063,7 @@ export function createVersionControlRoutes(
         detail.headSha,
         detail.base,
         detail.authorId ?? null,
-        workspace.id,
+        await workspaceOfRequest(workspace.id, detail.base),
       );
       res.json({ approvals });
     } catch (err) {
@@ -1103,7 +1108,7 @@ export function createVersionControlRoutes(
         detail.headSha,
         detail.base,
         detail.authorId ?? null,
-        workspace.id,
+        await workspaceOfRequest(workspace.id, detail.base),
       );
       res.json({ approvals });
     } catch (err) {
@@ -1141,7 +1146,7 @@ export function createVersionControlRoutes(
         detail.state,
         detail.authorId ?? null,
         detail.base,
-        workspace.id,
+        await workspaceOfRequest(workspace.id, detail.base),
       );
       res.json(result);
     } catch (err) {
@@ -1229,7 +1234,9 @@ export function createVersionControlRoutes(
           });
           return;
         }
-        readScope = { workspaceId: workspace.id, paths: detail.touchedNodePaths };
+        // Applied, and its refusal scoped, in the request's own repository.
+        const at = await workspaceOfRequest(workspace.id, detail.base);
+        readScope = { workspaceId: at, paths: detail.touchedNodePaths };
         const outcome = await versionControl.mergeChangeRequest(
           num,
           user,
@@ -1238,7 +1245,7 @@ export function createVersionControlRoutes(
           detail.state,
           detail.title,
           detail.base,
-          workspace.id,
+          at,
           { bypass },
         );
         if (outcome.kind === 'conflicts-need-resolution') {
@@ -1252,7 +1259,7 @@ export function createVersionControlRoutes(
         // about the request itself — it goes to the clicker alone.
         const aboutTheCaller = status === 401 || status === 403 || status === 404;
         // The gate's refusal carries the reasons it still waits on; an approval
-        // can answer it. Anything else (a push, the roles.yaml guard, an internal
+        // can answer it. Anything else (a push, an internal
         // error) an approval does not touch.
         const gateRefusal = Array.isArray(errBody.mergeBlockedReasons);
         await reportFailure(

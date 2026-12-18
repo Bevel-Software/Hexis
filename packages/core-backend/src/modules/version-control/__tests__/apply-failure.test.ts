@@ -16,7 +16,6 @@ import { PullRequestService as RealPullRequestService } from '../git/pull-reques
 import type { IChangeRequestReviewService } from '../change-request-review/change-request-review.interface.js';
 import { ChangeRequestReviewService } from '../change-request-review/change-request-review.service.js';
 import type { FileLockService } from '../file-lock.service.js';
-import type { PendingCommitsService } from '../pending-commits.service.js';
 import { VersionControlEventBus } from '../event-bus.js';
 import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
@@ -333,7 +332,7 @@ function holds(condition: SQL, row: Row): boolean {
   const param = (i: number) =>
     typings?.[i] === 'timestamp' ? Date.parse(String(params[i])) : value(params[i]);
   const cols: unknown[] = [];
-  let expr = sql
+  const expr = sql
     .replace(/"change_requests"\."(\w+)"/g, (_m, col: string) => `c[${cols.push(value(row[col])) - 1}]`)
     .replace(/\$(\d+)/g, (_m, n: string) => `p[${Number(n) - 1}]`)
     .replace(/(c\[\d+\]) is not null/g, '($1 != null)')
@@ -342,7 +341,7 @@ function holds(condition: SQL, row: Row): boolean {
     .replace(/ = /g, ' === ')
     .replace(/ and /g, ' && ')
     .replace(/ or /g, ' || ');
-  if (!/^[\s()\[\]cp\d=!<&|,.a-z]*$/.test(expr.replace(/includes/g, ''))) {
+  if (!/^[\s()[\]cp\d=!<&|,.a-z]*$/.test(expr.replace(/includes/g, ''))) {
     throw new Error(`holds(): unsupported predicate: ${sql}`);
   }
   const p = params.map((_v, i) => param(i));
@@ -419,7 +418,6 @@ function service(
     {} as WorkspaceService,
     {} as IAccessControl,
     {} as FileLockService,
-    {} as PendingCommitsService,
     testKbContext(),
     openChangeGate(),
     { emit } as unknown as VersionControlEventBus,
@@ -582,7 +580,7 @@ describe('change-request-apply-failed on the bus', () => {
 // ── Read back through the summary ───────────────────────────────────────────
 
 describe('VersionControlService — a refusal clears when a change makes it obsolete', () => {
-  const approveArgs = [7, 'Plugins/x/SKILL.md', ADMIN, [], 'h', 'main', null, 'ws'] as const;
+  const approveArgs = [7, 'Plugins/x/SKILL.md', ADMIN, [] as import('@bevel-software/platform-shared').PullRequestFile[], 'h', 'main', null, 'ws'] as const;
   const EARLIER = new Date(Date.now() - 60_000);
 
   /** A gate-bound markdown file's approval state, as the change-request review returns it. */
@@ -822,7 +820,7 @@ describe('PullRequestService — a read the refusal overtook is not cached', () 
     } as unknown as Database;
     const svc = new RealPullRequestService(
       db,
-      { findAnyWorkspaceId: async () => 'ws' } as unknown as WorkspaceService,
+      { findAnyWorkspaceId: async () => 'ws', ensureRemotesFetched: async () => undefined } as unknown as WorkspaceService,
       { canWriteAtRef: async () => false } as unknown as IAccessControl,
       {
         resolvePrShas: async () => ({ baseSha: 'b', headSha: 'h' }),
@@ -855,6 +853,9 @@ describe('GET change requests — the refusal reason reaches only viewers who ca
   const CR = {
     number: 7,
     state: 'open',
+    // As every request has: its paths are read in the repository of its target.
+    branch: 'bo/change',
+    base: 'main',
     touchedNodePaths: ['Plugins/x/SKILL.md', 'Plugins/x/access.md'],
     lastApplyFailure: FAILURE,
   };
@@ -894,7 +895,7 @@ describe('GET change requests — the refusal reason reaches only viewers who ca
       '/api',
       createVersionControlRoutes(
         versionControl as unknown as IVersionControlService,
-        { getOrCreateForUser: vi.fn(async () => ({ id: 'ws-bo' })) } as unknown as WorkspaceService,
+        { getOrCreateForUser: vi.fn(async () => ({ id: 'ws-bo' })), landingBranch: () => 'main' } as unknown as WorkspaceService,
         { getUserById: vi.fn(async () => BO) } as unknown as AuthService,
         { emit: () => {} } as unknown as VersionControlEventBus,
         { canReadBatch } as unknown as IAccessControl,
@@ -996,6 +997,7 @@ describe('PullRequestService — a recorded or cleared refusal reaches cached li
           paths: ['Plugins/x/SKILL.md'],
           pairs: [{ path: 'Plugins/x/SKILL.md' }],
         }),
+        readChangedPathsTogether: async () => undefined,
       } as unknown as GitService,
     );
 

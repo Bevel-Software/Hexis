@@ -1,12 +1,11 @@
 import express from 'express';
-import { afterEach, describe, expect, it, afterAll } from 'vitest';
+import { describe, expect, it, afterAll } from 'vitest';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { GUIDE_FIRST_SENTENCE, ToolRegistry } from '../../tool-registry/index.js';
 import { VersionControlHooks, createToolHandlerFactory } from '../../../__tests__/tool-wiring.js';
-import type { ToolAuth } from '../../tool-auth/index.js';
 import type { IAccessControl } from '../../access/index.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
@@ -38,12 +37,12 @@ const kb = testKbContext({ kbDirName: KB_DIR });
 /** Every workspace tool's description, keyed by name, under the layout in effect. */
 async function descriptions(registry: ToolRegistry = new ToolRegistry()): Promise<Map<string, string>> {
   const router = express.Router();
-  const auth = ((_req: unknown, _res: unknown, next: () => void) => next()) as unknown as ToolAuth;
+  const auth = ((_req: unknown, _res: unknown, next: () => void) => next()) as import('express').RequestHandler;
   registerWorkspaceTools(
     registry,
     router,
     auth,
-    createToolHandlerFactory(() => ({ userEmail: 'a@x.io' })) as never,
+    createToolHandlerFactory(async () => { throw new Error('This suite only lists tool descriptions'); }) as never,
     new DocExtractService(join(tmpdir(), 'bevel-test-doc-extract'), new WorkerDocumentExtractor()),
     {} as unknown as IAccessControl,
     kb,
@@ -54,8 +53,7 @@ async function descriptions(registry: ToolRegistry = new ToolRegistry()): Promis
     },
     new RoutineWritePolicyService(),
     {} as never,
-    // Skill check, change gate, uploads, guide, downloads, starter packs, disk: not this harness's business.
-    undefined,
+    // Skill check, change gate, uploads, downloads, starter packs, disk: not this harness's business.
     undefined,
     undefined,
     undefined,
@@ -73,18 +71,7 @@ async function listed(registry: ToolRegistry): Promise<Map<string, string>> {
   return new Map(tools.map((t) => [t.name, t.description ?? '']));
 }
 
-afterEach(() => kb.applyLayout({ ...DEFAULT_KB_LAYOUT }));
-
 describe('what tells an agent to read the guide first', () => {
-  it('tells an agent to call get_agent_guide first, and that AGENTS.md answers with that start after the organisation\'s own', () => {
-    const rules = sharedFileRulesSection(kb.layout, kb.defaultBranch);
-    expect(rules).toContain("call `get_agent_guide`: it answers the guide's start");
-    expect(rules).toContain('read_file on `AGENTS.md` at the KB root answers with that start');
-    expect(rules).toContain("after the organisation's own conventions file of that name");
-    expect(rules).toContain('`CLAUDE.md`');
-    // One name on every deployment: the rule names no other.
-    expect(rules).not.toContain('HEXIS.md');
-  });
 
   it('opens every entrypoint with the guide-first sentence, reads included', async () => {
     const byName = await descriptions();
@@ -96,27 +83,10 @@ describe('what tells an agent to read the guide first', () => {
   });
 
   it('lists the guide under no name as a platform file, and ignores a name a deployment saved for it', () => {
-    kb.applyLayout({ ...DEFAULT_KB_LAYOUT, agentsFile: 'HEXIS.md' });
-    const rules = sharedFileRulesSection(kb.layout, kb.defaultBranch);
-    expect(rules).toContain('`access.md` or `.bevelignore` in any folder, `roles.yaml` at the repository root');
+    const kb = testKbContext({ layout: { ...DEFAULT_KB_LAYOUT, agentsFile: 'HEXIS.md' } });
+    const rules = sharedFileRulesSection(kb.layout, kb.defaultBranchName);
+    expect(rules).toContain('A platform file (`.bevelignore` in any folder) is never moved');
     expect(rules).not.toContain('HEXIS.md');
-    expect(rules).toBe(sharedFileRulesSection(DEFAULT_KB_LAYOUT, kb.defaultBranch));
-  });
-
-  /**
-   * First-run setup on a fresh deployment: the tools are mounted at boot, under
-   * the defaults, and the save that COMPLETES setup applies the admin's names
-   * in that same request — without a restart. Nothing in the opening sentence
-   * moves with a name, so what the catalog said at boot is what it says after.
-   */
-  it('says the same thing after a layout is applied as it did at the mount', async () => {
-    const registry = new ToolRegistry();
-    const atMount = await descriptions(registry);
-    kb.applyLayout({ ...DEFAULT_KB_LAYOUT, knowledgeBaseDir: 'Docs' });
-    const now = await listed(registry);
-    for (const name of ['grep', 'file_stat', 'delete_file', 'move_file']) {
-      expect(now.get(name)!.startsWith(GUIDE_FIRST_SENTENCE), name).toBe(true);
-      expect(now.get(name), name).toBe(atMount.get(name));
-    }
+    expect(rules).toBe(sharedFileRulesSection(DEFAULT_KB_LAYOUT, kb.defaultBranchName));
   });
 });

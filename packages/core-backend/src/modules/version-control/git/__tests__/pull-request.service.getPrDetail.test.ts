@@ -40,9 +40,9 @@ const FORK = 'c'.repeat(40);
  * A detail read is the hot path behind every change-request poll, every
  * approval click, and every merge. It resolves the SHAs first (that fetches
  * both refs), so the file list must be pinned to those same commits rather
- * than fetch and resolve again. The SHAs and the file list are read on every
- * call (a new head must show); what the detail cache saves is the DB
- * enrichment (approvals), so that is where "cached" is observed.
+ * than fetch and resolve again. The SHAs are read on every call (a new head
+ * must show); while they stay the same, a recent detail is answered again
+ * without reading the files or the approvals.
  */
 describe('PullRequestService.getPrDetail — git work per read', () => {
   function harness(row: Record<string, unknown> = ROW) {
@@ -56,9 +56,10 @@ describe('PullRequestService.getPrDetail — git work per read', () => {
       forkPointForPr,
       pathsChangedBetween,
     } as unknown as GitService;
+    const ensureRemotesFetched = vi.fn(async () => undefined);
     const workspace = {
       findAnyWorkspaceId: async () => 'ws-main',
-      ensureRemotesFetched: async () => undefined,
+      ensureRemotesFetched,
     } as unknown as WorkspaceService;
     const access = { canWriteAtRef: async () => false } as unknown as IAccessControl;
     const svc = new PullRequestService(makeDb(row), workspace, access, git);
@@ -74,26 +75,19 @@ describe('PullRequestService.getPrDetail — git work per read', () => {
       forkPointForPr,
       pathsChangedBetween,
       getApprovalStates,
+      ensureRemotesFetched,
     };
   }
 
-  it('carries the body as stored, and an access request\'s level and note off the row — absent on an ordinary request', async () => {
+  it('carries the body as stored, and no access request', async () => {
     const plain = await harness().svc.getPrDetail(7, { fresh: true });
     expect(plain?.body).toBe('');
     expect(plain).not.toHaveProperty('accessRequest');
 
-    const asked = await harness({
-      ...ROW,
-      body: 'Rita asked for **Owner** on Research.',
-      accessRequestLevel: 'owner',
-      accessRequestNote: 'I maintain these pages now',
-    }).svc.getPrDetail(7, { fresh: true });
+    // A request an older release opened for access: its body is served as prose.
+    const asked = await harness({ ...ROW, body: 'Rita asked for **Owner** on Research.' }).svc.getPrDetail(7, { fresh: true });
     expect(asked?.body).toBe('Rita asked for **Owner** on Research.');
-    expect(asked?.accessRequest).toEqual({ level: 'owner', note: 'I maintain these pages now' });
-
-    // A level with no note: the note never stands alone, and never as ''.
-    const noNote = await harness({ ...ROW, accessRequestLevel: 'write', accessRequestNote: null }).svc.getPrDetail(7, { fresh: true });
-    expect(noNote?.accessRequest).toEqual({ level: 'write' });
+    expect(asked).not.toHaveProperty('accessRequest');
   });
 
   it('pins the file list to the SHAs it just resolved, and keeps patches for a client read', async () => {
@@ -116,11 +110,27 @@ describe('PullRequestService.getPrDetail — git work per read', () => {
     );
   });
 
-  it('a client read is cached: the next plain read skips the enrichment', async () => {
-    const { svc, getApprovalStates } = harness();
-    await svc.getPrDetail(7, { fresh: true });
-    await svc.getPrDetail(7);
+  it('a client read is cached: the next plain read skips the diffs and the enrichment', async () => {
+    const { svc, getApprovalStates, changedFilesForPr, forkPointForPr } = harness();
+    const first = await svc.getPrDetail(7, { fresh: true });
+    expect(await svc.getPrDetail(7)).toBe(first);
     expect(getApprovalStates).toHaveBeenCalledTimes(1);
+    expect(changedFilesForPr).toHaveBeenCalledTimes(1);
+    expect(forkPointForPr).toHaveBeenCalledTimes(1);
+    // A fresh read (an approval, a merge) is never answered from it.
+    await svc.getPrDetail(7, { fresh: true });
+    expect(changedFilesForPr).toHaveBeenCalledTimes(2);
+  });
+
+  it('looking at a request shares the recent fetch of the clone; a fresh read fetches its branches', async () => {
+    const { svc, resolvePrShas, ensureRemotesFetched } = harness();
+    await svc.getPrDetail(7);
+    expect(ensureRemotesFetched).toHaveBeenCalledTimes(1);
+    expect(ensureRemotesFetched).toHaveBeenCalledWith('ws-main');
+    expect(resolvePrShas).toHaveBeenLastCalledWith('ws-main', 'current-company-state', 'alice/feature', { fetch: false });
+    await svc.getPrDetail(7, { fresh: true });
+    expect(ensureRemotesFetched).toHaveBeenCalledTimes(1);
+    expect(resolvePrShas).toHaveBeenLastCalledWith('ws-main', 'current-company-state', 'alice/feature', { fetch: true });
   });
 
   it('an internal read (patches: false) skips patches and is not cached', async () => {
@@ -368,11 +378,11 @@ describe('PullRequestService.getPrDetail — close and edit hints on a move', ()
       findAnyWorkspaceId: async () => 'ws-main',
       ensureRemotesFetched: async () => undefined,
     } as unknown as WorkspaceService;
-    const canWriteBatchAtRef = vi.fn(async (_ws: string, _ref: string, _email: string, asked: string[]) =>
+    const canWriteBatch = vi.fn(async (_ws: string, _email: string, asked: string[]) =>
       new Map(asked.map((p) => [p, writable(p)])),
     );
-    // Not an admin: no write on roles.yaml.
-    const access = { canWriteAtRef: async () => false, canWriteBatchAtRef } as unknown as IAccessControl;
+    // Not an admin.
+    const access = { canWrite: async () => false, isAdmin: async () => false, canWriteBatch } as unknown as IAccessControl;
     const svc = new PullRequestService(makeDb(), workspace, access, git);
     svc.setDetailEnricher({
       // The enricher is stubbed: the approval state is fixed, not computed,
@@ -391,17 +401,17 @@ describe('PullRequestService.getPrDetail — close and edit hints on a move', ()
       ],
       evaluateMergeGate: () => ({ mergeable: false, reasons: [], warnings: [] }),
     });
-    return { svc, canWriteBatchAtRef };
+    return { svc, canWriteBatch };
   }
 
   it('a person who writes only the destination is offered neither Close nor Edit', async () => {
-    const { svc, canWriteBatchAtRef } = harness((p) => p.startsWith('Shared/'));
+    const { svc, canWriteBatch } = harness((p) => p.startsWith('Shared/'));
     const detail = await svc.getPrDetail(7, { fresh: true, viewerEmail: 'bob@bevel.software' });
     expect(detail?.approvals[0]?.viewerCanApprove).toBe(true);
     expect(detail?.viewerCanCancel).toBe(false);
     expect(detail?.viewerCanEdit).toBe(false);
     // Asked about both ends of the move.
-    expect(canWriteBatchAtRef.mock.calls.at(-1)?.[3]).toEqual(['Shared/plan.md', 'Finance/plan.md']);
+    expect(canWriteBatch.mock.calls.at(-1)?.[2]).toEqual(['Shared/plan.md', 'Finance/plan.md']);
   });
 
   it('a person who writes only the source is offered neither Close nor Edit', async () => {

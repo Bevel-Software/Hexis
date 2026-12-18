@@ -1,10 +1,13 @@
 import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Sparkles, Users } from 'lucide-react';
 import { Button, Dialog, Surface } from '../../../shared/components';
 import { useAuth } from '../../auth';
 import { NewPluginDialog } from '../../library/components/NewPluginDialog';
 import { NewSkillPanel } from '../../library/components/NewSkillPanel';
-import { useLibrary, displayFirstName } from '../../library';
+import { useLibrary, displayFirstName, pathForSpace } from '../../library';
+import { isReachable, spacesOfApp, useSpaces } from '../../spaces';
+import { NewSpaceDialog } from '../../spaces/components/NewSpaceDialog';
 
 /**
  * The first useful screen in an empty deployment: Skills & Tools' empty state
@@ -21,6 +24,10 @@ import { useLibrary, displayFirstName } from '../../library';
 export function CreatorWelcomePage() {
   const { user } = useAuth();
   const data = useLibrary();
+  const navigate = useNavigate();
+  const { spaces, known: spacesKnown } = useSpaces();
+  const noSpaceYet = spacesKnown && spacesOfApp(spaces, 'skills').length === 0;
+  const [newSpaceOpen, setNewSpaceOpen] = useState(false);
   const [newPluginOpen, setNewPluginOpen] = useState(false);
   const [newSkillOpen, setNewSkillOpen] = useState(false);
   /**
@@ -57,20 +64,39 @@ export function CreatorWelcomePage() {
 
       <div className="mt-9 text-label uppercase text-ink-faint">Choose where to start</div>
       <div className="mt-2.5 grid gap-3 sm:grid-cols-2">
-        <Surface as="section" elevation="none" padded className="flex min-h-48 flex-col">
-          <Users size={19} className="text-accent" aria-hidden="true" />
-          <h2 className="mt-3 text-strong font-semibold text-ink">Create a plugin</h2>
-          <p className="mt-1 text-ui text-ink-muted">
-            Organize skills and tools for a team, then invite the people who need them.
-          </p>
-          <Button
-            variant="primary"
-            className="mt-auto self-start"
-            onClick={() => setNewPluginOpen(true)}
-          >
-            Create a plugin
-          </Button>
-        </Surface>
+        {noSpaceYet ? (
+          // A plugin lives in a space, and a new deployment has none (D114):
+          // the first step is the space.
+          <Surface as="section" elevation="none" padded className="flex min-h-48 flex-col">
+            <Users size={19} className="text-accent" aria-hidden="true" />
+            <h2 className="mt-3 text-strong font-semibold text-ink">Create a space</h2>
+            <p className="mt-1 text-ui text-ink-muted">
+              A space holds a team's plugins, skills and tools. Make one, then add a plugin to it.
+            </p>
+            <Button
+              variant="primary"
+              className="mt-auto self-start"
+              onClick={() => setNewSpaceOpen(true)}
+            >
+              Create a space
+            </Button>
+          </Surface>
+        ) : (
+          <Surface as="section" elevation="none" padded className="flex min-h-48 flex-col">
+            <Users size={19} className="text-accent" aria-hidden="true" />
+            <h2 className="mt-3 text-strong font-semibold text-ink">Create a plugin</h2>
+            <p className="mt-1 text-ui text-ink-muted">
+              Organize skills and tools for a team, then invite the people who need them.
+            </p>
+            <Button
+              variant="primary"
+              className="mt-auto self-start"
+              onClick={() => setNewPluginOpen(true)}
+            >
+              Create a plugin
+            </Button>
+          </Surface>
+        )}
 
         <Surface as="section" elevation="none" padded className="flex min-h-48 flex-col">
           <Sparkles size={19} className="text-accent" aria-hidden="true" />
@@ -88,6 +114,17 @@ export function CreatorWelcomePage() {
           </Button>
         </Surface>
       </div>
+
+      {newSpaceOpen && (
+        <NewSpaceDialog
+          app="skills"
+          onClose={() => setNewSpaceOpen(false)}
+          // A space with no repository yet cannot be opened: the list shows it once it can.
+          onCreated={(space) => {
+            if (isReachable(space)) navigate(pathForSpace(space));
+          }}
+        />
+      )}
 
       {newPluginOpen && (
         <NewPluginDialog

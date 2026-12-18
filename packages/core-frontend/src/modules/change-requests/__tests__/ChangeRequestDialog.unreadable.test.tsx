@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -41,10 +42,10 @@ vi.mock('../../pr/services/pr-cancel.api', () => ({
  * them is not: the point of these tests is that a 403 travels from the read
  * all the way to the sentence, folder and all.
  */
-const wsMock = vi.hoisted(() => ({ getOrCreateWorkspace: vi.fn() }));
+const wsMock = vi.hoisted(() => ({ openBranch: vi.fn() }));
 vi.mock('../../workspace/services/workspace.api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../workspace/services/workspace.api')>()),
-  getOrCreateWorkspace: wsMock.getOrCreateWorkspace,
+  openBranch: wsMock.openBranch,
 }));
 const accessMock = vi.hoisted(() => ({ fetchFileAccess: vi.fn() }));
 vi.mock('../../access/api', async (importOriginal) => ({
@@ -56,8 +57,8 @@ import { ChangeRequestDialog } from '../components/ChangeRequestDialog';
 import { WorkspaceApiError } from '../../workspace/services/workspace.api';
 import { BranchUnavailableError } from '../utils/readFailure';
 
-/** What `test-setup.ts` pins the default branch to. */
-const MAIN = 'target-company-state';
+/** The branch the request goes into: the dialog reads the before-side on `cr.base`. */
+const MAIN = primaryBranch('main');
 const CR_BRANCH = 'ali.raza/payroll-bands';
 const PATH = 'Knowledge/Finance/Payroll/bands.yaml';
 
@@ -75,7 +76,7 @@ const CR: PullRequestSummary = {
   author: { login: 'user-abc', name: 'Ali' },
   appAuthor: { name: 'Ali' },
   branch: CR_BRANCH,
-  base: 'main',
+  base: MAIN,
   state: 'open',
   createdAt: '2026-09-17T00:00:00.000Z',
   touchedNodePaths: [],
@@ -118,9 +119,9 @@ function reads(answers: Record<string, string | Error>) {
 }
 
 /** The resolved access view, as far as the folder-naming cares about it. */
-function governedBy(accessMdPath: string) {
+function governedBy(folder: string) {
   accessMock.fetchFileAccess.mockResolvedValue({
-    sources: { 'r:admin': { owner: [{ kind: 'ancestor', path: accessMdPath }] } },
+    sources: { 'r:admin': { owner: [{ kind: 'ancestor', path: folder }] } },
   });
 }
 
@@ -128,10 +129,9 @@ beforeEach(() => {
   detailMock.fetchPrDetail.mockReset();
   readMock.readFileOnBranch.mockReset();
   accessMock.fetchFileAccess.mockReset();
-  wsMock.getOrCreateWorkspace.mockReset();
-  wsMock.getOrCreateWorkspace.mockResolvedValue({
+  wsMock.openBranch.mockReset();
+  wsMock.openBranch.mockResolvedValue({
     workspace: { id: 'ws-1', kbDirName: 'knowledge-base' },
-    fileTree: null,
   });
   detailMock.fetchPrDetail.mockResolvedValue(detail);
 });
@@ -206,7 +206,7 @@ describe('ChangeRequestDialog: a file the request removes', () => {
 describe("ChangeRequestDialog: a file the viewer may not read", () => {
   it('says it is an access decision, and names the folder to ask an owner of', async () => {
     reads({ [CR_BRANCH]: new WorkspaceApiError(403), [MAIN]: 'bands:\n  - L3\n' });
-    governedBy('Knowledge/Finance/Payroll/access.md');
+    governedBy('Knowledge/Finance/Payroll');
 
     render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
 
@@ -217,13 +217,13 @@ describe("ChangeRequestDialog: a file the viewer may not read", () => {
     // Nothing to retry: another read gets the same refusal.
     expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
     // The folder was resolved against the change request's own branch.
-    expect(wsMock.getOrCreateWorkspace).toHaveBeenCalledWith(CR_BRANCH);
+    expect(wsMock.openBranch).toHaveBeenCalledWith(CR_BRANCH);
     expect(accessMock.fetchFileAccess).toHaveBeenCalledWith('ws-1', PATH);
   });
 
   it('carries a lock on the file row, with the same sentence as its tooltip', async () => {
     reads({ [CR_BRANCH]: new WorkspaceApiError(403), [MAIN]: 'bands:\n  - L3\n' });
-    governedBy('Knowledge/Finance/Payroll/access.md');
+    governedBy('Knowledge/Finance/Payroll');
 
     render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
     await screen.findByText(DENIED_HERE);
@@ -257,13 +257,13 @@ describe("ChangeRequestDialog: a file the viewer may not read", () => {
 
   it('gives the CURRENT text the same two forms — a refused base copy reads the same', async () => {
     reads({ [CR_BRANCH]: 'bands:\n  - L3\n', [MAIN]: new WorkspaceApiError(403) });
-    governedBy('Knowledge/Finance/Payroll/access.md');
+    governedBy('Knowledge/Finance/Payroll');
 
     render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
 
     expect(await screen.findByText(DENIED_HERE)).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/honest/);
-    expect(wsMock.getOrCreateWorkspace).toHaveBeenCalledWith(MAIN);
+    expect(wsMock.openBranch).toHaveBeenCalledWith(MAIN);
   });
 
   /**
@@ -274,7 +274,7 @@ describe("ChangeRequestDialog: a file the viewer may not read", () => {
    */
   it("locks the row on a refused base copy too, with the pane's own sentence", async () => {
     reads({ [CR_BRANCH]: 'bands:\n  - L3\n', [MAIN]: new WorkspaceApiError(403) });
-    governedBy('Knowledge/Finance/Payroll/access.md');
+    governedBy('Knowledge/Finance/Payroll');
 
     render(<ChangeRequestDialog cr={CR} onClose={() => {}} onResolved={() => {}} />);
     await screen.findByText(DENIED_HERE);

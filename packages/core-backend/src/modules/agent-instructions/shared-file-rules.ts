@@ -33,23 +33,14 @@
  * the layout gets the text it got before the branch was named.
  */
 
-import {
-  LEGACY_AGENTS_FILE,
-  platformFilesByDepth,
-  type KbLayout,
-} from '@bevel-software/platform-shared';
+import { PLATFORM_FILE_NAMES, type KbLayout } from '@bevel-software/platform-shared';
 import { CHAIN_FAILURES_RULE, CHAIN_LARGE_RESULTS_RULE } from '@bevel-software/platform-mcp-core';
 
 /** The heading the rules live under, in both places and in the pointer sentence. */
 export const SHARED_RULES_SECTION = 'Working with files';
 
-/**
- * The guide's name on a knowledge base seeded before it was renamed to
- * {@link LEGACY_AGENTS_FILE}, back when the guide was a file. The platform's
- * own copy is taken out at startup now (see template-files.step.ts); one that
- * stays is a file the organisation edited, so it is theirs and still named.
- */
-const PRE_RENAME_AGENTS_FILE = 'CLAUDE.md';
+/** The name coding agents look for: what a space's people call their own conventions file. */
+const SPACE_CONVENTIONS_FILE = 'AGENTS.md';
 
 /**
  * The ceiling on the whole section. Pinned by a test: the section lands in
@@ -131,10 +122,11 @@ export function sharedFileRules(layout: KbLayout, defaultBranch = ''): readonly 
       // `workspace/workspace-tmp.ts`) — four tools take the ref, so it is a
       // shared rule rather than a sentence in each description.
       id: 'workspace-tmp',
-      heading: "Files staged in the workspace's tmp folder",
+      heading: 'Files you staged',
       body:
-        "`__tmp__/<path>` names ONE file YOU staged in the branch workspace's `tmp/` folder, or the default branch's (chat attachments and saved tool results land " +
-        'there; nobody else\'s staged files are reachable). read_file, file_stat, grep (`path`) and copy_file (`src`) ' +
+        '`__tmp__/<path>` names ONE file YOU staged (chat attachments and saved tool results are staged for you; ' +
+        "nobody else's staged files are reachable). It belongs to you and to no branch: the same ref reads it " +
+        'whichever branch the call names. read_file, file_stat, grep (`path`) and copy_file (`src`) ' +
         'read it as a repository file; it is read-only and never listed — copy_file it to a repository path to keep ' +
         'it. An entry stays up to seven days.',
     },
@@ -176,7 +168,7 @@ export function sharedFileRules(layout: KbLayout, defaultBranch = ''): readonly 
         'image, a PDF or a zip cannot be sent at all. For those, call `request_file_upload`, POST the file (or one ' +
         'zip of many) with any HTTP client (`curl -X POST --data-binary @<file> ' +
         '"<uploadUrl>?filename=<name>"`), then `apply_file_upload` lands it in one commit. To take copies OUT, ' +
-        '`request_file_download` answers a one-time link per file and a zip per folder (`curl -o <name> ' +
+        '`request_file_download` answers a link per file and a zip per folder, most of them good for one fetch (`curl -o <name> ' +
         '"<downloadUrl>"`). Either way no bytes pass through the conversation.',
     },
     {
@@ -194,12 +186,12 @@ export function sharedFileRules(layout: KbLayout, defaultBranch = ''): readonly 
       id: 'managed-items',
       heading: 'What these tools never move or delete',
       body:
-        `A platform file (${platformFileList(layout)}) is never moved: "<name> is a platform file and stays in its folder." ` +
-        'A folder moved or deleted takes its own along, in one change. delete_file deletes a nested `access.md` for ' +
-        "whoever may write it (its folder then follows its parent's rules) and refuses `.bevelignore`; the repository " +
-        "root's `access.md` and `roles.yaml` are deleted by nobody: \"<name> is the repository's own file and cannot be " +
-        'deleted." A platform folder (the root, or a reserved one like ' +
-        `\`${layout.knowledgeBaseDir}/\`), git metadata, and making a platform file or folder at a destination are ` +
+        `A platform file (${platformFileList()}) is never moved: "<name> is a platform file and stays in its folder." ` +
+        'delete_file refuses it too. An `access.md` is written by Hexis: no tool writes, ' +
+        'moves or deletes one, and an archive lands without it. Change access with set_access. ' +
+        'A folder moved or deleted takes its own along, in one change. On a draft, what has access rules of its ' +
+        'own, or holds something that has, is not moved or renamed: move it on the default branch. ' +
+        'The root, a space\'s own top folder, git metadata, and making a platform file at a destination are ' +
         'refused; so is a path that is or crosses a symlink: links are never followed or removed. On a protected ' +
         'branch you must be able to write all a call touches — for a folder, every file under it, at its old and new ' +
         'path. file_stat reports `managed`, `movable` and `deletable` up front.',
@@ -225,41 +217,25 @@ export function sharedFileRules(layout: KbLayout, defaultBranch = ''): readonly 
   ];
 }
 
-/**
- * The platform files as the rules list them — from the one function that knows
- * which they are, so the list cannot drift from what actually refuses a move.
- *
- * WITH THE DEPTH each name counts at, because the name alone is half the rule:
- * `access.md` governs the folder it sits in and `.bevelignore` layers, so both
- * are platform files wherever they are; `roles.yaml` is read from the
- * repository root only, so a nested copy is ordinary content that moves and
- * deletes like any page. An agent told only the names refuses a rename it may
- * make, and trusts a nested `access.md` it may not.
- */
-function platformFileList(layout: KbLayout): string {
-  const { anyDepth, rootOnly } = platformFilesByDepth(layout);
-  const quoted = (names: readonly string[]): string => names.map((name) => `\`${name}\``).join(' or ');
-  return `${quoted(anyDepth)} in any folder, ${quoted(rootOnly)} at the repository root`;
+/** The platform files as the rules list them: from the list that refuses a move, so the two cannot drift. */
+function platformFileList(): string {
+  return `${PLATFORM_FILE_NAMES.map((name) => `\`${name}\``).join(' or ')} in any folder`;
 }
 
 /**
- * The conventions reminder — where the platform's guide is, that the
- * organisation's own conventions file comes with it, and to read both first.
+ * The conventions reminder: where the platform's guide is, and that a space
+ * may carry a conventions file of its people's own.
  *
- * The guide's start is read by name at the repository root, where coding
- * agents look for an `AGENTS.md` by convention, and `get_agent_guide` returns
- * it or any one section.
- * One name on every deployment, so the rule takes no layout. `CLAUDE.md` is
- * named as a fallback because a knowledge base seeded before the rename may
- * still carry one its people edited.
+ * The platform's guide is `get_agent_guide` and nothing else: no file path
+ * answers with it (D122). A space's own `AGENTS.md` is an ordinary file the
+ * platform neither reads nor changes; the rule only tells an agent to look.
  */
 function conventionsRule(defaultBranch: string): string {
   const guide =
     "Before your first read or change in a workspace, call `get_agent_guide`: it answers the guide's start, " +
-    "which names the default branch and the section for each question. " +
-    `read_file on \`${LEGACY_AGENTS_FILE}\` at the KB root answers with ` +
-    "that start, after the organisation's own conventions file of that name when it has one: follow both. A " +
-    `\`${PRE_RENAME_AGENTS_FILE}\` at the KB root is the organisation's own too; read it if it exists.`;
+    'which names the default branch and the section for each question. ' +
+    `A space may hold an \`${SPACE_CONVENTIONS_FILE}\` at its root, written by its people: before you work in a ` +
+    'space, read it if it exists, and follow it.';
   const branch = defaultBranchSentence(defaultBranch);
   return branch ? `${guide}\n\n${branch}` : guide;
 }

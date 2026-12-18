@@ -9,6 +9,7 @@ import {
 } from '@bevel-software/platform-shared';
 import type { IAccessControl } from '../access/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
+import type { CataloguePlaces } from '../spaces/index.js';
 import type { ISkillService } from '../skills/index.js';
 import type { IToolManualService } from '../tool-manuals/index.js';
 import type { IPluginIndexService, PluginCatalogEntry } from './plugins.contract.js';
@@ -16,8 +17,8 @@ import type { IPluginIndexService, PluginCatalogEntry } from './plugins.contract
 /**
  * What one team can use, by id — the Library's "Your teams" lens.
  *
- * A team is a group from the active group source (`groups.yaml`, or the
- * IdP-synced file), and what it can use is what being IN it lets a person
+ * A team is a group that counts under the groups source (the manual groups,
+ * or the directory's), and what it can use is what being IN it lets a person
  * read: the plugins whose rules admit the group, the skills those plugins
  * link or hold, a shared skill whose own folder names the group, the tools
  * declared in an admitted plugin. The verdict is the resolver's own
@@ -59,8 +60,10 @@ export function createTeamsRoutes(
   pluginIndex: IPluginIndexService,
   skillService: Pick<ISkillService, 'listSkills'>,
   toolManuals: Pick<IToolManualService, 'listAllSummaries'>,
-  /** The released branch's clone the verdicts are read from, and the layout that names the plugins root. */
-  kb: Pick<KbContext, 'defaultWorkspaceId' | 'layout'>,
+  /** The layout that names the personal plugins. */
+  kb: Pick<KbContext, 'layout'>,
+  /** Where each catalogue path is kept and judged. */
+  places: Pick<CataloguePlaces, 'judge'>,
 ): express.Router {
   const router = express.Router();
 
@@ -71,9 +74,8 @@ export function createTeamsRoutes(
       return;
     }
     try {
-      const wsId = kb.defaultWorkspaceId();
       const [{ groups }, catalog, allSkills, allTools] = await Promise.all([
-        accessControl.kbPrincipals(wsId),
+        accessControl.principals(),
         pluginIndex.catalog(),
         skillService.listSkills(),
         toolManuals.listAllSummaries(),
@@ -88,15 +90,15 @@ export function createTeamsRoutes(
       const skills = allSkills.filter((s) => !inPersonalPlugin(s.path, layout));
       const tools = allTools.filter((t) => !inPersonalPlugin(t.path, layout));
       const folderProbes = plugins.flatMap((g) => g.folders);
-      const discoverProbes = folderProbes.map(accessMdOf);
       const skillProbes = skills.map((s) => skillMdOf(s.path));
       const toolProbes = tools.map((t) => t.path);
-      const probes = [...new Set([...folderProbes, ...discoverProbes, ...skillProbes, ...toolProbes])];
+      const probes = [...new Set([...folderProbes, ...skillProbes, ...toolProbes])];
 
-      const caller = await accessControl.canReadBatch(wsId, email, probes);
+      // Each path is judged in the repository that holds it.
+      const caller = await places.judge(probes, (at, paths) => accessControl.canReadBatch(at, email, paths));
       const callerReads = (p: string) => caller.get(p) === true;
       const callerSeesPlugin = (g: PluginCatalogEntry) =>
-        g.folders.some((f) => callerReads(f) || callerReads(accessMdOf(f)));
+        !g.isPrivate || g.folders.some((f) => callerReads(f));
 
       /** One entry: what `verdicts` reads, cut to what the caller sees. */
       const slice = (name: string, verdicts: Map<string, boolean>): TeamAccess => {
@@ -120,14 +122,19 @@ export function createTeamsRoutes(
       // customer a group of their own would otherwise show every member the
       // whole roster, even though the slices of groups they are not in come
       // back empty.
-      const listed = await accessControl.visibleGroups(wsId, email, groups);
+      const listed = await accessControl.visibleGroups(email, groups);
 
       const teams: TeamAccess[] = [
-        slice(EVERYONE_TEAM, await accessControl.canReadAsEveryoneBatch(wsId, probes)),
+        slice(EVERYONE_TEAM, await places.judge(probes, (at, paths) => accessControl.canReadAsEveryoneBatch(at, paths))),
       ];
       for (const name of listed) {
-        const team = await accessControl.canReadAsGroupBatch(wsId, name, probes);
-        if (team === null) continue; // gone between the two reads — nothing to say
+        let gone = false;
+        const team = await places.judge(probes, async (at, paths) => {
+          const verdicts = await accessControl.canReadAsGroupBatch(at, name, paths);
+          if (verdicts === null) gone = true;
+          return verdicts ?? new Map<string, boolean>();
+        });
+        if (gone) continue; // gone between the two reads — nothing to say
         teams.push(slice(name, team));
       }
       res.json({ teams });
@@ -140,7 +147,6 @@ export function createTeamsRoutes(
   return router;
 }
 
-const accessMdOf = (folder: string) => `${folder}/access.md`;
 const skillMdOf = (skillPath: string) => `${skillPath}/SKILL.md`;
 /** Under `Plugins/personal/<leaf>/…` (or a legacy `Plugins/personal-<id>/…`) — one person's space, whatever it grants. */
 const inPersonalPlugin = (repoPath: string, layout: KbLayout) => personalPluginFolderOf(repoPath, layout) !== null;

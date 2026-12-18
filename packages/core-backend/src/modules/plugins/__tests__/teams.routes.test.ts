@@ -4,12 +4,13 @@ import express from 'express';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 
 import type { IAccessControl } from '../../access/access-control.interface.js';
-import { AccessControlService } from '../../access/access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 import type { ISkillService, SkillSummary } from '../../skills/skills.contract.js';
 import type { IToolManualService, ToolManualSummary } from '../../tool-manuals/tool-manuals.contract.js';
 import type { IPluginIndexService, PluginCatalogEntry } from '../plugins.contract.js';
 import { createTeamsRoutes } from '../teams.routes.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { releasedPlacesOf } from '../../../__tests__/released-places.js';
 
 /**
  * `GET /api/teams` — what each group can use, by id, sliced to what the
@@ -67,6 +68,8 @@ interface HarnessOpts {
   admin?: boolean;
   /** The groups the caller is a member of, which is all a non-admin is shown. */
   memberOf?: string[];
+  /** The plugins whose own rules keep them private: read denied to everyone, only people named. */
+  privatePlugins?: string[];
 }
 
 /** The org-wide entry every answer opens with — empty unless `everyone` says otherwise. */
@@ -81,20 +84,22 @@ async function harness(opts: HarnessOpts = {}) {
   const tableVerdict = (allowed: string[] | undefined, paths: string[]) =>
     new Map(paths.map((p) => [p, (allowed ?? []).includes(p)]));
   const accessControl = {
-    kbPrincipals: vi.fn(async () => ({ roles: [], groups: opts.groups ?? ['Sales Team'], plugins: [], people: [] })),
+    // The deployment's principals: the same in every repository, asked of no workspace.
+    principals: vi.fn(async () => ({ roles: [], groups: opts.groups ?? ['Sales Team'], people: [] })),
     canReadBatch: vi.fn(async (_w: string, _email: string, paths: string[]) => tableVerdict(opts.caller, paths)),
     canReadAsGroupBatch: vi.fn(async (_w: string, group: string, paths: string[]) =>
       opts.team && group in opts.team ? tableVerdict(opts.team[group], paths) : null,
     ),
     canReadAsEveryoneBatch: vi.fn(async (_w: string, paths: string[]) => tableVerdict(opts.everyone, paths)),
-    holdsAdminRootWrite: vi.fn(async () => opts.admin ?? true),
+    isAdmin: vi.fn(async () => opts.admin ?? true),
     groupsOfUser: vi.fn(async () => opts.memberOf ?? []),
     // The real policy over the two stubs above: who sees which group is the
     // resolver's one answer, not something a route (or this double) decides.
-    visibleGroups: (wsId: string, email: string, groups: readonly string[]) =>
-      AccessControlService.prototype.visibleGroups.call(accessControl, wsId, email, groups),
+    visibleGroups: (email: string, groups: readonly string[]) =>
+      AccessControlService.prototype.visibleGroups.call(accessControl, email, groups),
   } as unknown as IAccessControl;
-  const index = { catalog: async () => CATALOG, invalidate: () => undefined } as IPluginIndexService;
+  const catalog = CATALOG.map((entry) => ({ ...entry, isPrivate: (opts.privatePlugins ?? []).includes(entry.name) }));
+  const index = { catalog: async () => catalog, invalidate: () => undefined } as IPluginIndexService;
   const skills = { listSkills: async () => SKILLS } as unknown as ISkillService;
   const tools = { listAllSummaries: async () => TOOLS } as unknown as IToolManualService;
 
@@ -104,7 +109,7 @@ async function harness(opts: HarnessOpts = {}) {
     if (email) req.userEmail = email;
     next();
   });
-  app.use('/api', createTeamsRoutes(accessControl, index, skills, tools, testKbContext()));
+  app.use('/api', createTeamsRoutes(accessControl, index, skills, tools, testKbContext(), releasedPlacesOf(testKbContext())));
   const server = await new Promise<Server>((resolve) => {
     const s = app.listen(0, () => resolve(s));
   });
@@ -150,7 +155,7 @@ describe('GET /api/teams', () => {
   it('opens with Everyone — what the org-wide principal reads, cut to what the caller sees, ahead of every group', async () => {
     const h = await harness({
       groups: ['Sales Team'],
-      caller: ['Plugins/GTM', 'Plugins/Finance/access.md', 'Skills/Sales/outreach/SKILL.md', 'Plugins/GTM/mcp.json'],
+      caller: ['Plugins/GTM', 'Skills/Sales/outreach/SKILL.md', 'Plugins/GTM/mcp.json'],
       everyone: [
         'Plugins/GTM',
         'Plugins/Finance',
@@ -174,8 +179,9 @@ describe('GET /api/teams', () => {
     expect(await (await h.get()).json()).toEqual({ teams: [NOTHING_ORG_WIDE] });
   });
 
-  it('withholds what the caller cannot read, whatever the team can', async () => {
+  it('withholds what the caller cannot read, whatever the team can: a skill, a tool, a private plugin', async () => {
     const h = await harness({
+      privatePlugins: ['finance'],
       caller: ['Plugins/GTM', 'Skills/Sales/outreach/SKILL.md'],
       team: {
         'Sales Team': [
@@ -192,9 +198,21 @@ describe('GET /api/teams', () => {
     });
   });
 
-  it("lists a plugin the caller can only DISCOVER — it is on their index, locked", async () => {
+  it('lists a plugin the caller cannot read when its rules do not keep it private: it is on their index, locked', async () => {
     const h = await harness({
-      caller: ['Plugins/Finance/access.md'],
+      caller: [],
+      team: { 'Sales Team': ['Plugins/Finance', 'Plugins/Finance/books.tool'] },
+    });
+    expect(await (await h.get()).json()).toEqual({
+      // The plugin by name only: nothing it holds is listed.
+      teams: [NOTHING_ORG_WIDE, { name: 'Sales Team', plugins: ['finance'], skills: [], tools: [] }],
+    });
+  });
+
+  it('lists a private plugin for a caller who reads it', async () => {
+    const h = await harness({
+      privatePlugins: ['finance'],
+      caller: ['Plugins/Finance'],
       team: { 'Sales Team': ['Plugins/Finance'] },
     });
     expect(await (await h.get()).json()).toEqual({
@@ -235,17 +253,16 @@ describe('GET /api/teams', () => {
     expect(h.accessControl.canReadAsEveryoneBatch).toHaveBeenCalledTimes(1);
     expect(h.accessControl.canReadAsGroupBatch).toHaveBeenCalledTimes(2);
     const [, , probes] = vi.mocked(h.accessControl.canReadBatch).mock.calls[0]!;
-    expect(vi.mocked(h.accessControl.canReadAsEveryoneBatch).mock.calls[0]![1]).toBe(probes);
+    // The same probe set, judged in the one repository that holds it.
+    expect(vi.mocked(h.accessControl.canReadAsEveryoneBatch).mock.calls[0]![1]).toEqual(probes);
     // Personal folders are not probed at all — not as plugins, not for what
-    // they hold; everything else is, once: every plugin folder and its
-    // access.md, every skill's SKILL.md, every tool's file.
+    // they hold; everything else is, once: every plugin folder, every
+    // skill's SKILL.md, every tool's file.
     expect([...probes].sort()).toEqual(
       [
         'Plugins/GTM',
-        'Plugins/GTM/access.md',
         'Plugins/GTM/mcp.json',
         'Plugins/Finance',
-        'Plugins/Finance/access.md',
         'Plugins/Finance/books.tool',
         'Skills/Sales/outreach/SKILL.md',
         'Skills/Finance/ledger/SKILL.md',

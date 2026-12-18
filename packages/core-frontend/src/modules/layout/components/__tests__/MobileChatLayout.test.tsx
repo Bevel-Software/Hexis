@@ -1,7 +1,7 @@
 import { beforeEach, describe, it, expect } from 'vitest';
 import { render, screen, waitForElementToBeRemoved } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { MobileChatLayout } from '../MobileChatLayout';
 import { useLayout } from '../../state/layout.context';
 import {
@@ -53,8 +53,14 @@ function renderLayout(initialPath: string) {
         viewer={<div>FILE_VIEWER</div>}
         chat={<div>CHAT_PANEL</div>}
       />
+      <Address />
     </MemoryRouter>,
   );
+}
+
+function Address() {
+  const { pathname, search } = useLocation();
+  return <div aria-label="address">{`${pathname}${search}`}</div>;
 }
 
 describe('MobileChatLayout', () => {
@@ -87,23 +93,30 @@ describe('MobileChatLayout', () => {
     expect(screen.getByText('FILE_EXPLORER')).toBeInTheDocument();
   });
 
-  it('does not render the viewer slot when the URL has no file path', () => {
-    renderLayout('/workspace/main');
+  it('does not render the viewer slot at the root of a space, where the address names no file', () => {
+    renderLayout('/knowledge/KnowledgeBase?draft=ali%2Ffix');
+    expect(screen.queryByText('FILE_VIEWER')).toBeNull();
+  });
+
+  it('does not render the viewer slot at an address that names no space', () => {
+    renderLayout('/knowledge/Gone/foo/bar.md');
     expect(screen.queryByText('FILE_VIEWER')).toBeNull();
   });
 
   it('renders the viewer slot in the sheet when the URL points at a file', () => {
-    renderLayout('/workspace/main/foo/bar.md');
+    renderLayout('/knowledge/KnowledgeBase/foo/bar.md');
     expect(screen.getByText('FILE_VIEWER')).toBeInTheDocument();
   });
 
   it('unmounts the viewer when the close button is pressed (post-transition)', async () => {
     const user = userEvent.setup();
-    renderLayout('/workspace/main/foo/bar.md');
+    renderLayout('/knowledge/KnowledgeBase/foo/bar.md?draft=ali%2Ffix');
     expect(screen.getByText('FILE_VIEWER')).toBeInTheDocument();
     const dialog = screen.getByRole('dialog', { name: /file preview/i });
 
     await user.click(screen.getByRole('button', { name: /close file/i }));
+    // Closing leaves the file and nothing else: the same space, the same draft.
+    expect(screen.getByLabelText('address').textContent).toBe('/knowledge/KnowledgeBase?draft=ali%2Ffix');
 
     // SlideOverlay defers unmount until after the exit transition (~220ms).
     // FILE_VIEWER text disappears synchronously because the parent conditionally

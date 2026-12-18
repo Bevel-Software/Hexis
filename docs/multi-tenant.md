@@ -17,10 +17,9 @@ TENANT_MASTER_KEY=<32+ random characters>   # node -e "console.log(require('cryp
 
 Everything the process needs regardless of tenant is read from the usual
 variables: `DATABASE_URL` (or the `POSTGRES_*` parts), `PORT`,
-`TRUST_PROXY` or `DOMAIN`, `WORKSPACES_ROOT`, `KB_TEMPLATE_DIR`,
-`GIT_TIMEOUT_MS`. The per-deployment variables (`ADMIN_EMAIL`,
+`TRUST_PROXY` or `DOMAIN`, `WORKSPACES_ROOT`, `STARTER_PACKS_DIR`, `GIT_TIMEOUT_MS`. The per-deployment variables (`ADMIN_EMAIL`,
 `JWT_SECRET`, `SECRETS_ENC_KEY`, `KB_REPO_URL`, …) are not read in this
-mode: every tenant has its own, from the file or from its setup screen.
+mode: every tenant has its own, from the file or from its Deployment page.
 
 `TENANT_IDLE_MINUTES` (default 30) is how long a tenant may go without a
 request before its graph is stopped; it starts again on the next request.
@@ -34,9 +33,7 @@ request before its graph is stopped; it starts again on the next request.
       "slug": "acme",
       "hosts": ["acme.hexis.example.com"],
       "adminEmail": "owner@acme.com",
-      "adminPassword": "a bootstrap password",
-      "kbRepoUrl": "https://github.com/acme/knowledge-base.git",
-      "gitToken": "ghp_..."
+      "adminPassword": "a bootstrap password"
     },
     {
       "slug": "globex",
@@ -56,8 +53,7 @@ Per tenant:
 | `hosts` | yes | Host names whose requests belong to this tenant (a port is ignored). The first is the tenant's public address |
 | `adminEmail` | yes | The tenant's owner, as `ADMIN_EMAIL` is for a single-tenant deployment |
 | `adminPassword` | no | The bootstrap password. Absent, password login is off for this tenant (`loginPassword` forces it either way) |
-| `kbRepoUrl`, `gitToken`, `gitUsername` | no | The repository and its credential. Absent, the tenant's admin enters them on its setup screen, exactly as on a single-tenant deployment |
-| `defaultBranch`, `protectedBranches` | no | The branch model (`protectedBranches` as a list or a comma-separated string). Absent, entered on the setup screen |
+| `kbRepoUrl`, `gitToken`, `gitUsername`, `defaultBranch` | upgrade only | The one repository of a tenant set up before spaces. Read once, at the tenant's first start on this version, and copied into its database; ignored after that, with a log line at each start while they are still in the record. Leave them out of a new tenant's record: its admin makes its spaces in the app. See [repository.md](repository.md#a-deployment-from-before-spaces) |
 | `kbSyncSecret` | no | The bearer a git host's webhook presents to the tenant's `POST /api/sync` |
 | `oidc` | no | `issuerUrl`, `clientId`, `clientSecret`, optional `scopes` and `providerLabel` |
 | `allowedEmailDomains` | no | The SSO sign-up allow-list |
@@ -65,9 +61,9 @@ Per tenant:
 | `dbSchema`, `tenantId`, `kbDirName` | no | Defaults derived from the slug: `t_<slug>`, the slug without hyphens, `knowledge-base` |
 
 A record's values behave exactly as environment-pinned values do on a
-single-tenant deployment: they win over the tenant's setup screen, which
-shows them as set outside the app. What the record leaves out is collected
-on that tenant's setup screen. The host process's own `KB_REPO_URL`,
+single-tenant deployment: they win over the tenant's Deployment page, which
+shows them as set outside the app. What the record leaves out is set by the
+tenant's admin on that page. The host process's own `KB_REPO_URL`,
 `GIT_TOKEN`, `OIDC_*` and the like are never read for a tenant.
 
 The three secrets a deployment normally sets in its environment
@@ -85,9 +81,9 @@ undecryptable, so treat it as permanent.
   schema; a tenant's tables never share a name space with another's.
 - **Disk**: `<WORKSPACES_ROOT>/<slug>` for the tenant's clones, with its
   backups, agent uploads and document cache in sibling folders of the same
-  name. Staged files (chat attachments, saved tool results) are inside the
-  clones' folder, in each workspace's `tmp/`.
-- **Settings and secrets**: the setup screen, the deployment settings and
+  name. Staged files (chat attachments, saved tool results) are in the
+  backups folder, under `staged-files/`.
+- **Settings and secrets**: the deployment settings, the spaces and
   the secrets vault are per schema, so each tenant's admin configures their
   own.
 - **Credentials**: connection keys and internal tokens carry the tenant's

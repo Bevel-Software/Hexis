@@ -3,8 +3,8 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { BranchInfo, PullRequestSummary } from '@bevel-software/platform-shared';
 
-const api = vi.hoisted(() => ({ listPullRequestsForMe: vi.fn() }));
-vi.mock('../services/pr.api', () => ({ listPullRequestsForMe: api.listPullRequestsForMe }));
+const api = vi.hoisted(() => ({ listPullRequestsForMe: vi.fn(), getPullRequest: vi.fn().mockResolvedValue({ mirror: null }) }));
+vi.mock('../services/pr.api', () => ({ listPullRequestsForMe: api.listPullRequestsForMe, getPullRequest: api.getPullRequest }));
 
 import { MemoryRouter } from 'react-router-dom';
 import { PullRequestsForMe } from '../components/PullRequestsForMe';

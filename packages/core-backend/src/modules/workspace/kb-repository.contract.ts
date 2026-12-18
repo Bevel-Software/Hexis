@@ -53,6 +53,15 @@ export interface AddWorktreeOptions {
 }
 
 export interface IKbRepository {
+  /**
+   * Which of the deployment's repositories this is (`shared/workspace-id.ts`):
+   * `primary` for the first, the repository's own key for any other. A branch
+   * name this repository is given may be a branch reference to it
+   * (`~<key>~<branch>`); the git runner gives git the git name. A branch name
+   * it ANSWERS with, read from git, is turned into a reference with
+   * `branchRefFor(key, name)` before it leaves.
+   */
+  readonly key: string;
   /** The bare repository's folder. */
   readonly dir: string;
   /**
@@ -140,6 +149,12 @@ export interface IKbRepository {
   importLocalRefs(cloneDir: string, branch: string, workspaceId: string): Promise<string[]>;
   /** The address the repository fetches from, or null when it cannot be read. */
   originUrl(): Promise<string | null>;
+  /**
+   * The address the deployment says this repository is at, read at every use;
+   * `''` when it has none. What {@link originUrl} is compared with to tell a
+   * repository of another address.
+   */
+  configuredUrl(): string;
   /** Re-link a repository and its worktrees that were moved together; answers the worktrees that could not be. */
   relinkMovedCopy(movedRepository: string, movedWorktrees: readonly string[]): Promise<string[]>;
   /** Point the repository at `url`, forgetting the old address's fetch freshness. */

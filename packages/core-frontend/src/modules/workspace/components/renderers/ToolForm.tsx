@@ -5,17 +5,17 @@ import { extractFrontmatter } from '@bevel-software/platform-shared';
 
 /**
  * A friendly form over a `.tool` manual. THE TOOL IS THE FRONTMATTER: everything
- * — `id`/`name`, access verbs (`read`/`write`/`owner`/`download`), and the config
- * (`type`/`url`/`variables`/…) — lives in ONE `---` YAML block. The form edits
- * that one object and re-serializes it to `---\n<yaml>\n---\n`. Inline `tools[]`
- * are edited as raw JSON. `readOnly` disables every control so the same layout
- * renders for view-only files. The Code tab shows the raw file.
+ * — `id`/`name` and the config (`type`/`url`/`variables`/…) — lives in ONE
+ * `---` YAML block. The form edits that one object and re-serializes it to
+ * `---\n<yaml>\n---\n`. Inline `tools[]` are edited as raw JSON. `readOnly`
+ * disables every control so the same layout renders for view-only files. The
+ * Code tab shows the raw file. Who may use the tool is set with Manage
+ * access, not here.
  */
 
 type Obj = Record<string, unknown>;
 type ToolType = 'inline' | 'http' | 'mcp';
 
-const ACCESS_VERBS = ['read', 'write', 'owner', 'download'] as const;
 const inputCls =
   'w-full rounded-md border border-line-strong px-2 py-1 text-xs focus:border-accent focus:outline-none disabled:bg-sunken disabled:text-ink-muted';
 
@@ -82,7 +82,7 @@ export function ToolForm({
     );
   }
 
-  // The whole tool is one object; identity/access and config share it. Keep the
+  // The whole tool is one object; identity and config share it. Keep the
   // two setters as aliases so the field JSX below reads either concern uniformly.
   const set = (patch: Obj) => {
     if (readOnly) return;
@@ -170,52 +170,6 @@ export function ToolForm({
       {type === 'inline' && (
         <InlineToolsEditor tools={body.tools} readOnly={readOnly} onChange={(tools) => setBody({ tools })} />
       )}
-
-      <AccessSection frontmatter={frontmatter} readOnly={readOnly} onChange={setFm} />
-    </div>
-  );
-}
-
-/** Per-verb access lists (read/write/owner/download) — one principal per line. */
-function AccessSection({ frontmatter, readOnly, onChange }: { frontmatter: Obj; readOnly: boolean; onChange: (patch: Obj) => void }) {
-  const asLines = (v: unknown): string => (Array.isArray(v) ? v.map(String).join('\n') : typeof v === 'string' ? String(v) : '');
-  // Per-verb draft while a textarea is focused. A fully-controlled value of
-  // `asLines(cleaned lines)` would swallow Enter: the newline is trimmed/
-  // filtered out of the emitted lines, so the re-render erases it and a second
-  // principal can never be started. The draft keeps what the user typed; the
-  // CLEANED lines are still emitted on every keystroke, and blur re-syncs the
-  // display to canonical form.
-  const [drafts, setDrafts] = useState<Partial<Record<string, string>>>({});
-  return (
-    <div>
-      <span className="mb-0.5 block text-meta font-medium text-ink-muted">
-        Access <span className="font-normal text-ink-faint">(one role or `Name &lt;email&gt;` per line; prefix `deny ` to remove)</span>
-      </span>
-      <div className="grid grid-cols-2 gap-2">
-        {ACCESS_VERBS.map((verb) => (
-          <label key={verb} className="block">
-            <span className="mb-0.5 block text-label uppercase text-ink-faint">{verb}</span>
-            <textarea
-              disabled={readOnly}
-              rows={2}
-              value={drafts[verb] ?? asLines(frontmatter[verb])}
-              onChange={(e) => {
-                const raw = e.target.value;
-                setDrafts((d) => ({ ...d, [verb]: raw }));
-                onChange({ [verb]: raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean) });
-              }}
-              onBlur={() =>
-                setDrafts((d) => {
-                  const { [verb]: _done, ...rest } = d;
-                  return rest;
-                })
-              }
-              className="w-full resize-y rounded-md border border-line-strong px-1.5 py-1 text-meta focus:border-accent focus:outline-none disabled:bg-sunken disabled:text-ink-muted"
-              placeholder={verb === 'read' ? 'everyone' : 'Role Name'}
-            />
-          </label>
-        ))}
-      </div>
     </div>
   );
 }

@@ -4,15 +4,12 @@ import express from 'express';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 
 import type { IAccessControl } from '../access-control.interface.js';
-import type { WorkspaceService } from '../../workspace/index.js';
 import type { AuthService } from '../../auth/index.js';
-import type { VersionControlService } from '../../version-control/index.js';
 import type { VersionControlEventBus } from '../../version-control/index.js';
 import { createAccessRoutes } from '../access.routes.js';
 import type { Database } from '../../database/index.js';
 import { usersDbDouble } from './users-db-double.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
-import { realDisk } from '../../../__tests__/real-disk.js';
 
 /**
  * A grant to an email with NO ACCOUNT says so, and stays allowed.
@@ -46,9 +43,10 @@ async function makeHarness(opts: {
   db?: Database;
   /** Addresses that are bots'. */
   bots?: string[];
-}): Promise<{ server: Server; baseUrl: string; files: Map<string, string> }> {
-  const files = new Map<string, string>();
+}): Promise<{ server: Server; baseUrl: string; grant: ReturnType<typeof vi.fn> }> {
   const granted = opts.granted ?? [];
+  // The write side: what the route asks it to grant is what is asserted.
+  const grant = vi.fn(async () => ({ changed: true, nodeId: 'node-sales' }));
 
   const accessControl = {
     canWrite: vi.fn(async () => true),
@@ -56,10 +54,9 @@ async function makeHarness(opts: {
     canDownload: vi.fn(async () => false),
     canOwner: vi.fn(async () => false),
     grantSources: vi.fn(async () => ({ read: [{ kind: 'direct' }] })),
-    invalidate: vi.fn(),
-    kbPrincipals: vi.fn(async () => ({ roles: [], groups: [], people: opts.kbPeople ?? [] })),
+    kbPrincipals: vi.fn(async () => ({ roles: [], groups: [], plugins: [], people: opts.kbPeople ?? [] })),
     // No groups in this source, so the answer is the empty list the service gives for one.
-    visibleGroups: vi.fn(async (_w: string, _e: string, groups: readonly string[]) => [...groups]),
+    visibleGroups: vi.fn(async (_e: string, groups: readonly string[]) => [...groups]),
     eligibleWriters: vi.fn(async () => ({ roles: [], users: granted })),
     eligibleReaders: vi.fn(async () => ({ restricted: true, roles: [], users: granted })),
     eligibleOwners: vi.fn(async () => ({ roles: [], users: [] })),
@@ -68,39 +65,7 @@ async function makeHarness(opts: {
     isBot: (email: string) => (opts.bots ?? []).includes(email.toLowerCase()),
   } as unknown as IAccessControl;
 
-  const workspaceService = {
-    withPathTurn: async (_id: string, _p: string, op: () => Promise<unknown>) => op(),
-    getOrCreateForBranch: vi.fn(async () => ({ id: WS, name: WS, kbDirName: KB })),
-    // A draft with a checkout: opened as the stub opens it, the edit run as it is.
-    openForReading(branch: string) { return this.getOrCreateForBranch(branch); },
-    writingAs: async <T>(_author: unknown, op: () => Promise<T>) => op(),
-    readFile: vi.fn(async (_id: string, wsRel: string) => {
-      const v = files.get(wsRel);
-      if (v === undefined) {
-        const err = new Error(`ENOENT ${wsRel}`) as NodeJS.ErrnoException;
-        err.code = 'ENOENT';
-        throw err;
-      }
-      return v;
-    }),
-    readFileBinary: vi.fn(async (_id: string, wsRel: string) =>
-      Buffer.from(
-        await (workspaceService.readFile as (id: string, p: string) => Promise<string>)(_id, wsRel),
-        'utf-8',
-      ),
-    ),
-    writeFile: vi.fn(async (_id: string, wsRel: string, content: string) => {
-      files.set(wsRel, content);
-    }),
-  } as unknown as WorkspaceService;
-
   const authService = { getUserById: vi.fn(async () => USER) } as unknown as AuthService;
-  const versionControlService = {
-    getLock: vi.fn(async () => null),
-    acquireLock: vi.fn(async () => ({ acquired: true, lock: {} })),
-    releaseLock: vi.fn(async () => undefined),
-    releaseLockNoCommit: vi.fn(async () => undefined),
-  } as unknown as VersionControlService;
 
   const app = express();
   app.use(express.json());
@@ -112,14 +77,13 @@ async function makeHarness(opts: {
     '/api',
     createAccessRoutes(
       accessControl,
-      workspaceService,
+      { grant } as never,
+      {} as never,
       authService,
       authService,
-      versionControlService,
       { emit: vi.fn() } as unknown as VersionControlEventBus,
       opts.db ?? usersDbDouble(opts.accounts ?? []),
       testKbContext({ kbDirName: KB }),
-      realDisk(),
     ),
   );
 
@@ -127,8 +91,18 @@ async function makeHarness(opts: {
     const s = app.listen(0, () => resolve(s));
   });
   const addr = server.address() as AddressInfo;
-  return { server, baseUrl: `http://127.0.0.1:${addr.port}`, files };
+  return { server, baseUrl: `http://127.0.0.1:${addr.port}`, grant };
 }
+
+/** The grant the route asked the write side for: read on Sales, to this person as typed. */
+const grantOf = (person: { name: string; email: string }) => [
+  WS,
+  'folder',
+  'Sales',
+  'read',
+  { kind: 'user', email: person.email, displayName: person.name },
+  { userId: USER.id, bot: null },
+];
 
 function close(s: Server): Promise<void> {
   return new Promise((resolve, reject) => s.close((e) => (e ? reject(e) : resolve())));
@@ -158,16 +132,16 @@ describe('a grant to an email with no account', () => {
       }),
     });
 
-  it('saves the grant — an email with no account is accepted, written and labelled', async () => {
-    // `granted` is the resolver's answer AFTER the splice: the grant route
-    // writes the file, and the view it returns comes from the resolver.
+  it('saves the grant: an email with no account is accepted, granted and labelled', async () => {
+    // `granted` is the resolver's answer after the grant: the view the route
+    // returns comes from the resolver.
     h = await makeHarness({ granted: [UNKNOWN], accounts: [KNOWN.email] });
 
     const res = await grantRead(UNKNOWN.email, UNKNOWN.name);
     expect(res.status).toBe(200);
-    // Written, verbatim, to the same place a known email would be — no
-    // refusal, no rewriting, nothing conditional on the account existing.
-    expect(h.files.get(`${KB}/Sales/access.md`)).toContain(UNKNOWN.email);
+    // Granted as typed, as a known email would be: no refusal, no rewriting,
+    // nothing conditional on the account existing.
+    expect(h.grant.mock.calls).toEqual([grantOf(UNKNOWN)]);
 
     // And the view that same response returns already carries the label, so
     // the dialog can show it without a second round trip.
@@ -225,19 +199,15 @@ describe('a grant to an email with no account', () => {
     ]);
   });
 
-  it('flips to hasAccount: true once that person signs in — the written grant is byte-identical', async () => {
+  it('flips to hasAccount: true once that person signs in, and the grant asked for is the same', async () => {
     // The same grant, made twice: once against a deployment where that person
     // has never signed in, once where they have. The only difference between
-    // the two is the `users` row that signing in creates — so the BYTES each
-    // one writes to access.md are compared, not assumed: the label is allowed
-    // to flip, the grant is not allowed to differ.
-    const ACCESS_MD = `${KB}/Sales/access.md`;
-
+    // the two is the `users` row that signing in creates. The label is
+    // allowed to flip, the grant is not allowed to differ.
     const before = await makeHarness({ granted: [UNKNOWN], accounts: [] });
     h = before;
     expect((await grantRead(UNKNOWN.email, UNKNOWN.name)).status).toBe(200);
-    const writtenBefore = before.files.get(ACCESS_MD);
-    expect(writtenBefore).toContain(UNKNOWN.email);
+    expect(before.grant.mock.calls).toEqual([grantOf(UNKNOWN)]);
     const beforeBody = (await (await view()).json()) as {
       readers: { users: { email: string; hasAccount: boolean }[] };
     };
@@ -246,9 +216,9 @@ describe('a grant to an email with no account', () => {
 
     h = await makeHarness({ granted: [UNKNOWN], accounts: [UNKNOWN.email] });
     expect((await grantRead(UNKNOWN.email, UNKNOWN.name)).status).toBe(200);
-    // Same address, same file, same bytes — having an account changed nothing
-    // about what the grant IS.
-    expect(h.files.get(ACCESS_MD)).toBe(writtenBefore);
+    // Same address, same folder, same verb: having an account changed nothing
+    // about what the grant is.
+    expect(h.grant.mock.calls).toEqual(before.grant.mock.calls);
     const afterBody = (await (await view()).json()) as {
       readers: { users: { email: string; hasAccount: boolean }[] };
     };
@@ -279,7 +249,7 @@ describe('a grant to an email with no account', () => {
 
     const res = await grantRead(UNKNOWN.email, UNKNOWN.name);
     expect(res.status).toBe(200);
-    expect(h.files.get(`${KB}/Sales/access.md`)).toContain(UNKNOWN.email);
+    expect(h.grant.mock.calls).toEqual([grantOf(UNKNOWN)]);
 
     // No `hasAccount` at all — "the server did not say", which the dialog
     // reads as no label, rather than a false claim that nobody has an account.
@@ -306,7 +276,7 @@ describe('a grant to an email with no account', () => {
     const BOT = { name: 'release-helper', email: 'release-helper@agent.hexis' };
     h = await makeHarness({ kbPeople: [KNOWN, BOT], accounts: [KNOWN.email, BOT.email], bots: [BOT.email] });
     const body = (await (
-      await fetch(`${h.baseUrl}/api/workspace/${encodeURIComponent(WS)}/access/suggest?q=${encodeURIComponent('re')}`)
+      await fetch(`${h!.baseUrl}/api/workspace/${encodeURIComponent(WS)}/access/suggest?q=${encodeURIComponent('re')}`)
     ).json()) as { people: { email: string }[]; bots: { email: string }[] };
     expect(body.people.map((p) => p.email)).toContain(KNOWN.email);
     expect(body.people.map((p) => p.email)).not.toContain(BOT.email);
@@ -321,7 +291,7 @@ describe('a grant to an email with no account', () => {
       bots: [BOT, RETIRED],
     });
     const body = (await (
-      await fetch(`${h.baseUrl}/api/workspace/${encodeURIComponent(WS)}/access/suggest?q=release`)
+      await fetch(`${h!.baseUrl}/api/workspace/${encodeURIComponent(WS)}/access/suggest?q=release`)
     ).json()) as { bots: { email: string }[] };
     expect(body.bots.map((b) => b.email)).toEqual([BOT]);
   });
@@ -331,7 +301,7 @@ describe('a grant to an email with no account', () => {
     h = await makeHarness({ kbPeople: [KNOWN, BOT], accounts: [KNOWN.email, BOT.email], bots: [BOT.email] });
     const ask = async (q: string) =>
       (await (
-        await fetch(`${h.baseUrl}/api/workspace/${encodeURIComponent(WS)}/access/suggest?q=${encodeURIComponent(q)}`)
+        await fetch(`${h!.baseUrl}/api/workspace/${encodeURIComponent(WS)}/access/suggest?q=${encodeURIComponent(q)}`)
       ).json()) as { people: { email: string }[]; accountsKnown: boolean };
     const typed = await ask(BOT.email);
     expect(typed.people.map((p) => p.email)).not.toContain(BOT.email);
@@ -355,7 +325,7 @@ describe('a grant to an email with no account', () => {
 
     const body = (await (
       await fetch(
-        `${h.baseUrl}/api/workspace/${encodeURIComponent(WS)}/access/suggest?q=${encodeURIComponent(EXACT.email)}`,
+        `${h!.baseUrl}/api/workspace/${encodeURIComponent(WS)}/access/suggest?q=${encodeURIComponent(EXACT.email)}`,
       )
     ).json()) as { people: { email: string; hasAccount: boolean }[]; accountsKnown?: boolean };
 

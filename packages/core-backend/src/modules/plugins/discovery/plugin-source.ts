@@ -1,4 +1,4 @@
-import type { WalkListener } from '../../../shared/fs.contract.js';
+import type { IFsProbe, ITreeWalker } from '../../../shared/fs.contract.js';
 
 /**
  * Plugin DISCOVERY as an interface — the one seam between "what a plugin is
@@ -39,17 +39,15 @@ export interface DiscoveredPlugin {
   relFolder: string;
   /** A personal folder (`Plugins/personal/<email part>-<id>`, or a legacy `Plugins/personal-<id>`): a place, not a plugin. */
   personal: boolean;
-  /**
-   * Whether the plugin EXISTS by the index's rule. Native: its folder carries
-   * an `access.md` (a bare directory is a ghost git left behind). Dialect:
-   * always — the bundle file is the existence.
-   */
-  exists: boolean;
   /** The Agent Plugins manifest, parsed (a dialect synthesises one). Null when absent or unparsable. */
   manifest: Record<string, unknown> | null;
   /** The manifest's raw text, for readers that want the extension block verbatim (native only). */
   manifestText: string | null;
-  /** Repo-relative roots the plugin LINKS skills from — a skill folder or a folder of skills. */
+  /**
+   * What the plugin LINKS: skill ids for this platform's manifest
+   * (`linksAreManaged`), folder paths a bundle names (a skill folder or a
+   * folder of skills). The link index resolves both to skills.
+   */
   linkedRoots: string[];
   /** The `mcpServers` map of the plugin's `mcp.json`, parsed; null when it has none. */
   mcpServers: Record<string, unknown> | null;
@@ -103,23 +101,25 @@ export interface Discovery {
   claimed: string[];
 }
 
-/** What one walk yields when discovery shares it: the plugins, and every hole the walk met anywhere. */
-export interface PluginSourceWalk {
-  discovery: Discovery;
-  /** Every folder the walk could not list, repo-relative — under the plugins root or anywhere else. */
-  holes: string[];
+/**
+ * A space, as a place to look for plugins. A space has no plugins root: its
+ * whole folder is walked, and a plugin is any folder below it that carries
+ * a manifest.
+ */
+export interface SpaceToDiscover {
+  /** The space's folder from the repository's root; `''` is the whole repository. */
+  folder: string;
+  /** How the tree is read when it has no working copy. Absent: from the disk. */
+  files?: ITreeWalker & IFsProbe;
 }
 
 export interface PluginSource {
   /** A short name for logs and the settings screen. */
   readonly dialect: string;
-  /** Enumerate the plugins in a KB checkout. Never throws: a broken tree yields warnings. */
-  discover(kbRoot: string): Promise<Discovery>;
   /**
-   * Discover while driving other listeners from the SAME walk — a writer
-   * that needs plugins and grant files alike reads the tree once, and sees
-   * one set of holes. Optional: a source that cannot share its walk is
-   * discovered on its own and the caller walks separately.
+   * Enumerate the plugins of a space whose repository's tree is at `kbRoot`.
+   * Paths are from the repository's root. Never throws: a broken tree yields
+   * warnings.
    */
-  walkWith?(kbRoot: string, listeners: readonly WalkListener[]): Promise<PluginSourceWalk>;
+  discover(kbRoot: string, space: SpaceToDiscover): Promise<Discovery>;
 }

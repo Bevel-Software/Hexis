@@ -34,7 +34,7 @@ export const fakeAuth: RequestHandler = (req, _res, next) => {
   if (email) req.userEmail = email;
   // The agent the credential connects as, as the real middleware sets it.
   const agentPath = req.headers['x-test-agent-path'] as string | undefined;
-  if (agentPath) req.mcpAgentPath = agentPath;
+  if (agentPath) req.mcpConnectionChoice = { botUserId: null, agentPath };
   // The credential kind the real middleware would have recognised, when a
   // suite needs one (the page header is a session's alone).
   const kind = req.headers['x-test-kind'] as McpCallerKind | undefined;

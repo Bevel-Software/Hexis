@@ -21,7 +21,7 @@ describe('GET /admin/groups', () => {
   });
 
   async function start(email: string, isAdmin: boolean) {
-    const getRoster = vi.fn(async (viewer: string) => ({ viewer, groups: [] }));
+    const getRoster = vi.fn(async () => ({ mode: 'manual', groups: [] }));
     const getUserById = vi.fn(async () => {
       throw new Error('users table unavailable');
     });
@@ -48,8 +48,8 @@ describe('GET /admin/groups', () => {
     const { url, getRoster, getUserById } = await start('admin@x.io', true);
     const res = await fetch(url);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ viewer: 'admin@x.io', groups: [] });
-    expect(getRoster).toHaveBeenCalledWith('admin@x.io');
+    expect(await res.json()).toEqual({ mode: 'manual', groups: [] });
+    expect(getRoster).toHaveBeenCalledTimes(1);
     expect(getUserById).not.toHaveBeenCalled();
   });
 

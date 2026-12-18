@@ -5,12 +5,11 @@ import type { AuthUser, IGitService, IVersionControlService } from '@bevel-softw
 import { suggestionsBranchPrefixFor } from '@bevel-software/platform-shared';
 import { logger } from '../../shared/logging.js';
 import { TokenCrypto } from '../../shared/token-crypto.js';
-import { workspaceIdForBranch } from '../../shared/workspace-id.js';
-import type { KbContext } from '../../shared/kb-context.js';
+import { siblingBranchRef } from '../../shared/workspace-id.js';
+import type { ReleasedPlaces } from '../spaces/index.js';
 import type { IAccessControl } from '../access/index.js';
 import { changeRequestLink, changeRequestLinkBase } from '../version-control/index.js';
 import type { FileReaderRegistry } from '../workspace/index.js';
-import type { WriteValidator } from '../kb-fs/index.js';
 import type {
   EmbedAuthPort,
   EmbedFileView,
@@ -138,7 +137,8 @@ export class EmbedService implements IEmbedService {
 
   constructor(
     private readonly config: EmbedConfig,
-    private readonly kb: KbContext,
+    /** Where a page's path is kept: its space's repository, on that repository's default branch. */
+    private readonly places: Pick<ReleasedPlaces, 'of'>,
     private readonly workspaceService: EmbedWorkspacePort,
     private readonly accessControl: IAccessControl,
     private readonly authService: EmbedAuthPort,
@@ -146,13 +146,6 @@ export class EmbedService implements IEmbedService {
     private readonly gitService: IGitService,
     private readonly accountLinks: IAccountLinkService,
     private readonly readers: FileReaderRegistry,
-    /**
-     * The pre-disk write gate every other write surface runs — the file
-     * editor's and the agent tools' `roles.yaml` validity check. An embed
-     * save or proposal writes through `workspaceService.writeFile`, which
-     * puts bytes on disk without one, so the gate is asked here first.
-     */
-    private readonly validateWrite: WriteValidator,
     /** Seals the path and heading inside a token: {@link createEmbedSealCrypto}. */
     private readonly sealCrypto: EmbedSealCipher,
     /** See {@link EmbedNodeIdResolver} — core has none, so core refuses an id reference. */
@@ -269,14 +262,16 @@ export class EmbedService implements IEmbedService {
     return `${this.config.publicFrontendUrl}/`;
   }
 
-  /** A file's address in the app — what a link opens in a new tab. */
-  appUrlFor(repoRelative: string, slug?: string): string {
-    const wsPath = [this.config.kbDirName, ...repoRelative.split('/')]
-      .map(encodeURIComponent)
-      .join('/');
-    const branch = encodeURIComponent(this.kb.defaultBranch);
+  /**
+   * A file's address in the app — what a link opens in a new tab: the app of
+   * its space, then the space path (D102). A path in no space opens the home.
+   */
+  appUrlFor(spacePath: string, slug?: string): string {
+    const space = this.places.of(spacePath).space;
+    if (!space) return this.appHomeUrl();
+    const app = space.app === 'skills' ? 'skills-and-tools' : 'knowledge';
     const anchor = slug ? `#${encodeURIComponent(slug)}` : '';
-    return `${this.config.publicFrontendUrl}/workspace/${branch}/${wsPath}${anchor}`;
+    return `${this.config.publicFrontendUrl}/${app}/${spacePath.split('/').map(encodeURIComponent).join('/')}${anchor}`;
   }
 
   // ── read ───────────────────────────────────────────────────────────────────
@@ -302,17 +297,18 @@ export class EmbedService implements IEmbedService {
         linkUrl: linkPage,
         appUrl: this.appHomeUrl(),
         kbDirName: this.config.kbDirName,
-        branch: this.kb.defaultBranch,
+        branch: '',
         content: '',
       };
     }
     const reader = this.readers.readerFor(claims.repoRelative);
+    const at = this.placeOf(claims.repoRelative);
     const base: EmbedPageView = {
       nodeName: nodeNameFor(claims.repoRelative),
       repoRelative: claims.repoRelative,
-      workspacePath: this.wsPathFor(claims.repoRelative),
+      workspacePath: at.wsPath,
       kbDirName: this.config.kbDirName,
-      branch: this.kb.defaultBranch,
+      branch: at.branch,
       appUrl: this.appUrlFor(claims.repoRelative, claims.slug),
       ...(claims.slug ? { heading: claims.slug } : {}),
       content: '',
@@ -376,8 +372,8 @@ export class EmbedService implements IEmbedService {
     if (target !== claims.repoRelative && !this.isAsset(target)) {
       throw new EmbedAccessError('This view shows one page; another page opens in the app');
     }
-    const workspaceId = this.defaultWorkspaceId();
-    if (!(await this.accessControl.canRead(workspaceId, user.email, target))) {
+    const at = this.placeOf(target);
+    if (!(await this.accessControl.canRead(at.workspaceId, user.email, at.path))) {
       throw new EmbedAccessError(`You don't have permission to read "${target}".`);
     }
     return { bytes: await this.readFileBytes(target), path: target };
@@ -386,13 +382,8 @@ export class EmbedService implements IEmbedService {
   // ── write ──────────────────────────────────────────────────────────────────
 
   async acquireLock(token: string): Promise<EmbedLockResult> {
-    const { user, wsPath } = await this.requireEditor(token);
-    const result = await this.versionControlService.acquireLock(
-      this.defaultWorkspaceId(),
-      this.kb.defaultBranch,
-      wsPath,
-      user,
-    );
+    const { user, at } = await this.requireEditor(token);
+    const result = await this.versionControlService.acquireLock(at.workspaceId, at.branch, at.wsPath, user);
     return result.acquired
       ? { acquired: true }
       : { acquired: false, holderName: result.lock.holderName };
@@ -402,8 +393,7 @@ export class EmbedService implements IEmbedService {
     const claims = this.verifyToken(token);
     const { user, canWrite } = await this.resolveIdentity(claims);
     if (!user) return; // nothing held — nothing to keep alive
-    const workspaceId = this.defaultWorkspaceId();
-    const wsPath = this.wsPathFor(claims.repoRelative);
+    const { workspaceId, branch, wsPath } = this.placeOf(claims.repoRelative);
     // Write access is asked again on every renewal: the token outlives the
     // permission it was minted under, and a writer who lost it must not keep
     // a lock alive that shuts out the people who still have it. The lock
@@ -412,31 +402,24 @@ export class EmbedService implements IEmbedService {
     // file shut to the writers who still have access until the TTL. Letting
     // go takes no access — the version-control service releases only a lock this user holds.
     if (!canWrite) {
-      await this.versionControlService.releaseLockNoCommit(workspaceId, this.kb.defaultBranch, wsPath, user);
+      await this.versionControlService.releaseLockNoCommit(workspaceId, branch, wsPath, user);
       throw new EmbedAccessError();
     }
-    await this.versionControlService.heartbeatLock(workspaceId, this.kb.defaultBranch, wsPath, user);
+    await this.versionControlService.heartbeatLock(workspaceId, branch, wsPath, user);
   }
 
   async cancel(token: string): Promise<void> {
     const claims = this.verifyToken(token);
     const { user } = await this.resolveIdentity(claims);
     if (!user) return;
-    await this.versionControlService.releaseLockNoCommit(
-      this.defaultWorkspaceId(),
-      this.kb.defaultBranch,
-      this.wsPathFor(claims.repoRelative),
-      user,
-    );
+    const { workspaceId, branch, wsPath } = this.placeOf(claims.repoRelative);
+    await this.versionControlService.releaseLockNoCommit(workspaceId, branch, wsPath, user);
   }
 
   async save(token: string, content: string): Promise<void> {
-    const { claims, user, wsPath } = await this.requireEditor(token);
+    const { claims, user, at } = await this.requireEditor(token);
     await this.assertTextEditable(claims.repoRelative);
-    // The write gate before the lock: a text the gate refuses (a `roles.yaml`
-    // that would not parse) never takes a lock it has nothing to write under.
-    await this.validateWrite(wsPath, content);
-    const workspaceId = this.defaultWorkspaceId();
+    const { workspaceId, branch, wsPath } = at;
     // Bytes reach the disk ONLY under a lock this viewer holds. ASK who holds
     // it rather than acquiring again: `acquire` is strict and refuses a live
     // lock even to its own holder (so an agent sharing the user id cannot
@@ -446,15 +429,15 @@ export class EmbedService implements IEmbedService {
     // hidden past the TTL — takes it again if it is free, and is refused if
     // somebody else took it: writing first and finding out at the release
     // would leave their text on disk under the other editor's lock.
-    await this.ensureHoldsLock(workspaceId, wsPath, user);
+    await this.ensureHoldsLock(workspaceId, branch, wsPath, user);
     try {
       await this.workspaceService.writeFile(workspaceId, wsPath, content);
       // Release commits + pushes the on-disk bytes through the background
       // queue — the same path the app's file page takes out of edit mode.
-      await this.versionControlService.releaseLock(workspaceId, this.kb.defaultBranch, wsPath, user);
+      await this.versionControlService.releaseLock(workspaceId, branch, wsPath, user);
     } catch (err) {
       await this.versionControlService
-        .releaseLockNoCommit(workspaceId, this.kb.defaultBranch, wsPath, user)
+        .releaseLockNoCommit(workspaceId, branch, wsPath, user)
         .catch((cleanupErr) => {
           // Best-effort cleanup failed — say so, so a stuck lock is
           // diagnosable, then rethrow the save's own error below.
@@ -502,12 +485,10 @@ export class EmbedService implements IEmbedService {
     // has to be text too — a PDF, an image or bytes under a markdown name
     // are refused here as they are on Save, not committed as text.
     await this.assertTextEditable(claims.repoRelative);
-    const wsPath = this.wsPathFor(claims.repoRelative);
-    // The same write gate as a save, before a branch is made for the text: a
-    // proposal is a commit, and a commit of an unparseable `roles.yaml` is
-    // exactly what the gate exists to keep out of the repository.
-    await this.validateWrite(wsPath, content);
-    const branch = `${suggestionsBranchPrefixFor({ email: user.email, id: user.id })}knowledge`;
+    const at = this.placeOf(claims.repoRelative);
+    const wsPath = at.wsPath;
+    // The person's suggestions branch in the repository that keeps the page.
+    const branch = siblingBranchRef(at.branch, `${suggestionsBranchPrefixFor({ email: user.email, id: user.id })}knowledge`);
     // Create the branch when it is not there yet; an existing one is reused,
     // which is what bundles a person's proposals into one request. Asked of
     // ORIGIN first: a second proposal finds the branch already pushed, and
@@ -516,9 +497,9 @@ export class EmbedService implements IEmbedService {
     // Created through the version-control service, under its branch-lifecycle lock,
     // as every branch the app creates is: creating one is the one operation
     // that can bring a "gone" branch back under a retirement's feet.
-    if (!(await this.gitService.remoteBranchExists(this.defaultWorkspaceId(), branch))) {
+    if (!(await this.gitService.remoteBranchExists(at.workspaceId, branch))) {
       await this.versionControlService
-        .createBranch(this.defaultWorkspaceId(), branch, this.kb.defaultBranch)
+        .createBranch(at.workspaceId, branch, at.branch)
         .catch((err: unknown) => {
           if (err instanceof Error && /already exists|non-fast-forward|fetch first/i.test(err.message)) return;
           throw err;
@@ -549,7 +530,7 @@ export class EmbedService implements IEmbedService {
     try {
       const created = await this.versionControlService.openChangeRequest(workspace.id, user, {
         sourceBranch: branch,
-        targetBranch: this.kb.defaultBranch,
+        targetBranch: at.branch,
         title: `Changes from ${user.name}. Knowledge`,
       });
       return {
@@ -599,25 +580,24 @@ export class EmbedService implements IEmbedService {
    * keep it when they already do, take it when nobody does (an expired row
    * reads as none), refuse with the holder's name when somebody else does.
    */
-  private async ensureHoldsLock(workspaceId: string, wsPath: string, user: AuthUser): Promise<void> {
-    const branch = this.kb.defaultBranch;
+  private async ensureHoldsLock(workspaceId: string, branch: string, wsPath: string, user: AuthUser): Promise<void> {
     const current = await this.versionControlService.getLock(workspaceId, branch, wsPath);
     if (current) {
-      // A coordination hold grants no write authority, so it is not "ours"
-      // for a save even when the id matches.
-      if (current.holderUserId === user.id && current.mode !== 'coordination') return;
+      if (current.holderUserId === user.id) return;
       throw new EmbedLockedError(current.holderName);
     }
     const taken = await this.versionControlService.acquireLock(workspaceId, branch, wsPath, user);
     if (!taken.acquired) throw new EmbedLockedError(taken.lock.holderName);
   }
 
-  private defaultWorkspaceId(): string {
-    return workspaceIdForBranch(this.kb.defaultBranch);
-  }
-
-  private wsPathFor(repoRelative: string): string {
-    return `${this.config.kbDirName}/${repoRelative}`;
+  /**
+   * Where a page's space path is kept: the default-branch workspace of its
+   * space's repository, that branch, the path from the repository's root,
+   * and the workspace path the file routes take.
+   */
+  private placeOf(spacePath: string): { workspaceId: string; branch: string; path: string; wsPath: string } {
+    const place = this.places.of(spacePath);
+    return { workspaceId: place.wsId, branch: place.branch, path: place.path, wsPath: `${this.config.kbDirName}/${place.path}` };
   }
 
   /**
@@ -636,13 +616,14 @@ export class EmbedService implements IEmbedService {
    */
   private async requireEditor(
     token: string,
-  ): Promise<{ claims: EmbedClaims; user: AuthUser; wsPath: string }> {
+  ): Promise<{ claims: EmbedClaims; user: AuthUser; at: ReturnType<EmbedService['placeOf']> }> {
     const claims = this.verifyToken(token);
     const { user, canWrite } = await this.resolveIdentity(claims);
     if (!user) throw new EmbedAccessError('Link your account to edit');
     if (!canWrite) throw new EmbedAccessError();
-    await this.workspaceService.getOrCreateForBranch(this.kb.defaultBranch);
-    return { claims, user, wsPath: this.wsPathFor(claims.repoRelative) };
+    const at = this.placeOf(claims.repoRelative);
+    await this.workspaceService.getOrCreateForBranch(at.branch);
+    return { claims, user, at };
   }
 
   async viewerOf(token: string): Promise<EmbedViewer> {
@@ -663,12 +644,11 @@ export class EmbedService implements IEmbedService {
     // admin has since switched off reads, saves and proposes nothing, and is
     // told what every other door tells that person.
     if (!(await this.authService.isActive(userId))) throw new EmbedAccessError(ACCOUNT_DEACTIVATED_MESSAGE);
-    const workspaceId = this.defaultWorkspaceId();
-    const canRead = await this.accessControl.canRead(workspaceId, user.email, claims.repoRelative);
+    const { workspaceId, path } = this.placeOf(claims.repoRelative);
+    const canRead = await this.accessControl.canRead(workspaceId, user.email, path);
     // Write implies read in the access resolver; the `canRead &&` guard pins
     // that here, so no caller can see canWrite without canRead.
-    const canWrite =
-      canRead && (await this.accessControl.canWrite(workspaceId, user.email, claims.repoRelative));
+    const canWrite = canRead && (await this.accessControl.canWrite(workspaceId, user.email, path));
     return { linked: true, user, canRead, canWrite };
   }
 
@@ -685,18 +665,18 @@ export class EmbedService implements IEmbedService {
 
   /** The typed 404 of {@link readFileBytes}, for a reference, without reading a byte. */
   private async assertExists(repoRelative: string): Promise<void> {
-    const workspaceId = this.defaultWorkspaceId();
-    await this.workspaceService.getOrCreateForBranch(this.kb.defaultBranch);
-    if (!(await this.workspaceService.isFile(workspaceId, this.wsPathFor(repoRelative)))) {
-      throw new EmbedNodeNotFoundError(`${repoRelative} doesn't exist on ${this.kb.defaultBranch}`);
+    const { workspaceId, branch, wsPath } = this.placeOf(repoRelative);
+    await this.workspaceService.getOrCreateForBranch(branch);
+    if (!(await this.workspaceService.isFile(workspaceId, wsPath))) {
+      throw new EmbedNodeNotFoundError(`${repoRelative} doesn't exist`);
     }
   }
 
   private async readFileBytes(repoRelative: string): Promise<Buffer> {
-    const workspaceId = this.defaultWorkspaceId();
-    await this.workspaceService.getOrCreateForBranch(this.kb.defaultBranch);
+    const { workspaceId, branch, wsPath } = this.placeOf(repoRelative);
+    await this.workspaceService.getOrCreateForBranch(branch);
     try {
-      const read = await this.workspaceService.readFileBinary(workspaceId, this.wsPathFor(repoRelative));
+      const read = await this.workspaceService.readFileBinary(workspaceId, wsPath);
       return Buffer.isBuffer(read) ? read : Buffer.from(read);
     } catch (err) {
       // A missing file is a bad or stale reference, not a server fault —
@@ -704,9 +684,7 @@ export class EmbedService implements IEmbedService {
       // showing a 500. Everything else (EACCES, EIO, …) stays unexpected.
       const code = (err as NodeJS.ErrnoException)?.code;
       if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR') {
-        throw new EmbedNodeNotFoundError(
-          `${repoRelative} doesn't exist on ${this.kb.defaultBranch}`,
-        );
+        throw new EmbedNodeNotFoundError(`${repoRelative} doesn't exist`);
       }
       throw err;
     }

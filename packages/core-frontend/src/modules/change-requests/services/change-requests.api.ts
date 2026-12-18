@@ -5,7 +5,7 @@ import type {
 } from '@bevel-software/platform-shared';
 import { authFetch } from '../../../lib/api';
 import { handleApiResponse } from '../../git';
-import { getOrCreateWorkspace, readFile } from '../../workspace';
+import { openBranch, readFile } from '../../workspace';
 import { BranchUnavailableError } from '../utils/readFailure';
 
 /**
@@ -80,9 +80,9 @@ export async function removeFolderFromChangeRequests(folder: string): Promise<Fo
  * could not be opened.
  */
 export async function readFileOnBranch(branch: string, repoRelativePath: string): Promise<string> {
-  let workspace: Awaited<ReturnType<typeof getOrCreateWorkspace>>['workspace'];
+  let workspace: Awaited<ReturnType<typeof openBranch>>['workspace'];
   try {
-    ({ workspace } = await getOrCreateWorkspace(branch));
+    ({ workspace } = await openBranch(branch));
   } catch (err: unknown) {
     throw new BranchUnavailableError(branch, err);
   }

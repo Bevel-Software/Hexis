@@ -131,15 +131,25 @@ type EligibilityByPath = Record<
   }
 >;
 
-function makeAccessControl(byPath: EligibilityByPath): IAccessControl {
+function makeAccessControl(byPath: EligibilityByPath, admins: string[] = []): IAccessControl {
+  /** Whether `email` may write `path`, by the live rules this stub stands for. */
+  const mayWrite = (email: string, path: string): boolean => {
+    const e = byPath[path];
+    if (!e) return false;
+    const canonicalEmail = email.trim().toLowerCase();
+    if ((e.excludedEmails ?? []).map((x) => x.toLowerCase()).includes(canonicalEmail)) return false;
+    if (e.roles.includes('everyone')) return true;
+    return e.emails.map((x) => x.toLowerCase()).includes(canonicalEmail);
+  };
   return {
     isBot: () => false,
-    canWrite: async () => false,
-    canWriteBatch: async () => new Map(),
+    // Who is an admin is a fact about the person, not about a file.
+    isAdmin: async (email: string) => admins.includes(email.trim().toLowerCase()),
+    canWrite: async (_ws: string, email: string, path: string) => mayWrite(email, path),
+    canWriteBatch: async (_ws: string, email: string, paths: string[]) => new Map(paths.map((p) => [p, mayWrite(email, p)])),
     canRead: async () => true,
     canReadBatch: async () => new Map(),
     eligibleReaders: async () => ({ restricted: false, roles: [], users: [] }),
-    canReadAtRef: async () => null,
     canDownload: async () => false,
     canOwner: async () => false,
     eligibleOwners: async () => ({ roles: [], users: [] }),
@@ -148,18 +158,7 @@ function makeAccessControl(byPath: EligibilityByPath): IAccessControl {
     eligibleWriterEmails: async () => new Map(),
     eligibleOwnerEmails: async () => new Map(),
     grantSources: async () => ({}),
-    invalidate: () => {},
-    canWriteAtRef: async (_ws, _ref, email, path) => {
-      const e = byPath[path];
-      if (!e) return null;
-      const canonicalEmail = email.trim().toLowerCase();
-      if ((e.excludedEmails ?? []).map((x) => x.toLowerCase()).includes(canonicalEmail)) return false;
-      if (e.roles.includes('everyone')) return true;
-      return e.emails.map((x) => x.toLowerCase()).includes(canonicalEmail);
-    },
-    canWriteBatchAtRef: async () => null,
-    eligibleWritersAtRef: async () => null,
-    eligibleWritersForPathsAtRef: async (_ws, _ref, paths) => {
+    eligibleWritersForPaths: async (_ws: string, paths: string[]) => {
       const result = new Map<
         string,
         {
@@ -186,11 +185,16 @@ function makeAccessControl(byPath: EligibilityByPath): IAccessControl {
     },
     findEmailByHash: async () => null,
     kbPrincipals: async () => ({ plugins: [], people: [] }),
-    validateRolesYaml: () => ({ ok: true }),
-  };
+  } as unknown as IAccessControl;
 }
 
-function makeService(rows: ApprovalRow[], byPath: EligibilityByPath, access: IAccessControl = makeAccessControl(byPath)) {
+function makeService(
+  rows: ApprovalRow[],
+  byPath: EligibilityByPath,
+  access: IAccessControl = makeAccessControl(byPath),
+  admins: string[] = [],
+) {
+  if (admins.length > 0) access = makeAccessControl(byPath, admins);
   const workspace = {
     ensureRemotesFetched: vi.fn(async () => undefined),
     getOrCreateForBranch: vi.fn(async () => ({ id: 'ws-base' })),
@@ -261,8 +265,8 @@ describe('ChangeRequestReviewService.getApprovalStates', () => {
   it('a failed eligibility lookup is marked unresolved, not "outside the gate"', async () => {
     const failing: IAccessControl = {
       ...makeAccessControl({}),
-      eligibleWritersForPathsAtRef: async () => {
-        throw new Error('git show timed out');
+      eligibleWritersForPaths: async () => {
+        throw new Error('the rules could not be read');
       },
     };
     const svc = makeService([], {}, failing);
@@ -363,7 +367,7 @@ describe('ChangeRequestReviewService.getApprovalStates', () => {
     const access: IAccessControl = {
       ...makeAccessControl({ 'Knowledge/Foo.md': EVERYONE_ELIGIBLE }),
       isBot: (email) => email === BOT_EMAIL,
-      canWriteBatchAtRef: async (_ws, _ref, email, paths) =>
+      canWriteBatch: async (_ws, email, paths) =>
         new Map(paths.map((p) => [p, email === BOT_EMAIL && botMayWrite])),
     };
     const svc = makeService(
@@ -487,7 +491,7 @@ describe('ChangeRequestReviewService.getApprovalStates', () => {
     const svc = makeService([], {
       'Knowledge/Foo.md': ALICE_ELIGIBLE,
       'assets/shot.png': ALICE_ELIGIBLE,
-      'roles.yaml': ALICE_ELIGIBLE,
+      'settings.yaml': ALICE_ELIGIBLE,
       'Knowledge/Ops/Makefile': ALICE_ELIGIBLE,
     });
     const states = await svc.getApprovalStates(
@@ -495,7 +499,7 @@ describe('ChangeRequestReviewService.getApprovalStates', () => {
       [
         file({ path: 'Knowledge/Foo.md' }),
         file({ path: 'assets/shot.png', isBinary: true }),
-        file({ path: 'roles.yaml' }),
+        file({ path: 'settings.yaml' }),
         file({ path: 'Knowledge/Ops/Makefile' }),
         file({ path: 'assets/unowned.bin', isBinary: true }),
       ],
@@ -618,20 +622,18 @@ describe('ChangeRequestReviewService.getApprovalStates', () => {
 });
 
 /**
- * End-to-end privilege-escalation regression. A non-admin who edits roles.yaml
- * on a feature branch and opens a change request to a protected branch must NOT
- * be able to merge it without an admin approval/bypass. Before the fix,
- * roles.yaml (not a `.md` file) was excluded from the approval gate, so a
- * roles.yaml-only change request produced zero warnings, the admin bypass check
- * (gated on `warnings.length > 0`) never ran, and `mergePr` shelled `gh pr
- * merge` unguarded — landing the attacker's Admin grant on the protected branch.
+ * A change to a file that is not Markdown, which only an admin may write,
+ * binds the gate like any other: someone who may not write it cannot merge
+ * the request without an approval, and cannot bypass the gate either. (The
+ * gate once left such files out, so a request changing only one of them had
+ * no warning and the bypass check never ran.)
  *
  * These tests drive the real path: getApprovalStates (eligibility resolved
- * against origin/<base>, the OLD roles.yaml) → evaluateMergeGate → mergePr. The
- * security property is that mergePr REFUSES before ever invoking `gh`, so we
- * assert on the thrown error — `gh` is never reached.
+ * against origin/<base>) → evaluateMergeGate → mergePr. The property is that
+ * mergePr REFUSES before the merge is ever invoked, so we assert on the
+ * thrown error.
  */
-describe('mergePr — roles.yaml privilege-escalation guard', () => {
+describe('mergePr — a file only an admin may write', () => {
   beforeEach(() => {
     mergeChangeRequestMock.mockClear();
   });
@@ -643,22 +645,24 @@ describe('mergePr — roles.yaml privilege-escalation guard', () => {
   const BASE = 'current-company-state';
   const ATTACKER = { id: 'u-mallory', name: 'Mallory', email: 'mallory@bevel.software' };
   const ADMIN = { id: 'u-alice', name: 'Alice', email: 'alice@bevel.software' };
-  // Eligibility is resolved against origin/<base> — the OLD roles.yaml — where
-  // only the real admin (Alice) can write roles.yaml. The attacker is not in it.
+  // Eligibility is resolved against origin/<base>, where only the admin
+  // (Alice) can write the file. The attacker is not in it.
+  const FILE = 'settings.yaml';
   const ADMIN_ONLY = {
     roles: ['Admin'],
     users: [] as { name: string; email: string }[],
     emails: ['alice@bevel.software'],
   };
+  const gated = () => makeService([], { [FILE]: ADMIN_ONLY }, undefined, [ADMIN.email]);
 
   async function approvalsFor(
     svc: ReturnType<typeof makeService>,
     actorEmail: string,
   ) {
-    // No approval rows: nobody has approved the roles.yaml change yet.
+    // No approval rows: nobody has approved the change yet.
     return svc.getApprovalStates(
       1,
-      [file({ path: 'roles.yaml' })],
+      [file({ path: FILE })],
       HEAD,
       BASE,
       null,
@@ -667,10 +671,10 @@ describe('mergePr — roles.yaml privilege-escalation guard', () => {
     );
   }
 
-  it('blocks a non-admin merging a roles.yaml-only change request (no bypass)', async () => {
-    const svc = makeService([], { 'roles.yaml': ADMIN_ONLY });
+  it('blocks a non-admin merging a change request that changes only that file (no bypass)', async () => {
+    const svc = gated();
     const approvals = await approvalsFor(svc, ATTACKER.email);
-    // The roles.yaml change is now gate-relevant and unapproved → a warning.
+    // The change is gate-relevant and unapproved → a warning.
     expect(approvals[0].isApproved).toBe(false);
 
     await expect(
@@ -679,8 +683,8 @@ describe('mergePr — roles.yaml privilege-escalation guard', () => {
     expect(mergeChangeRequestMock).not.toHaveBeenCalled();
   });
 
-  it('refuses bypass for a non-admin (BypassAuthError, gh never reached)', async () => {
-    const svc = makeService([], { 'roles.yaml': ADMIN_ONLY });
+  it('refuses bypass for a non-admin (BypassAuthError, the merge never reached)', async () => {
+    const svc = gated();
     const approvals = await approvalsFor(svc, ATTACKER.email);
 
     await expect(
@@ -692,11 +696,10 @@ describe('mergePr — roles.yaml privilege-escalation guard', () => {
   });
 
   it('lets a real admin bypass the warning and reach the merge', async () => {
-    const svc = makeService([], { 'roles.yaml': ADMIN_ONLY });
+    const svc = gated();
     const approvals = await approvalsFor(svc, ADMIN.email);
 
-    // The admin authority check (canWriteAtRef on roles.yaml at origin/<base>)
-    // passes for Alice, so mergePr clears the gate and performs the local merge.
+    // The admin check passes for Alice, so mergePr clears the gate and performs the local merge.
     const result = await svc.mergePr(
       1, ADMIN, HEAD, approvals, 'open', 'Promote Mallory', BASE, 'ws-1', { bypass: true },
     );
@@ -725,10 +728,9 @@ describe('merge gate — every file type', () => {
   const ADMIN = { id: 'u-alice', name: 'Alice', email: 'alice@bevel.software' };
   const OWNER = { id: 'u-olga', name: 'Olga', email: 'olga@bevel.software' };
   const AUTHOR = { id: 'u-mallory', name: 'Mallory', email: 'mallory@bevel.software' };
-  // Olga owns every Knowledge file; only Alice can write roles.yaml (admin).
+  // Olga owns every Knowledge file; Alice is the admin.
   const OWNED = { roles: ['Finance'], users: [], emails: [OWNER.email] };
   const ELIGIBILITY = {
-    'roles.yaml': { roles: ['Admin'], users: [], emails: [ADMIN.email] },
     'Knowledge/Ops/Makefile': OWNED,
     'Knowledge/Finance/report.pdf': OWNED,
     'Knowledge/Foo.md': OWNED,
@@ -759,7 +761,7 @@ describe('merge gate — every file type', () => {
   for (const [kind, files] of Object.entries(KINDS)) {
     describe(`${kind} request`, () => {
       it('without approvals: not mergeable, every file named, plain merge refused', async () => {
-        const svc = makeService([], ELIGIBILITY);
+        const svc = makeService([], ELIGIBILITY, undefined, [ADMIN.email]);
         const approvals = await svc.getApprovalStates(1, [...files], HEAD, BASE, null, 'ws-1');
         const gate = svc.evaluateMergeGate({ prNumber: 1, state: 'open', approvals });
 
@@ -779,7 +781,7 @@ describe('merge gate — every file type', () => {
       });
 
       it('with approvals: mergeable, no reasons, merges without bypass', async () => {
-        const svc = makeService(approvalRows(files), ELIGIBILITY);
+        const svc = makeService(approvalRows(files), ELIGIBILITY, undefined, [ADMIN.email]);
         const approvals = await svc.getApprovalStates(1, [...files], HEAD, BASE, null, 'ws-1');
         const gate = svc.evaluateMergeGate({ prNumber: 1, state: 'open', approvals });
         expect(gate).toEqual({ mergeable: true, reasons: [], warnings: [] });
@@ -793,7 +795,7 @@ describe('merge gate — every file type', () => {
       });
 
       it('with the bypass: an admin merges past the missing approvals, recorded in the commit', async () => {
-        const svc = makeService([], ELIGIBILITY);
+        const svc = makeService([], ELIGIBILITY, undefined, [ADMIN.email]);
         const approvals = await svc.getApprovalStates(1, [...files], HEAD, BASE, null, 'ws-1');
 
         await svc.mergePr(1, ADMIN, HEAD, approvals, 'open', 'Update', BASE, 'ws-1', { bypass: true });
@@ -808,7 +810,7 @@ describe('merge gate — every file type', () => {
       });
 
       it('with the bypass: a non-admin is refused', async () => {
-        const svc = makeService([], ELIGIBILITY);
+        const svc = makeService([], ELIGIBILITY, undefined, [ADMIN.email]);
         const approvals = await svc.getApprovalStates(1, [...files], HEAD, BASE, null, 'ws-1');
 
         await expect(
@@ -821,7 +823,7 @@ describe('merge gate — every file type', () => {
 
   it('a partly approved mix names only the unapproved files, and bypass records only those', async () => {
     const files = KINDS.mixed;
-    const svc = makeService(approvalRows([files[2]]), ELIGIBILITY);
+    const svc = makeService(approvalRows([files[2]]), ELIGIBILITY, undefined, [ADMIN.email]);
     const approvals = await svc.getApprovalStates(1, [...files], HEAD, BASE, null, 'ws-1');
     const gate = svc.evaluateMergeGate({ prNumber: 1, state: 'open', approvals });
     expect(gate.mergeable).toBe(false);
@@ -840,7 +842,7 @@ describe('merge gate — every file type', () => {
   });
 
   it('bypass never overrides a hard block, whatever the file type', async () => {
-    const svc = makeService([], ELIGIBILITY);
+    const svc = makeService([], ELIGIBILITY, undefined, [ADMIN.email]);
     const approvals = await svc.getApprovalStates(1, [...KINDS.binary], HEAD, BASE, null, 'ws-1');
     await expect(
       svc.mergePr(1, ADMIN, HEAD, approvals, 'closed', 'Update', BASE, 'ws-1', { bypass: true }),
@@ -869,7 +871,7 @@ describe('ChangeRequestReviewService.getApprovalStates — unreadable access tre
 
   it('propagates AccessUnreadableError from the eligibility lookup', async () => {
     const svc = serviceWith({
-      eligibleWritersForPathsAtRef: async () => {
+      eligibleWritersForPaths: async () => {
         throw new AccessUnreadableError('origin/current-company-state', 'Knowledge/access.md');
       },
     });
@@ -880,7 +882,7 @@ describe('ChangeRequestReviewService.getApprovalStates — unreadable access tre
 
   it('propagates AccessUnreadableError from the viewer batch too', async () => {
     const svc = serviceWith({
-      canWriteBatchAtRef: async () => {
+      canWriteBatch: async () => {
         throw new AccessUnreadableError('origin/current-company-state', 'Knowledge/access.md');
       },
     });
@@ -893,8 +895,8 @@ describe('ChangeRequestReviewService.getApprovalStates — unreadable access tre
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       const svc = serviceWith({
-        eligibleWritersForPathsAtRef: async () => {
-          throw new Error('origin not fetched yet');
+        eligibleWritersForPaths: async () => {
+          throw new Error('the rules could not be read');
         },
       });
       const states = await svc.getApprovalStates(1, FILES, 'head-sha-1', 'current-company-state', null, 'ws-base');
@@ -961,15 +963,7 @@ describe('a move out of a folder the person may not write', () => {
 
   /** The service over `rows`, with the viewer batch answering as the single lookup does. */
   function makeMoveService(rows: ApprovalRow[]) {
-    const base = makeAccessControl(byPath);
-    const access: IAccessControl = {
-      ...base,
-      canWriteBatchAtRef: async (ws, ref, email, paths) => {
-        const out = new Map<string, boolean>();
-        for (const p of paths) out.set(p, (await base.canWriteAtRef(ws, ref, email, p)) === true);
-        return out;
-      },
-    };
+    const access = makeAccessControl(byPath);
     const workspace = {
       ensureRemotesFetched: vi.fn(async () => undefined),
       getOrCreateForBranch: vi.fn(async () => ({ id: 'ws-base' })),
@@ -996,9 +990,9 @@ describe('a move out of a folder the person may not write', () => {
     const access: IAccessControl = {
       ...base,
       isBot: (email) => email === BOT_EMAIL,
-      canWriteBatchAtRef: async (_ws, _ref, email, paths) =>
+      canWriteBatch: async (_ws, email, paths) =>
         new Map(paths.map((p) => [p, email === BOT_EMAIL && botWrites.includes(p)])),
-      canReadBatchAtRef: async (_ws, _ref, _email, paths) => new Map(paths.map((p) => [p, true])),
+      canReadBatch: async (_ws, _email, paths) => new Map(paths.map((p) => [p, true])),
     };
     const rows: ApprovalRow[] = [
       { prNumber: 1, path: MOVED, approverEmail: BOT_EMAIL, approverName: 'Release helper', headSha: HEAD, approvedAt: new Date('2026-04-20T12:00:00Z') },

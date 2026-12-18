@@ -39,10 +39,8 @@ export function Toolbar() {
    * page — and a toggle there would point `aria-controls` at an element that
    * does not exist.
    */
-  // By ACTIVE APP, not path prefix: a skill page at its canonical /workspace
-  // URL claims Skills & Tools (see AppClaimContext), and the toggle must
-  // follow the surface on screen — a path test here made the sidebar's own
-  // toggle vanish the moment a skill was opened.
+  // By ACTIVE APP, the shell's one answer to which surface is on screen (see
+  // AppClaimContext), so the toggle follows that surface.
   const onLibrary = useActiveAppId() === 'skills-tools';
   const { collapsed: sidebarCollapsed } = useSidebar();
   const { isChatCollapsed, canToggleExplorer, canToggleChat, toggleChat } = useLayout();

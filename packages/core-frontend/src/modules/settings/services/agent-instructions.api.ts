@@ -1,24 +1,12 @@
-import {
-  DEFAULT_BRANCH,
-  PREAMBLE_CAP,
-  PREAMBLE_FILE,
-  TOOL_PREFIX_CAP,
-  stripHtmlComments,
-} from '@bevel-software/platform-shared';
+import { PREAMBLE_CAP, TOOL_PREFIX_CAP, stripHtmlComments } from '@bevel-software/platform-shared';
 import { authFetch } from '../../../lib/api';
-import {
-  WorkspaceApiError,
-  getOrCreateWorkspace,
-  readFile,
-  writeFile,
-} from '../../workspace';
 
-// The caps, the file name and the comment rule come from
-// `@bevel-software/platform-shared`, the same module the backend composer
-// reads them from: the card shows what the composer sends, and a mirrored
-// copy here would eventually show one thing while agents received another.
-// Re-exported so the card keeps importing them from its own service module.
-export { PREAMBLE_CAP, PREAMBLE_FILE, TOOL_PREFIX_CAP };
+// The caps and the comment rule come from `@bevel-software/platform-shared`,
+// the same module the backend composer reads them from: the card shows what
+// the composer sends, and a mirrored copy here would eventually show one
+// thing while agents received another. Re-exported so the card keeps
+// importing them from its own service module.
+export { PREAMBLE_CAP, TOOL_PREFIX_CAP };
 
 /** What `GET /api/agent/instructions` answers: the composer's result. */
 export interface AgentInstructions {
@@ -40,14 +28,12 @@ export interface AgentInstructions {
   toolPrefixTruncated: boolean;
   /** Tool prefix length before the cut. */
   toolPrefixChars: number;
-  /** The file has a `<!--` with no `-->`; everything after it is withheld. */
+  /** The saved text has a `<!--` with no `-->`; everything after it is withheld. */
   unterminatedComment: boolean;
 }
 
 export interface EditableAgentDescription {
-  /** Default-branch workspace used for the eventual save. */
-  workspaceId: string;
-  /** Full file bytes, retained so private HTML comments survive the inline edit. */
+  /** The text as saved, retained so private HTML comments survive the inline edit. */
   source: string;
   /** Only the text agents receive; private HTML comments are omitted. */
   description: string;
@@ -122,46 +108,38 @@ export async function fetchAgentInstructions(): Promise<AgentInstructions> {
   return res.json() as Promise<AgentInstructions>;
 }
 
-/** Load the raw default-branch file for an admin's inline edit. */
-export async function fetchEditableAgentDescription(kbDirName: string): Promise<EditableAgentDescription> {
-  const { workspace } = await getOrCreateWorkspace(DEFAULT_BRANCH);
-  const path = `${kbDirName}/${PREAMBLE_FILE}`;
-  let source = '';
+/** What the description routes said when they refused, as a sentence for the person. */
+async function descriptionError(res: Response, fallback: string): Promise<Error> {
   try {
-    source = await readFile(workspace.id, path);
-  } catch (err) {
-    // A pre-template knowledge base may not have the file yet. Treat that as
-    // an empty editor; the normal write path creates it on Save. Only a 404
-    // means that: the file route answers 404 for a missing file alone and
-    // gives any other read failure its own status, so an unreadable file
-    // surfaces as an error here instead of an empty editor over live text.
-    if (!(err instanceof WorkspaceApiError) || err.status !== 404) throw err;
+    const body = (await res.json()) as { error?: string };
+    if (typeof body.error === 'string' && body.error.length > 0) return new Error(body.error);
+  } catch {
+    // Non-JSON error body: the fallback.
   }
-  return {
-    workspaceId: workspace.id,
-    source,
-    description: editableDescriptionFromSource(source),
-  };
+  return new Error(fallback);
+}
+
+/** Load the description as saved, for an admin's inline edit. */
+export async function fetchEditableAgentDescription(): Promise<EditableAgentDescription> {
+  const res = await authFetch('/api/setup/agent-description');
+  if (!res.ok) throw await descriptionError(res, "Couldn't load the description editor.");
+  const { source } = (await res.json()) as { source: string };
+  return { source, description: editableDescriptionFromSource(source) };
 }
 
 /**
  * Save the public description without discarding private source comments.
  *
  * `source` is both the snapshot the private comments are merged out of and
- * the write's precondition: the file must still hold exactly it, or the
+ * the save's precondition: the saved text must still be exactly it, or the
  * backend refuses with a 409. Without that, an editor left open while
  * another admin saves would put its stale comments back and drop theirs.
  */
-export async function saveAgentDescription(
-  workspaceId: string,
-  kbDirName: string,
-  source: string,
-  description: string,
-): Promise<void> {
-  await writeFile(
-    workspaceId,
-    `${kbDirName}/${PREAMBLE_FILE}`,
-    mergeEditableDescription(source, description),
-    { ifMatch: source },
-  );
+export async function saveAgentDescription(source: string, description: string): Promise<void> {
+  const res = await authFetch('/api/setup/agent-description', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ source: mergeEditableDescription(source, description), ifMatch: source }),
+  });
+  if (!res.ok) throw await descriptionError(res, "Couldn't save the description.");
 }

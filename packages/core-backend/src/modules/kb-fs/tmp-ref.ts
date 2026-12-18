@@ -36,7 +36,7 @@ export function isTmpRef(value: unknown): boolean {
 export function tmpRefReadOnlyRefusal(ref: string, tool: string): VersionControlValidationError {
   const shown = sanitizedPath(ref);
   return new VersionControlValidationError(
-    `"${shown}" is a tmp ref, and ${tool} does not take one there: the workspace's tmp folder is read-only through ` +
+    `"${shown}" is a tmp ref, and ${tool} does not take one there: a staged file is read-only through ` +
       'the ref. read_file, file_stat and grep read the one file it names; to keep the file, copy_file it to a ' +
       'repository path (the ref as `src`, the repository path as `dest`).',
     { kind: 'tmp-ref-read-only', path: shown, tool },

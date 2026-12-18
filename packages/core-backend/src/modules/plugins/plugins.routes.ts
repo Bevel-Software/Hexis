@@ -3,28 +3,17 @@ import { logger } from '../../shared/logging.js';
 
 const log = logger('plugins');
 import '../auth/index.js'; // Express Request.userId / userEmail augmentation
-import {
-  joinBranchFor,
-  type AuthUser,
-  type ChangeRequest,
-  type ChangeRequestState,
-  type IVersionControlService,
-} from '@bevel-software/platform-shared';
-import type { IAccessControl } from '../access/index.js';
+import type { AuthUser } from '@bevel-software/platform-shared';
+import type { IAccessControl, IAccessRequests } from '../access/index.js';
 import { VersionControlDomainError } from '../../shared/domain-errors.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
-import { pluginFolderBelowRoot } from './plugins.service.js';
-import type { KbContext } from '../../shared/kb-context.js';
+import type { CataloguePlaces } from '../spaces/index.js';
 import { PluginProvisionError, type PluginProvisionService } from './plugin-provision.service.js';
 import { argumentsRefusal } from '../tool-helpers/index.js';
 import { connectionOf } from '../agent-scope/index.js';
 import '../tool-auth/index.js'; // Express Request.toolAuth augmentation
 import { PluginLinkError, type PluginLinksService } from './plugin-links.service.js';
 import { PluginRenameError, type PluginRenameService } from './plugin-rename.service.js';
-import type { JoinRequestsService } from './join-requests.service.js';
-import { folderTarget } from '../access/index.js';
-import type { PluginJoinRequestJobs } from './join-request-jobs.service.js';
-import type { JoinRequestRecord } from './join-request-records.store.js';
 import type {
   PluginCatalogEntry,
   PluginSummary,
@@ -36,31 +25,22 @@ import type {
  *
  *   GET    /api/plugins                            → { plugins: PluginSummary[] }
  *   DELETE /api/plugins/:name                      → { ok }          (owners)
- *   POST   /api/plugins/:name/join-request         → { ok, state, number }  (records it)
+ *   POST   /api/plugins/:name/join-request         → { ok, state, id }  (records it)
  *   GET    /api/plugins/:name/join-requests        → { requests }    (managers)
- *   POST   /api/plugins/:name/join-requests/:n/reconcile → { closed }
+ *   POST   /api/plugins/:name/join-requests/:requestId/approve → { ok, state }
+ *   POST   /api/plugins/:name/join-requests/:requestId/decline → { ok, state }
  *
- * Enumeration is three verdicts per (caller, plugin), all of them ordinary
- * access resolution — no special cases, no side tables:
+ * Who is shown a plugin follows the access rules on its folder:
  *
- *   member       canRead on the plugin FOLDER
- *   manager      canWrite on the folder's access.md (admin-rescued)
- *   discoverable canRead on the access.md FILE — in the body-governed format
- *                its own `read: everyone` frontmatter grants this
+ *   member   canRead on the plugin folder
+ *   manager  canWrite on the folder, or an Admin who can read it
  *
- * All three false ⇒ the plugin is absent from the response entirely.
+ * A plugin the caller cannot read is listed locked, unless it is private
+ * (its folder denies read to everyone and names only people). A private
+ * plugin is absent from the response for everyone who cannot read it.
  *
- * A join request is a recorded row plus the change request the row's
- * background job opens — a branch that edits the plugin's `access.md`. The
- * row exists so the click can be answered before any git runs; what managers
- * see is the change request, unchanged.
- *
- * Managers do NOT merge it: they read its individual proposals
- * (see `join-proposals.ts`), grant the ones they accept through the ordinary
- * access path, and the request retires itself once its rules are a subset of
- * the default branch's — reconciled here, lazily on listing and eagerly right
- * after a grant. Nothing about the lifecycle is stored; it is derived from
- * two copies of one file.
+ * A join request is a row. A manager approves or declines it, and an
+ * approval gives the requester read on the plugin at once.
  *
  * Auth gating is explicit and uniform: `authMiddleware` at the mount, PLUS a
  * `req.userEmail` check in every handler (the skills-routes pattern) so a
@@ -116,11 +96,10 @@ async function refuseOutsideConnectionScope(
  *    the new folder off from everyone else. `parent` is a grouping folder
  *    below the plugins root to make it in. See `PluginProvisionService` for
  *    why this is an endpoint and not a write path.
- *  - `POST /plugins/personal` — the caller's own space, ensured (idempotent).
- *    The UI calls it lazily before the first personal-skill write; an agent
- *    calls it to learn where to put a person's skills.
- *  - `POST /knowledge/personal` — the caller's private knowledge folder,
- *    ensured the same way (`my_knowledge_folder`).
+ *  - `POST /plugins/personal-space` — the caller's personal Skills & Tools
+ *    space, made on first use (`my_plugin`).
+ *  - `POST /knowledge/personal-space` — the caller's personal Knowledge
+ *    space, made the same way (`my_knowledge_folder`).
  *
  * Mounted apart from the other plugin routes, behind a gate that admits an
  * agent's connection key as well as a session (see `keyOrSessionAuth`):
@@ -129,9 +108,15 @@ async function refuseOutsideConnectionScope(
  * gate established.
  */
 export function createPluginCreationRoutes(
-  provision: Pick<PluginProvisionService, 'createPlugin' | 'ensurePersonalPlugin' | 'ensurePersonalKnowledgeFolder'>,
+  provision: Pick<PluginProvisionService, 'createPlugin'>,
   /** Null for no identity; a refusal (one sentence) for a credential that may not act, answered as it is. */
   resolveUser: (req: express.Request) => Promise<AuthUser | { refused: string } | null>,
+  /**
+   * The caller's personal space of an app, made when they have none: its
+   * name, which is the first part of every path into it. Absent: the routes
+   * of the `my_knowledge_folder` and `my_plugin` tools are not mounted.
+   */
+  personalSpace?: (user: AuthUser, app: 'knowledge' | 'skills') => Promise<{ name: string; created: boolean }>,
 ): express.Router {
   const router = express.Router();
 
@@ -155,20 +140,20 @@ export function createPluginCreationRoutes(
     if (refuseMismatchedArguments(req, res)) return;
     // `req.body` is undefined when no JSON body was sent at all — that is a
     // 400, not a destructuring crash.
-    const { name, parent } = (req.body ?? {}) as { name?: string; parent?: unknown };
+    const { name, in: where } = (req.body ?? {}) as { name?: string; in?: unknown };
     if (typeof name !== 'string') {
       res.status(400).json({ error: 'name is required in body' });
       return;
     }
-    // `parent`: a grouping folder below the plugins root to create in
-    // (`Teams`, `Teams/EU`); absent or empty means the root. Validated by
-    // the service, which owns every rule about where a plugin may go.
-    if (parent !== undefined && typeof parent !== 'string') {
-      res.status(400).json({ error: 'parent must be a folder path below the plugins root' });
+    // `in`: the Skills & Tools space to create in, or a folder of one
+    // (`<Space>`, `<Space>/Teams`). Validated by the service, which owns
+    // every rule about where a plugin may go.
+    if (typeof where !== 'string') {
+      res.status(400).json({ error: 'in is required in body: a Skills & Tools space, or a folder of one' });
       return;
     }
     try {
-      const result = await provision.createPlugin(user, name, parent);
+      const result = await provision.createPlugin(user, name, where);
       res.status(201).json(result);
     } catch (err) {
       if (err instanceof PluginProvisionError) {
@@ -180,50 +165,40 @@ export function createPluginCreationRoutes(
     }
   });
 
-  router.post('/plugins/personal', async (req, res) => {
-    const user = await callerOf(req, res);
-    if (!user) return;
-    // These two routes ARE the `create_plugin` and `my_plugin` tools, so an
-    // agent's call is checked against what those tools declare, exactly as a
-    // route-hosted tool's is in `toolHandler`: a call that does not match, or
-    // a connection whose agent does not list the tool, is refused before
-    // anything is provisioned.
-    if (await refuseOutsideConnectionScope(req, res, 'my_plugin')) return;
-    if (refuseMismatchedArguments(req, res)) return;
-    try {
-      res.json(await provision.ensurePersonalPlugin(user));
-    } catch (err) {
-      // The service's own refusals keep their status — a 503 for incomplete
-      // discovery tells the caller to try again, which a 500 would not.
-      if (err instanceof PluginProvisionError) {
-        res.status(err.status).json({ error: err.message });
-        return;
-      }
-      log.error('personal-folder ensure failed:', { err });
-      res.status(500).json({ error: 'Failed to prepare your personal folder' });
-    }
-  });
-
-  // The caller's private knowledge folder, ensured (idempotent): the
-  // `my_knowledge_folder` tool, and what the app calls before the first item
-  // added under "Personal". The same door as the personal plugin's, under
-  // the knowledge root.
-  router.post('/knowledge/personal', async (req, res) => {
-    const user = await callerOf(req, res);
-    if (!user) return;
-    if (await refuseOutsideConnectionScope(req, res, 'my_knowledge_folder')) return;
-    if (refuseMismatchedArguments(req, res)) return;
-    try {
-      res.json(await provision.ensurePersonalKnowledgeFolder(user));
-    } catch (err) {
-      if (err instanceof PluginProvisionError) {
-        res.status(err.status).json({ error: err.message });
-        return;
-      }
-      log.error('personal knowledge folder ensure failed:', { err });
-      res.status(500).json({ error: 'Failed to prepare your personal folder' });
-    }
-  });
+  // These routes ARE the `create_plugin`, `my_plugin` and
+  // `my_knowledge_folder` tools, so an agent's call is checked against what
+  // those tools declare, exactly as a route-hosted tool's is in
+  // `toolHandler`: a call that does not match, or a connection whose agent
+  // does not list the tool, is refused before anything is made.
+  //
+  // The `my_knowledge_folder` tool: the caller's personal Knowledge space,
+  // made on first use (D123). The answer's `path` is the space's name, which
+  // is where the file tools address it.
+  // And the `my_plugin` tool: the caller's personal Skills & Tools space
+  // (D121). Skills and `.tool` files go straight into it, so `skillsDir` is
+  // the space itself.
+  if (personalSpace) {
+    const mount = (route: string, tool: string, app: 'knowledge' | 'skills') =>
+      router.post(route, async (req, res) => {
+        const user = await callerOf(req, res);
+        if (!user) return;
+        if (await refuseOutsideConnectionScope(req, res, tool)) return;
+        if (refuseMismatchedArguments(req, res)) return;
+        try {
+          const space = await personalSpace(user, app);
+          res.json(app === 'skills' ? { path: space.name, skillsDir: space.name, created: space.created } : { path: space.name, created: space.created });
+        } catch (err) {
+          if (err instanceof VersionControlDomainError) {
+            res.status(err.status).json({ error: err.message });
+            return;
+          }
+          log.error('personal space ensure failed:', { err });
+          res.status(500).json({ error: 'Failed to prepare your personal space' });
+        }
+      });
+    mount('/knowledge/personal-space', 'my_knowledge_folder', 'knowledge');
+    mount('/plugins/personal-space', 'my_plugin', 'skills');
+  }
 
   return router;
 }
@@ -231,20 +206,12 @@ export function createPluginCreationRoutes(
 export function createPluginsRoutes(
   pluginIndex: IPluginIndexService,
   accessControl: IAccessControl,
-  versionControl: IVersionControlService,
-  joinRequests: JoinRequestsService,
-  /**
-   * Where a join request is RECORDED, and what finishes it afterwards. The
-   * subscribe endpoint writes the row and answers; the git work runs against
-   * it after the answer (see `PluginJoinRequestJobs`) — which is why this
-   * router no longer takes a workspace service or the KB directory name at
-   * all, having no file of its own left to write.
-   */
-  joinRequestJobs: PluginJoinRequestJobs,
+  /** The requests to join a plugin: asked, listed and answered as rows. */
+  requests: IAccessRequests,
   provision: PluginProvisionService,
   resolveUser: (req: express.Request) => Promise<AuthUser | null>,
-  /** The released branch's clone — every verdict here is read from it. */
-  kb: Pick<KbContext, 'defaultWorkspaceId'>,
+  /** Where each plugin's folder is kept and judged. */
+  places: CataloguePlaces,
   /** Optional: a host without the link machinery simply has no link routes. */
   links?: PluginLinksService,
   /** Optional: a host without it has no rename route. */
@@ -253,12 +220,12 @@ export function createPluginsRoutes(
   const router = express.Router();
 
   /**
-   * Rename a plugin — its identifier, its display name, or both. The
-   * MANAGER's verb (write on the folder's access.md, the gate linking uses).
-   * An identifier change rewrites every grant naming the old identifier in
-   * the same commit; see `PluginRenameService`.
+   * Rename a plugin: its identifier, its display name, or both. The
+   * manager's verb. An identifier change renames the plugin's permission
+   * groups, so every rule that names one keeps naming it. See
+   * `PluginRenameService`.
    *
-   *   PATCH /api/plugins/:name  { name?, displayName? }  → { name, displayName, rewritten }
+   *   PATCH /api/plugins/:name  { name?, displayName? }  → { name, displayName }
    */
   if (rename) {
     router.patch('/plugins/:name', async (req, res) => {
@@ -374,27 +341,8 @@ export function createPluginsRoutes(
 
   /** The folder-chain probe for MEMBERSHIP — the folder itself. */
   const memberProbe = (folder: string) => folder;
-  /** The FILE probe for discovery/management — the folder's access.md. */
-  const accessMdOf = (folder: string) => `${folder}/access.md`;
-  /** A plugin folder's path BELOW the plugins root — see `pluginFolderBelowRoot`. */
-  const folderBelowRoot = pluginFolderBelowRoot;
-  /**
-   * What a join request is keyed by: the plugin's primary FOLDER path below
-   * the root, not its identity. The request writes into that folder's rules;
-   * a top-level folder keys exactly as every join branch already on a remote
-   * was cut (its name), a nested one by its whole path, so two plugins whose
-   * folders share a basename never share a branch; and a rename of the
-   * identity moves no folder, so it orphans no open request.
-   */
-  const joinKeyOf = (g: PluginCatalogEntry) => folderBelowRoot(g.folders[0]);
 
-  const probesFor = (plugins: PluginCatalogEntry[]): string[] => [
-    ...new Set(plugins.flatMap((g) => g.folders.flatMap((f) => [memberProbe(f), accessMdOf(f)]))),
-  ];
-
-  /** The caller's open join CR for `plugin`, or null. */
-  const openJoinCr = (mine: ChangeRequest[], email: string, plugin: string): ChangeRequest | null =>
-    mine.find((cr) => cr.state === 'open' && cr.branch === joinBranchFor(email, plugin)) ?? null;
+  const probesFor = (plugins: PluginCatalogEntry[]): string[] => [...new Set(plugins.flatMap((g) => g.folders.map(memberProbe)))];
 
 
   router.get('/plugins', async (req, res) => {
@@ -404,89 +352,52 @@ export function createPluginsRoutes(
       return;
     }
     try {
-      const catalog = await pluginIndex.catalog();
+      // `?space=<id>`: one space's plugins. An id no space has lists nothing.
+      const spaceId = typeof req.query.space === 'string' ? req.query.space : '';
+      const inSpace = spaceId ? places.inSpace(spaceId) : () => true;
+      const catalog = (await pluginIndex.catalog()).filter((g) => g.folders.some(inSpace));
       if (catalog.length === 0) {
         res.json({ plugins: [] });
         return;
       }
-      const wsId = kb.defaultWorkspaceId();
+      // Each plugin is judged in the repository that holds its folder.
       const probes = probesFor(catalog);
       const [readable, writable, owned] = await Promise.all([
-        accessControl.canReadBatch(wsId, email, probes),
-        accessControl.canWriteBatch(wsId, email, probes),
-        accessControl.canOwnerBatch(wsId, email, probes),
+        places.judge(probes, (wsId, paths) => accessControl.canReadBatch(wsId, email, paths)),
+        places.judge(probes, (wsId, paths) => accessControl.canWriteBatch(wsId, email, paths)),
+        places.judge(probes, (wsId, paths) => accessControl.canOwnerBatch(wsId, email, paths)),
       ]);
       // Fail closed on every verdict: a path missing from the map is denied.
       const any = (map: Map<string, boolean>, g: PluginCatalogEntry, probe: (f: string) => string) =>
         g.folders.some((f) => map.get(probe(f)) === true);
 
-      // The caller's own open join CRs — drives `hasRequested`. A CR-listing
-      // hiccup must not take plugin enumeration down: degrade to "nothing
-      // requested" and let the next load repair it.
-      let mine: ChangeRequest[] = [];
+      // The caller's own pending requests: what drives `hasRequested`. A
+      // failed lookup must not take the listing down: it reads as nothing
+      // requested, and the next load repairs it.
+      let pending = new Map<string, { id: string }>();
       try {
-        mine = await versionControl.listChangeRequestsAuthoredBy(email);
+        pending = await requests.pendingNodesOf(email);
       } catch (err) {
         log.warn(`join-request lookup failed: ${err instanceof Error ? err.message : String(err)}`);
       }
-      // What the caller has RECORDED — true the moment the subscribe call is
-      // answered, which is the whole point: a reload while the git work is
-      // still running must still show the Requested card, and the change
-      // request the line above looks for may not exist yet. Degrades the same
-      // way, to what the change requests alone can say.
-      let recorded = new Map<string, JoinRequestRecord>();
-      try {
-        recorded = new Map(
-          (await joinRequestJobs.recordsFor(email)).map((r) => [r.pluginKey, r]),
-        );
-      } catch (err) {
-        log.warn(`recorded join requests unavailable: ${err instanceof Error ? err.message : String(err)}`);
-      }
-      // Whether the change request each `opened` record names still stands —
-      // from the request's own row, because the listing above is open-only
-      // and cached, so a declined request is merely absent from it. Null when
-      // the rows could not be read: an `opened` record then keeps the benefit
-      // of the doubt, since the alternative is a button over a request that
-      // may well still be standing.
-      let standing: Map<number, ChangeRequestState> | null = null;
-      try {
-        standing = await joinRequestJobs.changeRequestStates(
-          [...recorded.values()].flatMap((r) =>
-            r.status === 'opened' && r.changeRequestNumber !== null ? [r.changeRequestNumber] : [],
-          ),
-        );
-      } catch (err) {
-        log.warn(`join request states unavailable: ${err instanceof Error ? err.message : String(err)}`);
-      }
-      const stillOpen = (record: JoinRequestRecord): boolean =>
-        standing === null ||
-        (record.changeRequestNumber !== null && standing.get(record.changeRequestNumber) === 'open');
+      const admin = await accessControl.isAdmin(email);
 
       const plugins: PluginSummary[] = [];
       for (const g of catalog) {
         const member = any(readable, g, memberProbe);
-        const manager = any(writable, g, accessMdOf);
+        // Who may change the plugin's rules: whoever may write it, and an Admin who may read it.
+        // An Admin shut out of a private plugin (a personal one) is not told it is there.
+        const manager = any(writable, g, memberProbe) || (admin && member);
         // The FOLDER verdict, owner-lists-only — the delete gate, mirrored
         // here so the UI shows the verb to exactly the people the DELETE
         // route will let through.
         const owner = any(owned, g, memberProbe);
-        const discoverable = member || any(readable, g, accessMdOf);
-        if (!member && !manager && !discoverable) continue; // absent — fail closed
-        const joinCr = member ? null : openJoinCr(mine, email, joinKeyOf(g));
-        const record = member ? undefined : recorded.get(joinKeyOf(g));
-        // A record that FAILED is not a request: the git work refused, so the
-        // page owes the person the button back and the reason. A `pending`
-        // one is, whether or not its change request has appeared yet. An
-        // `opened` one is a request only for as long as the change request it
-        // names is still open — once a manager declines it, or it is settled
-        // and the access later taken back, the ask is over and the person may
-        // make it again, exactly as they could when the change request was
-        // the only record. The request's own row decides that (see
-        // `standing`), never the open-only listing.
-        const requested =
-          record?.status === 'pending' ||
-          (record?.status === 'opened' && stillOpen(record)) ||
-          joinCr !== null;
+        // A plugin that is not kept private is listed for everyone signed in, who may ask to join.
+        if (!member && !manager && g.isPrivate) continue; // absent: fail closed
+        // A request stands while it is pending. Once it is answered, the person may ask again.
+        const nodeId = member ? null : await places.ask(g.folders[0], (wsId, folder) => requests.nodeIdAt(wsId, folder), null);
+        const record = nodeId === null ? undefined : pending.get(nodeId);
+        const requested = record !== undefined;
         plugins.push({
           name: g.name,
           displayName: g.displayName,
@@ -505,10 +416,7 @@ export function createPluginsRoutes(
           isPrivate: g.isPrivate,
           warnings: g.warnings,
           hasRequested: requested,
-          requestNumber: requested ? (record?.changeRequestNumber ?? joinCr?.number ?? null) : null,
-          requestFailure: requested
-            ? null
-            : (record?.status === 'failed' ? (record.failureReason ?? 'it could not be completed') : null),
+          requestId: record?.id ?? null,
         });
       }
       res.json({ plugins });
@@ -518,24 +426,7 @@ export function createPluginsRoutes(
     }
   });
 
-  /**
-   * RECORD the caller's ask, and answer.
-   *
-   * What it does not do is any git, which is the change: the endpoint used to
-   * create the branch, clone the plugins repository for it, splice the grant,
-   * commit, push and open the change request before replying, and the first
-   * ask from a person is a full clone — many seconds during which the button
-   * only greyed out. So the gates below stay exactly as they were (discovery
-   * fail-closed, membership 409) and what follows them is one row and a
-   * reply; `PluginJoinRequestJobs` finishes the request afterwards and the
-   * plugin listing reports it as requested from the row in the meantime.
-   *
-   * Still idempotent, and now by the ROW rather than by the branch name: the
-   * record is unique per (caller, plugin), so two tabs and two clicks record
-   * one request and open one change request. A record that failed is revived
-   * by the next ask, so a retry continues it instead of starting a second one.
-   */
-  // `POST /plugins` and `POST /plugins/personal` — the creation doors — live
+  // `POST /plugins` and `POST /plugins/personal-space` — the creation doors — live
   // in `createPluginCreationRoutes` below, mounted behind a gate that admits
   // an agent's connection key as well as a session, since the same two
   // endpoints are what the `create_plugin` and `my_plugin` tools describe.
@@ -543,9 +434,9 @@ export function createPluginsRoutes(
   /**
    * Delete a plugin — the OWNER's verb, and only theirs. Creating a plugin
    * makes you the one who runs it; deleting it is the other end of that same
-   * promise, so the gate is the `owner` verdict on the folder (owner-lists
-   * only, no admin rescue) — a manager who merely writes the access.md, and
-   * an admin rescued into managing it, do not get it.
+   * promise, so the gate is the `owner` verdict on the folder. Only a grant
+   * of `owner` gives it: someone who only writes the folder, and an Admin
+   * who manages it through the floor, do not get it.
    *
    * Fail-closed like every other plugin surface: an unknown plugin and a plugin
    * the caller does not own answer IDENTICALLY, so probing the endpoint can
@@ -566,10 +457,11 @@ export function createPluginsRoutes(
       }
       // By identity — the manifest name the catalog keys on.
       const plugin = (await pluginIndex.catalog()).find((g) => g.name === req.params.name);
-      const wsId = kb.defaultWorkspaceId();
       const ownerVerdicts = plugin
         ? await Promise.all(
-            plugin.folders.map((f) => accessControl.canOwner(wsId, email, memberProbe(f))),
+            plugin.folders.map((f) =>
+              places.ask(memberProbe(f), (wsId, folder) => accessControl.canOwner(wsId, email, folder), false),
+            ),
           )
         : [];
       if (!plugin || !ownerVerdicts.some((v) => v === true)) {
@@ -577,9 +469,8 @@ export function createPluginsRoutes(
         return;
       }
       // Provisioning works on FOLDERS (it created one); the identity only
-      // found the plugin. The whole path below the root, so a nested plugin
-      // is deleted where it is.
-      await provision.deletePlugin(user, folderBelowRoot(plugin.folders[0]));
+      // found the plugin.
+      await provision.deletePlugin(user, plugin.folders[0]!);
       pluginIndex.invalidate();
       res.json({ ok: true });
     } catch (err) {
@@ -592,6 +483,11 @@ export function createPluginsRoutes(
     }
   });
 
+  /**
+   * Record the caller's ask to join, and answer. One pending request per
+   * caller and plugin: asking twice gives the same one. A plugin that is not
+   * there and one kept private from the caller answer alike.
+   */
   router.post('/plugins/:name/join-request', async (req, res) => {
     const email = req.userEmail;
     if (!email) {
@@ -607,44 +503,32 @@ export function createPluginsRoutes(
       const catalog = await pluginIndex.catalog();
       // By identity — the manifest name the catalog keys on.
       const plugin = catalog.find((g) => g.name === req.params.name);
-      const wsId = kb.defaultWorkspaceId();
-      // Same ANY-folder shape `GET /plugins` resolves with, so a plugin can
-      // never be listed as discoverable there and rejected as unknown here.
       const verdicts = plugin
-        ? await accessControl.canReadBatch(
-            wsId,
-            email,
-            plugin.folders.flatMap((f) => [memberProbe(f), accessMdOf(f)]),
-          )
+        ? await places.judge(plugin.folders.map(memberProbe), (wsId, paths) => accessControl.canReadBatch(wsId, email, paths))
         : new Map<string, boolean>();
-      const any = (probe: (f: string) => string) =>
-        plugin?.folders.some((f) => verdicts.get(probe(f)) === true) ?? false;
-      // Discovery gate, fail-closed: an unknown plugin and a plugin the caller
-      // cannot discover answer IDENTICALLY, so probing can't confirm existence.
-      if (!plugin || !any(accessMdOf)) {
+      const member = plugin?.folders.some((f) => verdicts.get(memberProbe(f)) === true) ?? false;
+      // Fail closed: an unknown plugin and one kept private from the caller
+      // answer alike, so probing cannot confirm that it exists.
+      if (!plugin || (plugin.isPrivate && !member)) {
         res.status(404).json({ error: 'Unknown plugin', kind: 'unknown-plugin' });
         return;
       }
-      if (any(memberProbe)) {
-        // Access landed between page load and click — reload, don't ask.
+      if (member) {
+        // Access landed between page load and click: reload, do not ask.
         res.status(409).json({ error: 'You can already read this plugin', kind: 'already-readable' });
         return;
       }
-      // A record whose change request has since been declined or settled is
-      // an ask that was answered; this click is a new one, and the row goes
-      // back to `pending` for it. Costs one read of that request's row, on
-      // that path only — a first ask, and a retry after a failure, are still
-      // one statement.
-      const record = await joinRequestJobs.reviveIfAnswered(
-        await joinRequestJobs.record(user, joinKeyOf(plugin)),
+      const folder = plugin.folders[0];
+      const opened = await places.ask<{ id: string } | null>(
+        folder,
+        (wsId, path) => requests.open({ user, workspaceId: wsId, path, verb: 'read' }),
+        null,
       );
-      // `number` stays in the answer for a caller that already had a change
-      // request; it is null while the git work has yet to open one, and the
-      // `state` is what says which.
-      res.json({ ok: true, state: record.status, number: record.changeRequestNumber });
-      // AFTER the answer, deliberately, and not awaited: the response is
-      // already on the wire, and the job records its own outcome on the row.
-      void joinRequestJobs.start(record);
+      if (!opened) {
+        res.status(503).json({ error: 'This plugin cannot be reached right now. Try again in a moment.' });
+        return;
+      }
+      res.json({ ok: true, state: 'pending', id: opened.id });
     } catch (err) {
       if (err instanceof VersionControlDomainError) {
         res.status(err.status).json(domainErrorBody(err));
@@ -675,16 +559,7 @@ export function createPluginsRoutes(
       return null;
     }
     const plugin = (await pluginIndex.catalog()).find((g) => g.name === req.params.name);
-    if (!plugin) {
-      onDenied();
-      return null;
-    }
-    const writable = await accessControl.canWriteBatch(
-      kb.defaultWorkspaceId(),
-      email,
-      plugin.folders.map(accessMdOf),
-    );
-    if (!plugin.folders.some((f) => writable.get(accessMdOf(f)) === true)) {
+    if (!plugin || !(await places.ask(plugin.folders[0], (wsId, path) => requests.mayAnswer(wsId, email, path), false))) {
       onDenied();
       return null;
     }
@@ -700,44 +575,40 @@ export function createPluginsRoutes(
     try {
       const ctx = await requireManager(req, res, () => res.json({ requests: [] }));
       if (!ctx) return;
-      const crs = await versionControl.listChangeRequests();
-      res.json({
-        requests: await joinRequests.list(joinKeyOf(ctx.plugin), folderTarget(ctx.folder), crs, ctx.user),
-      });
+      res.json({ requests: await places.ask(ctx.folder, (wsId, path) => requests.list(wsId, path), []) });
     } catch (err) {
       log.error('failed to list join requests:', { err });
       res.status(500).json({ error: 'Failed to list join requests' });
     }
   });
 
-  /**
-   * Settle one request if its proposals have all landed on the default
-   * branch. Called right after a grant so the banner updates in the same
-   * round-trip; the listing does the same thing lazily, so skipping this (a
-   * dropped response, a closed tab) only delays it.
-   */
-  router.post('/plugins/:name/join-requests/:number/reconcile', async (req, res) => {
+  /** Answer one pending request. Approving it gives the requester read on the plugin at once. */
+  const answer = (verdict: 'approved' | 'declined') => async (req: express.Request, res: express.Response) => {
     try {
-      const ctx = await requireManager(req, res, () =>
-        res.status(404).json({ error: 'Not found' }),
-      );
+      const ctx = await requireManager(req, res, () => res.status(404).json({ error: 'Not found' }));
       if (!ctx) return;
-      const crNumber = Number(req.params.number);
-      if (!Number.isSafeInteger(crNumber) || crNumber <= 0) {
-        res.status(400).json({ error: 'Invalid change request number' });
-        return;
-      }
-      const cr = await versionControl.getChangeRequest(crNumber);
-      if (!cr) {
+      const done = await places.ask(
+        ctx.folder,
+        (wsId, path) => requests.decide(ctx.user, wsId, path, String(req.params.requestId), verdict),
+        false,
+      );
+      if (!done) {
         res.status(404).json({ error: 'Not found' });
         return;
       }
-      res.json({ closed: await joinRequests.reconcile(joinKeyOf(ctx.plugin), folderTarget(ctx.folder), cr, ctx.user) });
+      pluginIndex.invalidate();
+      res.json({ ok: true, state: verdict });
     } catch (err) {
-      log.error('failed to reconcile a join request:', { err });
+      if (err instanceof VersionControlDomainError) {
+        res.status(err.status).json(domainErrorBody(err));
+        return;
+      }
+      log.error('failed to answer a join request:', { err });
       res.status(500).json({ error: 'Failed to update the request' });
     }
-  });
+  };
+  router.post('/plugins/:name/join-requests/:requestId/approve', answer('approved'));
+  router.post('/plugins/:name/join-requests/:requestId/decline', answer('declined'));
 
   return router;
 }

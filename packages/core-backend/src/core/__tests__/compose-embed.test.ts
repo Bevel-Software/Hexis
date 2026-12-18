@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { testKbContext, TEST_BRANCH_MODEL } from '../../__tests__/kb-context.js';
-import { makeRolesYamlWriteValidator } from '../../modules/access-model/roles-yaml-guard.js';
 import { createFileReaderRegistry } from '../../modules/workspace/file-readers/file-reader.registry.js';
 import type { DocExtractOutcome, DocExtractService } from '../../modules/workspace/file-readers/doc-extract.service.js';
 import { composeEmbedService, type EmbedComposition } from '../compose-embed.js';
+import { firstRepositorySpaces, releasedPlacesOf } from '../../__tests__/released-places.js';
 import { EmbedRefParseError } from '../../modules/embed/embed-link.js';
 
 const KB = 'knowledge-base';
@@ -16,21 +16,24 @@ function deps(): EmbedComposition {
   const extract = async (): Promise<DocExtractOutcome> => ({ ok: false, message: 'no documents here' });
   return {
     config: { jwtSecret: 'test-jwt-secret', embedSharedSecret: '', publicFrontendUrl: 'https://hexis.example', kbDirName: KB },
-    kb: testKbContext({ kbDirName: KB }),
+    // Where pages are kept: the first spaces and the Knowledge space `Data` these pages are in.
+    places: releasedPlacesOf(testKbContext({ kbDirName: KB }), [
+      ...firstRepositorySpaces(),
+      { id: 'space-Data', app: 'knowledge', name: 'Data', kind: 'space', repositoryKey: 'primary', folder: 'Data', formerNames: [] },
+    ]),
     workspaceService: {
       getOrCreateForBranch: vi.fn(async (branch: string) => ({ id: encodeURIComponent(branch), kbDirName: KB })),
       isFile: vi.fn(async (_id: string, wsPath: string) => wsPath === `${KB}/${REPO}`),
       readFileBinary: vi.fn(async () => Buffer.from('# Thing\n')),
       writeFile: vi.fn(async () => undefined),
-      withPathTurn: vi.fn(async (_id: string, _p: string, op: () => Promise<unknown>) => op()),
+      withPathTurn: async <T>(_id: string, _p: string, op: () => Promise<T>) => op(),
     },
     accessControl: { canRead: vi.fn(async () => true), canWrite: vi.fn(async () => true) } as never,
     authService: { getUserById: vi.fn(async () => USER), isEmailDomainAllowed: () => true, isActive: async () => true },
     versionControlService: {} as never,
     gitService: {} as never,
     accountLinks: { getUserId: async () => null, link: async () => undefined, listForUser: async () => [], unlink: async () => true },
-    readers: createFileReaderRegistry({ extract } satisfies Pick<DocExtractService, 'extract'> as DocExtractService),
-    validateWrite: makeRolesYamlWriteValidator(KB),
+    readers: createFileReaderRegistry({ extract } satisfies Pick<DocExtractService, 'extract'> as unknown as DocExtractService),
   };
 }
 

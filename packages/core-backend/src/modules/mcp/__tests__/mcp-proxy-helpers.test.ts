@@ -97,7 +97,7 @@ describe('toListedTool', () => {
         } as never,
       }),
     )!;
-    expect(platform.description.split('\n')[0]).toBe(
+    expect(platform.description!.split('\n')[0]).toBe(
       'Call: KNOWLEDGE_BASE.read_file({ body: { branch: "...", path: "..." } })',
     );
     const flat = toListedTool(
@@ -111,7 +111,7 @@ describe('toListedTool', () => {
         } as never,
       }),
     )!;
-    expect(flat.description.split('\n')[0]).toBe('Call: NS.search({ query: "..." })');
+    expect(flat.description!.split('\n')[0]).toBe('Call: NS.search({ query: "..." })');
   });
 
   it('drops a tool whose name is too long or has illegal chars (so it cannot blank the whole list)', () => {

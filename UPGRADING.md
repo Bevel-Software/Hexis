@@ -22,16 +22,211 @@ on the app, so `docker compose up` fetches the image the tag currently names
 instead of reusing whatever the host pulled last; if you copied an older
 compose file, take the release's.
 
-Database migrations and the knowledge-base maintenance phase run
-automatically while the app boots — no manual steps, but the first start
-after an upgrade can take a little longer.
+Database migrations run automatically while the app boots — no manual
+steps, but the first start after an upgrade can take a little longer.
 
-The maintenance phase commits to the knowledge base on every branch when a
-release needs it. The current steps: rename a legacy `Groups/` root to
-`Plugins/`; create the `Skills/` root (and take back the `.bevelignore` rule an
-earlier release added for it — the Skills & Tools sidebar shows that root as
-a file tree now); write a `plugin.json` into every plugin folder that predates
-the manifest. Each is idempotent, so a second start writes nothing.
+### Before you upgrade to spaces (1.0.0)
+
+- **Back up the database and the backups volume first** (see
+  [Backups](#backups)). This release moves the content into the database and
+  commits to your repository once. There is no way back to an older version
+  without that backup: to go back, stop the new version, restore both, and
+  only then start the older one.
+- **Stop the old version before the new one starts.** The old version cannot
+  save a file against the new database: a rolling update, which keeps the
+  old container running until the new one is healthy, makes every save on it
+  fail. The normal `docker compose pull app && up -d` flow already replaces
+  the container.
+- **Answer the open requests to join a plugin.** Requests that are still
+  waiting are removed by the upgrade, and so are the access level and the
+  note on an access request made through a change request. The change
+  request itself stays. Whoever still needs access asks again.
+- **A GitHub App you connected earlier needs one more permission.** In the
+  App's settings on GitHub, set *Pull requests* to *Read and write*, and
+  accept the new permission where the App is installed. Without it, Hexis
+  cannot mirror a change request as a pull request on GitHub. An App
+  made from the Deployment page after the upgrade has it.
+
+### What spaces keep in the database is encrypted (1.0.0)
+
+Content moves into the database with this release, and it is encrypted there
+with the key derived from `SECRETS_ENC_KEY`, as names and addresses already
+are: the text it holds of pages and files, its earlier versions, changes
+waiting to be committed, the members of roles and groups, and the people
+named in access rules and access requests. The git repositories on the
+backups volume are not encrypted by this.
+
+- **Keep a copy of `SECRETS_ENC_KEY`, and not beside the backups.** (For a
+  tenant of a multi-tenant deployment: `TENANT_MASTER_KEY` and the tenant's
+  slug, which its key is derived from.) Without it a database backup gives
+  back no page text; whoever has both can read everything. Content in a
+  space with a repository is in git too; a personal space is in the database
+  only.
+- **The database takes more room**, about a third more than the text itself,
+  and encrypted text does not compress.
+- **Names of places are not encrypted**, as before: file paths, branch names,
+  and the names of spaces, roles and groups. None of them holds a person's
+  name unless somebody typed it there: a personal space is stored and
+  addressed as `Personal Knowledge <code>` or `Personal Skills and Tools
+  <code>`, and the app shows it under its owner's name, read from their
+  account.
+- **Erasing an account** also takes the person out of the earlier versions of
+  roles and groups.
+
+### No repository is the default one (1.0.0)
+
+A deployment set up before spaces has one repository that everything used
+to fall back on. It is now a repository like any other.
+
+- **One repository:** nothing changes. An agent call that names `main` and
+  no file still runs on that repository.
+- **Several repositories:** an agent call that names a branch but neither a
+  file nor a space (listing or creating a branch, opening a change request)
+  no longer lands in the oldest repository. It must name its `space`.
+- **Personal folders:** `POST /api/plugins/personal` and
+  `POST /api/knowledge/personal` are removed. A person's own pages, skills
+  and tools are in their personal spaces. Only they can open one, until they
+  share it. Erasing the account removes it, shared or not.
+- **Old versions:** earlier versions and deleted files of spaces kept in the
+  database are removed after 365 days. Set `VERSION_RETENTION_DAYS` to
+  change that; `0` keeps them for ever.
+
+### The start no longer maintains a repository (1.0.0)
+
+You can upgrade from any earlier release. At its first start on this release
+a deployment's repository is brought to the current layout once, as earlier
+releases did at every start: `Groups/` becomes `Plugins/`, each plugin folder
+gets its `plugin.json`, and personal plugins move to `Plugins/personal/`.
+After that first start the layout is not checked again.
+
+The first start on this release also commits to the repository, once, as
+`Bevel Workflow`:
+
+- Each Markdown page that has no id gets one, as an `id:` line at its top.
+  The rest of the page is unchanged. One commit per page.
+- Each `access.md` is rewritten as a copy of the access settings, which now
+  live in the database. Edits made to an `access.md` by hand are no longer
+  read.
+
+Expect a number of small commits after the upgrade. A later start adds none.
+
+Apart from that, the start no longer writes files into a repository:
+
+- No `.bevelignore`, `.gitignore` or `access.md` is added at its root. An
+  empty repository gets one empty commit, so its default branch exists.
+- `KB_TEMPLATE_DIR` is no longer read. Remove it from your `.env`.
+
+### The repository moves from the settings into its space (1.0.0)
+
+Content lives in spaces now, and a repository belongs to its space. A
+deployment that was set up with one repository keeps it, with no step for
+you to take:
+
+- At the first start, the repository's address, token and default branch
+  are copied from the settings and the environment into the database, once.
+- After that, `GIT_MODE`, `KB_REPO_URL`, `GIT_TOKEN`, `GIT_USERNAME`,
+  `DEFAULT_BRANCH` and `GITHUB_APP_REPOSITORY` are no longer read. The
+  server log names the ones your environment still sets. Remove them once
+  the first start has gone well. **Keep them for that first start**: without
+  them the deployment cannot find its repository and starts as a new one,
+  with no space and no content.
+- To change the token or the address later, open the space's settings.
+  Changing the variable has no effect.
+- A multi-tenant deployment: the same holds per tenant, for `kbRepoUrl`,
+  `gitToken`, `gitUsername` and `defaultBranch` in its record.
+
+The setup screen at first sign-in is gone. A new deployment starts with no
+space and no repository, and an admin makes the first space in the app; each
+space brings its own repository. Single sign-on, the
+folder names of an older deployment, the hook secret and the GitHub
+connection are on the admin's **Deployment** page.
+
+If you copied a compose file from an earlier release, take this release's:
+it still passes the variables above through, which the first start needs.
+
+### Agent changes are reviewed on drafts only (1.0.0)
+
+The panel that lists what an agent changed, with accept and revert, works on
+a draft. On a default branch a change is live at once and there is nothing to
+review; the panel stays empty there. Earlier releases kept a copy of every
+page of each branch under the backups volume to compare against. Those copies
+are no longer read or written.
+
+### A change that cannot be merged becomes a change request (1.0.0)
+
+When a change saved in Hexis and a change on the git host touch the same
+file and cannot be merged, the branch keeps the host's version. The Hexis
+change is put on a draft, and a change request into the default branch is
+opened as its author, where the conflict is resolved. Nobody is notified:
+look for it in the list of change requests. The server log names it too.
+
+### Ignore rules start at a space's root (1.0.0)
+
+A `.bevelignore` applies from the folder it is in, down. The first one that
+counts is at the root of a space. A `.bevelignore` above the spaces, such as
+the one earlier releases kept at the root of the repository, is no longer
+read, written or repaired; it stays in the repository as it is.
+
+If you added rules of your own to the root file, copy them into a
+`.bevelignore` at the root of each space they should hide files in. A space
+that is the whole repository keeps its root file as before.
+
+### A draft has no working copy on disk (1.0.0)
+
+A draft is read from the repository, and a change to it is saved in the
+database until it is committed. Earlier releases also kept one working copy
+on disk for each draft someone had opened.
+
+The first start removes those working copies. Before one goes, a file in it
+that was never committed is committed, and a commit the git host does not
+have is pushed to the draft's branch. Files that git ignores are removed
+with it.
+
+A working copy that cannot be pushed (the host refused it or could not be
+reached) stays on disk, the log names the draft, and each later start tries
+again. Until it succeeds the draft shows without those changes.
+
+`KB_REMOVE_DRAFT_CHECKOUTS` is no longer read. Remove it from your `.env`.
+
+### One queue of changes (1.0.0)
+
+Every change is written to the database and then committed to git from one
+queue. The separate queue of commits that earlier releases kept for saves
+(`pending_commits`) is removed.
+
+- A file an earlier release had saved and not committed yet is committed at
+  the first start, by the platform, with the message "Keep the changes saved
+  before the upgrade".
+- `merge_branch` and `update_branch` no longer answer `pending-commits`.
+  What waits on a branch is committed before the merge.
+- `/api/ready` reports the new queue under `commitQueue`: how long the oldest
+  change of a default branch has waited for its commit.
+- Nothing retries a save in the background or hands it to an agent any more.
+  A change that cannot be committed stays in the queue, is tried again every
+  minute, and is named in the log.
+
+### The description for agents moves out of the repository (1.0.0)
+
+What an admin tells every connected agent about the deployment was kept in
+`mcp-description.md` at the root of the repository. It is kept in the
+database now, and edited where it always was: on the **External agent
+access** page, under "What agents are told".
+
+At the first start the file's text is copied over, once. After that the
+file is no longer read: editing it in git changes nothing, and you can
+delete it.
+
+### Staged files move to the backups volume (1.0.0)
+
+Chat attachments and saved tool results belong to the person who staged
+them, not to a branch. They are kept in `staged-files/` on the **backups**
+volume now, one folder per person, and an hourly job still removes each
+within seven days.
+
+Files staged before the upgrade are not carried over: the `tmp/` folders
+inside the workspace directories are removed at the first start. A
+conversation that refers to a file staged earlier (`__tmp__/…`) has to
+attach it again.
 
 ### A git lock file left by a stopped server is removed (0.46+)
 
@@ -174,7 +369,7 @@ What to expect at this upgrade:
 
 `KB_KNOWLEDGE_BASE_DIR`, `KB_SKILLS_DIR` and `KB_PLUGINS_DIR` are retired: the
 three root folder names, and the agent guide's file name beside them, are
-entered on the setup screen and the Deployment settings page.
+entered on the Deployment page.
 
 Nothing changes for most deployments: on the first start, each of the three
 still set in your environment is imported once into its saved setting and the
@@ -312,9 +507,11 @@ The volumes, and what each holds:
   recreated from the shared repository (which fetches from your git remote);
   knowledge-base edits not yet committed (a write reaches disk before the
   commit worker commits it) and scratch files live only in this volume.
-- **backups** — the change-review backup ledger, and the knowledge base's
-  one git repository (`.kb-repository/`) that every branch's working copy is
-  a worktree of. It holds commits that have not been pushed yet, so keep
+- **backups** — the change-review backup ledger, and the git repositories
+  (`.kb-repositories/<key>/`, one per repository) that every branch's working
+  copy is a worktree of. A repository kept in `.kb-repository/` by an earlier
+  release is moved to `.kb-repositories/primary/` at the first start. It
+  holds commits that have not been pushed yet, so keep
   this volume with the workspaces volume: a redeploy that loses it while
   keeping the workspaces recreates the working copies from the remote.
 

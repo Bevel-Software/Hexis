@@ -27,7 +27,7 @@ vi.mock('../hooks/useLibraryData', () => ({ useLibraryData: dataMock.useLibraryD
 const pluginsMock = vi.hoisted(() => ({
   listPlugins: vi.fn(),
   listJoinRequests: vi.fn(),
-  reconcileJoinRequest: vi.fn(),
+  answerJoinRequest: vi.fn(),
   requestPluginAccess: vi.fn(),
   unlinkSkill: vi.fn(),
   renamePlugin: vi.fn(),
@@ -43,7 +43,7 @@ vi.mock('../services/teams.api', () => ({ listTeams: vi.fn().mockResolvedValue([
 vi.mock('../services/plugins.api', () => ({
   listPlugins: pluginsMock.listPlugins,
   listJoinRequests: pluginsMock.listJoinRequests,
-  reconcileJoinRequest: pluginsMock.reconcileJoinRequest,
+  answerJoinRequest: pluginsMock.answerJoinRequest,
   requestPluginAccess: pluginsMock.requestPluginAccess,
   unlinkSkill: pluginsMock.unlinkSkill,
   renamePlugin: pluginsMock.renamePlugin,
@@ -113,9 +113,6 @@ const nonAdmin: AdminContextValue = {
   lastSeen: null,
   markSeen: vi.fn(),
   refresh: vi.fn(),
-  rolesConfigCorrupted: false,
-  rolesConfigErrors: [],
-  runRolesRecovery: vi.fn(),
 };
 
 /** The same caller with the admin bit set — the empty band's doorway is theirs. */
@@ -186,7 +183,7 @@ const gtm = (over: Partial<PluginSummary> = {}): PluginSummary => ({
     users: [{ name: 'Ali Baba', email: 'ali@bevel.software' }],
   },
   hasRequested: false,
-  requestNumber: null,
+  requestId: null,
   ...over,
 });
 
@@ -234,7 +231,7 @@ describe('PluginPage', () => {
     dataMock.useLibraryData.mockReturnValue(CATALOG);
     pluginsMock.listPlugins.mockResolvedValue([gtm()]);
     pluginsMock.listJoinRequests.mockResolvedValue([]);
-    pluginsMock.reconcileJoinRequest.mockResolvedValue(false);
+    pluginsMock.answerJoinRequest.mockResolvedValue(undefined);
     pluginsMock.requestPluginAccess.mockResolvedValue(undefined);
     pluginsMock.renamePlugin.mockReset();
     // The page-open repair: nothing to do, unless a test says otherwise.
@@ -348,7 +345,7 @@ describe('PluginPage', () => {
 
   it('offers Rename plugin to a MANAGER, and moves to the new identity once the rename lands', async () => {
     pluginsMock.listPlugins.mockResolvedValue([gtm({ name: 'gtm', displayName: 'GTM', canWrite: true })]);
-    pluginsMock.renamePlugin.mockResolvedValue({ name: 'go-to-market', displayName: 'GTM', rewritten: [] });
+    pluginsMock.renamePlugin.mockResolvedValue({ name: 'go-to-market', displayName: 'GTM' });
     renderPlugin('gtm');
 
     fireEvent.click(await screen.findByRole('button', { name: 'More actions' }));
@@ -403,7 +400,7 @@ describe('PluginPage', () => {
 
   it('lets a plugin whose identifier already wears the reserved prefix change its display name', async () => {
     pluginsMock.listPlugins.mockResolvedValue([gtm({ name: 'personal-legacy', displayName: 'Legacy', canWrite: true })]);
-    pluginsMock.renamePlugin.mockResolvedValue({ name: 'personal-legacy', displayName: 'Legacy Team', rewritten: [] });
+    pluginsMock.renamePlugin.mockResolvedValue({ name: 'personal-legacy', displayName: 'Legacy Team' });
     renderPlugin('personal-legacy');
     fireEvent.click(await screen.findByRole('button', { name: 'More actions' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename plugin' }));
@@ -436,7 +433,7 @@ describe('PluginPage', () => {
     renderPlugin('go-to-market');
     fireEvent.click(await screen.findByRole('button', { name: 'Edit plugin settings' }));
     await waitFor(() =>
-      expect(href()).toBe(`/workspace/${DEFAULT_BRANCH}/knowledge-base/Plugins/GTM/plugin.json`),
+      expect(href()).toBe('/skills-and-tools/Plugins/GTM/plugin.json'),
     );
   });
 
@@ -462,7 +459,7 @@ describe('PluginPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^granola/ }));
     await waitFor(() =>
       expect(href()).toBe(
-        `/workspace/${DEFAULT_BRANCH}/knowledge-base/Plugins/GTM/mcp.json?server=granola`,
+        '/skills-and-tools/Plugins/GTM/mcp.json?server=granola',
       ),
     );
   });
@@ -471,7 +468,7 @@ describe('PluginPage', () => {
     renderPlugin('GTM');
     fireEvent.click(await screen.findByRole('button', { name: /^heyreach/ }));
     await waitFor(() =>
-      expect(href()).toBe(`/workspace/${DEFAULT_BRANCH}/knowledge-base/Plugins/GTM/heyreach.tool`),
+      expect(href()).toBe('/skills-and-tools/Plugins/GTM/heyreach.tool'),
     );
   });
 
@@ -898,7 +895,7 @@ describe('PluginPage', () => {
     expect(screen.queryByRole('button', { name: /Add a skill or tool/ })).not.toBeInTheDocument();
   });
 
-  it('a locked-out admin (canWrite via admin-rescue) gets the locked view with Manage access', async () => {
+  it('someone who may change access but not read the folder gets the locked view with Manage access', async () => {
     dataMock.useLibraryData.mockReturnValue({ ...CATALOG, skills: [], tools: [] });
     pluginsMock.listPlugins.mockResolvedValue([
       gtm({ name: 'Finance', folders: ['Plugins/Finance'], canRead: false, canWrite: true }),

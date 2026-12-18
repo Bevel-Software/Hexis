@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link2, Check } from 'lucide-react';
 
 /**
@@ -40,6 +40,11 @@ async function copyToClipboard(text: string): Promise<boolean> {
  */
 export function CopyAnchorButton({ url }: { url: string }) {
   const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
   return (
     <button
       type="button"
@@ -47,7 +52,6 @@ export function CopyAnchorButton({ url }: { url: string }) {
         e.preventDefault();
         if (await copyToClipboard(url)) {
           setCopied(true);
-          window.setTimeout(() => setCopied(false), 1500);
         } else {
           console.error('Failed to copy heading link');
         }

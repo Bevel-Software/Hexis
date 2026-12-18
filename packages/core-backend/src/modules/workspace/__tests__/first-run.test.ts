@@ -1,9 +1,8 @@
-import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
-import { defaultKbTemplateDir } from '../../../assets.js';
 import { agentGuideSections } from '../../agent-guide/index.js';
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import {
@@ -98,19 +97,26 @@ describe('knowledgeFolderIsNew', () => {
     expect(await isNew(new Map([['About us.md', '# About us\n']]))).toBe(false);
   });
 
-  it('sees what the explorer sees: a page a `.bevelignore` hides, in the folder or at the repository root, is not there', async () => {
+  it('sees what the explorer sees: a page a `.bevelignore` of the space hides is not there', async () => {
     await mkdir(join(dir, 'Drafts'), { recursive: true });
     await writeFile(join(dir, 'Drafts', 'Plan.md'), '# Plan\n');
     await writeFile(join(dir, '.bevelignore'), 'Drafts/\n');
     expect(await isNew()).toBe(true);
-    // The rules above the folder apply on the way down as well.
     await rm(join(dir, '.bevelignore'));
     expect(await isNew()).toBe(false);
-    await writeFile(join(repo, '.bevelignore'), 'Drafts/\n');
-    expect(await isNew()).toBe(true);
-    // A knowledge folder the root's rules hide is one the explorer never enters: not greeted.
+  });
+
+  it("reads no rule at the repository root: ignore rules start at the space's root", async () => {
+    await mkdir(join(dir, 'Drafts'), { recursive: true });
+    await writeFile(join(dir, 'Drafts', 'Plan.md'), '# Plan\n');
+    // A root rule that names a page of the space: the page still counts.
+    await writeFile(join(repo, '.bevelignore'), 'Drafts/\nPlan.md\n');
+    expect(await isNew()).toBe(false);
+    // A root rule that names the knowledge folder itself: still entered, still judged.
     await writeFile(join(repo, '.bevelignore'), `${KNOWLEDGE}/\n`);
     expect(await isNew()).toBe(false);
+    await rm(join(dir, 'Drafts'), { recursive: true });
+    expect(await isNew()).toBe(true);
   });
 
   it("answers for the caller when asked to: a page they may not read does not make the folder old for them", async () => {
@@ -196,39 +202,31 @@ describe('knowledgeFolderIsNew', () => {
 });
 
 describe('the firstRun note', () => {
-  it('names the starter guide the template really seeds', async () => {
-    const seeded = await stat(join(defaultKbTemplateDir(), 'KnowledgeBase', STARTER_GUIDE_FILE));
-    expect(seeded.isFile()).toBe(true);
-  });
-
   it('points at a section the guide has, which says what to do', async () => {
     const sections = await agentGuideSections(DEFAULT_KB_LAYOUT, undefined, { kbDirName: 'kb-checkout' });
     const section = sections.find((s) => s.id === FIRST_RUN_SECTION_ID);
     expect(section, `the guide has no "${FIRST_RUN_SECTION_ID}" section`).toBeDefined();
     expect(section!.body).toContain('`firstRun`');
-    // The folder spelled as the note spells it: the checkout-prefixed form the file tools report.
-    const folder = `kb-checkout/${DEFAULT_KB_LAYOUT.knowledgeBaseDir}`;
-    expect(section!.body).toContain(`\`${folder}/\``);
-    expect(firstRunNote(folder)).toContain(`\`${folder}/\``);
+    // The section speaks of the space the note names, whichever it is.
+    expect(section!.body).toContain('the space the note names');
+    expect(section!.body).toContain('markdown in the space the note names');
     expect(section!.body).toMatch(/once per conversation/i);
   });
 
-  it('says what to offer and that the person\'s own request comes first', () => {
-    const note = firstRunNote('knowledge-base/KnowledgeBase');
-    expect(note).toContain('`knowledge-base/KnowledgeBase/`');
-    // True whether the starter guide is still there or someone deleted it.
-    expect(note).toContain('has no pages yet');
-    expect(note).toMatch(/offer to draft/);
-    expect(note).toMatch(/answer that first/);
-    expect(note).toContain(`\`${FIRST_RUN_SECTION_ID}\``);
-  });
-
-  it("after a starter pack, names the team's pages and says they are placeholders", () => {
-    const note = firstRunNote('knowledge-base/KnowledgeBase', { name: 'Sales', suggestedPages: ['About us', 'Customers'] });
-    expect(note).toContain('the Sales starter pages');
+  it("names the starter pack's space, says its pages are placeholders, what to offer, and that the person's own request comes first", () => {
+    const note = firstRunNote({ name: 'Sales', suggestedPages: ['About us', 'Customers'], space: 'Sales' });
+    // The pack's own Knowledge space (D126): there is no variant about an empty knowledge folder any more.
+    expect(note).toContain('the space `Sales/` holds the Sales starter pages');
+    expect(note).not.toContain('KnowledgeBase');
+    expect(note).not.toContain('has no pages yet');
     expect(note).toMatch(/placeholders/);
     expect(note).toContain('offer to draft its first pages (About us, Customers)');
     expect(note).toMatch(/answer that first/);
     expect(note).toContain(`\`${FIRST_RUN_SECTION_ID}\``);
+  });
+
+  it('lists no suggestions when the pack suggests none', () => {
+    const note = firstRunNote({ name: 'Sales', suggestedPages: [], space: 'Sales' });
+    expect(note).toContain('offer to draft its first pages from');
   });
 });

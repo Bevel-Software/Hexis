@@ -9,9 +9,10 @@ import {
   PROTECTED_BRANCHES,
 } from '@bevel-software/platform-shared';
 
+/** The model a deployment has: its default branch, the only protected one (D124). */
 const PAIR = {
   defaultBranch: 'target-company-state',
-  protectedBranches: ['current-company-state', 'target-company-state'],
+  protectedBranches: ['target-company-state'],
 };
 
 beforeEach(() => configureBranchModel(PAIR));
@@ -24,11 +25,10 @@ describe('configureBranchModel', () => {
   it('applies the model to every export', () => {
     expect(isBranchModelConfigured(currentBranchModel())).toBe(true);
     expect(DEFAULT_BRANCH).toBe('target-company-state');
-    expect([...PROTECTED_BRANCHES].sort()).toEqual([
-      'current-company-state',
-      'target-company-state',
-    ]);
-    expect(isProtectedBranch(currentBranchModel(), 'current-company-state')).toBe(true);
+    expect([...PROTECTED_BRANCHES]).toEqual(['target-company-state']);
+    expect(isProtectedBranch(currentBranchModel(), 'target-company-state')).toBe(true);
+    // Another long-lived branch is an ordinary branch.
+    expect(isProtectedBranch(currentBranchModel(), 'current-company-state')).toBe(false);
     expect(isProtectedBranch(currentBranchModel(), 'someone/draft')).toBe(false);
   });
 

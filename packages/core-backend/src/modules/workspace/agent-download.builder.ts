@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import AdmZip from 'adm-zip';
 import { hasHttpStatus, ToolError } from '../tool-helpers/index.js';
 import { isAbsence } from '../../shared/fs.contract.js';
+import { StoredFileError } from '../file-storage/index.js';
 import type { DownloadArtifact } from './agent-download.store.js';
 
 /** Why a requested path was left out. The first two are the only verdicts the access rules give. */
@@ -40,6 +41,18 @@ export interface DownloadBuildDeps {
   readFile(wsPath: string): Promise<Buffer>;
   /** The `Content-Type` a file's link answers with. */
   contentTypeOf(wsPath: string, bytes: Buffer): string;
+  /**
+   * A link the object storage itself answers the file at, with the file's
+   * size and hash, when the object storage holds the file: such a file is
+   * not read here. Null for any other file. Absent: every file is read.
+   */
+  linkOf?(wsPath: string): Promise<{ url: string; bytes: number; sha256: string } | null>;
+  /**
+   * The name a file (repository-relative) gets inside a folder's zip: the
+   * path the caller would pass for it, without the repository's folder.
+   * Absent: its repository path.
+   */
+  entryNameOf?(repoRelative: string): string;
 }
 
 export interface IncludedFile {
@@ -47,6 +60,8 @@ export interface IncludedFile {
   path: string;
   bytes: number;
   sha256: string;
+  /** The object storage's own link to the file, for one it holds: such a file has no artifact. */
+  downloadUrl?: string;
 }
 
 export interface IncludedFolder {
@@ -67,7 +82,7 @@ export interface BuiltDownload {
   files: IncludedFile[];
   folders: IncludedFolder[];
   refused: Refused[];
-  /** One artifact per entry of `files`, then one per entry of `folders`, in that order. */
+  /** One artifact per entry of `files` that has no `downloadUrl`, then one per entry of `folders`, in that order. */
   artifacts: DownloadArtifact[];
 }
 
@@ -226,20 +241,44 @@ export async function buildDownload(requested: string[], deps: DownloadBuildDeps
     else allowed.push(rel);
   }
 
-  // The read hook, once per file that would be included.
+  /** A file that went between the walk and its read is left out, in the words a read a moment later has. */
+  const leaveOut = (wsPath: string, err: unknown): void => {
+    if (!isAbsence(err) && !hasHttpStatus(err)) throw err;
+    // A file the object storage can no longer give is left out with its own sentence; the rest is still handed over.
+    refuse(wsPath, err instanceof StoredFileError ? err.message : NOT_FOUND);
+  };
+
+  // The read hook, once per file that would be included. A file named
+  // directly that the object storage holds is then answered by the storage's
+  // own link: its bytes are not read here, and it counts toward no limit.
+  const inFolders = new Set(folders.flatMap((f) => f.files));
+  const namedFiles = new Set(direct);
+  const links =new Map<string, { url: string; bytes: number; sha256: string }>();
   const passed: string[] = [];
   for (const rel of allowed) {
     try {
       await deps.notifyRead(toWs(rel));
-      passed.push(rel);
     } catch (err) {
       if (!hasHttpStatus(err)) throw err;
       refuse(toWs(rel), err.message);
+      continue;
     }
+    if (deps.linkOf && namedFiles.has(rel)) {
+      try {
+        const link = await deps.linkOf(toWs(rel));
+        if (link) links.set(rel, link);
+      } catch (err) {
+        leaveOut(toWs(rel), err);
+        continue;
+      }
+    }
+    passed.push(rel);
   }
+  /** The files whose bytes are taken: every one but a linked file that no folder's zip packs. */
+  const read = passed.filter((rel) => !links.has(rel) || inFolders.has(rel));
 
   // The limit, on the sizes on disk, before a byte is read.
-  const declared = passed.reduce((sum, rel) => sum + (sizes.get(rel) ?? 0), 0);
+  const declared = read.reduce((sum, rel) => sum + (sizes.get(rel) ?? 0), 0);
   if (declared > deps.maxBytes) throw downloadTooLarge(declared, deps.maxBytes);
   const passedSet = new Set(passed);
   const zipsDeclared = folders.reduce(
@@ -254,28 +293,31 @@ export async function buildDownload(requested: string[], deps: DownloadBuildDeps
   let total = 0;
   for (const rel of passed) {
     const wsPath = toWs(rel);
+    const link = links.get(rel);
+    if (link) files.push({ path: wsPath, bytes: link.bytes, sha256: link.sha256, downloadUrl: link.url });
+    if (link && !inFolders.has(rel)) continue;
     let data: Buffer;
     try {
       data = await deps.readFile(wsPath);
     } catch (err) {
-      // Gone between the walk and the read: what a read a moment later says.
-      if (isAbsence(err) || hasHttpStatus(err)) {
-        refuse(wsPath, NOT_FOUND);
-        continue;
-      }
-      throw err;
+      // A linked file keeps its link: only the zips that would pack it go without it.
+      if (link) {
+        if (!isAbsence(err) && !hasHttpStatus(err)) throw err;
+      } else leaveOut(wsPath, err);
+      continue;
     }
     // Again on what was read: a file may have grown since it was measured.
     total += data.byteLength;
     if (total > deps.maxBytes) throw downloadTooLarge(total, deps.maxBytes);
     captured.set(rel, data);
+    if (link) continue;
     files.push({ path: wsPath, bytes: data.byteLength, sha256: createHash('sha256').update(data).digest('hex') });
     artifacts.push({ data, contentType: deps.contentTypeOf(wsPath, data), filename: baseName(rel) || 'file' });
   }
 
   // One zip per requested folder that kept at least one file, its entries at
-  // their full repository paths, so an upload of it at the repository root
-  // lands every file where it came from.
+  // the paths the caller would pass (`entryNameOf`: the space first), so an
+  // upload of it at the root lands every file where it came from.
   // Again on what was read, before a zip is built.
   const kept = folders.map((folder) => folder.files.filter((rel) => captured.has(rel)));
   const zipsTotal = kept.flat().reduce((sum, rel) => sum + captured.get(rel)!.byteLength, 0);
@@ -288,7 +330,7 @@ export async function buildDownload(requested: string[], deps: DownloadBuildDeps
     let bytes = 0;
     for (const rel of files) {
       const data = captured.get(rel)!;
-      zip.addFile(rel, data);
+      zip.addFile(deps.entryNameOf?.(rel) ?? rel, data);
       bytes += data.byteLength;
     }
     zipped.push({ path: folder.path, bytes, files: files.map(toWs) });

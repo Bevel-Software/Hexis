@@ -101,7 +101,7 @@ function summary(over: Partial<ChangeRequest> = {}): ChangeRequest {
 function detail(over: Partial<ChangeRequestDetail> = {}): ChangeRequestDetail {
   const files = over.files ?? [file('Knowledge/A.md')];
   return {
-    ...summary(over),
+    ...summary(over), viewerCanEdit: false,
     // `getPrDetail` pairs the summary off its real file list, so a detail used
     // as a list row carries the same files its own file tool would answer.
     touchedNodeFiles: files.map((f) => ({
@@ -184,11 +184,11 @@ const versionControlService = {
 let accessAskedFor: string[] = [];
 
 const accessControl = {
-  canReadBatchAtRef: async (ws: string, ref: string, email: string, paths: string[]) => {
-    calls.push(['canReadBatchAtRef', ws, ref, email]);
+  canReadBatch: async (ws: string, email: string, paths: string[]) => {
+    calls.push(['canReadBatch', ws, email]);
     accessAskedFor.push(...paths);
-    if (readable === null) return null;
-    return new Map(paths.map((p) => [p, readable!.includes(p)]));
+    // `readable === null`: the caller may read nothing.
+    return new Map(paths.map((p) => [p, readable !== null && readable.includes(p)]));
   },
 };
 
@@ -208,11 +208,7 @@ async function start(): Promise<string> {
     versionControlService,
     events,
     kbDirName: 'knowledge-base',
-    creatorAccess: {
-      planForCreate: async () => null,
-      grantInExtractedFile: async () => null,
-      noteAccessFileWritten: () => {},
-    },
+    creatorAccess: { grantForCreate: async () => {} },
   } as never);
   const toolHandler = createToolHandlerFactory(resolve);
 
@@ -308,7 +304,7 @@ describe('the four read tools', () => {
     }
     const methods = new Set(calls.map((c) => c[0]));
     expect([...methods].sort()).toEqual([
-      'canReadBatchAtRef',
+      'canReadBatch',
       'getChangeRequestDetail',
       'listChangeRequestsByState',
     ]);
@@ -418,7 +414,7 @@ describe('list_change_requests', () => {
       .toEqual([12, 13]);
   });
 
-  it('resolves each target branch once, not each request', async () => {
+  it('asks the rules once for each target branch, not once per request', async () => {
     const base = await start();
     summaries = [
       summary({ number: 12 }),
@@ -426,8 +422,8 @@ describe('list_change_requests', () => {
       summary({ number: 14, base: 'release' }),
     ];
     await call(base, 'list_change_requests', { state: 'open' });
-    const refs = calls.filter((c) => c[0] === 'canReadBatchAtRef').map((c) => c[2]);
-    expect(refs.sort()).toEqual(['origin/main', 'origin/release']);
+    // Three requests into two target branches: two questions.
+    expect(calls.filter((c) => c[0] === 'canReadBatch')).toHaveLength(2);
   });
 
   it('leaves out a request whose every file is closed to the caller', async () => {
@@ -481,7 +477,7 @@ describe('list_change_requests', () => {
 
   it('tells why the last Apply failed, in its own words only when every file is readable', async () => {
     const base = await start();
-    const failure = { reason: 'Conflicts in Payroll/Rates.md', conflicts: true, at: '2026-09-29T09:00:00.000Z' };
+    const failure = { reason: 'Conflicts in Payroll/Rates.md', byName: 'Test', conflicts: true, at: '2026-09-29T09:00:00.000Z' };
     readable = ['Knowledge/A.md'];
     summaries = [summary({ touchedNodePaths: ['Knowledge/A.md', 'Payroll/Rates.md'], lastApplyFailure: failure })];
     const withheld = await call(base, 'list_change_requests', {});
@@ -503,8 +499,8 @@ describe('list_change_requests', () => {
     expect(JSON.stringify(detailWithheld)).not.toContain('Payroll');
     readable = ['Knowledge/A.md', 'Payroll/Rates.md'];
     const shown = await call(base, 'list_change_requests', {});
-    expect(shown.json.changeRequests[0]).toMatchObject({ lastApplyFailure: failure });
-    expect((await call(base, 'get_change_request', { number: 12 })).json).toMatchObject({ lastApplyFailure: failure });
+    expect(shown.json.changeRequests[0]).toMatchObject({ lastApplyFailure: { reason: failure.reason, conflicts: failure.conflicts, at: failure.at } });
+    expect((await call(base, 'get_change_request', { number: 12 })).json).toMatchObject({ lastApplyFailure: { reason: failure.reason, conflicts: failure.conflicts, at: failure.at } });
   });
 
   it('pages after the access filter, so a page length says nothing about what was withheld', async () => {
@@ -645,7 +641,7 @@ describe('get_change_request', () => {
     expect((await call(base, 'get_change_request', { number: 12 })).status).toBe(200);
   });
 
-  it('answers not found when the access tree at the target cannot be resolved', async () => {
+  it('answers not found when the caller may read none of its files', async () => {
     const base = await start();
     readable = null;
     details.set(12, detail());
@@ -1205,9 +1201,8 @@ describe('the list and the by-number tools never disagree about a request', () =
     await call(base, 'list_change_requests', {});
     // One lookup for the target branch, carrying both paths — the old side is
     // what the previous implementation never asked about.
-    const asked = calls.filter((c) => c[0] === 'canReadBatchAtRef');
+    const asked = calls.filter((c) => c[0] === 'canReadBatch');
     expect(asked).toHaveLength(1);
-    expect(asked[0][2]).toBe('origin/main');
     expect(accessAskedFor).toEqual(expect.arrayContaining([NEW, OLD]));
   });
 

@@ -28,7 +28,7 @@ import os from 'node:os';
 
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import type { WorkspaceService } from '../../workspace/index.js';
-import { AccessControlService } from '../access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 
 const KB_DIR = 'knowledge-base';
 const WS = 'ws-colliding-name';

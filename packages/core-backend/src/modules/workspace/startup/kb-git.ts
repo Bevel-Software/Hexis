@@ -5,6 +5,7 @@ import { cloneCredentialArgs, credentialHelperValue } from '../../kb-fs/index.js
 import { GitRunError, type IGitRunner } from '../../../shared/git.contract.js';
 import { ClassifiedFailure, classifyGitFailure } from '../../../shared/git-failure.js';
 import { redactSecret, urlQuerySecrets } from '../../../shared/redact-secret.js';
+import { branchRefFor } from '../../../shared/workspace-id.js';
 
 /**
  * The startup phase's own git plumbing — the runner owns every remote and
@@ -97,13 +98,13 @@ export async function stampIdentity(runner: IGitRunner, repo: string): Promise<v
   await git(runner, repo, ['config', 'user.email', BOT_EMAIL]);
 }
 
-/** Branch names present on the remote, from `ls-remote --heads`. */
-export async function lsRemoteHeads(runner: IGitRunner, repoUrl: string): Promise<Set<string>> {
+/** The branches present on the remote, from `ls-remote --heads`, as references of the repository `repositoryKey`. */
+export async function lsRemoteHeads(runner: IGitRunner, repoUrl: string, repositoryKey: string): Promise<Set<string>> {
   const out = await git(runner, os.tmpdir(), ['ls-remote', '--heads', repoUrl]);
   const heads = new Set<string>();
   for (const line of out.split('\n')) {
     const m = /\srefs\/heads\/(.+)$/.exec(line.trim());
-    if (m) heads.add(m[1]!);
+    if (m) heads.add(branchRefFor(repositoryKey, m[1]!));
   }
   return heads;
 }

@@ -70,9 +70,9 @@ const TASKS: Task[] = [
     facts: [
       ['on a draft, anything you can read, shared but not live until merged', /On your draft you can do anything to what you can read.*nothing is live until the draft is merged/],
       ['on a protected branch, write per file or propose', /On a protected branch, write access is checked per file.*how to propose it instead/],
-      ['some platform files are never deleted', /are deleted by nobody/],
+      ['a platform file is never deleted', /is never moved: .*delete_file refuses it too.*no tool writes, moves or deletes one/],
       ['file_stat says what may be deleted', /file_stat reports `managed`, `movable` and `deletable`/],
-      ['what you cannot read you cannot change', /What you cannot read you cannot see or change, on any branch/],
+      ['what you cannot read you cannot change', /the same on every branch: .*What you cannot read you cannot see or change/],
     ],
   },
   {
@@ -95,7 +95,7 @@ const TASKS: Task[] = [
     facts: [
       ['where documents, skills and tools go', /A document goes under `KnowledgeBase\/`.*A shared skill goes under `Skills\/`.*Tool manuals, MCP servers and manifests go inside a plugin/],
       ['a starter layout, one question in one place', /### A team's first project.*One question, one place/],
-      ['a folder can be restricted', /Give the team's folder an `access\.md`/],
+      ['a folder can be restricted', /Give the team's folder its own access rules \(`set_access`\)/],
       ['search before creating', /Search first: when another team already covers a subject, link to its page/],
       ['ask about the business when the place is unclear', /When you cannot tell, ask the person about the business, not the folders/],
     ],
@@ -113,7 +113,7 @@ const TASKS: Task[] = [
       ['sign-in', /- Sign-in \(OAuth\): a personal secret filled by signing in/],
       ['role', /- Role: a capability the platform defines/],
       ['group', /- Group: a named set of people/],
-      ['access.md', /- `access\.md`: a folder's rules/],
+      ['access.md', /- Access rules: who may .*Read with `get_access`, changed with `set_access`\. A folder with rules has an `access\.md`, a copy Hexis writes/],
     ],
   },
   {

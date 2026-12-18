@@ -2,12 +2,16 @@
 
 Every setting Hexis reads, and where it comes from.
 
-Four values are **required** before first boot. Everything marked *setup
-screen* can be left unset and configured in the app at first sign-in.
-**Anything set in the environment wins over the setup screen**, so a value you
-pin in `.env` cannot be changed out from under you in the UI. The one
-exception is the knowledge-base layout — the three root folder names — which
-are entered in the app and nowhere else; see the *retired* rows below.
+Four values are **required** before first boot. Everything marked
+*Deployment page* can be left unset and set in the app by an admin, under
+**Deployment**. **Anything set in the environment wins over the Deployment
+page**, so a value you pin in `.env` cannot be changed out from under you in
+the UI.
+
+A repository is not configured here. Content lives in spaces, and a
+repository is connected where its space is made: see
+[repository.md](repository.md). The rows marked *upgrade only* are for a
+deployment that was set up with one repository before spaces.
 
 [`.env.example`](../.env.example) documents every variable in full.
 
@@ -21,39 +25,82 @@ are entered in the app and nowhere else; see the *retired* rows below.
 | `SECRETS_ENC_KEY` | yes | 32-byte key (base64/hex) encrypting vault secrets + MCP OAuth tokens |
 | `DATABASE_URL` | see note | Postgres connection string. Unset under compose, the app builds it from the `POSTGRES_*` values the bundled db was created with |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | no | Credentials for the bundled database (applied only when its volume is first created) |
-| `GIT_MODE` | setup screen | Where the knowledge-base repo is: `managed` (the deployment keeps it), `github-app` (on GitHub, through a GitHub App) or `token` (any git host, by address and token). See [repository.md](repository.md). Unset, a deployment with `KB_REPO_URL` or `GIT_TOKEN` is on `token` |
-| `KB_REPO_URL` | setup screen | With `token`: https clone/push URL of the knowledge-base repo, on any git host |
-| `GIT_TOKEN` / `GIT_USERNAME` | setup screen | With `token`: Git credential (HTTP Basic password / host-specific username; see `.env.example` for per-host usernames) |
-| `GITHUB_APP_REPOSITORY` | setup screen | With `github-app`: the repository, as `owner/name` |
-| `GITHUB_APP_ID` / `GITHUB_APP_SLUG` / `GITHUB_APP_PRIVATE_KEY` / `GITHUB_APP_CLIENT_ID` / `GITHUB_APP_CLIENT_SECRET` | no | A GitHub App you registered yourself, in place of the one the setup screen creates. All five together. The private key is the PEM, with its line breaks written as `\n` or in base64 |
-| `GITHUB_APP_INSTALLATION_ID` | no | The installation of that app to use, in place of installing it from the setup screen |
-| `DEFAULT_BRANCH` / `PROTECTED_BRANCHES` | setup screen | Branch model. Runtime-only: served to the frontend over `/api/config`, so one build runs anywhere |
+| `GIT_MODE` / `KB_REPO_URL` / `GIT_TOKEN` / `GIT_USERNAME` / `DEFAULT_BRANCH` / `GITHUB_APP_REPOSITORY` | upgrade only | The one repository of a deployment set up before spaces. Read once, at the first start on this version, and copied into the database; ignored after that, with a log line naming the ones still set. A new deployment sets none of them. See [repository.md](repository.md#a-deployment-from-before-spaces). `PROTECTED_BRANCHES` is no longer read: a repository's default branch is its one protected branch |
+| `GITHUB_APP_ID` / `GITHUB_APP_SLUG` / `GITHUB_APP_PRIVATE_KEY` / `GITHUB_APP_CLIENT_ID` / `GITHUB_APP_CLIENT_SECRET` | no | A GitHub App you registered yourself, in place of the one the Deployment page creates. All five together. The private key is the PEM, with its line breaks written as `\n` or in base64 |
+| `GITHUB_APP_INSTALLATION_ID` | no | The installation of that app to use, in place of installing it from the Deployment page |
 | `DOMAIN` | with the `https` profile | Public host name served by the bundled Caddy; also derives the public origins (`https://<DOMAIN>`) and `TRUST_PROXY=1` unless set explicitly |
 | `PUBLIC_BACKEND_URL` / `PUBLIC_FRONTEND_URL` | production | Public origins for OAuth redirects + post-login bounces (derived from `DOMAIN` when set) |
 | `TRUST_PROXY` | behind a proxy | Reverse-proxy hop count, so `req.ip` and the login rate limit see the real client (defaults to `1` when `DOMAIN` is set) |
-| `OIDC_ISSUER_URL` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | setup screen | Generic OIDC SSO; the login method appears once all three are set |
-| `OIDC_SCOPES` / `OIDC_PROVIDER_LABEL` | setup screen | Scopes requested from the issuer (default `openid profile email`) and the name of the SSO button on the login screen |
-| `ALLOWED_EMAIL_DOMAINS` | setup screen; needed with multi-tenant SSO | Signup allow-list for SSO auto-provisioning |
+| `OIDC_ISSUER_URL` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | Deployment page | Generic OIDC SSO; the login method appears once all three are set |
+| `OIDC_SCOPES` / `OIDC_PROVIDER_LABEL` | Deployment page | Scopes requested from the issuer (default `openid profile email`) and the name of the SSO button on the login screen |
+| `ALLOWED_EMAIL_DOMAINS` | Deployment page; needed with multi-tenant SSO | Signup allow-list for SSO auto-provisioning |
 | `LOGIN_PASSWORD` | no | `false` hides password login and rejects the endpoint |
 | `PORT` | no | Backend port (default 3001) |
 | `KB_DIR_NAME` | no | Directory name of the KB clone inside each workspace |
-| `KB_SYNC_SECRET` | setup screen | Bearer secret a git host's webhook or a pipeline presents to `POST /api/sync` so pushes made outside Hexis show up at once — see [git-sync.md](git-sync.md) |
+| `KB_SYNC_SECRET` | Deployment page | Bearer secret a git host's webhook or a pipeline presents to `POST /api/sync` so pushes made outside Hexis show up at once — see [git-sync.md](git-sync.md) |
 | `KB_SAVE_BUNDLE_WINDOW_MS` | no | How long a draft's saves wait before they can become one commit per person, in milliseconds (default `180000`, three minutes). A save that conflicts with the default branch waits until the conflict is settled, and one whose commit could not be made is tried again later. Applies to drafts Hexis holds without a clone |
 | `KB_DRAFT_MIRROR_INTERVAL_MS` | no | Push such drafts' commits to the git host in the background, on this interval in milliseconds (a whole number, `1000` or more). Unset (the default), each commit is pushed inside the request that made it. See [git-sync.md](git-sync.md#5-drafts-and-changes-hexis-has-not-pushed-yet) |
-| `KB_KNOWLEDGE_BASE_DIR` / `KB_SKILLS_DIR` / `KB_PLUGINS_DIR` | retired | The three top-level folders are now entered on the setup screen and the Deployment settings page only. A deployment that still sets one has its value imported into the saved setting on the first start after upgrading (with a log line naming the variable to delete); a saved value that differs wins, and the variable is ignored |
-| `TENANT_ID` | no | Slug branding credential prefixes (default `bevel`) |
+| `KB_KNOWLEDGE_BASE_DIR` / `KB_SKILLS_DIR` / `KB_PLUGINS_DIR` | retired | The three top-level folders are entered on the Deployment page only. A deployment that still sets one has its value imported into the saved setting on the first start after upgrading (with a log line naming the variable to delete); a saved value that differs wins, and the variable is ignored |
+| `VERSION_RETENTION_DAYS` | no | How many days earlier versions and deleted files are kept in spaces that are kept in the database, such as personal spaces (default `365`). `0` keeps them for ever. A file that is not deleted always keeps what it holds now |
+| `S3_BUCKET` | Deployment page | Turns on the file storage — see [File storage](#file-storage). Unset (the default), Hexis keeps every file in git or the database, as before. This and the `S3_*` variables below can also be entered in the app, under Deployment, Object storage |
+| `S3_ENDPOINT` | Deployment page | The address of the service, for one that is not AWS (MinIO, Cloudflare R2, Hetzner, Backblaze, …). Unset: AWS |
+| `S3_REGION` | Deployment page | The bucket's region (default `us-east-1`, which most services that are not AWS accept) |
+| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | Deployment page | The keys Hexis signs in to the bucket with. Set both, or neither: with neither, the AWS SDK's own search applies (an instance role, the shared credentials file) |
+| `S3_FORCE_PATH_STYLE` | Deployment page | `true` puts the bucket in the path (`https://host/bucket/key`), `false` in the host name. Default: `true` when `S3_ENDPOINT` is set, else `false` |
+| `S3_MIN_FILE_MB` | Deployment page | From what size, in megabytes, a file that is not text goes to the bucket in a space kept in a git repository (default `1`). Smaller ones stay in git. Decimals are allowed (`0.5`) |
+| `S3_MAX_FILE_MB` | Deployment page | The most one file may be with a file storage, in megabytes (default `100`, at most `2048`). It is also the most one upload may be. A file is held in memory while it is saved |
+| `TENANT_ID` | no | Slug branding credential prefixes (default `bevel`). Also the folder of the bucket a file storage keeps this deployment's files under |
 | `DB_SCHEMA` | no | The Postgres schema this deployment's tables live in (default `public`). Set it to keep several knowledge bases in one database, each on a schema of its own. Applied as a connection startup parameter, so a non-default schema needs a direct connection or session-mode pooling; the process refuses to start on a connection that lost it |
 | `TENANTS_FILE` / `TENANT_MASTER_KEY` / `TENANT_IDLE_MINUTES` | multi-tenant | Serve several knowledge bases from one process, one per host name — see [multi-tenant.md](multi-tenant.md) |
-| `KB_TEMPLATE_DIR` | no | Overrides the packaged KB seed template |
 | `INTERNAL_TOKEN_SECRET` | no | Dedicated HMAC key for internal (loopback) tool tokens; unset, one is derived from `JWT_SECRET` |
 | `EMBED_SHARED_SECRET` | no | Shared secret the Atlassian connector presents to the embed mint (`POST /api/embed/token`). Unset on a deployment with no connector pointed at it, which makes that one route answer 404 — nothing else about the embed depends on it. An agent's `open_page` mints through the authenticated MCP session instead, on every https deployment. The embedded view needs an **https** public address: a chat host runs the view in a sandboxed https iframe that loads this deployment's embed bundle and calls its embed routes, and no browser lets an https document load scripts from or fetch from a plain-`http:` origin, so `open_page` on an http deployment answers the page's text and its address in the app and says so |
 | `UPDATE_CHECK` | no | `false` disables the release check behind the admin upgrade banner, the app's one outbound request (air-gapped deployments) |
-| `GIT_TIMEOUT_MS` | no | Default ceiling on a git command (default 120000, two minutes). Raise it for a large repository on a slow git host. Two paths set their own: the clones and pushes made at boot and on setup get at least ten minutes, and the setup screen's connection test gives up after twenty seconds |
+| `GIT_TIMEOUT_MS` | no | Default ceiling on a git command (default 120000, two minutes). Raise it for a large repository on a slow git host. Two paths set their own: the clones and pushes made at boot get at least ten minutes, and the connection test for a space's repository gives up after twenty seconds |
 | `LOG_LEVEL` | no | Log verbosity of the server (`debug`, `info`, `warn`, `error`; default `info`) |
 | `SERVER_WORKERS` | no | How many server processes answer requests (default `1`, at most `64`). See [Several server-workers](#several-server-workers) |
 | `STATE_BACKEND` | no | Where the server keeps what its processes must agree on: `memory` or `postgres`. Unset, it is `memory` for one worker and `postgres` for several; `memory` with several is refused |
 | `DB_POOL_MAX` | no | The most database connections each server-worker opens (default `10`, lowered automatically above eight workers) |
-| `KB_REMOVE_DRAFT_CHECKOUTS` | no | Set to `1` for one start to give back the disk that drafts' working copies take. A draft's working copy is removed only when it holds nothing the repository does not (no unpushed commit, no unsaved file, nothing queued or locked); the draft itself is untouched and gets a working copy again when someone writes to it. Remove the setting afterwards |
+
+## File storage
+
+Optional. Name a bucket and Hexis keeps large files in a bucket of any service that speaks S3, and not in git or the database.
+
+**Where to set it.** In the app, an admin opens Deployment, Object storage and enters the bucket, the service address and the keys. A save checks that the bucket can be written, read and deleted from, and applies at once, without a restart. The secret key is stored encrypted (it needs `SECRETS_ENC_KEY`). The same settings can be given as the `S3_*` variables above; a variable that is set wins, and its field is then locked in the app.
+
+**What goes there.** Only a file that is not text (an image, a PDF, a video, an archive):
+
+- In a space kept in a git repository, from `S3_MIN_FILE_MB` on. Smaller ones stay in git.
+- In a space kept in the database, such as a personal space, every one. Without a file storage such a space takes text only.
+
+**What git holds.** One line in place of the file, its address: `hexis-file://<key>?sha256=…&size=…`, with `&version=…` when the bucket keeps versions. It names no bucket and holds no secret. A clone made outside Hexis shows that line. Everybody who reads the file through Hexis (the app, an agent, a download, a page that shows the image) gets the file, under the access rules of its path.
+
+**Earlier versions.** Turn on versioning for the bucket and Hexis keeps each save of a file on the default branch as a version of the same object, so a file's history shows and opens its earlier versions. A draft's save is an object of its own. How long versions are kept is the bucket's own lifecycle rule.
+
+In a bucket without versioning:
+
+- A space kept in the database keeps the current file only, and its history shows no earlier version.
+- A space kept in a git repository keeps each saved file as an object of its own and removes none: git's history and the drafts made before a save still name them, as they name every earlier state of a file git holds.
+
+**Example**, for a MinIO or another S3-compatible server:
+
+```
+S3_BUCKET=hexis-files
+S3_ENDPOINT=https://s3.example.com
+S3_ACCESS_KEY_ID=…
+S3_SECRET_ACCESS_KEY=…
+```
+
+The keys need to put, get, list and delete objects in that bucket and to list its object versions (on AWS, `s3:ListBucketVersions`; the check on save and a permanent delete ask for that list whether or not the bucket keeps versions). With versioning on they also need to read and delete object versions (on AWS, `s3:GetObjectVersion` and `s3:DeleteObjectVersion`). Nothing else.
+
+**Deleting a file permanently.** A normal delete leaves the file's earlier states in the bucket, as git's history and open drafts still name them. Whoever may delete the file can also delete it permanently: in the app, Delete on a file kept in the bucket offers "Delete permanently"; an agent passes `permanently: true` to `delete_file`. Every state and version of that file then leaves the bucket, on every branch, and nothing brings it back. Its entries in the history stay and say the file is no longer available. This works on the default branch only. Listing and deleting versions is used for this and for the check when the settings are saved, which removes its own test object.
+
+**Downloads come from the bucket.** When an agent or an HTML page asks to download a file kept in the bucket (`request_file_download`), it gets a link the bucket itself answers, signed for 15 minutes, so the file is not downloaded through the Hexis server (the server reads only its first bytes, to say what kind of file it is). The address in `S3_ENDPOINT` must therefore be one that people's browsers and agents can reach, not one only the server sees. The bucket stays private: without the bucket's keys, only a signed link opens a file. The bucket needs no CORS rule.
+
+Three things to know:
+
+- With a file storage one file is at most 100 MB by default. `S3_MAX_FILE_MB`, or "Largest file" on the Object storage screen, changes that, up to 2,048 MB. Without a file storage it is 50 MB.
+- A deployment keeps its files under a folder of the bucket named after its `TENANT_ID` (`bevel` unless set), so several deployments can share one bucket. Give each its own `TENANT_ID` to tell their files apart. Do not change it once files are kept there: the files saved before would no longer be found. Below that folder a space's files are under its own id, as `<space id>/<file id>/<state id>`.
+- Removing the bucket setting while files are kept there does not break the deployment. Folders still list, text still opens, and each file that was kept in the bucket says it is not available until the setting is back. A file deleted from the bucket by hand says it is no longer available. A zip of a folder leaves such files out and holds the rest.
 
 ## Generating the two secrets
 
@@ -71,7 +118,7 @@ undecryptable, so treat it as permanent for the life of the deployment.
 ## Single sign-on
 
 Set `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` for any
-spec-compliant provider, or configure it on the setup screen, which shows you
+spec-compliant provider, or configure it on the Deployment page, which shows you
 the redirect URI to register with your identity provider. A configuration
 saved there, or a later change to it, applies to the next sign-in without a
 restart. With [several server-workers](#several-server-workers), the worker
@@ -85,8 +132,8 @@ read until it restarts.
 - **Multi-tenant issuers** (Google, Entra `common`): set
   `ALLOWED_EMAIL_DOMAINS`. SSO auto-provisions accounts, and that list is the
   **only** signup boundary. Without it, anyone with an account at the issuer
-  can sign in. You can also set the list on the setup screen's Single sign-on
-  card; the card's value applies only while the environment variable is
+  can sign in. You can also set the list in the Deployment page's Single
+  sign-on row; that value applies only while the environment variable is
   unset. A save there applies like the provider settings above: at the next
   sign-in, with no restart. It
   applies to existing accounts too: after you narrow the list, an account
@@ -117,26 +164,23 @@ from the file tree, and it moves and deletes like any other page. Put your own
 conventions there; every agent is told to read both. The guide names the
 folders as you called them in setup.
 
-Earlier versions wrote the guide into the repository and refreshed it on every
-start. The first start on this version removes those copies from every
-protected branch — only a copy that still carries the platform's own header,
-never a file someone edited — and takes the rule that hid them out of
-`.bevelignore`. A copy left on a draft branch is recognised the same way and
-never served.
+Versions before 0.46 wrote the guide into the repository. A copy that still
+carries the platform's own header is recognised and never served.
 
 The **Agent guide file** setting that let you give the written guide another
 name is gone: the guide is read as `AGENTS.md` on every deployment. A name a
 deployment saved earlier is ignored; the first start on this version removes
 the copy written under it like any other.
 
-## Configuring by environment instead of the setup screen
+## Configuring by environment instead of the Deployment page
 
-Most values the setup screen collects have an env var (`KB_REPO_URL`,
-`GIT_TOKEN`, `DEFAULT_BRANCH`, …). Setting them in the environment skips those
-steps at first sign-in and pins them against later change in the UI, which is
-what you want for a deployment managed by config-as-code.
+Most values the Deployment page holds have an env var (`OIDC_ISSUER_URL`,
+`ALLOWED_EMAIL_DOMAINS`, `KB_SYNC_SECRET`, …). Setting them in the environment
+pins them against later change in the UI, which is what you want for a
+deployment managed by config-as-code. A space's repository is not one of
+them: it is kept with the space.
 
-The knowledge-base layout is the exception: `KB_KNOWLEDGE_BASE_DIR`,
+The folder names are the exception: `KB_KNOWLEDGE_BASE_DIR`,
 `KB_SKILLS_DIR` and `KB_PLUGINS_DIR` are retired. On the first start after upgrading, each of those
 three still present in the environment is imported once into its saved
 setting, with a log line naming the variable to delete; where a saved value

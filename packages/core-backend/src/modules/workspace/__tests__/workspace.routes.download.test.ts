@@ -9,18 +9,14 @@ import type { IVersionControlService } from '@bevel-software/platform-shared';
 import type { IAccessControl } from '../../access/access-control.interface.js';
 import type { VersionControlEventBus } from '../../version-control/event-bus.js';
 import type { AuthService } from '../../auth/auth.service.js';
-import { AccessConfigError } from '../../access-model/access-errors.js';
+import { VersionControlDomainError } from '../../../shared/domain-errors.js';
 import type { IAdminAccessService } from '../../admin/admin.interface.js';
 import { createWorkspaceRoutes } from '../workspace.routes.js';
 import { createAuthMiddleware, AUTH_COOKIE_NAME } from '../../auth/auth.middleware.js';
 import type { ICreatorAccess } from '../../access-model/creator.js';
 import { FolderTooLargeError, type WorkspaceService } from '../workspace.service.js';
 
-const stubCreatorAccess: ICreatorAccess = {
-  planForCreate: async () => null,
-  grantInExtractedFile: async () => null,
-  noteAccessFileWritten: () => {},
-};
+const stubCreatorAccess: ICreatorAccess = { grantForCreate: async () => {} };
 
 /**
  * Contract test for the `?download=1` flavours of the workspace routes:
@@ -131,7 +127,7 @@ async function makeHarness(opts: {
     app.use('/api', createAuthMiddleware(authService));
   } else {
     app.use('/api', (req, _res, next) => {
-      (req as any).userId = USER_ID;
+      req.userId = USER_ID;
       next();
     });
   }
@@ -220,18 +216,14 @@ describe('GET /workspace/:id/file/raw — ?download=1 gated on Download role', (
     expect(h.canDownload).not.toHaveBeenCalled();
   });
 
-  it('returns 500 with AccessConfigError payload when roles.yaml / access.md fails to load', async () => {
+  it('answers with the status and payload of a failed download check, and never hangs', async () => {
     // Regression guard: if `canDownload` throws inside requireDownloadPermission
-    // (e.g. roles.yaml is missing or the access tree is unrecoverably
-    // malformed) and we don't catch it, the async rejection bubbles past
-    // Express and the request hangs (or 500s without the helpful
-    // config-error payload). The route should surface the
-    // VersionControlDomainError shape — same JSON the per-path /access endpoint
-    // returns when it hits the same exception — so the operator can see
-    // which access.md file is broken.
-    const configErr = new AccessConfigError([
-      "Knowledge/Sales/access.md: unknown role 'Product Manager'",
-    ]);
+    // and we don't catch it, the async rejection bubbles past Express and the
+    // request hangs. The route answers with the error's own status and
+    // payload, as every other route does.
+    const configErr = new VersionControlDomainError('Access-control config is invalid: the rules could not be read', 500, {
+      accessConfigErrors: ["Knowledge/Sales/access.md: unknown role 'Product Manager'"],
+    });
     h = await makeHarness({ canDownload: true, canDownloadError: configErr });
     const res = await fetch(
       `${h.baseUrl}/api/workspace/${WORKSPACE_ID}/file/raw?path=${encodeURIComponent('Knowledge/Foo.md')}&download=1`,

@@ -21,7 +21,8 @@
     "arguments": [
       "body.base",
       "body.branch (required)",
-      "body.sessionId"
+      "body.sessionId",
+      "body.space"
     ]
   },
   "call_tool_chain": {
@@ -42,6 +43,7 @@
     "arguments": [
       "body.branch (required)",
       "body.description",
+      "body.space",
       "body.summary (required)"
     ]
   },
@@ -79,7 +81,8 @@
     ],
     "arguments": [
       "body.branch (required)",
-      "body.name (required)"
+      "body.name (required)",
+      "body.space"
     ]
   },
   "create_plugin": {
@@ -88,8 +91,22 @@
       "in-app agent"
     ],
     "arguments": [
+      "body.in (required)",
+      "body.name (required)"
+    ]
+  },
+  "create_space": {
+    "servedTo": [
+      "MCP",
+      "in-app agent"
+    ],
+    "arguments": [
+      "body.app (required): knowledge | skills",
+      "body.folder",
       "body.name (required)",
-      "body.parent"
+      "body.repository",
+      "body.repositoryBranch",
+      "body.syncDirection: hexis | both"
     ]
   },
   "delete_branch": {
@@ -111,6 +128,7 @@
     "arguments": [
       "body.branch (required)",
       "body.path (required)",
+      "body.permanently",
       "body.sessionId"
     ]
   },
@@ -149,6 +167,16 @@
     "arguments": [
       "body.branch (required)",
       "body.explainAccess",
+      "body.path (required)",
+      "body.sessionId"
+    ]
+  },
+  "get_access": {
+    "servedTo": [
+      "MCP",
+      "in-app agent"
+    ],
+    "arguments": [
       "body.path (required)",
       "body.sessionId"
     ]
@@ -202,7 +230,9 @@
       "MCP",
       "in-app agent"
     ],
-    "arguments": []
+    "arguments": [
+      "body.space"
+    ]
   },
   "list_change_request_files": {
     "servedTo": [
@@ -238,6 +268,7 @@
       "body.head",
       "body.page",
       "body.per_page",
+      "body.space",
       "body.state: open | closed | all"
     ]
   },
@@ -302,6 +333,7 @@
     ],
     "arguments": [
       "body.source (required)",
+      "body.space",
       "body.target (required)"
     ]
   },
@@ -364,6 +396,7 @@
       "body.description",
       "body.include: patches | all-paths",
       "body.sourceBranch (required)",
+      "body.space",
       "body.targetBranch (required)",
       "body.title (required)"
     ]
@@ -431,13 +464,28 @@
       "body.path (required)"
     ]
   },
+  "set_access": {
+    "servedTo": [
+      "MCP",
+      "in-app agent"
+    ],
+    "arguments": [
+      "body.action (required): grant | revoke | deny",
+      "body.confirm",
+      "body.path (required)",
+      "body.principal (required)",
+      "body.sessionId",
+      "body.verb (required): read | write | download | owner"
+    ]
+  },
   "share_current_branch": {
     "servedTo": [
       "MCP",
       "in-app agent"
     ],
     "arguments": [
-      "body.branch (required)"
+      "body.branch (required)",
+      "body.space"
     ]
   },
   "start_session": {
@@ -451,7 +499,8 @@
       "in-app agent"
     ],
     "arguments": [
-      "body.branch (required)"
+      "body.branch (required)",
+      "body.space"
     ]
   },
   "tools_info": {
@@ -486,7 +535,8 @@
       "body.resolutions[].choose: ours | theirs | delete",
       "body.resolutions[].content",
       "body.resolutions[].path (required)",
-      "body.sessionId"
+      "body.sessionId",
+      "body.space"
     ]
   },
   "update_change_request": {

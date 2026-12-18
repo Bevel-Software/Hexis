@@ -14,11 +14,12 @@ import {
   entryExistsMessage,
   type ExistingEntryKind,
 } from '@bevel-software/platform-shared';
-import { isAbsence, type IFsProbe, type IgnoreRules, type ITreeWalker, type TreeWalkOptions } from '../../shared/fs.contract.js';
+import { IGNORE_FILENAME, isAbsence, type IFsProbe, type IgnoreRules, type ITreeWalker, type TreeWalkOptions } from '../../shared/fs.contract.js';
 import { BevelIgnoreStack, PathHeldError, WorkspaceMutex, assertRepoRootNameFree, normalizeWorkspacePath, assertValidBranchName, normalizeRepositoryAddress, readRefSha, sameRepository } from '../kb-fs/index.js';
 import type { IKeyedLock, ISignal, JobDeclaration } from '../../contracts/state/index.js';
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import { LOCKS } from '../../contracts/locks.js';
+import { MAX_UPLOAD_BYTES } from './upload-limits.js';
 import {
   DestinationTakenError,
   inspectDestination,
@@ -42,10 +43,30 @@ import {
   UnreadableArchiveError,
   VersionControlValidationError,
 } from '../../shared/domain-errors.js';
-import { workspaceIdForBranch, branchForWorkspaceId, canonicalWorkspaceId } from '../../shared/workspace-id.js';
+import {
+  PRIMARY_REPOSITORY_KEY,
+  branchRefFor,
+  databaseSpaceIdOf,
+  workspaceIdForBranch,
+  branchForWorkspaceId,
+  canonicalWorkspaceId,
+  gitBranchOf,
+  repositoryKeyOfBranch,
+  repositoryKeyOfWorkspaceId,
+} from '../../shared/workspace-id.js';
+import { repositoryKeyOfDir } from '../../shared/repository-dirs.js';
 import { StoreTree, type StoreObjects } from './startup/store-tree.js';
 import { StoreWorkspaceView } from './store-workspace-view.js';
+import {
+  STORED_FILE_ADDRESS_MAX_BYTES,
+  StoredFileError,
+  type ObjectLinkAnswer,
+  type StoredFile,
+  type StoredFileReads,
+} from '../file-storage/index.js';
+import { DefaultBranchTree, type WalkedSpace } from './default-branch-tree.js';
 import type { FloatingReads } from './floating-reads.js';
+import type { DraftStore } from './draft-store.js';
 import type { DraftSearchFolders, DraftSearchPlace } from './draft-search.js';
 import { StoreReadFilesystem } from './store-read-filesystem.js';
 import { DraftWriter, EXECUTABLE_MODE, FILE_MODE, draftAuthorOf, type DraftAuthor, type DraftChange, type DraftWriteDeps } from './draft-writer.js';
@@ -67,9 +88,12 @@ import {
   sweepTmpFolder,
   TMP_MAX_AGE_MS,
   TMP_SWEEP_INTERVAL_MS,
+  WORKSPACE_TMP_DIR,
   type TmpFileStat,
 } from './workspace-tmp.js';
 import type { FetchOptions, IKbRepository } from './kb-repository.contract.js';
+import type { IKbRepositories } from './kb-repositories.js';
+import { resolverOf, type PerBranch } from './per-repository.js';
 import {
   cloneCredentialConfigArgs,
   credentialHelperValue,
@@ -78,6 +102,18 @@ import {
   type FetchBesideMirror,
 } from '../kb-fs/index.js';
 import type { IDiffService } from '../diff/index.js';
+
+/** At most the first `n` bytes of the file at `absolutePath` on disk. */
+async function headOnDisk(absolutePath: string, n: number): Promise<Buffer> {
+  const handle = await fs.open(absolutePath, 'r');
+  try {
+    const chunk = Buffer.alloc(n);
+    const { bytesRead } = await handle.read(chunk, 0, n, 0);
+    return chunk.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
 
 /** One held path turn: the settled tail of the nested mutations launched inside it. */
 interface HeldTurn {
@@ -317,13 +353,15 @@ export class EntryExistsError extends VersionControlDomainError {
   }
 }
 
-/** Redact the token the runner authenticates with from an error message. */
-function redactError(err: unknown, token: string | null): string {
+/** Redact the tokens the runner authenticates with (every repository's) from an error message. */
+function redactError(err: unknown, tokens: ReadonlyArray<string | null>): string {
   const msg = err instanceof Error ? err.message : String(err);
-  return token ? msg.replaceAll(token, '***') : msg;
+  return tokens.reduce<string>((out, token) => (token ? out.replaceAll(token, '***') : out), msg);
 }
 
 const FETCH_CACHE_TTL_MS = 30_000;
+/** How long a file tree is built before the worker's other requests get a turn. */
+const TREE_TURN_MS = 20;
 
 /**
  * The bytes a conditional write compares against. An absent file reads as the
@@ -416,9 +454,73 @@ async function assertConditionalWriteMatches(
 export type ReadTreeFilter = (wsRelPaths: string[]) => Promise<Map<string, boolean>>;
 
 /** What a branch with no checkout is read from (`WorkspaceService.readPlaceOf`). */
+/**
+ * The nodes of the spaces, as the workspace service reads and changes a
+ * default branch through them (`WorkspaceService.useDefaultBranchContent`).
+ * Built by the composition root over the spaces and `SpaceFiles`.
+ */
+export interface DefaultBranchContent {
+  /**
+   * Where the workspace path is in a space, when the workspace is the default
+   * branch of the space's repository; null for a draft and for a path in no space.
+   */
+  place(workspaceId: string, wsPath: string): DefaultBranchPlace | null;
+  /** The file's text; `absent` when nothing is at the place; `not-text` when its node keeps no text (git holds its bytes). */
+  read(place: DefaultBranchPlace): Promise<{ text: string } | 'absent' | 'not-text'>;
+  /**
+   * The bytes of the file at the place, text or not; `absent` when no file
+   * is there; null when its node names no bytes (the working copy has them).
+   */
+  bytes(place: DefaultBranchPlace): Promise<Buffer | 'absent' | null>;
+  /** The stored file the file at the place is, when its node names one the object storage holds; else null. */
+  stored(place: DefaultBranchPlace): Promise<StoredFile | null>;
+  /** Write a file whatever its bytes are: text as text, anything else kept in git (D29). Git follows. */
+  writeBytes(place: DefaultBranchPlace, bytes: Uint8Array, author: DraftAuthor): Promise<void>;
+  /** Make the folder at the place, and the folders it lies in; nothing when it is there. Git follows. */
+  makeFolder(place: DefaultBranchPlace, author: DraftAuthor): Promise<void>;
+  /** Move the file, or the folder with what is in it, to another place of the same space. Git follows. */
+  move(from: DefaultBranchPlace, to: DefaultBranchPlace, author: DraftAuthor): Promise<void>;
+  /**
+   * Several changes to the place's space as one change and one commit
+   * (D57): every change `make` makes there lands together or not at all.
+   */
+  together<T>(place: DefaultBranchPlace, author: DraftAuthor, message: string, make: () => Promise<T>): Promise<T>;
+  /** What is at the place: a file, a folder (the space itself is one), or nothing. */
+  kind(place: DefaultBranchPlace): Promise<'file' | 'dir' | null>;
+  /**
+   * Write the file. `exists` when `failIfExists` found a file; `stale` when
+   * the file no longer holds `expectedContent`. Git follows.
+   */
+  write(
+    place: DefaultBranchPlace,
+    content: string,
+    author: DraftAuthor,
+    expect: { failIfExists?: boolean; expectedContent?: string },
+  ): Promise<'written' | 'exists' | 'stale'>;
+  /** Remove the file, or the folder with what is in it. Git follows. */
+  remove(place: DefaultBranchPlace, author: DraftAuthor): Promise<void>;
+  /** The permanent removal of the file there from the object storage, to run once the file is removed; null when the object storage does not hold it. */
+  permanentRemoval(place: DefaultBranchPlace): Promise<(() => Promise<void>) | null>;
+  /**
+   * The spaces of the repository whose default branch the workspace is, each
+   * with the folder it shows and its nodes; none for a draft.
+   */
+  spacesOf(workspaceId: string): readonly WalkedSpace[];
+}
+
+/** A place in a space: the space, and the path inside it. */
+export interface DefaultBranchPlace {
+  readonly spaceId: string;
+  readonly path: string;
+}
+
 export interface StoreReadFiles extends IFsProbe, ITreeWalker {
-  /** The bytes of a file below the repository folder. */
+  /** The bytes of a file below the repository folder: the file itself, for one the file storage holds. */
   readBytes(p: string): Promise<Buffer>;
+  /** The bytes as the repository holds them: the address, for a file the file storage holds. What a save is made over. */
+  keptBytes(p: string): Promise<Buffer>;
+  /** At most the first `n` of {@link keptBytes}. */
+  keptHead(p: string, n: number): Promise<Buffer>;
   /** At most the first `n` bytes of a file below the repository folder, never holding more of it. */
   readHead(p: string, n: number): Promise<Buffer>;
   /** `readHead` of many files below the repository folder, in order, read together: one git process for the small ones. */
@@ -453,12 +555,6 @@ export interface WorkspaceReadPlace {
     readonly tip: string;
     readonly files: StoreReadFiles;
     fetch(opts: FetchOptions): Promise<boolean>;
-    /**
-     * The draft holds a save not in a commit yet that changed its access
-     * rules: its access is read from `files` (the commit with its saves), not
-     * from the commit alone, until the save is in a commit.
-     */
-    readonly accessSaved: boolean;
     /** Which saves `files` holds over the commit (their ids), '' for none: a cache of what was read keys on it beside the commit. */
     readonly savesKey: string;
   } | null;
@@ -472,8 +568,15 @@ export interface WorkspaceReadPlace {
 export interface DraftSaveRows {
   savesOf(
     workspaceId: string,
-  ): Promise<ReadonlyArray<{ path: string; blobId: string | null; mode: string | null; saveId: string; touchesAccess: boolean }>>;
+  ): Promise<ReadonlyArray<{ path: string; blobId: string | null; mode: string | null; saveId: string }>>;
 }
+
+/**
+ * {@link DraftWriteDeps} as the workspace service is handed them, for the
+ * drafts of every repository: the content store is per repository, the rest
+ * is the deployment's.
+ */
+export type DraftWriteDepsPerBranch = Omit<DraftWriteDeps, 'store'> & { readonly store: PerBranch<DraftStore> };
 
 /** The state contracts the workspace service is handed (see `contracts/state`). */
 export interface WorkspaceState {
@@ -550,8 +653,12 @@ export class WorkspaceService implements IWorkspaceService {
      * buy an inconsistency rather than a feature.
      */
     kbRepoUrl: string | (() => string),
-    /** The checkout folder's name, and which branch a caller lands on when naming none. */
-    private readonly kb: Pick<KbContext, 'kbDirName' | 'defaultBranch' | 'layout'>,
+    /**
+     * The checkout folder's name, which branch a caller lands on when naming
+     * none (the first repository's default), and each repository's own
+     * default branch.
+     */
+    private readonly kb: Pick<KbContext, 'kbDirName' | 'layout'> & Partial<Pick<KbContext, 'defaultBranchOf' | 'landingBranch'>>,
     private readonly disk: ITreeWalker,
     /**
      * How git is run — see `shared/git.contract.ts`. The composition root
@@ -585,12 +692,13 @@ export class WorkspaceService implements IWorkspaceService {
       move,
     ) => move(),
     /**
-     * The one repository every branch workspace is a worktree of — THE SAME
-     * INSTANCE THE KB STARTUP PHASE AND THE GIT LAYER USE, so that one fetch
-     * serves them all and its reservation is one. Built by the composition
-     * root, never here.
+     * The deployment's repositories. Every branch workspace is a worktree of
+     * the one its branch reference names (`shared/workspace-id.ts`) — THE
+     * SAME INSTANCES THE KB STARTUP PHASE AND THE GIT LAYER USE, so that one
+     * fetch per repository serves them all and its reservation is one. Built
+     * by the composition root, never here.
      */
-    readonly repository: IKbRepository,
+    private readonly repositories: IKbRepositories,
     /**
      * What this service keeps beyond one request, as the deployment's state
      * contracts (`contracts/state`). The composition root passes the ones
@@ -598,6 +706,13 @@ export class WorkspaceService implements IWorkspaceService {
      * own and reaches no other worker.
      */
     state: WorkspaceState = {},
+    /**
+     * Where the files people stage are kept (`workspace-tmp.ts`): one folder
+     * per person, outside every working copy. The composition root passes a
+     * folder on a volume that outlives a redeploy; the default, for a
+     * directly constructed service, is beside the workspaces root.
+     */
+    private readonly stagedFilesRoot: string = path.resolve(workspacesRoot, '..', 'staged-files'),
   ) {
     this.kbRepoUrl = typeof kbRepoUrl === 'function' ? kbRepoUrl : () => kbRepoUrl;
     this.checkoutSetup = new WorkspaceMutex(LOCKS.checkoutSetup, state.locks);
@@ -615,8 +730,45 @@ export class WorkspaceService implements IWorkspaceService {
     );
   }
 
-  /** The repository's objects for workspaces read without a checkout; null until `readCheckoutlessFromStore`. */
-  private storeObjects: StoreObjects | null = null;
+  /**
+   * The deployment's first repository: the one it had before it could hold
+   * several. For what is asked of the deployment and not of a branch (when
+   * the remote was last reached); whatever acts for a branch asks
+   * `repositories.ofBranch`.
+   */
+  get repository(): IKbRepository {
+    return this.repositories.primary;
+  }
+
+  /**
+   * The configured address of `repository`. The first repository's is the one
+   * this service was given, as it always was; any other's is its own.
+   */
+  /** Every token a message is scrubbed of: each repository authenticates with its own. */
+  private tokens(): Array<string | null> {
+    return this.gitRunner.tokens?.() ?? [this.gitRunner.credentials.token()];
+  }
+
+  private configuredUrlOf(repository: IKbRepository): string {
+    return repository.key === PRIMARY_REPOSITORY_KEY ? this.kbRepoUrl() : repository.configuredUrl();
+  }
+
+  /**
+   * The default branch of the repository `branch` is in, as a branch
+   * reference. A context that knows one repository (a harness) answers its
+   * one default branch for it, and none for any other.
+   */
+  private defaultBranchOf(branch: string): string {
+    return this.kb.defaultBranchOf?.(branch) ?? '';
+  }
+
+  /** Whether `branch` is a draft: any branch but its repository's default. A draft has no working copy. */
+  private isDraft(branch: string): boolean {
+    return this.defaultBranchOf(branch) !== branch;
+  }
+
+  /** The repository's objects for workspaces read without a checkout, by branch; null until `readCheckoutlessFromStore`. */
+  private storeObjects: ((branchRef: string) => StoreObjects) | null = null;
   /** The tree each checkout-less branch was last read at, kept while its tip does not move. */
   // eslint-disable-next-line bevel/no-worker-local-state -- a cache checked against the branch's tip on every read: a worker whose entry is behind makes a new one
   private readonly storeTrees = new Map<string, StoreTree>();
@@ -625,12 +777,12 @@ export class WorkspaceService implements IWorkspaceService {
   /** A draft's saves not in a commit yet, read over its commit (`readCheckoutlessFromStore`). */
   private draftSaveRows: DraftSaveRows | null = null;
   /** What a person's writes to a draft with no checkout go through (`writeDraftsToStoreWith`). */
-  private draftWriteDeps: DraftWriteDeps | null = null;
+  private draftWriteDeps: DraftWriteDepsPerBranch | null = null;
   /** Make a draft's saves held in the database its commits now (`bundleSavesBeforeCheckoutWith`). */
   private bundleBeforeCheckout: ((workspaceId: string, branch: string) => Promise<void>) | null = null;
 
   /** Where a draft with no checkout is read while the default branch moves on (`readDraftsOverDefaultBranch`). */
-  private floating: Pick<FloatingReads, 'at' | 'changes'> | null = null;
+  private floating: ((branchRef: string) => Pick<FloatingReads, 'at' | 'changes'>) | null = null;
   /** Where the files a draft reads differently from the default branch are kept to be searched (`searchDraftsIn`). */
   private searchFolders: DraftSearchFolders | null = null;
 
@@ -656,17 +808,19 @@ export class WorkspaceService implements IWorkspaceService {
     const floating = this.floating;
     if (!folders || !floating || !this.storeObjects) return null;
     const branch = branchForWorkspaceId(workspaceId);
-    if (branch === this.kb.defaultBranch) return null;
+    // The default branch of the draft's own repository: the one it is read over.
+    const defaultBranch = this.defaultBranchOf(branch);
+    if (branch === defaultBranch) return null;
     const at = await this.storeViewOf(workspaceId);
     const commit = at?.view.commit;
     if (!at || !commit) return null;
-    const main = await this.defaultBranchHead();
+    const main = await this.defaultBranchHead(branch);
     if (main === null) return null;
     const [files, differing, saves, mainDir] = await Promise.all([
       at.view.regularFiles(),
-      floating.changes(main, commit),
+      floating(branch).changes(main, commit),
       this.draftSaveRows ? this.draftSaveRows.savesOf(workspaceId) : [],
-      this.getWorkspacePath(workspaceIdForBranch(this.kb.defaultBranch)).then((dir) => fs.realpath(dir)),
+      this.getWorkspacePath(workspaceIdForBranch(defaultBranch)).then((dir) => fs.realpath(dir)),
     ]);
     // What the draft reads differently from the default branch's commit: its
     // own changes, in a commit or saved since. Only those still files are kept.
@@ -686,25 +840,37 @@ export class WorkspaceService implements IWorkspaceService {
    * draft's branch does not move for it. On together with the saves of such
    * a draft going to the store: before that, its first save made a checkout
    * at its own commit, and the draft would have gone back to old content.
+   *
+   * `floating` makes the commits a draft is read at in the draft's own
+   * repository: asked with the draft's branch reference.
    */
-  readDraftsOverDefaultBranch(floating: Pick<FloatingReads, 'at' | 'changes'>): void {
-    this.floating = floating;
+  readDraftsOverDefaultBranch(floating: PerBranch<Pick<FloatingReads, 'at' | 'changes'>>): void {
+    this.floating = resolverOf(floating);
   }
 
   /**
    * The default branch's commit as its checkout stands (its local head in
    * the repository every checkout is a worktree of), else its published tip;
    * null when the repository knows neither.
+   *
+   * Of the repository `ofBranch` is in: a draft is read over the default
+   * branch of its own repository. Named none, the first repository's.
    */
-  async defaultBranchHead(): Promise<string | null> {
-    const local = `refs/heads/${this.kb.defaultBranch}`;
-    const published = `refs/remotes/origin/${this.kb.defaultBranch}`;
+  async defaultBranchHead(ofBranch?: string): Promise<string | null> {
+    const defaultBranch = ofBranch === undefined ? this.landingBranch() : this.defaultBranchOf(ofBranch);
+    // A repository whose default branch is not known has no commit to answer.
+    if (!defaultBranch) return null;
+    const repository = this.repositories.ofBranch(defaultBranch);
+    // Read from the ref files and compared with git's output: git's own name, not the reference.
+    const name = gitBranchOf(defaultBranch);
+    const local = `refs/heads/${name}`;
+    const published = `refs/remotes/origin/${name}`;
     // From the ref files, with no process: this is asked by every read of
     // every draft (see `storeViewOf` on what a process per read costs). Git
     // is asked only when the files cannot say.
     let fromFiles = true;
     for (const ref of [local, published]) {
-      const read = await readRefSha(this.repository.dir, ref);
+      const read = await readRefSha(repository.dir, ref);
       if (read === 'unreadable') {
         fromFiles = false;
         break;
@@ -712,7 +878,7 @@ export class WorkspaceService implements IWorkspaceService {
       if (read !== 'missing') return read.sha;
     }
     if (fromFiles) return null;
-    const out = (await this.gitRunner.run(this.repository.dir, ['for-each-ref', '--format=%(refname) %(objectname)', local, published])).stdout;
+    const out = (await this.gitRunner.run(repository.dir, ['for-each-ref', '--format=%(refname) %(objectname)', local, published])).stdout;
     const heads = new Map(out.split(/\r?\n/).filter(Boolean).map((line) => line.trim().split(' ') as [string, string]));
     return heads.get(local) ?? heads.get(published) ?? null;
   }
@@ -739,16 +905,16 @@ export class WorkspaceService implements IWorkspaceService {
    * `disk` reads what sits beside the repository folder (the staged files
    * under `tmp/`), as it does for a workspace with a checkout. `objects` is
    * the repository's objects as these reads take them, bounded in what it
-   * remembers (`GitStoreObjects` over this service's repository, built by the
-   * composition root).
+   * remembers (`GitStoreObjects` over the repository of the branch that is
+   * read, built by the composition root: asked with the branch reference).
    *
    * `saves`, when given, are the draft's saves not in a commit yet
-   * (`draft_saves`): every read of a branch with no checkout sees them over
+   * (its entries of the change queue): every read of a branch with no checkout sees them over
    * its commit, as a read of a checkout sees a save before its commit.
    */
-  readCheckoutlessFromStore(disk: IFsProbe & ITreeWalker, objects: StoreObjects, saves?: DraftSaveRows): void {
+  readCheckoutlessFromStore(disk: IFsProbe & ITreeWalker, objects: PerBranch<StoreObjects>, saves?: DraftSaveRows): void {
     this.besideDisk = disk;
-    this.storeObjects = objects;
+    this.storeObjects = resolverOf(objects);
     this.draftSaveRows = saves ?? null;
   }
 
@@ -780,8 +946,8 @@ export class WorkspaceService implements IWorkspaceService {
     const { workspaceDir, view } = await this.readPlace(workspaceId);
     const commit = view?.commit;
     if (view && commit) {
-      const repository = this.repository;
-      return { repoDir: this.repoRoot(workspaceDir), gitDir: repository.dir, store: { commit, tip: view.tip ?? commit, files: view, fetch: (opts) => repository.fetch(opts), accessSaved: view.accessSaved, savesKey: view.savesKey } };
+      const repository = this.repositories.ofBranch(branchForWorkspaceId(workspaceId));
+      return { repoDir: this.repoRoot(workspaceDir), gitDir: repository.dir, store: { commit, tip: view.tip ?? commit, files: view, fetch: (opts) => repository.fetch(opts), savesKey: view.savesKey } };
     }
     const checkoutDir = this.repoRoot(view ? await this.resolveWorkspaceDir(workspaceId) : workspaceDir);
     return { repoDir: checkoutDir, gitDir: checkoutDir, store: null };
@@ -805,7 +971,8 @@ export class WorkspaceService implements IWorkspaceService {
     if (!view || !commit) return null;
     let date = this.commitDates.get(commit);
     if (!date) {
-      date = this.gitRunner.run(this.repository.dir, ['show', '-s', '--format=%cI', commit]).then((r) => new Date(r.stdout.trim()));
+      const repositoryDir = this.repositories.ofBranch(branchForWorkspaceId(workspaceId)).dir;
+      date = this.gitRunner.run(repositoryDir, ['show', '-s', '--format=%cI', commit]).then((r) => new Date(r.stdout.trim()));
       date.catch(() => this.commitDates.delete(commit));
       this.commitDates.set(commit, date);
       if (this.commitDates.size > 1_024) this.commitDates.delete(this.commitDates.keys().next().value!);
@@ -887,30 +1054,41 @@ export class WorkspaceService implements IWorkspaceService {
 
   /** The repository's answer for a branch with no checkout, or null when the checkout path must decide. */
   private async storeViewOf(workspaceId: string): Promise<{ workspaceDir: string; view: StoreWorkspaceView } | null> {
-    const objects = this.storeObjects;
+    const objectsOf = this.storeObjects;
     const besideDisk = this.besideDisk;
-    if (!objects || !besideDisk || !workspaceId) return null;
+    if (!objectsOf || !besideDisk || !workspaceId) return null;
     const branch = branchForWorkspaceId(workspaceId);
     assertValidBranchName(branch);
-    if (this.branchDirs.has(branch)) return null;
-    await this.awaitBootstrapOrEvict(branch).catch(() => undefined);
-    if (this.branchDirs.has(branch)) return null;
+    // A space kept in the database is its nodes, as any default branch is, and no repository has it.
+    if (databaseSpaceIdOf(branch) !== null) return null;
+    // The repository the branch is in. One the deployment does not have: the branch does not exist.
+    const repository = this.repositories.ofBranch(branch);
+    const objects = objectsOf(branch);
+    // Only a default branch has a working copy that can decide. A draft is
+    // always answered from the repository, whatever an earlier release left on disk.
+    const draft = this.isDraft(branch);
+    if (!draft) {
+      if (this.branchDirs.has(branch)) return null;
+      await this.awaitBootstrapOrEvict(branch).catch(() => undefined);
+      if (this.branchDirs.has(branch)) return null;
+    }
     // The branch's own folder name, whichever spelling of its id arrived (a
     // route's decoded `alice/feature`, a tool's `alice%2Ffeature`): the one a
     // checkout of it is made in (`getOrCreateForBranch`).
     const workspaceDir = this.workspaceDirWithinRoot(workspaceIdForBranch(branch));
     const repoDir = this.repoRoot(workspaceDir);
     // Anything at the checkout's path (only absence is no; a probe that fails otherwise is said).
-    if (await besideDisk.exists(repoDir)) return null;
+    if (!draft && (await besideDisk.exists(repoDir))) return null;
     // As fresh as any other read of the remote's refs: one fetch for every
     // workspace, within the window (a repository not made yet is made by it).
     // One that fails is said, as making the checkout would say it (it asks
     // the remote for the branch): refs from before it are never served as
     // the branch's.
-    if (!(await this.repository.fetch({ maxAgeMs: FETCH_CACHE_TTL_MS }))) {
-      throw new Error(`git fetch origin failed: ${this.repository.lastFetchFailure() ?? 'unknown failure'}`);
+    if (!(await repository.fetch({ maxAgeMs: FETCH_CACHE_TTL_MS }))) {
+      throw new Error(`git fetch origin failed: ${repository.lastFetchFailure() ?? 'unknown failure'}`);
     }
-    const tip = `refs/remotes/origin/${branch}`;
+    // Git's own name: the ref files are read with it, not through the runner.
+    const tip = `refs/remotes/origin/${gitBranchOf(branch)}`;
     // Read with no lock, on purpose: only the repository's refs and objects
     // are read, and an object never changes. A tip that moves while it is
     // read is the staleness every read of a draft tolerates: the next read
@@ -924,8 +1102,8 @@ export class WorkspaceService implements IWorkspaceService {
     // answers in milliseconds (the rig, 2026-11-30). Git is asked only for
     // what the files cannot say, and once for the tree of a commit this
     // worker has not read the draft at before.
-    const fromFiles = await readRefSha(this.repository.dir, tip);
-    // Not on the remote: the checkout path answers it, as it always has.
+    const fromFiles = await readRefSha(repository.dir, tip);
+    // Not on the remote: a draft does not exist then, and a default branch's working copy answers.
     if (fromFiles === 'missing') return null;
     let commit: string;
     let tree: string | undefined;
@@ -936,14 +1114,14 @@ export class WorkspaceService implements IWorkspaceService {
       // git does. A branch pruned between the two calls fails this one read
       // with git's error, and the next read finds it gone.
       try {
-        await this.gitRunner.run(this.repository.dir, ['show-ref', '--verify', '--quiet', tip]);
+        await this.gitRunner.run(repository.dir, ['show-ref', '--verify', '--quiet', tip]);
       } catch (err) {
         // Not on the remote (`show-ref` says so with exit 1 and nothing
         // else). Any other failure is git's, and is said.
         if (err instanceof GitRunError && err.exitCode === 1 && !err.timedOut) return null;
         throw err;
       }
-      const out = (await this.gitRunner.run(this.repository.dir, ['rev-parse', `${tip}^{commit}`, `${tip}^{tree}`])).stdout;
+      const out = (await this.gitRunner.run(repository.dir, ['rev-parse', `${tip}^{commit}`, `${tip}^{tree}`])).stdout;
       const [askedCommit, askedTree] = out.trim().split('\n').map((line) => line.trim());
       if (!askedCommit || !askedTree) throw new Error(`git rev-parse gave no commit and tree for ${tip}`);
       commit = askedCommit;
@@ -951,24 +1129,41 @@ export class WorkspaceService implements IWorkspaceService {
     }
     // A draft is read over the default branch as it stands now; the default branch is read as it is.
     let at: { commit: string; tree: string | undefined } = { commit, tree };
-    if (this.floating && branch !== this.kb.defaultBranch) {
-      const main = await this.defaultBranchHead();
-      if (main !== null) at = await this.floating.at(commit, main);
+    // "The default branch" is the one of the draft's own repository.
+    if (this.floating && branch !== this.defaultBranchOf(branch)) {
+      const main = await this.defaultBranchHead(branch);
+      if (main !== null) at = await this.floating(branch).at(commit, main);
     }
     let read = this.storeTrees.get(branch);
     if (!read || read.commit !== at.commit) {
       // A commit's tree never changes: asked once, when the commit is new here.
-      const readTree = at.tree ?? (await this.gitRunner.run(this.repository.dir, ['rev-parse', `${at.commit}^{tree}`])).stdout.trim();
+      const readTree = at.tree ?? (await this.gitRunner.run(repository.dir, ['rev-parse', `${at.commit}^{tree}`])).stdout.trim();
       if (!readTree) throw new Error(`git rev-parse gave no tree for ${at.commit}`);
       read = new StoreTree(repoDir, at.commit, readTree, objects);
     }
     // A write may have made the checkout while the refs were read: from then
     // on the checkout answers, as it does for every later read. Looked at
     // last, after everything this read waited for.
-    if (this.branchDirs.has(branch) || (await besideDisk.exists(repoDir))) return null;
+    if (!draft && (this.branchDirs.has(branch) || (await besideDisk.exists(repoDir)))) return null;
     this.storeTrees.set(branch, read);
     const saved = await this.withSavesOf(workspaceId, branch, read);
-    return { workspaceDir, view: new StoreWorkspaceView(saved.tree, besideDisk, saved.accessSaved, saved.savesKey, commit) };
+    // Every file is in a space: the view lists and reads rule files only there (before the spaces are known, everywhere).
+    const spaces = {
+      inSpace: (repositoryPath: string): boolean => !this.inSpace || this.inSpace(workspaceId, repositoryPath),
+      leadsToSpace: (repositoryFolder: string): boolean => !this.leadsToSpace || this.leadsToSpace(workspaceId, repositoryFolder),
+    };
+    const stored = this.storedFiles;
+    return {
+      workspaceDir,
+      view: new StoreWorkspaceView(
+        saved.tree,
+        besideDisk,
+        saved.savesKey,
+        commit,
+        spaces,
+        stored ? (repositoryPath, bytes, first) => stored.resolved(workspaceId, repositoryPath, bytes, first) : null,
+      ),
+    };
   }
 
   /**
@@ -980,22 +1175,21 @@ export class WorkspaceService implements IWorkspaceService {
     workspaceId: string,
     branch: string,
     commitTree: StoreTree,
-  ): Promise<{ tree: StoreTree; accessSaved: boolean; savesKey: string }> {
+  ): Promise<{ tree: StoreTree; savesKey: string }> {
     const rows = this.draftSaveRows ? await this.draftSaveRows.savesOf(workspaceId) : [];
     if (rows.length === 0) {
       this.savedTrees.delete(branch);
-      return { tree: commitTree, accessSaved: false, savesKey: '' };
+      return { tree: commitTree, savesKey: '' };
     }
-    const accessSaved = rows.some((r) => r.touchesAccess);
     const saves = rows.map((r) => r.saveId).join(',');
     const kept = this.savedTrees.get(branch);
-    if (kept && kept.base === commitTree && kept.saves === saves) return { tree: kept.tree, accessSaved, savesKey: saves };
+    if (kept && kept.base === commitTree && kept.saves === saves) return { tree: kept.tree, savesKey: saves };
     // A save that no longer fits the draft's commit is left out of what is read, never a reason the draft cannot be read.
     const tree = await commitTree.withSaves(rows, (savePath, other) => {
       log.warn(`${branch}: a save of ${savePath} does not fit the draft's commit any more (${other} is there); the draft is read without it`);
     });
     this.savedTrees.set(branch, { base: commitTree, saves, tree });
-    return { tree, accessSaved, savesKey: saves };
+    return { tree, savesKey: saves };
   }
 
   /** Tells the other server-workers when a working copy this one knew is taken away. */
@@ -1005,11 +1199,11 @@ export class WorkspaceService implements IWorkspaceService {
    * The work this service wants done on a timer, for the server-worker to
    * run (see `contracts/state/job.contract.ts`).
    *
-   * The sweep of every workspace's `tmp/` folder, hourly and at start, so
-   * what a previous process left past its age goes without waiting: ONCE
-   * across the deployment, since the folders are on the disk every
-   * server-worker shares and several sweeps would only race each other to
-   * delete the same entries.
+   * The sweep of the staged files, hourly and at start, so what a previous
+   * process left past its age goes without waiting: ONCE across the
+   * deployment, since the folder is on the disk every server-worker shares
+   * and several sweeps would only race each other to delete the same
+   * entries.
    */
   jobs(): JobDeclaration[] {
     return [
@@ -1074,9 +1268,13 @@ export class WorkspaceService implements IWorkspaceService {
     return this.repositoryOfCheckout(path.join(workspaceDir, this.kbDirName));
   }
 
-  /** {@link sharedRepositoryOf}, for a caller that already has the checkout folder. */
+  /**
+   * {@link sharedRepositoryOf}, for a caller that already has the checkout
+   * folder. Which repository is read from the folder, as the git runner reads
+   * it: a checkout's folder is named by its workspace id.
+   */
   async repositoryOfCheckout(repoDir: string): Promise<IKbRepository | null> {
-    return (await this.isWorktree(repoDir)) ? this.repository : null;
+    return (await this.isWorktree(repoDir)) ? this.repositories.ofKey(repositoryKeyOfDir(repoDir)) : null;
   }
 
   /**
@@ -1094,6 +1292,49 @@ export class WorkspaceService implements IWorkspaceService {
 
   setDiffService(diffService: IDiffService): void {
     this.diffService = diffService;
+  }
+
+  private defaultContent: DefaultBranchContent | null = null;
+
+  /**
+   * What a space holds on its default branch is its nodes (build note 22):
+   * with this set, a text file of a space, on that space's default branch,
+   * is read from its node and written, removed and created through it. Git
+   * gets the change from the queue. A draft, and a path in no space, are
+   * answered as before.
+   */
+  useDefaultBranchContent(content: DefaultBranchContent): void {
+    this.defaultContent = content;
+  }
+
+  private storedFiles: StoredFileReads | null = null;
+
+  /**
+   * A file kept in the file storage is its address in git (D15). With this
+   * set, a read of a branch from the repository, or from a checkout, gives
+   * the file the address stands for.
+   */
+  readStoredFilesWith(reads: StoredFileReads): void {
+    this.storedFiles = reads;
+  }
+
+  /** What bytes read from a checkout at `relativePath` (from the workspace folder) stand for. */
+  private async fromCheckout(workspaceId: string, relativePath: string, bytes: Buffer, first?: number): Promise<Buffer> {
+    const rel = relativePath.split(path.sep).join('/');
+    if (!this.storedFiles || !rel.startsWith(`${this.kbDirName}/`)) return bytes;
+    return this.storedFiles.resolved(workspaceId, rel.slice(this.kbDirName.length + 1), bytes, first);
+  }
+
+  private uploadLimit: () => number = () => MAX_UPLOAD_BYTES;
+
+  /** Where the most one uploaded file may be is read from: the object storage's limit, when the deployment has one. */
+  limitUploadsBy(limit: () => number): void {
+    this.uploadLimit = limit;
+  }
+
+  /** The most one uploaded file may be, in bytes, as it is now. */
+  maxUploadBytes(): number {
+    return this.uploadLimit();
   }
 
   setWorkspaceClonedListener(listener: (workspaceId: string) => void): void {
@@ -1172,7 +1413,9 @@ export class WorkspaceService implements IWorkspaceService {
     // repository and never checked out: without it every tool call on such a
     // draft asked the remote whether the branch exists (`isBranchMissing`),
     // a process and a network round trip each (the rig, 2026-11-30).
-    const tip = await readRefSha(this.repository.dir, `refs/remotes/origin/${branch}`);
+    // (The ref file is read with git's own name for the branch, in the branch's repository.)
+    const repository = this.repositories.ofKey(repositoryKeyOfBranch(branch));
+    const tip = repository ? await readRefSha(repository.dir, `refs/remotes/origin/${gitBranchOf(branch)}`) : 'missing';
     if (tip !== 'missing' && tip !== 'unreadable') {
       this.branchesEverHeardOf.add(branch);
       return true;
@@ -1188,6 +1431,21 @@ export class WorkspaceService implements IWorkspaceService {
       if (isAbsence(err)) return false;
       throw err;
     }
+  }
+
+  /**
+   * The branch references, one per repository, of the branches this platform
+   * has heard of whose git name is `name`. What a plain draft name means at
+   * the edge (D112): a draft's name is unique in the deployment, so it names
+   * one repository; a default branch's name is in many. Never asks a remote.
+   */
+  async branchesNamed(name: string): Promise<string[]> {
+    const found: string[] = [];
+    for (const repository of this.repositories.all()) {
+      const ref = branchRefFor(repository.key, name);
+      if (await this.hasHeardOfBranch(ref)) found.push(ref);
+    }
+    return found;
   }
 
   /**
@@ -1210,22 +1468,31 @@ export class WorkspaceService implements IWorkspaceService {
     } catch {
       return false;
     }
+    const inDatabase = this.databaseSpaceThere(branch);
+    if (inDatabase !== null) return !inDatabase;
+    // A branch of a repository the deployment does not have is no branch at all.
+    const repository = this.repositories.ofKey(repositoryKeyOfBranch(branch));
+    if (!repository) return true;
     if (this.branchDirs.has(branch) || this.inFlightBootstraps.has(branch)) return false;
     if (await this.hasHeardOfBranch(branch)) return false;
-    const helper = credentialHelperValue(this.gitRunner.credentials);
+    const primary = repository.key === PRIMARY_REPOSITORY_KEY;
+    // The first repository's credential is the runner's own. Any other's is
+    // the one the runner picks for the folder the command runs in.
+    const helper = primary ? credentialHelperValue(this.gitRunner.credentials) : null;
     try {
-      const { stdout } = await this.gitRunner.run(this.workspacesRoot, [
+      // Git's own name: it goes to the remote, and is compared with what the remote lists.
+      const ref = `refs/heads/${gitBranchOf(branch)}`;
+      const { stdout } = await this.gitRunner.run(primary ? this.workspacesRoot : await this.folderNaming(repository), [
         ...(helper ? ['-c', `credential.helper=${helper}`] : []),
         'ls-remote',
         '--exit-code',
         '--heads',
         '--end-of-options',
-        this.kbRepoUrl(),
-        `refs/heads/${branch}`,
+        this.configuredUrlOf(repository),
+        ref,
       ]);
       // The argument is a PATTERN, matched at any slash boundary: it also
       // lists `refs/heads/refs/heads/<branch>`. Only the exact ref counts.
-      const ref = `refs/heads/${branch}`;
       return !stdout.split('\n').some((line) => line.split('\t')[1]?.trim() === ref);
     } catch (err) {
       // `--exit-code`: 2 is "the remote answered, and has no matching ref".
@@ -1235,8 +1502,22 @@ export class WorkspaceService implements IWorkspaceService {
   }
 
   /**
-   * Return the id of any workspace already cloned on disk, or null if none
-   * exists. Every clone tracks the same origin, so for a *repo-global* operation
+   * A folder that exists and whose path names `repository`, for a git command
+   * that is about it and needs no repository on disk (asking its remote): the
+   * git runner reads from the folder which repository's credential the
+   * command carries. The folder the repository itself is made in; made here
+   * when the repository is not there yet.
+   */
+  private async folderNaming(repository: IKbRepository): Promise<string> {
+    const dir = path.dirname(repository.dir);
+    await fs.mkdir(dir, { recursive: true });
+    return dir;
+  }
+
+  /**
+   * Return the id of any workspace of ONE repository already cloned on disk
+   * (the one `inRepositoryOf` is a branch of; the first when none is named),
+   * or null if none exists. Every clone tracks the same origin, so for a *repo-global* operation
    * that doesn't act on a particular draft — listing branches, reading or
    * merging a change request by number — any existing clone is interchangeable.
    * Reusing one that's already on disk avoids cloning a branch (or failing when
@@ -1257,7 +1538,10 @@ export class WorkspaceService implements IWorkspaceService {
    * here too, before the clone is offered. A no-op for a clone already stamped
    * in this process, and it never throws (see `stampCredentialHelper`).
    */
-  async findAnyWorkspaceId(): Promise<string | null> {
+  async findAnyWorkspaceId(inRepositoryOf?: string): Promise<string | null> {
+    // Of the repository the branch `inRepositoryOf` is in; of the first when
+    // none is named, which is what a caller with no branch at hand means.
+    const wanted = inRepositoryOf === undefined ? PRIMARY_REPOSITORY_KEY : repositoryKeyOfBranch(inRepositoryOf);
     let entries: Array<{ name: string; isDirectory: () => boolean }>;
     try {
       entries = await fs.readdir(this.workspacesRoot, { withFileTypes: true });
@@ -1266,6 +1550,9 @@ export class WorkspaceService implements IWorkspaceService {
     }
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
+      // A working copy of another repository tracks another origin: it does
+      // not stand in for one of this repository.
+      if (repositoryKeyOfWorkspaceId(entry.name) !== wanted) continue;
       const repoDir = path.join(this.workspacesRoot, entry.name, this.kbDirName);
       // No working copy — half-built, a worktree whose repository is gone, or
       // an unrelated dir; keep looking.
@@ -1329,7 +1616,7 @@ export class WorkspaceService implements IWorkspaceService {
         cloned.push({
           id: entry.name,
           branch,
-          unreadable: `Could not read this branch's clone: ${redactError(err, this.gitRunner.credentials.token())}`,
+          unreadable: `Could not read this branch's clone: ${redactError(err, this.tokens())}`,
         });
         continue;
       }
@@ -1343,6 +1630,24 @@ export class WorkspaceService implements IWorkspaceService {
     return cloned;
   }
 
+  /** Whether `branch` is that of a space kept in the database which the deployment has; null for any other branch. */
+  private databaseSpaceThere(branch: string): boolean | null {
+    if (databaseSpaceIdOf(branch) === null) return null;
+    return (this.defaultContent?.spacesOf(workspaceIdForBranch(branch)) ?? []).length > 0;
+  }
+
+  /**
+   * The workspace of a space kept in the database. Everything in it is its
+   * nodes (`useDefaultBranchContent`); an empty folder stands where another
+   * workspace has its working copy, for whatever asks the disk first.
+   */
+  private async openDatabaseSpace(branch: string): Promise<WorkspaceInfo> {
+    if (!this.databaseSpaceThere(branch)) throw new BranchNotFoundError(branch);
+    const workspaceDir = this.workspaceDirWithinRoot(workspaceIdForBranch(branch));
+    await fs.mkdir(this.repoRoot(workspaceDir), { recursive: true });
+    return this.buildWorkspaceInfo(branch, workspaceDir);
+  }
+
   /**
    * Get-or-create the per-branch workspace. Idempotent — repeat calls for
    * the same branch reuse the existing clone. Concurrent first-callers
@@ -1350,9 +1655,21 @@ export class WorkspaceService implements IWorkspaceService {
    */
   async getOrCreateForBranch(branch: string): Promise<WorkspaceInfo> {
     assertValidBranchName(branch);
+    if (databaseSpaceIdOf(branch) !== null) return this.openDatabaseSpace(branch);
+    // The repository the branch is in: its working copy is a worktree of that
+    // one. A reference to a repository the deployment does not have names a
+    // branch that does not exist (`BranchNotFoundError`), before anything is made.
+    const repository = this.repositories.ofBranch(branch);
     const id = workspaceIdForBranch(branch);
     const workspaceDir = path.join(this.workspacesRoot, id);
     const repoDir = path.join(workspaceDir, this.kbDirName);
+    // A draft has no working copy: it is read from the repository, and a
+    // write to it is a save. The draft itself is answered, and nothing is made.
+    if (this.isDraft(branch)) {
+      const read = await this.storeViewOf(id);
+      if (!read) throw new BranchNotFoundError(branch);
+      return this.buildWorkspaceInfo(branch, read.workspaceDir);
+    }
 
     // Fast path: we've already bootstrapped this branch in this process.
     // Wait for any in-flight bootstrap before returning so we never hand
@@ -1440,11 +1757,11 @@ export class WorkspaceService implements IWorkspaceService {
       await setAsideInFlight;
     } else if (
       onDisk
-        ? await this.isCloneOfAnotherRepository(repoDir)
+        ? await this.isCloneOfAnotherRepository(repoDir, this.configuredUrlOf(repository))
         : // Nothing of this branch on disk yet, but the worktree it is about to
-          // get would be of the one repository — whose address may be the
+          // get would be of its repository — whose address may be the
           // replaced one, until the startup phase has been through.
-          await this.isRepositoryOfAnother()
+          await this.isRepositoryOfAnother(repository)
     ) {
       // Asked again: another caller may have started the move while the
       // address was being read.
@@ -1465,7 +1782,7 @@ export class WorkspaceService implements IWorkspaceService {
         // REPOSITORY's, and its commits are the repository's, so the repository
         // and every worktree of it are set aside together, into one folder.
         const kept = path.join(setAsideRootFor(this.workspacesRoot, this.setAsideRoot), setAsideStamp());
-        const ids = await this.worktreeIdsOnDisk();
+        const ids = await this.worktreeIdsOnDisk(repository);
         if (onDisk && !ids.includes(id)) ids.push(id);
         let movedIds: string[] | null = null;
         const move = async (): Promise<void> => {
@@ -1475,8 +1792,8 @@ export class WorkspaceService implements IWorkspaceService {
           // repository may be done by the time this one holds it. Moving then
           // would set aside the replacement and the first branch's worktree.
           let superseded = false;
-          const ids = await setAsideRepository(this.repository, this.workspacesRoot, this.kbDirName, kept, async () => {
-            superseded = !(await this.isRepositoryOfAnother());
+          const ids = await setAsideRepository(repository, this.workspacesRoot, this.kbDirName, kept, async () => {
+            superseded = !(await this.isRepositoryOfAnother(repository));
             return !superseded;
           });
           if (superseded) return;
@@ -1643,7 +1960,16 @@ export class WorkspaceService implements IWorkspaceService {
    * `branch` is passed.
    */
   async getOrCreateForUser(_user: AuthUser, branch?: string): Promise<WorkspaceInfo> {
-    return this.getOrCreateForBranch(branch ?? this.kb.defaultBranch);
+    return this.getOrCreateForBranch(branch ?? this.landingBranch());
+  }
+
+  /**
+   * The branch opened when none is named: the default branch of the
+   * repository the deployment had before spaces, or of the first one its
+   * spaces have. `''` while the deployment has no repository at all.
+   */
+  landingBranch(): string {
+    return this.kb.landingBranch ?? '';
   }
 
   /**
@@ -1689,7 +2015,7 @@ export class WorkspaceService implements IWorkspaceService {
     if (this.discardsOf(workspaceIdForBranch(branch)) !== discardsAtStart) {
       this.branchDirs.delete(branch);
       throw new Error(
-        `The knowledge-base repository was replaced while the "${branch}" working copy was being created, so ` +
+        `The knowledge-base repository was replaced while the "${gitBranchOf(branch)}" working copy was being created, so ` +
           'that copy was set aside instead of being used. Open it again to get one of the new repository.',
       );
     }
@@ -1749,7 +2075,7 @@ export class WorkspaceService implements IWorkspaceService {
       log.error(
         `the working copy of "${branch}" was set aside, but what surrounds the move failed after it; the branch ` +
           'is opened fresh:',
-        { detail: redactError(err, this.gitRunner.credentials.token()) },
+        { detail: redactError(err, this.tokens()) },
       );
     }
   }
@@ -1760,13 +2086,14 @@ export class WorkspaceService implements IWorkspaceService {
    * worktree would be added to that repository and fetch from the old
    * address.
    */
-  private async isRepositoryOfAnother(): Promise<boolean> {
-    if (!(await this.repository.exists())) return false;
-    return this.isCloneOfAnotherRepository(this.repository.dir, 'knowledge-base repository');
+  private async isRepositoryOfAnother(repository: IKbRepository): Promise<boolean> {
+    if (!(await repository.exists())) return false;
+    return this.isCloneOfAnotherRepository(repository.dir, this.configuredUrlOf(repository), 'knowledge-base repository');
   }
 
-  private async isCloneOfAnotherRepository(repoDir: string, label?: string): Promise<boolean> {
-    const configured = this.kbRepoUrl().trim();
+  /** `configuredUrl` is the configured address of the repository the clone's branch is in. */
+  private async isCloneOfAnotherRepository(repoDir: string, configuredUrl: string, label?: string): Promise<boolean> {
+    const configured = configuredUrl.trim();
     if (configured === '') return false;
     let origin: string;
     try {
@@ -1879,14 +2206,15 @@ export class WorkspaceService implements IWorkspaceService {
       // A worktree reads the repository's one config: the branch's keys are
       // written there, one writer at a time, and the credential helper is the
       // repository's, stamped once for every worktree.
+      const repository = this.repositories.ofBranch(branch);
       try {
-        await this.repository.writeConfig(repoDir, cloneTrackingConfigArgs(branch));
+        await repository.writeConfig(repoDir, cloneTrackingConfigArgs(branch));
       } catch (err) {
         log.warn(`could not normalize the config of the "${branch}" worktree:`, {
-          detail: redactError(err, this.gitRunner.credentials.token()),
+          detail: redactError(err, this.tokens()),
         });
       }
-      await this.repository.refreshCredentials();
+      await repository.refreshCredentials();
       return;
     }
     try {
@@ -1896,7 +2224,7 @@ export class WorkspaceService implements IWorkspaceService {
     } catch (err) {
       // One line per branch, not per key: every key writes to the same
       // `.git/config`, so what fails for one fails for all.
-      log.warn(`could not normalize the config of the "${branch}" clone:`, { detail: redactError(err, this.gitRunner.credentials.token()) });
+      log.warn(`could not normalize the config of the "${branch}" clone:`, { detail: redactError(err, this.tokens()) });
     }
     await this.stampCredentialHelper(repoDir, branch);
   }
@@ -1938,7 +2266,7 @@ export class WorkspaceService implements IWorkspaceService {
       // re-clone that fails on the same validation — masking the real cause.
       // Contain it as a loud non-stamp instead; `normalizeCloneConfig`'s
       // never-throws contract stays true.
-      log.warn(`refusing to stamp the credential helper of the "${branch}" clone:`, { detail: redactError(err, this.gitRunner.credentials.token()) });
+      log.warn(`refusing to stamp the credential helper of the "${branch}" clone:`, { detail: redactError(err, this.tokens()) });
       this.stampedCredentialFingerprint.delete(branch);
       return;
     }
@@ -1954,7 +2282,7 @@ export class WorkspaceService implements IWorkspaceService {
         if (!(args.includes('--unset-all') && code === 5)) {
           stamped = false;
           log.warn(`could not stamp the credential helper of the "${branch}" clone:`, {
-            detail: redactError(err, this.gitRunner.credentials.token()),
+            detail: redactError(err, this.tokens()),
           });
         }
       }
@@ -1984,14 +2312,18 @@ export class WorkspaceService implements IWorkspaceService {
     if (await this.isWorktree(repoDir)) {
       // The repository's helper serves every worktree; it keeps its own
       // fingerprint, and a no-op costs no git.
-      await this.repository.refreshCredentials();
+      await this.repositories.ofBranch(branch).refreshCredentials();
       return;
     }
     await this.stampCredentialHelper(repoDir, branch);
   }
 
-  /** The workspace ids whose checkout folder is a worktree (sound or broken) — a disk scan. */
-  private async worktreeIdsOnDisk(): Promise<string[]> {
+  /**
+   * The workspace ids of `repository`'s branches whose checkout folder is a
+   * worktree (sound or broken) — a disk scan. A workspace id names its
+   * branch's repository.
+   */
+  private async worktreeIdsOnDisk(repository: IKbRepository): Promise<string[]> {
     let entries: Array<{ name: string; isDirectory: () => boolean }>;
     try {
       entries = await fs.readdir(this.workspacesRoot, { withFileTypes: true });
@@ -2001,6 +2333,7 @@ export class WorkspaceService implements IWorkspaceService {
     const ids: string[] = [];
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
+      if (repositoryKeyOfWorkspaceId(entry.name) !== repository.key) continue;
       if (await this.isWorktree(path.join(this.workspacesRoot, entry.name, this.kbDirName))) ids.push(entry.name);
     }
     return ids;
@@ -2008,6 +2341,7 @@ export class WorkspaceService implements IWorkspaceService {
 
   private async cloneProcessMapForBranch(workspaceDir: string, branch: string): Promise<void> {
     const targetDir = path.join(workspaceDir, this.kbDirName);
+    const repository = this.repositories.ofBranch(branch);
 
     // Probe whether `targetDir` exists. We split the existence check from
     // the inner `.git` validation so unexpected errors from EITHER probe
@@ -2068,13 +2402,13 @@ export class WorkspaceService implements IWorkspaceService {
     }
 
     try {
-      // A worktree of the one repository: no history is copied. The
+      // A worktree of the branch's repository: no history is copied. The
       // repository is created and fetched first if this is the first branch
       // opened on the deployment, and the identity, the long-paths setting,
       // the credential helper and the branch's tracking config are the
       // repository's (see `KbRepository`). The add asks the remote for the
       // branch, so the worktree starts at its tip as a fresh clone would.
-      await this.repository.addWorktree(branch, targetDir);
+      await repository.addWorktree(branch, targetDir);
       log.info(`Added the ${this.kbDirName} worktree for branch "${branch}"`);
       // A working copy was just made — tell the git layer, so a fetch record
       // it kept for this workspace id (a clone it replaced) is not read as
@@ -2085,14 +2419,14 @@ export class WorkspaceService implements IWorkspaceService {
         this.onWorkspaceCloned?.(workspaceIdForBranch(branch));
       } catch (listenerErr) {
         log.error(`onWorkspaceCloned listener failed for branch "${branch}":`, {
-          detail: redactError(listenerErr, this.gitRunner.credentials.token()),
+          detail: redactError(listenerErr, this.tokens()),
         });
       }
     } catch (err) {
-      const redacted = redactError(err, this.gitRunner.credentials.token());
+      const redacted = redactError(err, this.tokens());
       // Roll back partial state so the next bootstrap retries cleanly.
       await fs.rm(targetDir, { recursive: true, force: true }).catch(() => {});
-      await this.repository.prune().catch(() => {});
+      await repository.prune().catch(() => {});
       // A branch origin does not have is a fact about the branch, not a
       // failure of ours — but WHICH fact depends on whether the platform ever
       // knew the name. A branch it cloned or listed and origin no longer has
@@ -2108,7 +2442,7 @@ export class WorkspaceService implements IWorkspaceService {
           // two stories this is — and guessing either one states something
           // about the branch that we do not know. Our failure, so: 500.
           log.error(`Could not tell whether branch "${branch}" was ever known here:`, {
-            detail: redactError(probeErr, this.gitRunner.credentials.token()),
+            detail: redactError(probeErr, this.tokens()),
           });
           throw new Error(`Failed to clone process map: ${redacted}`);
         }
@@ -2147,7 +2481,9 @@ export class WorkspaceService implements IWorkspaceService {
     // worktree are untouched. Under the checkout's setup lock, so no
     // server-worker makes the checkout again while it is being taken away.
     await this.checkoutSetup.run(branch, async () => {
-      if (await this.isWorktree(repoDir)) await this.repository.removeWorktree(repoDir, branch);
+      // Of the branch's own repository. One the deployment no longer has cannot be asked: the folder goes all the same.
+      const repository = this.repositories.ofKey(repositoryKeyOfBranch(branch));
+      if (repository && (await this.isWorktree(repoDir))) await repository.removeWorktree(repoDir, branch);
       await fs.rm(workspaceDir, { recursive: true, force: true });
     });
     // Forgotten here and, told through the signal, on every other
@@ -2162,7 +2498,32 @@ export class WorkspaceService implements IWorkspaceService {
 
   async listFiles(workspaceId: string, readFilter?: ReadTreeFilter): Promise<FileTreeEntry> {
     const { workspaceDir, view } = await this.readPlace(workspaceId);
-    return this.buildFileTree(workspaceDir, workspaceDir, readFilter, undefined, view ?? this.disk);
+    return this.buildFileTree(workspaceDir, workspaceDir, readFilter, undefined, this.treeOf(workspaceId, workspaceDir, view ?? null));
+  }
+
+  /**
+   * A default branch as a catalogue scans it (skills, tools, plugins): its
+   * tree from the nodes of its spaces, and a file's bytes from its node when
+   * the node keeps its text, else from the working copy. So a catalogue
+   * lists what was written a moment ago, before git has it. `repoDir` is the
+   * repository's folder in the workspace. Null for a draft: its own reads
+   * answer it.
+   */
+  defaultBranchFiles(workspaceId: string, repoDir: string): DefaultBranchTree | null {
+    const spaces = this.defaultContent?.spacesOf(workspaceId) ?? [];
+    return spaces.length === 0 || !this.besideDisk ? null : new DefaultBranchTree(this.besideDisk, repoDir, spaces);
+  }
+
+  /**
+   * What a workspace's tree is walked through: for a default branch, the
+   * nodes of its spaces over the working copy (`DefaultBranchTree`); for
+   * anything else, `over` as it is.
+   */
+  private treeOf(workspaceId: string, workspaceDir: string, view: StoreWorkspaceView | null): ITreeWalker {
+    const spaces = this.defaultContent?.spacesOf(workspaceId) ?? [];
+    // The working copy, as something that can list one folder: what lies outside the spaces is listed from it.
+    const beside = view ?? this.besideDisk;
+    return spaces.length === 0 || !beside ? (view ?? this.disk) : new DefaultBranchTree(beside, this.repoRoot(workspaceDir), spaces);
   }
 
   /**
@@ -2182,23 +2543,32 @@ export class WorkspaceService implements IWorkspaceService {
     wsPath: string,
     options: { readFilter?: ReadTreeFilter } = {},
   ): Promise<FileTreeEntry | null> {
-    return this.entryUnder(await this.readLocated(workspaceId, wsPath), options);
+    return this.entryUnder(await this.readLocated(workspaceId, wsPath), options, workspaceId);
   }
 
   /** {@link listFilesUnder}, for the place its path resolved to. */
   private async entryUnder(
     at: { workspaceDir: string; relativePath: string; absolutePath: string; view?: StoreWorkspaceView | null },
     options: { readFilter?: ReadTreeFilter },
+    workspaceId: string,
   ): Promise<FileTreeEntry | null> {
     const { workspaceDir, relativePath, absolutePath } = at;
     const view = at.view ?? null;
     await this.guardRead({ ...at, view });
     let stat;
-    try {
-      stat = view ? await view.lstatOrNull(absolutePath) : await fs.lstat(absolutePath);
-    } catch (err) {
-      if (isAbsence(err)) return null;
-      throw err;
+    // A space's default branch: what its nodes say is there.
+    const inNodes = this.defaultContent?.place(workspaceId, relativePath) ?? null;
+    if (inNodes) {
+      const kind = await this.defaultContent!.kind(inNodes);
+      if (kind === null) return null;
+      stat = { isFile: () => kind === 'file', isDirectory: () => kind === 'dir' };
+    } else {
+      try {
+        stat = view ? await view.lstatOrNull(absolutePath) : await fs.lstat(absolutePath);
+      } catch (err) {
+        if (isAbsence(err)) return null;
+        throw err;
+      }
     }
     if (!stat) return null;
     if (!stat.isFile() && !stat.isDirectory()) return null;
@@ -2207,7 +2577,12 @@ export class WorkspaceService implements IWorkspaceService {
     // The rules above the entry, and whether one of them hides it or a folder
     // on the way to it.
     const parent = inRepo.includes('/') ? inRepo.slice(0, inRepo.lastIndexOf('/')) : '';
-    const above = await ignoreRulesAbove(repoRoot, stat.isDirectory() ? inRepo : parent, view ? (file) => view.readTextFile(file) : undefined);
+    const above = await ignoreRulesAbove(
+      repoRoot,
+      stat.isDirectory() ? inRepo : parent,
+      (repositoryPath) => !this.inSpace || this.inSpace(workspaceId, repositoryPath),
+      view ? (file) => view.readTextFile(file) : undefined,
+    );
     if (!above) return null;
     if (stat.isFile()) {
       const rules = await above.extendedWith(path.dirname(absolutePath));
@@ -2217,7 +2592,7 @@ export class WorkspaceService implements IWorkspaceService {
       if (options.readFilter && (await options.readFilter([relativePath])).get(relativePath) !== true) return null;
       return { name, relativePath, type: 'file' };
     }
-    return this.buildFileTree(absolutePath, workspaceDir, options.readFilter, above, view ?? this.disk);
+    return this.buildFileTree(absolutePath, workspaceDir, options.readFilter, above, this.treeOf(workspaceId, workspaceDir, view));
   }
 
   /** The repository inside a workspace directory: `<workspaceDir>/<kbDirName>`. */
@@ -2268,7 +2643,27 @@ export class WorkspaceService implements IWorkspaceService {
     const relativePath = normalizeWorkspacePath(wsPath, this.kbDirName);
     const absolutePath = path.resolve(workspaceDir, relativePath);
     assertWithinDirectory(absolutePath, this.repoRoot(workspaceDir));
+    // Every file is in a space: what a repository holds beside its spaces'
+    // folders is not there for anyone. The repository's own folder is the
+    // one place with no space, where the spaces are listed from.
+    const inRepository = relativePath.startsWith(`${this.kbDirName}/`) ? relativePath.slice(this.kbDirName.length + 1) : '';
+    if (inRepository !== '' && this.inSpace && !this.inSpace(workspaceId, inRepository)) throw new PathNotFoundError(wsPath);
     return { workspaceDir, relativePath, absolutePath };
+  }
+
+  /**
+   * Late-bound by the composition root: whether a path from a repository's
+   * root, in the repository of this workspace, lies in a space.
+   */
+  private inSpace: ((workspaceId: string, repositoryPath: string) => boolean) | null = null;
+  /** And whether a folder of that repository, itself in no space, has a space somewhere below it. */
+  private leadsToSpace: ((workspaceId: string, repositoryFolder: string) => boolean) | null = null;
+  onlyInSpaces(
+    inSpace: (workspaceId: string, repositoryPath: string) => boolean,
+    leadsToSpace: (workspaceId: string, repositoryFolder: string) => boolean,
+  ): void {
+    this.inSpace = inSpace;
+    this.leadsToSpace = leadsToSpace;
   }
 
   /**
@@ -2323,30 +2718,82 @@ export class WorkspaceService implements IWorkspaceService {
   }
 
   async readFile(workspaceId: string, wsPath: string): Promise<string> {
+    // A space's default branch: the node is what the file holds, before git has it.
+    const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
+    if (inNodes) {
+      // A node with no text is read where the node names its bytes (below); the working copy is what is left.
+      const now = await this.defaultContent!.read(inNodes);
+      if (now === 'absent') throw Object.assign(new Error(`ENOENT: no such file or directory, open '${wsPath}'`), { code: 'ENOENT' });
+      if (now !== 'not-text') return now.text;
+      // What the node names (git's objects, the file storage) is read where it is: git's working copy may not have it yet.
+      const named = await this.defaultContent!.bytes(inNodes);
+      if (named !== 'absent' && named !== null) return named.toString('utf-8');
+    }
     const at = await this.readLocated(workspaceId, wsPath);
     await this.guardRead(at);
-    return at.view ? at.view.readTextFile(at.absolutePath) : fs.readFile(at.absolutePath, 'utf-8');
+    if (at.view) return at.view.readTextFile(at.absolutePath);
+    return (await this.fromCheckout(workspaceId, at.relativePath, await fs.readFile(at.absolutePath))).toString('utf-8');
   }
 
   /** At most the first `n` bytes of a file, never holding more of it: for a reader that decides from a file's start. */
   async readFileHead(workspaceId: string, wsPath: string, n: number): Promise<Buffer> {
     const at = await this.readLocated(workspaceId, wsPath);
     await this.guardRead(at);
-    if (at.view) return at.view.readHead(at.absolutePath, n);
-    const handle = await fs.open(at.absolutePath, 'r');
-    try {
-      const chunk = Buffer.alloc(n);
-      const { bytesRead } = await handle.read(chunk, 0, n, 0);
-      return chunk.subarray(0, bytesRead);
-    } finally {
-      await handle.close();
+    return at.view ? at.view.readHead(at.absolutePath, n) : headOnDisk(at.absolutePath, n);
+  }
+
+  /**
+   * A link the object storage itself answers the file at `wsPath` at for
+   * `seconds`, with the file's size and hash, when the object storage holds
+   * the file and gives links: a download of it then takes none of its bytes
+   * through this server. Null for any other file. `as` says what the link is
+   * answered as, from the file's first bytes. A stored file that can no
+   * longer be had is said so, as a read of it says.
+   */
+  /** What every link `storedFileLinkAt` gives starts with; null when the deployment's object storage gives none. */
+  async storedFileLinkBase(): Promise<string | null> {
+    return (await this.storedFiles?.linkBase()) ?? null;
+  }
+
+  async storedFileLinkAt(
+    workspaceId: string,
+    wsPath: string,
+    as: (head: Buffer) => ObjectLinkAnswer,
+    seconds: number,
+  ): Promise<{ url: string; bytes: number; sha256: string } | null> {
+    const stored = this.storedFiles;
+    if (!stored) return null;
+    let file: StoredFile | null = null;
+    // A space's default branch: the node says whether the file is a stored one. Git's working copy
+    // is not asked: a file just written is in its node before the working copy has it.
+    const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
+    if (inNodes) file = await this.defaultContent!.stored(inNodes);
+    else {
+      const at = await this.readLocated(workspaceId, wsPath);
+      await this.guardRead(at);
+      const rel = at.relativePath.split(path.sep).join('/');
+      if (!rel.startsWith(`${this.kbDirName}/`)) return null;
+      // No address is longer than this, so a file that is none is never read whole to find that out.
+      const n = STORED_FILE_ADDRESS_MAX_BYTES + 1;
+      const kept = at.view ? await at.view.keptHead(at.absolutePath, n) : await headOnDisk(at.absolutePath, n);
+      file = stored.fileAt(workspaceId, rel.slice(this.kbDirName.length + 1), kept);
     }
+    if (file === null) return null;
+    const url = await stored.linkTo(file, as, seconds);
+    return url === null ? null : { url, bytes: file.size, sha256: file.sha256 };
   }
 
   async readFileBinary(workspaceId: string, wsPath: string): Promise<Buffer> {
+    // A space's default branch: the bytes the node holds or names, before git's working copy has them.
+    const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
+    if (inNodes) {
+      const now = await this.defaultContent!.bytes(inNodes);
+      if (now === 'absent') throw Object.assign(new Error(`ENOENT: no such file or directory, open '${wsPath}'`), { code: 'ENOENT' });
+      if (now !== null) return now;
+    }
     const at = await this.readLocated(workspaceId, wsPath);
     await this.guardRead(at);
-    return at.view ? at.view.readBytes(at.absolutePath) : fs.readFile(at.absolutePath);
+    return at.view ? at.view.readBytes(at.absolutePath) : this.fromCheckout(workspaceId, at.relativePath, await fs.readFile(at.absolutePath));
   }
 
   /**
@@ -2355,6 +2802,8 @@ export class WorkspaceService implements IWorkspaceService {
    * mint), on a file that may be hundreds of megabytes.
    */
   async isFile(workspaceId: string, wsPath: string): Promise<boolean> {
+    const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
+    if (inNodes) return (await this.defaultContent!.kind(inNodes)) === 'file';
     const at = await this.readLocated(workspaceId, wsPath);
     await this.guardRead(at);
     const { absolutePath } = at;
@@ -2529,11 +2978,19 @@ export class WorkspaceService implements IWorkspaceService {
       // buffer before the throw — defeating the cap as a peak-heap
       // bound. `stat.size` is an upper bound that we re-verify after
       // the read in case the file grew between stat and readFile.
-      const size = view ? ((await view.sizeOf(childAbs)) ?? 0) : (await fs.stat(childAbs)).size;
+      // A stored file that can no longer be had is left out below, so it takes no room here.
+      const size = view ? ((await view.sizeInDownload(childAbs)) ?? 0) : (await fs.stat(childAbs)).size;
       if (totalBytes + size > ZIP_DOWNLOAD_MAX_BYTES) {
         throw new FolderTooLargeError(ZIP_DOWNLOAD_MAX_BYTES);
       }
-      const data = view ? await view.readBytes(childAbs) : await fs.readFile(childAbs);
+      let data: Buffer;
+      try {
+        data = view ? await view.readBytes(childAbs) : await fs.readFile(childAbs);
+      } catch (err) {
+        // A file the object storage held and can no longer give is left out: the rest of the folder is still the download.
+        if (err instanceof StoredFileError) continue;
+        throw err;
+      }
       if (totalBytes + data.byteLength > ZIP_DOWNLOAD_MAX_BYTES) {
         throw new FolderTooLargeError(ZIP_DOWNLOAD_MAX_BYTES);
       }
@@ -2570,8 +3027,12 @@ export class WorkspaceService implements IWorkspaceService {
   ): Promise<{ kind: 'missing' } | { kind: 'file' | 'folder'; files: { path: string; bytes: number }[] }> {
     // A branch with no checkout is answered from the repository (`readLocated`), through the same guards (`guardRead`).
     const at = await this.readLocated(workspaceId, wsPath);
-    const { workspaceDir, relativePath, absolutePath, view } = at;
+    const { workspaceDir, relativePath, absolutePath } = at;
     await this.guardRead(at);
+    // A space's default branch is answered from its nodes, as the tree and
+    // `readFileBinary` are: what was written a moment ago is there before
+    // git's working copy has it.
+    const view = at.view ?? this.defaultBranchFiles(workspaceId, this.repoRoot(workspaceDir));
     let stat: { isFile(): boolean; isDirectory(): boolean };
     if (view) {
       const found = await view.lstatOrNull(absolutePath);
@@ -2587,7 +3048,8 @@ export class WorkspaceService implements IWorkspaceService {
         throw err;
       }
     }
-    const sizeAt = async (abs: string): Promise<number> => (view ? ((await view.sizeOf(abs)) ?? 0) : (await fs.lstat(abs)).size);
+    // A stored file that can no longer be had counts as nothing: the download leaves it out and says so.
+    const sizeAt = async (abs: string): Promise<number> => (view ? ((await view.sizeInDownload(abs)) ?? 0) : (await fs.lstat(abs)).size);
     const inRepo = (relativePath === this.kbDirName ? '' : relativePath.slice(this.kbDirName.length + 1)).replace(/\/+$/, '');
     if (stat.isFile()) return { kind: 'file', files: [{ path: inRepo, bytes: await sizeAt(absolutePath) }] };
     if (!stat.isDirectory()) return { kind: 'missing' };
@@ -2595,6 +3057,7 @@ export class WorkspaceService implements IWorkspaceService {
     const rules = await ignoreRulesAbove(
       path.join(workspaceDir, this.kbDirName),
       inRepo,
+      (repositoryPath) => !this.inSpace || this.inSpace(workspaceId, repositoryPath),
       view ? (file) => view.readTextFile(file) : undefined,
     );
     if (!rules) return { kind: 'folder', files };
@@ -2663,9 +3126,10 @@ export class WorkspaceService implements IWorkspaceService {
     const { workspaceDir, view } = await this.readPlace(workspaceId);
     const repoDir = path.join(workspaceDir, this.kbDirName);
     if (view || (await this.isWorktree(repoDir))) {
-      // ONE fetch for every workspace: the repository's, throttled and joined
-      // there.
-      const ok = await this.repository.fetch({ maxAgeMs: FETCH_CACHE_TTL_MS, force: opts.force });
+      // ONE fetch for every workspace of the branch's repository: the
+      // repository's, throttled and joined there.
+      const repository = this.repositories.ofBranch(branchForWorkspaceId(workspaceId));
+      const ok = await repository.fetch({ maxAgeMs: FETCH_CACHE_TTL_MS, force: opts.force });
       if (opts.strict && !ok) throw new Error('git fetch origin failed — remote refs could not be refreshed');
       return;
     }
@@ -2711,7 +3175,7 @@ export class WorkspaceService implements IWorkspaceService {
       })
       .catch((err) => {
         if (stillTheSameClone()) this.lastFetchOk.set(repoDir, false);
-        log.warn('git fetch origin failed:', { detail: redactError(err, this.gitRunner.credentials.token()) });
+        log.warn('git fetch origin failed:', { detail: redactError(err, this.tokens()) });
       })
       .finally(() => {
         if (this.inFlightFetches.get(repoDir) === promise) {
@@ -2739,8 +3203,23 @@ export class WorkspaceService implements IWorkspaceService {
     }
   }
 
+  /**
+   * What removes the file at `wsPath` from the object storage for good,
+   * every state and version of it: asked before the file is deleted, run
+   * after. Null when there is nothing of the kind to do: the file is not
+   * kept in the object storage, or the branch is a draft. A draft's file is
+   * still the default branch's, and is deleted for good there.
+   */
+  async permanentRemovalOf(workspaceId: string, wsPath: string): Promise<(() => Promise<void>) | null> {
+    const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
+    return inNodes && inNodes.path !== '' ? this.defaultContent!.permanentRemoval(inNodes) : null;
+  }
+
   async deleteFile(workspaceId: string, wsPath: string, author?: DraftAuthor): Promise<void> {
     const who = this.authorOf(author);
+    // A space's default branch: the node goes, and git follows.
+    const inNodes = who ? (this.defaultContent?.place(workspaceId, wsPath) ?? null) : null;
+    if (inNodes && inNodes.path !== '') return this.defaultContent!.remove(inNodes, who!);
     const inStore = who ? await this.storeWriteAt(workspaceId, wsPath) : null;
     if (inStore) return this.deleteFromStore(inStore, who!);
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
@@ -2754,135 +3233,70 @@ export class WorkspaceService implements IWorkspaceService {
     await this.withResolvedPathTurn(absolutePath, async () => {
       await assertNotGitInternals(workspaceDir, relativePath, absolutePath);
       await fs.rm(absolutePath, { recursive: true, force: true });
-      await this.diffService?.markUserDeleted(workspaceId, relativePath);
     });
   }
 
   /**
    * The bytes of the one file a tmp ref (`__tmp__/<path>`, see
-   * `workspace-tmp.ts`) names in `ownerId`'s own folder of this workspace's
-   * `tmp/` (or, when it is not there, of the default branch's: see
-   * {@link inTmpOf}), under the ref's rules: one file, nothing outside that folder, and
-   * a missing file — what somebody else staged included — a
-   * `PathNotFoundError` naming the ref. This is how a distribution's own tool
-   * reads a staged file without a reader of its own; the file tools read the
-   * folder through the same resolver, as the calling user.
+   * `workspace-tmp.ts`) names among the files `ownerId` staged, under the
+   * ref's rules: one file, nothing outside the owner's folder, and a missing
+   * file (what somebody else staged included) a `PathNotFoundError` naming
+   * the ref. This is how a distribution's own tool reads a staged file
+   * without a reader of its own; the file tools read through the same
+   * resolver, as the calling user.
    */
-  async readTmpFile(workspaceId: string, ownerId: string, ref: string): Promise<Buffer> {
-    return this.inTmpOf(workspaceId, (workspaceDir) => readTmpRef(workspaceDir, ownerId, ref));
+  async readTmpFile(ownerId: string, ref: string): Promise<Buffer> {
+    return readTmpRef(this.stagedFilesRoot, ownerId, ref);
+  }
+
+  /** What `file_stat` reports for a tmp ref: the stat of the one file it names, resolved exactly as {@link readTmpFile} resolves it. */
+  async statTmpFile(ownerId: string, ref: string): Promise<TmpFileStat> {
+    return statTmpRef(this.stagedFilesRoot, ownerId, ref);
   }
 
   /**
-   * A look at `workspaceId`'s `tmp/` and, when the file is not there, at the
-   * default branch's: what was staged where no branch was named (a tool
-   * result too large to answer, see `parked-results.ts`) lands on the default
-   * branch, and its owner reads it back whichever branch their call names.
-   * The owner's own folder in both, so nobody else's file is reached this way.
+   * Stage `bytes` for `ownerId` at `relativePath`, and answer the ref
+   * (`__tmp__/<relativePath>`) the owner reads it back with. The one way in:
+   * a stager (the chat's attachments, a reader of an external document, a
+   * tool result too large to answer) calls this and never composes the path,
+   * so where an owner's files live is decided here once. A staged file
+   * belongs to a person and to no branch.
    */
-  private async inTmpOf<T>(workspaceId: string, look: (workspaceDir: string) => Promise<T>): Promise<T> {
-    const named = this.workspaceDirForTmp(workspaceId);
-    try {
-      return await look(named);
-    } catch (err) {
-      const onDefault = this.workspaceDirForTmp(workspaceIdForBranch(this.kb.defaultBranch));
-      if (!(err instanceof PathNotFoundError) || onDefault === named) throw err;
-      return look(onDefault);
-    }
+  async stageTmpFile(ownerId: string, relativePath: string, bytes: Uint8Array): Promise<string> {
+    return stageTmpRef(this.stagedFilesRoot, ownerId, relativePath, bytes);
   }
 
   /**
-   * What `file_stat` reports for a tmp ref: the stat of the one file it names
-   * in `ownerId`'s folder of this workspace's `tmp/`, resolved exactly as
-   * {@link readTmpFile} resolves it.
+   * Remove each staged file last modified more than `olderThanMs` ago: the
+   * platform's periodic cleanup (see {@link jobs}). Judged on the entry's own
+   * `lstat`, never through a link. Returns how many entries went. An aborted
+   * `signal` ends the sweep at the next entry.
    */
-  async statTmpFile(workspaceId: string, ownerId: string, ref: string): Promise<TmpFileStat> {
-    return this.inTmpOf(workspaceId, (workspaceDir) => statTmpRef(workspaceDir, ownerId, ref));
+  async sweepTmp(olderThanMs: number = TMP_MAX_AGE_MS, now: number = Date.now(), signal?: AbortSignal): Promise<{ removed: number }> {
+    return { removed: (await sweepTmpFolder(this.disk, this.stagedFilesRoot, olderThanMs, now, signal)).length };
   }
 
   /**
-   * Stage `bytes` in `ownerId`'s folder of this workspace's `tmp/`, at
-   * `relativePath` inside it, and answer the ref (`__tmp__/<relativePath>`)
-   * the owner reads it back with. The one way into the folder the ref
-   * reaches — a stager (the chat's attachments, a reader of an external
-   * document) calls this rather than composing the path, so where an owner's
-   * files live is decided here once. Needs no bootstrap: a staged file
-   * belongs beside the checkout, whether or not the branch is cloned yet.
+   * Staged files used to be kept in a `tmp/` folder inside each branch's
+   * workspace directory. They live seven days at most, so they are not
+   * carried over: the folders are removed, once, at the start. One that
+   * cannot be removed is said in the log and left.
    */
-  async stageTmpFile(workspaceId: string, ownerId: string, relativePath: string, bytes: Uint8Array): Promise<string> {
-    return stageTmpRef(this.workspaceDirForTmp(workspaceId), ownerId, relativePath, bytes);
-  }
-
-  /**
-   * Remove, in every workspace directory under the root, each entry of its
-   * `tmp/` folder last modified more than `olderThanMs` ago — the platform's
-   * periodic cleanup (see {@link jobs}). Judged on the entry's own `lstat`,
-   * never through a link. Returns how many entries went, per workspace.
-   * An aborted `signal` ends the sweep at the next entry: it removes nothing
-   * more, though one stuck inside a filesystem call (a hung mount) ends only
-   * when that call returns.
-   */
-  async sweepTmp(
-    olderThanMs: number = TMP_MAX_AGE_MS,
-    now: number = Date.now(),
-    signal?: AbortSignal,
-  ): Promise<{ removed: Record<string, number> }> {
+  async removeFormerTmpFolders(): Promise<void> {
     let entries: Array<{ name: string; isDirectory: () => boolean }>;
     try {
       entries = await fs.readdir(this.workspacesRoot, { withFileTypes: true });
     } catch (err) {
-      if (isAbsence(err)) return { removed: {} };
+      if (isAbsence(err)) return;
       throw err;
     }
-    const removed: Record<string, number> = {};
     for (const entry of entries) {
-      if (signal?.aborted) break;
       if (!entry.isDirectory()) continue;
-      try {
-        const gone = await sweepTmpFolder(this.disk, path.join(this.workspacesRoot, entry.name), olderThanMs, now, signal);
-        if (gone.length > 0) removed[entry.name] = gone.length;
-      } catch (err) {
-        // One unreadable workspace spoils its own sweep, not the others'.
-        log.warn(`tmp sweep failed for ${entry.name}:`, { err });
-      }
+      const former = path.join(this.workspacesRoot, entry.name, WORKSPACE_TMP_DIR);
+      await fs.rm(former, { recursive: true, force: true }).catch((err: unknown) => {
+        log.warn(`the former tmp folder of "${entry.name}" could not be removed:`, { err });
+      });
     }
-    return { removed };
-  }
-
-  /**
-   * The workspace directory a tmp ref resolves against, computed without
-   * bootstrapping (a branch never cloned has nothing staged): the root's own
-   * containment rule ({@link workspaceDirWithinRoot}), and not the root
-   * itself, which that rule allows — `<root>/tmp` is no workspace's folder.
-   */
-  private workspaceDirForTmp(workspaceId: string): string {
-    // The branch's own folder, whichever spelling of its id arrived (a route's
-    // decoded `alice/feature`, a tool's `alice%2Ffeature`): the one its
-    // checkout is made in and the repository's reads look beside.
-    const dir = this.workspaceDirWithinRoot(canonicalWorkspaceId(workspaceId));
-    if (dir === path.resolve(this.workspacesRoot)) {
-      throw new Error(`Invalid workspace ID "${workspaceId}": a tmp ref resolves inside one workspace directory.`);
-    }
-    return dir;
-  }
-
-  /**
-   * Remove the workspace's `tmp/` directory — transient run artifacts (code-mode
-   * tool-chain spills, staged SharePoint docs) that live at the workspace root,
-   * outside the KB git repo, and are never committed. Computes the path directly
-   * from `workspacesRoot` (no bootstrapping) and force-removes, so it's safe to
-   * call after a run even if the workspace was already torn down — a missing
-   * directory is ignored. Everyone's staged files go with it, which is why the
-   * ref's promise is "up to seven days" (see `workspace-tmp.ts`).
-   */
-  async clearTmp(workspaceId: string): Promise<void> {
-    // Guard against a malicious/odd workspaceId (e.g. "..") escaping the root
-    // and force-removing an unintended directory.
-    const root = path.resolve(this.workspacesRoot);
-    const tmpDir = path.resolve(root, canonicalWorkspaceId(workspaceId), 'tmp');
-    if (!tmpDir.startsWith(root + path.sep)) {
-      throw new Error(`clearTmp: refusing to remove a path outside the workspaces root (workspaceId="${workspaceId}").`);
-    }
-    await fs.rm(tmpDir, { recursive: true, force: true });
   }
 
   /**
@@ -2897,6 +3311,19 @@ export class WorkspaceService implements IWorkspaceService {
    */
   async moveEntry(workspaceId: string, oldWsPath: string, newWsPath: string, author?: DraftAuthor): Promise<void> {
     const who = this.authorOf(author);
+    const content = this.defaultContent;
+    const oldPlace = content?.place(workspaceId, oldWsPath) ?? null;
+    const newPlace = content?.place(workspaceId, newWsPath) ?? null;
+    if (content && who && (oldPlace || newPlace)) {
+      // A space's default branch: the move is one change of its nodes, and git follows.
+      if (!oldPlace || !newPlace || oldPlace.spaceId !== newPlace.spaceId) {
+        throw new VersionControlValidationError('A file moves inside its space only. To put it in another space, make it there and delete it here.');
+      }
+      const there = await content.kind(newPlace);
+      if (there !== null) throw new EntryExistsError(there === 'dir' ? 'folder' : 'file', newWsPath);
+      await content.move(oldPlace, newPlace, who);
+      return;
+    }
     const inStore = who ? await this.storeWriteAt(workspaceId, oldWsPath) : null;
     if (inStore) {
       const to = await this.resolveInsideRepo(workspaceId, newWsPath, undefined, inStore.workspaceDir);
@@ -2936,10 +3363,6 @@ export class WorkspaceService implements IWorkspaceService {
       }
       throw err;
     }
-    if (this.diffService) {
-      await this.diffService.markUserDeleted(workspaceId, oldRelativePath);
-      await this.diffService.syncFromDisk(workspaceId, newRelativePath);
-    }
   }
 
   /**
@@ -2978,13 +3401,23 @@ export class WorkspaceService implements IWorkspaceService {
     wsPath: string,
     expectedContent: string,
   ): Promise<void> {
+    // A space's default branch: compared with the node, which is what the caller read.
+    const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
+    if (inNodes) {
+      const now = await this.defaultContent!.read(inNodes);
+      if (now !== 'not-text') {
+        if (now === 'absent' || now.text !== expectedContent) throw staleConditionalWrite(wsPath);
+        return;
+      }
+    }
     const inStore = await this.storeWriteAt(workspaceId, wsPath);
     if (inStore) {
       assertValidPath(inStore.relativePath);
       await this.guardStoreWrite(inStore, 'path');
       const now = await inStore.writer.at(inStore.absolutePath, inStore.relativePath);
       if (now.kind === 'dir') throw directoryNotFile(inStore.relativePath);
-      if ((now.bytes?.toString('utf-8') ?? '') !== expectedContent) throw staleConditionalWrite(inStore.relativePath);
+      const held = await inStore.writer.shown(inStore.absolutePath, now.bytes);
+      if ((held?.toString('utf-8') ?? '') !== expectedContent) throw staleConditionalWrite(inStore.relativePath);
       return;
     }
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
@@ -3223,6 +3656,14 @@ export class WorkspaceService implements IWorkspaceService {
     options?: { failIfExists?: boolean; expectedContent?: string; author?: DraftAuthor },
   ): Promise<void> {
     const who = this.authorOf(options?.author);
+    // A space's default branch: the node is written, and git follows.
+    const inNodes = who ? (this.defaultContent?.place(workspaceId, wsPath) ?? null) : null;
+    if (inNodes) {
+      const outcome = await this.defaultContent!.write(inNodes, content, who!, options ?? {});
+      if (outcome === 'exists') throw alreadyThere(inNodes.path);
+      if (outcome === 'stale') throw staleConditionalWrite(inNodes.path);
+      return;
+    }
     const inStore = who ? await this.storeWriteAt(workspaceId, wsPath) : null;
     if (inStore) return this.writeToStore(inStore, Buffer.from(content, 'utf-8'), who!, options);
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
@@ -3264,13 +3705,51 @@ export class WorkspaceService implements IWorkspaceService {
         }
         throw err;
       }
-      // Inside the turn, so the baseline follows the order the writes landed in.
-      await this.diffService?.syncFromDisk(workspaceId, relativePath);
     });
+  }
+
+  /**
+   * Whether the path is in a space on its default branch, where a change is
+   * one change to the nodes: a folder is removed whole by `deleteFile`, as
+   * one change and one commit.
+   */
+  changesAsNodes(workspaceId: string, wsPath: string): boolean {
+    const place = this.defaultContent?.place(workspaceId, wsPath) ?? null;
+    return place !== null && place.path !== '';
+  }
+
+  /**
+   * Several changes to ONE space on its default branch, as one change and
+   * one commit with `message` (D57). `wsPath` is any path in that space.
+   * Every write, removal, move and new folder `make` makes in the space
+   * through this service lands together or not at all, as `author`; what
+   * `make` reads there is what it has written so far. For a feature whose
+   * step is more than one file (a plugin with its manifest, a rename).
+   */
+  async changeTogether<T>(workspaceId: string, wsPath: string, author: DraftAuthor, message: string, make: () => Promise<T>): Promise<T> {
+    const place = this.defaultContent?.place(workspaceId, wsPath) ?? null;
+    if (!place) throw new Error(`"${wsPath}" is in no space on its default branch, so its changes cannot be made as one`);
+    return this.defaultContent!.together(place, draftAuthorOf(author), message, () => this.writingAs(author, make));
+  }
+
+  /**
+   * Move a file, or a folder with what is in it, inside one space on its
+   * default branch: one change, and git follows.
+   */
+  async moveFile(workspaceId: string, fromWsPath: string, toWsPath: string, author: DraftAuthor): Promise<void> {
+    const from = this.defaultContent?.place(workspaceId, fromWsPath) ?? null;
+    const to = this.defaultContent?.place(workspaceId, toWsPath) ?? null;
+    if (!from || !to || from.spaceId !== to.spaceId || from.path === '' || to.path === '') {
+      throw new Error(`"${fromWsPath}" and "${toWsPath}" are not two places of one space on its default branch`);
+    }
+    await this.defaultContent!.move(from, to, draftAuthorOf(author));
   }
 
   async createDirectory(workspaceId: string, wsPath: string, author?: DraftAuthor): Promise<void> {
     const who = this.authorOf(author);
+    // A space's default branch: the folder's node is made, and git follows.
+    const inNodes = who ? (this.defaultContent?.place(workspaceId, wsPath) ?? null) : null;
+    if (inNodes) return inNodes.path === '' ? undefined : this.defaultContent!.makeFolder(inNodes, who!);
     const inStore = who ? await this.storeWriteAt(workspaceId, wsPath) : null;
     if (inStore) return this.createDirectoryInStore(inStore, who!);
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
@@ -3296,6 +3775,8 @@ export class WorkspaceService implements IWorkspaceService {
    */
   async writeFolderPlaceholder(workspaceId: string, wsDir: string, author?: DraftAuthor): Promise<boolean> {
     const who = this.authorOf(author);
+    // A space's default branch: the change that emptied the folder kept it (`SpaceFiles`).
+    if (this.defaultContent?.place(workspaceId, wsDir)) return false;
     const inStore = who ? await this.storeWriteAt(workspaceId, wsDir) : null;
     if (inStore) return this.placeholderIfEmptyInStore(inStore, who!);
     const { workspaceDir, relativePath: relativeDir, absolutePath: absoluteDir } =
@@ -3317,6 +3798,9 @@ export class WorkspaceService implements IWorkspaceService {
 
   async writeFileBinary(workspaceId: string, wsPath: string, data: Uint8Array, author?: DraftAuthor): Promise<void> {
     const who = this.authorOf(author);
+    // A space's default branch: the node is written, and git follows.
+    const inNodes = who ? (this.defaultContent?.place(workspaceId, wsPath) ?? null) : null;
+    if (inNodes && inNodes.path !== '') return this.defaultContent!.writeBytes(inNodes, data, who!);
     const inStore = who ? await this.storeWriteAt(workspaceId, wsPath) : null;
     if (inStore) return this.writeToStore(inStore, Buffer.from(data), who!);
     const { workspaceDir, relativePath, absolutePath } = await this.resolveInsideRepo(workspaceId, wsPath);
@@ -3332,7 +3816,6 @@ export class WorkspaceService implements IWorkspaceService {
       await this.assertNotThroughLink(absolutePath, workspaceDir);
       await fs.mkdir(path.dirname(absolutePath), { recursive: true });
       await fs.writeFile(absolutePath, data);
-      await this.diffService?.syncFromDisk(workspaceId, relativePath);
     });
   }
 
@@ -3373,8 +3856,12 @@ export class WorkspaceService implements IWorkspaceService {
     this.besideMirror = mirror;
   }
 
-  /** Set by the composition root: the content store, the saves, and the plugins root. */
-  writeDraftsToStoreWith(deps: DraftWriteDeps): void {
+  /**
+   * Set by the composition root: the content store, the saves, and the
+   * plugins root. The content store is the one of the draft's own repository:
+   * asked with the draft's branch reference.
+   */
+  writeDraftsToStoreWith(deps: DraftWriteDepsPerBranch): void {
     this.draftWriteDeps = deps;
   }
 
@@ -3389,6 +3876,9 @@ export class WorkspaceService implements IWorkspaceService {
 
   /** What is at `wsPath` now, a file, a folder or nothing, read where its reads are answered: no checkout is made. */
   async kindAt(workspaceId: string, wsPath: string): Promise<'file' | 'dir' | null> {
+    // A space's default branch: what its nodes say is there.
+    const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
+    if (inNodes) return this.defaultContent!.kind(inNodes);
     const at = await this.readLocated(workspaceId, wsPath);
     assertNoGitInternalsSegment(at.relativePath);
     const stat = at.view ? await at.view.statOrNull(at.absolutePath) : await fs.stat(at.absolutePath).catch((err: unknown) => {
@@ -3433,7 +3923,7 @@ export class WorkspaceService implements IWorkspaceService {
     const branch = branchForWorkspaceId(workspaceId);
     const writer = new DraftWriter(
       { workspaceId: workspaceIdForBranch(branch), branch, repoDir: place.repoDir, read: place.read },
-      this.draftWriteDeps,
+      { ...this.draftWriteDeps, store: resolverOf(this.draftWriteDeps.store)(branch) },
     );
     return { writer, ...(await this.resolveInsideRepo(workspaceId, wsPath, undefined, place.workspaceDir)) };
   }
@@ -3464,8 +3954,9 @@ export class WorkspaceService implements IWorkspaceService {
       await this.guardStoreWrite(at, 'path');
       const now = await writer.at(absolutePath, relativePath);
       if (now.kind === 'dir') throw directoryNotFile(relativePath);
-      if (options?.expectedContent !== undefined && (now.bytes?.toString('utf-8') ?? '') !== options.expectedContent) {
-        throw staleConditionalWrite(relativePath);
+      if (options?.expectedContent !== undefined) {
+        const held = await writer.shown(absolutePath, now.bytes);
+        if ((held?.toString('utf-8') ?? '') !== options.expectedContent) throw staleConditionalWrite(relativePath);
       }
       if (options?.failIfExists && now.kind === 'file') throw alreadyThere(relativePath);
       // A file that was executable stays so, as a write over it on disk keeps its mode.
@@ -3837,8 +4328,6 @@ export class WorkspaceService implements IWorkspaceService {
       }
     });
     const landed = extracted.filter((p) => !refusedAtLock.has(p) && !obstructed.has(p));
-    // The diff baseline is a checkout's.
-    if (!files) for (const written of new Set(landed)) await this.diffService?.syncFromDisk(workspaceId, written);
     if (sharingPending) throw sharingPending;
 
     return {
@@ -3868,6 +4357,8 @@ export class WorkspaceService implements IWorkspaceService {
     } catch {
       return false;
     }
+    const inDatabase = this.databaseSpaceThere(branch);
+    if (inDatabase !== null) return inDatabase;
     if (this.branchDirs.has(branch)) return true;
     let workspaceDir: string;
     try {
@@ -3890,6 +4381,8 @@ export class WorkspaceService implements IWorkspaceService {
   async workingCopyOf(workspaceId: string): Promise<'live' | 'gone'> {
     if (!workspaceId) throw new Error('Invalid workspace ID');
     const workspaceDir = this.workspaceDirWithinRoot(workspaceId);
+    const inDatabase = this.databaseSpaceThere(branchForWorkspaceId(workspaceId));
+    if (inDatabase !== null) return inDatabase ? 'live' : 'gone';
     if (this.branchDirs.has(branchForWorkspaceId(workspaceId))) return 'live';
     const checkout = this.repoRoot(workspaceDir);
     const there = await fs.stat(checkout).then(
@@ -3940,83 +4433,6 @@ export class WorkspaceService implements IWorkspaceService {
   }
 
   /**
-   * Enumerate every branch this process has bootstrapped a workspace for.
-   * Used by the `PendingCommitsWorker` to know which workspaces to poll
-   * and by `startupReconcile` to know which workspaces to scan for
-   * orphan files. The returned descriptors match the worker's
-   * `WorkspaceProvider` contract — id + branch in one struct, no need
-   * for the caller to re-encode.
-   *
-   * The cache is populated lazily as `getOrCreateForBranch` resolves, so
-   * a freshly-touched branch shows up here within the same poll cycle
-   * that resolved its bootstrap.
-   */
-  knownWorkspaces(): Array<{ id: string; branch: string }> {
-    return Array.from(this.branchDirs.keys()).map((branch) => ({
-      id: workspaceIdForBranch(branch),
-      branch,
-    }));
-  }
-
-  /**
-   * Walk the working tree of `workspaceId`'s clone and return every
-   * path `git status --porcelain=v1` reports as dirty (untracked,
-   * modified, or staged). Used by `PendingCommitsService.startupReconcile`
-   * to enqueue commits for files left orphaned by a prior process
-   * crash — under save=share + the pending-commits queue the working
-   * tree should never be dirty in steady state, so anything reported
-   * here is recovery material.
-   *
-   * Paths are workspace-relative (`<kbDirName>/<repo-relative>`), matching
-   * the form `releaseLock` expects.
-   *
-   * Returns an empty array if the workspace dir isn't yet bootstrapped
-   * or the repo dir is missing; the worker treats that as "nothing to
-   * recover here" and moves on.
-   */
-  async scanOrphanedPaths(
-    workspaceId: string,
-  ): Promise<Array<{ path: string }>> {
-    let repoDir: string;
-    try {
-      const workspaceDir = await this.resolveWorkspaceDir(workspaceId);
-      repoDir = path.join(workspaceDir, this.kbDirName);
-      // Confirm the inner repo dir actually exists — getOrCreateForBranch
-      // may have failed mid-bootstrap and we'd otherwise hit a confusing
-      // git error here.
-      await fs.access(path.join(repoDir, '.git'));
-    } catch {
-      return [];
-    }
-    let stdout: string;
-    try {
-      ({ stdout } = await this.gitRunner.run(repoDir, ['status', '--porcelain=v1', '-z']));
-    } catch (err) {
-      log.warn(`orphan scan via git status failed for ${workspaceId}:`, { err });
-      return [];
-    }
-    if (!stdout.trim()) return [];
-    // `-z` separates entries with NUL and skips quoting; renames use a
-    // second NUL-terminated field for the original path which we ignore.
-    const entries = stdout.split('\0').filter((s) => s.length > 0);
-    const out: Array<{ path: string }> = [];
-    for (let i = 0; i < entries.length; i++) {
-      const entry = entries[i];
-      // First 3 chars are status codes; the rest is the path.
-      if (entry.length < 4) continue;
-      const code = entry.slice(0, 2);
-      const repoRelative = entry.slice(3);
-      // Renames + copies carry the original path as the next NUL-separated
-      // field. Skip it — we want the new path only.
-      if (code[0] === 'R' || code[0] === 'C') {
-        i += 1;
-      }
-      out.push({ path: `${this.kbDirName}/${repoRelative}` });
-    }
-    return out;
-  }
-
-  /**
    * Remove on-disk workspace dirs whose branches aren't in `knownBranches`.
    * Handles two drift sources:
    *   - Branch deleted on origin while the backend was offline (no live
@@ -4035,7 +4451,15 @@ export class WorkspaceService implements IWorkspaceService {
     knownBranches: Iterable<string>,
   ): Promise<{ removed: string[] }> {
     const validIds = new Set<string>();
-    for (const b of knownBranches) validIds.add(workspaceIdForBranch(b));
+    // The repositories the caller's list is about: the first one, as it
+    // always was, and any other it names a branch of. A caller that listed
+    // one repository's branches said nothing about the others' working
+    // copies, and they are left where they are.
+    const listed = new Set<string>([PRIMARY_REPOSITORY_KEY]);
+    for (const b of knownBranches) {
+      validIds.add(workspaceIdForBranch(b));
+      listed.add(repositoryKeyOfBranch(b));
+    }
 
     let entries: Array<{ name: string; isDirectory: () => boolean }>;
     try {
@@ -4048,6 +4472,7 @@ export class WorkspaceService implements IWorkspaceService {
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       if (validIds.has(entry.name)) continue;
+      if (!listed.has(repositoryKeyOfWorkspaceId(entry.name))) continue;
       // Skip dirs that don't look like an encoded workspace id — third-
       // party tooling sometimes drops scratch dirs alongside ours.
       try {
@@ -4065,12 +4490,15 @@ export class WorkspaceService implements IWorkspaceService {
         log.warn(`sweep failed for ${entry.name}:`, { err });
       }
     }
-    // The repository is not under the root, so the sweep never touched it.
+    // A repository is not under the root, so the sweep never touched it.
     // What it forgets is the worktrees whose folders went, and their
     // branches' local refs, as removing a clone took its branch with it.
-    if (removed.length > 0) {
-      await this.repository
-        .forgetWorktrees(removed.map((id) => branchForWorkspaceId(id)))
+    // Each repository forgets its own.
+    for (const repository of this.repositories.all()) {
+      const gone = removed.map((id) => branchForWorkspaceId(id)).filter((branch) => repositoryKeyOfBranch(branch) === repository.key);
+      if (gone.length === 0) continue;
+      await repository
+        .forgetWorktrees(gone)
         .catch((err: unknown) => log.warn('could not prune the swept worktrees from the repository:', { err }));
     }
     return { removed };
@@ -4106,7 +4534,7 @@ export class WorkspaceService implements IWorkspaceService {
    * Resolve `<workspacesRoot>/<workspaceId>` and assert it stays under the
    * root. `workspaceId` is expected to be `encodeURIComponent(branch)`, but a
    * malformed caller value (e.g. `..`) could otherwise escape the root before
-   * the `.git` probe runs. Mirrors `clearTmp`'s containment guard.
+   * the `.git` probe runs.
    */
   private workspaceDirWithinRoot(workspaceId: string): string {
     const root = path.resolve(this.workspacesRoot);
@@ -4120,6 +4548,10 @@ export class WorkspaceService implements IWorkspaceService {
   private async resolveWorkspaceDir(workspaceId: string): Promise<string> {
     if (!workspaceId) throw new Error('Invalid workspace ID');
     const branch = branchForWorkspaceId(workspaceId);
+    if (databaseSpaceIdOf(branch) !== null) return (await this.openDatabaseSpace(branch)).absolutePath;
+    // Asked of a draft, this is a fault in the caller: a draft is read through
+    // `readOnlyFilesystemFromStore` and written through `storeWritePlaceOf`.
+    if (this.isDraft(branch)) throw new Error(`"${gitBranchOf(branch)}" is a draft: it has no working copy on disk`);
     if (this.branchDirs.has(branch)) {
       return this.branchDirs.get(branch)!;
     }
@@ -4189,10 +4621,17 @@ export class WorkspaceService implements IWorkspaceService {
     const top: DirNode = { name: path.basename(root), relativePath: relOf(root) || '.', readable: true, children: [], withheld: 0 };
     const nodes = new Map<string, DirNode>([['', top]]);
     const walk: TreeWalkOptions = { ...explorerWalk(), ...(ignore ? { ignore } : {}) };
+    let workingSince = performance.now();
 
     await disk.walk(root, walk, [
       {
         async onDir(rel, entries) {
+          // A tree read in one go is walked with nothing to wait for: let the
+          // worker's other requests in every so often, or a large tree holds them all up.
+          if (performance.now() - workingSince > TREE_TURN_MS) {
+            await new Promise((next) => setImmediate(next));
+            workingSince = performance.now();
+          }
           const node = nodes.get(rel)!;
           const abs = path.join(root, rel);
           const rels = entries.map((e) => relOf(path.join(abs, e.name)));
@@ -4266,20 +4705,24 @@ export class WorkspaceService implements IWorkspaceService {
 
 /**
  * The `.bevelignore` rules in force ABOVE the folder `inRepo` (repository-
- * relative, `''` for the root) — the root's file and every ancestor's, not
- * the folder's own, which a walk from the folder layers itself — or null when
- * one of those rules hides the folder or an ancestor, as the explorer's walk
- * from the root would never enter it.
+ * relative, `''` for the root) — every ancestor's from its space's root
+ * down, not the folder's own, which a walk from the folder layers itself —
+ * or null when one of those rules hides the folder or an ancestor, as the
+ * explorer's walk would never enter it. Ignore rules start at a space's
+ * root: a `.bevelignore` in no space (`inSpace`) is not read.
  */
 async function ignoreRulesAbove(
   repoRoot: string,
   inRepo: string,
+  inSpace: (repositoryPath: string) => boolean,
   read?: (file: string) => Promise<string>,
 ): Promise<IgnoreRules | null> {
   let rules: IgnoreRules = read ? BevelIgnoreStack.empty(read) : BevelIgnoreStack.empty();
   let dir = repoRoot;
+  let rel = '';
   for (const segment of inRepo.split('/').filter(Boolean)) {
-    rules = await rules.extendedWith(dir);
+    if (inSpace(rel === '' ? IGNORE_FILENAME : `${rel}/${IGNORE_FILENAME}`)) rules = await rules.extendedWith(dir);
+    rel = rel === '' ? segment : `${rel}/${segment}`;
     dir = path.join(dir, segment);
     if (rules.isIgnored(dir, true)) return null;
   }

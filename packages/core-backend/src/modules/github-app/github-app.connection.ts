@@ -1,5 +1,5 @@
 import { logger } from '../../shared/logging.js';
-import type { GitHubAppRepository, SettingReader } from '../settings/index.js';
+import type { SettingReader } from '../settings/index.js';
 import {
   GitHubAppClient,
   type GitHubAppCredentials,
@@ -15,6 +15,24 @@ const LONGEST_WAIT_MS = 5 * 60_000;
 /** The repositories a person may connect, as a setting holds them: one `owner/name` a line. */
 export function repositoriesAsSetting(names: string[]): string {
   return [...new Set(names.map((name) => name.trim()).filter(Boolean))].join('\n');
+}
+
+/**
+ * The `owner/name` of the GitHub repository at this address, or null for an
+ * address that is not a repository on github.com. Only https addresses are
+ * read: that is the only kind a deployment is pointed at.
+ */
+export function githubRepositoryNameOf(url: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return null;
+  }
+  // Only the default port: `URL` drops an explicit `:443`, and any other port is not GitHub.
+  if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'github.com' || parsed.port !== '') return null;
+  const parts = parsed.pathname.replace(/\/+$/, '').replace(/\.git$/i, '').split('/').filter(Boolean);
+  return parts.length === 2 ? `${parts[0]}/${parts[1]}` : null;
 }
 
 export interface GitHubAppConnectionOptions {
@@ -49,7 +67,7 @@ export interface GitHubAppConnectionOptions {
  * connected (see {@link permits}); the installation's reach is what git
  * works through, never what is offered.
  */
-export class GitHubAppConnection implements GitHubAppRepository {
+export class GitHubAppConnection {
   private readonly client: GitHubAppClient;
   private readonly now: () => number;
   private readonly log = () => logger('github-app');
@@ -94,13 +112,14 @@ export class GitHubAppConnection implements GitHubAppRepository {
     return read('githubInstallationId');
   }
 
+  /**
+   * The address of the repository a deployment from before repositories had
+   * rows was pointed at through the app; empty when none. Read once, for
+   * the first repository's row.
+   */
   url(read: SettingReader = this.opts.read): string {
     const repository = read('githubRepository');
     return repository ? `https://github.com/${repository}.git` : '';
-  }
-
-  answered(read: SettingReader = this.opts.read): boolean {
-    return Boolean(this.credentials(read) && this.installationId(read) && read('githubRepository'));
   }
 
   /**
@@ -205,6 +224,30 @@ export class GitHubAppConnection implements GitHubAppRepository {
     if (!token) return { repositories: [], more: false };
     const reached = await this.client.repositories(token);
     return { repositories: reached.repositories.filter((r) => this.permits(r.fullName)), more: reached.more };
+  }
+
+  /**
+   * What a person picks from inside one repository the deployment may be
+   * pointed at: its branches, and the folders at its root on one of them
+   * (its default when none is named). Null for a repository that is not
+   * permitted, or when there is no token to ask with.
+   */
+  async insideOf(
+    repository: string,
+    branch?: string,
+  ): Promise<{ defaultBranch: string; branch: string; branches: string[]; folders: string[] } | null> {
+    if (!this.permits(repository)) return null;
+    const reached = (await this.repositories()).repositories.find((r) => r.fullName.toLowerCase() === repository.trim().toLowerCase());
+    const token = this.token();
+    if (!reached || !token) return null;
+    const branches = await this.client.branchesOf(token, reached.fullName);
+    const read = branch && branches.includes(branch) ? branch : reached.defaultBranch || branches[0] || '';
+    return {
+      defaultBranch: reached.defaultBranch,
+      branch: read,
+      branches,
+      folders: read ? await this.client.rootFoldersOf(token, reached.fullName, read) : [],
+    };
   }
 
   /** Drop the token in hand: the installation it was for is no longer the deployment's. */

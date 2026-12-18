@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import fs from 'node:fs/promises';
@@ -51,7 +52,7 @@ describe('WorkspaceService.moveEntry — a name that is taken is refused, never 
 
   beforeEach(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'bevel-move-'));
-    workspaceId = workspaceIdForBranch(BRANCH);
+    workspaceId = workspaceIdForBranch(primaryBranch(BRANCH));
     workspaceDir = path.join(root, workspaceId);
     // The inner `.git` is what lets `resolveWorkspaceDir` accept the workspace
     // without trying to clone.
@@ -59,7 +60,7 @@ describe('WorkspaceService.moveEntry — a name that is taken is refused, never 
     svc = newWorkspaceService(
       root,
       'https://github.com/Bevel-Software/knowledge-base.git',
-      testKbContext({ kbDirName: KB }),
+      testKbContext({ kbDirName: KB, branchModel: { defaultBranch: BRANCH, protectedBranches: [BRANCH] } }),
       new NodeFs(),
     );
   });

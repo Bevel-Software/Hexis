@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { GitRunError, type IGitRunner } from '../../shared/git.contract.js';
 import { logger } from '../../shared/logging.js';
+import { gitBranchOf } from '../../shared/workspace-id.js';
 import type { DraftSave, DraftSavesService } from './draft-saves.service.js';
 import { withMadeBy } from './made-by.js';
 
@@ -70,7 +71,7 @@ export interface DraftBundlerOptions {
 }
 
 /**
- * Makes a draft's saves held in the database (`draft_saves`) into commits on
+ * Makes a draft's saves held in the database (its entries of the change queue) into commits on
  * the draft, and publishes them: ONE COMMIT PER PERSON per bundle, so each
  * change is blamed on whoever made it, in the order of each person's first
  * save. Made with no checkout: a scratch index over the draft's published
@@ -97,9 +98,13 @@ export interface DraftBundlerOptions {
  * there then). On the draft alone the draft would again hold no change to
  * the file, and read the default branch's. When the merge has a conflict,
  * such a save stays a save (read as before) and the rest of the bundle
- * lands on the draft as it is; `settle` (before a checkout is made, where a
- * save cannot stay) commits it as it is too, and the file follows the
- * default branch.
+ * lands on the draft as it is; `settle` (every save is to become a commit)
+ * commits it as it is too, and the file follows the default branch.
+ *
+ * A removal is never committed that way. Of a file only the default branch
+ * has, it changes nothing on the draft's own commits, whatever version of
+ * the file the person saw; dropped, the draft would read the file again. It
+ * always waits for the merge, and under `settle` it stays a save too.
  */
 export class DraftBundler {
   /** One bundle of a draft at a time in this process. */
@@ -217,11 +222,16 @@ export class DraftBundler {
       if (after.length > 0) {
         const merged = await this.mergedWith(head, main!, base === head, branch, after[0]!);
         // No merge without a conflict: only the saves that cannot be kept without one wait for it.
-        if (merged === null && !settle) held = must;
-        if (merged === null && settle && must.length > 0) {
+        // A removal waits even when everything is to become a commit
+        // (`settle`): committed as it is it would change nothing, and the
+        // draft would read the file again. It stays a save, read as before,
+        // and lands once the default branch can be merged in.
+        if (merged === null) held = settle ? must.filter((s) => s.blobId === null) : must;
+        const followsMain = merged === null && settle ? must.filter((s) => !held.includes(s)) : [];
+        if (followsMain.length > 0) {
           log.warn(
-            `${branch}: ${must.length} save(s) put a file back to what it was before the default branch changed it, and the default branch ` +
-              `cannot be merged in without a conflict; a checkout is being made, so they are committed as they are and those files follow the default branch: ${must.map((s) => s.path).join(', ')}`,
+            `${branch}: ${followsMain.length} save(s) put a file back to what it was before the default branch changed it, and the default branch ` +
+              `cannot be merged in without a conflict; every save is to become a commit now, so they are committed as they are and those files follow the default branch: ${followsMain.map((s) => s.path).join(', ')}`,
           );
         }
         if (merged !== null) {
@@ -343,7 +353,14 @@ export class DraftBundler {
     }
     if (base === null || base === main) return { plain: saves, after: [], must: [], base };
     const paths = saves.map((s) => s.path);
-    const [then, now] = await Promise.all([this.entriesAt(base, paths), this.entriesAt(main, paths)]);
+    const [then, now, own] = await Promise.all([this.entriesAt(base, paths), this.entriesAt(main, paths), this.entriesAt(tip, paths)]);
+    // The removal of a file only the default branch has: the draft's own
+    // commits never held it, so on them the removal changes nothing, and the
+    // draft would read the default branch's file again. It can be kept only
+    // over a merge of the default branch, whatever version of the file the
+    // person saw: the default branch changes a new page a moment after it
+    // lands (it is given an id), and that must not undo the removal.
+    const removesWhatOnlyMainHas = (s: DraftSave) => s.blobId === null && now.get(s.path) !== undefined && own.get(s.path) === undefined;
     const saved = (s: DraftSave) => (s.blobId === null ? undefined : `${s.mode} ${s.blobId}`);
     const contentOf = (entry: string | undefined) => (entry === undefined ? null : entry.slice(entry.indexOf(' ') + 1));
     // A save made OVER the default branch's newer version of the file: the
@@ -364,13 +381,14 @@ export class DraftBundler {
     const modeOf = (entry: string | undefined) => (entry === undefined ? null : entry.slice(0, entry.indexOf(' ')));
     const after = saves.filter(
       (s) =>
-        then.get(s.path) !== now.get(s.path) &&
-        s.baseBlobId === contentOf(now.get(s.path)) &&
-        (s.mode === null || now.get(s.path) === undefined || s.mode === modeOf(now.get(s.path))) &&
-        saved(s) !== now.get(s.path),
+        removesWhatOnlyMainHas(s) ||
+        (then.get(s.path) !== now.get(s.path) &&
+          s.baseBlobId === contentOf(now.get(s.path)) &&
+          (s.mode === null || now.get(s.path) === undefined || s.mode === modeOf(now.get(s.path))) &&
+          saved(s) !== now.get(s.path)),
     );
     // Of those, the ones a commit on the draft alone could not keep at all.
-    const must = after.filter((s) => saved(s) === then.get(s.path));
+    const must = after.filter((s) => removesWhatOnlyMainHas(s) || saved(s) === then.get(s.path));
     return { plain: after.length === 0 ? saves : saves.filter((s) => !after.includes(s)), after, must, base };
   }
 
@@ -411,7 +429,8 @@ export class DraftBundler {
     return (
       await this.git(['commit-tree', tree, '-p', head, '-p', main, '-F', '-'], {
         env: { GIT_AUTHOR_NAME: by.authorName, GIT_AUTHOR_EMAIL: by.authorEmail },
-        input: withMadeBy(`Merge branch '${name}' into ${branch}\n`, by.madeBy),
+        // A commit message carries git's own name for the draft, as git would write it.
+        input: withMadeBy(`Merge branch '${name}' into ${gitBranchOf(branch)}\n`, by.madeBy),
       })
     ).trim();
   }
@@ -470,6 +489,37 @@ export class DraftBundler {
   }
 }
 
+/**
+ * The bundler of a deployment that holds several repositories. A
+ * {@link DraftBundler} is over ONE repository (its folder, its default
+ * branch, its mirror); this hands each draft to the one of the draft's own
+ * repository, and makes the window's pass over the drafts of all of them.
+ */
+export class EveryRepositoryBundler {
+  constructor(
+    private readonly opts: {
+      readonly saves: Pick<DraftSavesService, 'draftsWithSavesOlderThan'>;
+      /** The bundler of the repository `branch` is in. Throws for a repository the deployment does not have. */
+      of(branch: string): Pick<DraftBundler, 'bundle'>;
+    },
+  ) {}
+
+  async bundle(workspaceId: string, branch: string, opts: { settle?: boolean } = {}): Promise<BundleOutcome> {
+    return this.opts.of(branch).bundle(workspaceId, branch, opts);
+  }
+
+  /** As {@link DraftBundler.bundleDue}, each draft in its own repository. */
+  async bundleDue(windowMs: number): Promise<void> {
+    for (const { workspaceId, branch } of await this.opts.saves.draftsWithSavesOlderThan(windowMs)) {
+      try {
+        await this.bundle(workspaceId, branch);
+      } catch (err) {
+        log.warn(`could not bundle the saves of ${branch}; they stay, and the next pass tries again`, { err });
+      }
+    }
+  }
+}
+
 /** How long a held bundle is taken as still held without asking the remote again. */
 const HELD_RECHECK_MS = 5 * 60_000;
 
@@ -490,8 +540,10 @@ export function commitMessage(paths: readonly string[]): string {
 
 /**
  * Runs {@link DraftBundler.bundleDue} every `everyMs` while started: the
- * window's end for every draft. Started and stopped with the commit worker,
- * so only the process holding its lease bundles on a schedule.
+ * window's end for every draft. By default every thirty seconds, or twice a
+ * window when the window is shorter than a minute, so that a short window is
+ * kept too; never more than once a second. Started and stopped with the commit
+ * worker, so only the process holding its lease bundles on a schedule.
  */
 export class DraftBundleWorker {
   private timer: NodeJS.Timeout | null = null;
@@ -500,7 +552,7 @@ export class DraftBundleWorker {
   constructor(
     private readonly bundler: Pick<DraftBundler, 'bundleDue'>,
     private readonly windowMs: number,
-    private readonly everyMs = 30_000,
+    private readonly everyMs = Math.max(1_000, Math.min(30_000, windowMs / 2)),
   ) {}
 
   start(): void {

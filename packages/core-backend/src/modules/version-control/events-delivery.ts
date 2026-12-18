@@ -40,8 +40,9 @@
  *     a fixed sentence. A refusal by the platform's own push access check
  *     (`accessRefusal`) quotes no git output: everyone gets the sentence that
  *     the platform refused, and its file and writers reach only a person who
- *     may read that file at the branch's published state, as the push gate
- *     judged it.
+ *     may read that file on the branch as its rules stand now (asked at
+ *     `origin/<branch>`, which the access service answers from the branch's
+ *     model; the push gate itself judged at the published commit).
  *   - `agent-tool-call`: the person whose agent made the call, as the bus
  *     already filters it; the rule says the same, so a bus that passed it on
  *     would not widen the audience.
@@ -63,7 +64,7 @@ import type { IAccessControl } from '../access/index.js';
 import { canReadWorkspacePath, pushAccessRefusalSentence } from '../access-model/index.js';
 import { normalizeWorkspacePath } from '../kb-fs/index.js';
 import { fileIsReadable, isAuthor, maySeeChangeRequest, pathsOf } from './agent-tools/change-request-read-shape.js';
-import { readablePathsAt } from './read-on-branch.js';
+import { readablePaths } from './read-on-branch.js';
 
 const log = logger('events');
 
@@ -112,7 +113,7 @@ export interface IEventDelivery {
 
 /** The deployment's `EventAccess`: the access service the file routes use, read in the server's own checkouts. */
 export function createEventAccess(deps: {
-  accessControl: Pick<IAccessControl, 'canRead' | 'canReadBatch' | 'canReadBatchAtRef'>;
+  accessControl: Pick<IAccessControl, 'canRead' | 'canReadBatch'>;
   kbDirName: string;
   /** `IVersionControlService.getChangeRequest`: the summary the request list judges, files included. */
   getChangeRequest(number: number): Promise<ChangeRequestFacts | null>;
@@ -123,9 +124,9 @@ export function createEventAccess(deps: {
      * A workspace to read a published ref in: always for a request's base,
      * and for an approval's target the server holds no checkout of. Every
      * verdict at `origin/<branch>` is the same from any clone of the
-     * repository, so any existing one serves.
+     * repository, so any existing one of the repository `ofBranch` is in serves.
      */
-    anyWorkspaceId(): Promise<string>;
+    anyWorkspaceId(ofBranch: string): Promise<string>;
   };
 }): EventAccess {
   /** A request's read, shared while it is in flight: one per event's fan-out, never a stale one after. */
@@ -144,26 +145,12 @@ export function createEventAccess(deps: {
     mayReadRepoPath: (workspaceId, email, repoPath) => deps.accessControl.canRead(workspaceId, email, repoPath),
     readableAtTarget: async (targetBranch, email, repoPaths) => {
       if (repoPaths.length === 0) return new Set();
-      const unique = [...new Set(repoPaths)];
-      // The branch's own checkout, when the server has one (the default
-      // branch always): the checkout a file event on that branch is judged from.
-      const own = workspaceIdForBranch(targetBranch);
-      const verdicts = (await deps.workspaces.hasWorkspace(own))
-        ? await deps.accessControl.canReadBatch(own, email, unique)
-        : await deps.accessControl.canReadBatchAtRef(
-            await deps.workspaces.anyWorkspaceId(),
-            `origin/${targetBranch}`,
-            email,
-            unique,
-          );
-      // A ref that cannot be resolved answers null: nothing is granted on it.
-      return new Set(unique.filter((p) => verdicts?.get(p) === true));
+      // The branch only names the repository: the rules are the same on every branch.
+      return readablePaths(deps.accessControl, workspaceIdForBranch(targetBranch), email, repoPaths);
     },
-    // The request tools' own rule and reading, never the target's checkout: a
-    // grant there that is not yet published must not announce a request
-    // `get_change_request` answers as not found.
-    readableAtBase: async (base, email, repoPaths) =>
-      readablePathsAt(deps.accessControl, await deps.workspaces.anyWorkspaceId(), email, base, repoPaths),
+    // The request tools' own rule (`readablePaths`), so an event never
+    // announces a request `get_change_request` answers as not found.
+    readableAtBase: async (base, email, repoPaths) => readablePaths(deps.accessControl, workspaceIdForBranch(base), email, repoPaths),
     changeRequest: (number) => {
       const pending = requestsInFlight.get(number);
       if (pending) return pending;
@@ -236,8 +223,7 @@ async function gitSyncFailedFor(event: GitSyncFailed, email: string, access: Eve
   if (event.accessRefusal) {
     // The platform's own refusal quotes no git output, so the root decides
     // nothing: the sentence goes to everyone, and its file and writers to
-    // whoever may read that file where the push gate judged it — the
-    // branch's published state.
+    // whoever may read that file on the branch as its rules stand now.
     const path = event.accessRefusal.path;
     return path !== undefined && (await access.readableAtBase(event.branch, email, [path])).has(path)
       ? event

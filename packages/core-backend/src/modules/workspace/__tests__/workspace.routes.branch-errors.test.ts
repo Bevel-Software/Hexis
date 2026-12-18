@@ -16,13 +16,9 @@ import { BranchNotFoundError, RemoteBranchGoneError } from '../../../shared/doma
 
 const USER = { id: 'user-1', email: 'alice@example.com', name: 'Alice' };
 
-const stubCreatorAccess: ICreatorAccess = {
-  planForCreate: async () => null,
-  grantInExtractedFile: async () => null,
-  noteAccessFileWritten: () => {},
-};
+const stubCreatorAccess: ICreatorAccess = { grantForCreate: async () => {} };
 
-const emptyTree: FileTreeEntry = { name: 'knowledge-base', path: '', type: 'directory', children: [] };
+const emptyTree: FileTreeEntry = { name: 'knowledge-base', relativePath: '', type: 'directory', children: [] };
 
 /**
  * `GET /api/workspace` is where a browser learns that the branch in its URL
@@ -33,12 +29,19 @@ const emptyTree: FileTreeEntry = { name: 'knowledge-base', path: '', type: 'dire
  */
 async function makeHarness(
   getOrCreateForBranch: (branch: string) => Promise<unknown>,
-): Promise<{ server: Server; baseUrl: string }> {
+): Promise<{
+  server: Server;
+  baseUrl: string;
+  listFiles: ReturnType<typeof vi.fn>;
+  checkOut: ReturnType<typeof vi.fn>;
+}> {
+  const listFiles = vi.fn(async () => emptyTree);
+  const checkOut = vi.fn(getOrCreateForBranch);
   const workspaceService = {
-    getOrCreateForBranch: vi.fn(getOrCreateForBranch),
+    getOrCreateForBranch: checkOut,
     // Opening a branch to read it answers as `getOrCreateForBranch` does for one it must check out.
     openForReading: vi.fn(getOrCreateForBranch),
-    listFiles: vi.fn(async () => emptyTree),
+    listFiles,
   } as unknown as WorkspaceService;
 
   const accessControl = {
@@ -68,7 +71,7 @@ async function makeHarness(
     const s = app.listen(0, () => resolve(s));
   });
   const { port } = server.address() as AddressInfo;
-  return { server, baseUrl: `http://127.0.0.1:${port}` };
+  return { server, baseUrl: `http://127.0.0.1:${port}`, listFiles, checkOut };
 }
 
 describe('GET /api/workspace — a branch that cannot be opened', () => {
@@ -104,7 +107,7 @@ describe('GET /api/workspace — a branch that cannot be opened', () => {
     expect(body).toEqual({
       kind: 'branch-not-found',
       branch: 'nobody/never-made-this',
-      error: 'There is no branch named nobody/never-made-this.',
+      error: `There is no branch named nobody/never-made-this. A branch belongs to the repository of a space: when several spaces could hold it, name the space (\`space\`) or a file in it.`,
     });
   });
 
@@ -128,7 +131,32 @@ describe('GET /api/workspace — a branch that cannot be opened', () => {
     }));
 
     expect(status).toBe(200);
-    expect(body).toMatchObject({ workspace: { id: 'alice%2Fdraft' } });
+    expect(body).toMatchObject({ workspace: { id: 'alice%2Fdraft' }, fileTree: emptyTree });
+  });
+
+  it('leaves the file tree out, unbuilt, for a caller that asks for none', async () => {
+    const h = await makeHarness(async (branch) => ({ id: encodeURIComponent(branch), kbDirName: 'knowledge-base' }));
+    server = h.server;
+
+    const res = await fetch(`${h.baseUrl}/api/workspace?branch=alice%2Fdraft&tree=0`);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ workspace: { id: 'alice%2Fdraft', kbDirName: 'knowledge-base' } });
+    expect(h.listFiles).not.toHaveBeenCalled();
+    // Opened for reading: no checkout is made for a caller that only reads.
+    expect(h.checkOut).not.toHaveBeenCalled();
+  });
+
+  it('refuses a branch it has never heard of the same way when no tree is asked for', async () => {
+    const h = await makeHarness(async (branch) => {
+      throw new BranchNotFoundError(branch);
+    });
+    server = h.server;
+
+    const res = await fetch(`${h.baseUrl}/api/workspace?branch=nobody%2Fnever-made-this&tree=0`);
+
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ kind: 'branch-not-found', branch: 'nobody/never-made-this' });
   });
 
   it('answers 500 — not 404 — when the remote is merely unreachable', async () => {

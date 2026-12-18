@@ -64,13 +64,11 @@ export interface CommitAttribution {
   /**
    * Set when the commit changed the content of ONE file that was already
    * there, and added, removed and renamed nothing: the listing of the branch
-   * holds the same paths after it as before. `frontmatterChanged` says
-   * whether the file's leading `---` block differs from the one it replaced
-   * (also `true` when that could not be told). Absent on every other commit,
+   * holds the same paths after it as before. Absent on every other commit,
    * and on a commit whose kind could not be told: a reader treats absence as
    * "anything may have changed".
    */
-  contentEdit?: { frontmatterChanged: boolean };
+  contentEdit?: true;
 }
 
 export interface ShareChangesRequest {
@@ -284,7 +282,7 @@ export interface IGitService {
    *
    * Authorisation: the branch's author OR an admin can delete it. Authorship
    * is inferred from the `<email-localpart>/...` naming convention — see
-   * `isBranchAuthoredBy`. Admins (per the workspace's `roles.yaml`) can
+   * `isBranchAuthoredBy`. Admins (holders of the Admin role) can
    * additionally remove unprefixed CLI-created branches that have no
    * recognisable author.
    *
@@ -442,11 +440,15 @@ export interface IGitService {
    * Head and base commit SHAs of a change request, resolved on `origin/*`
    * after a fetch so a force-push is reflected. These are what approvals
    * pin against, and what `changedFilesForPr`'s `at` option takes.
+   * `fetch: false`, for a caller that only shows the request and has just
+   * made sure the clone is recent: no fetch, unless the clone does not know
+   * one of the branches.
    */
   resolvePrShas(
     workspaceId: string,
     baseBranch: string,
     headBranch: string,
+    opts?: { fetch?: boolean },
   ): Promise<{ baseSha: string; headSha: string }>;
 
   /**
@@ -502,6 +504,19 @@ export interface IGitService {
     headBranch: string,
     opts?: { fetch?: boolean },
   ): Promise<{ paths: string[]; pairs: ChangedPathPair[] }>;
+
+  /**
+   * Read the changes of many open change requests of one repository with two
+   * git processes, so that `changedPathsAndPairsForPr` with `fetch: false`
+   * then answers each without asking git. For a list, after its one fetch.
+   * A request whose branches or fork point are not known here is left for that
+   * call to read. Rejects when git could not answer for all the others; every
+   * request can still be read on its own.
+   */
+  readChangedPathsTogether(
+    workspaceId: string,
+    requests: ReadonlyArray<{ baseBranch: string; headBranch: string }>,
+  ): Promise<void>;
 
   /**
    * The changed-file list an APPLIED change request landed, read from its merge

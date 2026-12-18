@@ -2,11 +2,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Button } from '../../../shared/components';
 import { useAppRegistry } from '../../../core/registry';
+import { hasDrafts } from '../../spaces';
 import {
   CanDownloadContext,
+  FILE_PAGE_QUERY,
   isViewOnlyFile,
-  kbFilePageUrl,
-  kbFileUrl,
   pickFileRenderer,
   RendererSurfaceContext,
   RendererWorkspaceContext,
@@ -23,7 +23,7 @@ import {
   saveEmbed,
   type EmbedFileView,
 } from '../services/embed.api';
-import { EMBED_EXPIRED, EMBED_HEIGHT_MESSAGE, hostOrigin, openThroughHost } from '../embed-host';
+import { EMBED_EXPIRED, EMBED_HEIGHT_MESSAGE, embedAppPath, hostOrigin, openThroughHost } from '../embed-host';
 import {
   embedApiBase,
   embedBaseUrl,
@@ -44,6 +44,10 @@ const REACQUIRING = 'Taking the edit lock again after the tab was hidden — try
 /** Said when a heartbeat finds the viewer's write access withdrawn mid-edit. */
 const WRITE_WITHDRAWN =
   'You can no longer edit this page directly. Your changes are still here — send them as a proposal instead.';
+
+/** The same, where nothing can be proposed (`hasDrafts`). */
+const WRITE_WITHDRAWN_NO_DRAFTS =
+  "You can no longer edit this page, so these changes can't be saved. Copy anything you want to keep before you discard them.";
 
 /** Said when a heartbeat finds the viewer's READ access withdrawn too. */
 const READ_WITHDRAWN =
@@ -284,7 +288,7 @@ export function EmbedView() {
               setNotice(READ_WITHDRAWN);
               return;
             }
-            setNotice(WRITE_WITHDRAWN);
+            setNotice(hasDrafts(next.branch) ? WRITE_WITHDRAWN : WRITE_WITHDRAWN_NO_DRAFTS);
             setView(next);
           })
           .catch((loadErr: unknown) => {
@@ -420,12 +424,17 @@ export function EmbedView() {
       openLink: open,
       // A path from a tree, verbatim — never through the link grammar, which
       // would read a `#` in a file name as an anchor.
-      openWorkspacePath: (path) => openThroughHost(absolute(kbFileUrl(view.branch, path)), '', null),
-      openFilePage: (path) => openThroughHost(absolute(kbFilePageUrl(view.branch, path)), '', null),
-      // A node id is handed to the host as the app's own copy-link address;
-      // the app resolves it with the reader's session, which is the only
-      // place that resolution can be done.
-      openNodeId: (idOrLink) => open(`/workspace/${encodeURIComponent(view.branch)}/${idOrLink}`, ''),
+      // All three by branch and path: the embed cannot name a space (see `embedAppPath`).
+      openWorkspacePath: (path) => openThroughHost(absolute(embedAppPath(view.branch, path)), '', null),
+      openFilePage: (path) => openThroughHost(absolute(`${embedAppPath(view.branch, path)}?${FILE_PAGE_QUERY}`), '', null),
+      // A node id is handed to the host as an address of the app: resolving
+      // it needs the reader's session, which only the app has. The app reads
+      // this form and goes on to the node's id address (see `embedAppPath`).
+      openNodeId: (idOrLink) => {
+        const [id = '', ...heading] = idOrLink.split('#');
+        const hash = heading.length > 0 ? `#${heading.join('#')}` : '';
+        openThroughHost(absolute(`${embedAppPath(view.branch, id)}${hash}`), '', null);
+      },
       // The page's address without the heading the view opened at: a heading
       // link appends its own fragment, and two fragments is no address.
       canonicalUrlFor: () => absolute(view.appUrl).split('#', 1)[0],
@@ -515,6 +524,8 @@ export function EmbedView() {
       // Back from a hidden tab, the lock is being taken again: a save sent
       // now would race the answer, and the server would refuse it anyway.
       if (view.canWrite && reacquiring) throw new Error(REACQUIRING);
+      // Nothing can be proposed where there are no drafts: no request is sent.
+      if (!view.canWrite && !hasDrafts(view.branch)) throw new Error(WRITE_WITHDRAWN_NO_DRAFTS);
       setBusy(true);
       setNotice(null);
       try {
@@ -637,16 +648,16 @@ export function EmbedView() {
                 variant="primary"
                 size="tiny"
                 onClick={() => void onSave(draft).catch(() => undefined)}
-                disabled={busy || accessLost || (view.canWrite && lockLost !== null)}
+                disabled={busy || accessLost || (view.canWrite ? lockLost !== null : !hasDrafts(view.branch))}
               >
-                {busy ? 'Sending…' : view.canWrite ? 'Save' : 'Send proposal'}
+                {busy ? 'Sending…' : view.canWrite || !hasDrafts(view.branch) ? 'Save' : 'Send proposal'}
               </Button>
             </>
           ) : view.canWrite ? (
             <Button variant="outline" size="tiny" onClick={() => void onEdit()} disabled={busy}>
               {busy ? 'Loading…' : 'Edit'}
             </Button>
-          ) : (
+          ) : hasDrafts(view.branch) && (
             <Button
               variant="outline"
               size="tiny"

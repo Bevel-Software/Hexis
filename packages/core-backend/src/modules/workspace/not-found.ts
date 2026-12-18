@@ -74,6 +74,19 @@ export function notFound(path: string, lead?: string): ToolError {
 }
 
 /**
+ * The opening clause of the tools that have one for their first path. Here
+ * for the one caller that answers for every tool at once: a place a caller
+ * may not know of answers each tool as a missing place does, word for word.
+ */
+export const MISSING_LEAD: Readonly<Record<string, string | undefined>> = {
+  list_files: 'Nothing to list',
+  grep: 'Nothing to search',
+  move_file: 'Nothing to move',
+  delete_file: 'Nothing to delete',
+  delete_folder: 'Nothing to delete',
+};
+
+/**
  * Run `work`, and answer {@link notFound} if it turns out `path` is not there.
  *
  * Absence arrives in two shapes and both are absence: a filesystem error

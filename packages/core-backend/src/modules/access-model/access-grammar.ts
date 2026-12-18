@@ -8,7 +8,7 @@
  * This module is a LEAF: files here import each other freely, but from the
  * outside world only node builtins, platform-shared, `@mastra/core/workspace`
  * types, and `src/shared/*` — never another `modules/*` directory. (The
- * `./group-files.js` import below is access-model's own file, not a breach.)
+ * `./group-names.js` import below is access-model's own file, not a breach.)
  */
 
 import { parse as parseFullYaml } from 'yaml';
@@ -23,7 +23,7 @@ import {
 } from '@bevel-software/platform-shared';
 import { canonicalEmail } from '../../shared/email-identity.js';
 import { scanFrontmatter } from './frontmatter-lines.js';
-import type { GroupsIndex } from './group-files.js';
+import type { GroupsIndex } from './group-names.js';
 
 // ---------------------------------------------------------------------------
 // Constants — kept in lockstep with knowledge-base/lib/access-control.js
@@ -65,7 +65,7 @@ export const EVERYONE_CANONICAL = 'everyone';
 export const EVERYONE_DISPLAY = 'Everyone';
 /**
  * The built-in principal every bot holds and no person does, written
- * `Agents` in an access entry. Like `everyone` it is no `roles.yaml` role and
+ * `Agents` in an access entry. Like `everyone` it is no saved role and
  * has no `role/` alias: `deny Agents` keeps every bot out of a folder that
  * `everyone` may open, and `write: Agents` admits them where people are not.
  */
@@ -83,8 +83,7 @@ export function isBuiltInPrincipal(canonicalRole: string): boolean {
  *     ONE scope a grant of the verb, or of one that confers it, beats a denial
  *     of the verb or of one it presupposes.
  *   - `plugin-principals.ts` reads `sourceVerbsFor` to decide who lands in
- *     `plugin/<slug>/read`; `personal-spaces.step.ts` reads it to ask whether
- *     a space is already open.
+ *     `plugin/<slug>/read`.
  *
  * `download` presupposes `read` because the pair is otherwise a DEAD
  * combination: the raw-file route read-gates before it download-gates, so a
@@ -93,17 +92,17 @@ export function isBuiltInPrincipal(canonicalRole: string): boolean {
 export const RESERVED_ROLE_NAMES = new Set(['deny', EVERYONE_CANONICAL, AGENTS_CANONICAL]);
 export const DENY_PREFIX = 'deny ';
 /**
- * Member-entry prefix in roles.yaml that references a GROUP instead of an
+ * Member-entry prefix in a role that references a GROUP instead of an
  * email: `- group:Engineering`. Explicit on purpose — membership kind is
  * never guessed from string shape. Valid on EVERY role including Admin, with
- * one kept invariant (see `parseRolesYaml`): Admin must always retain at
+ * one kept invariant (checked at every save): Admin must always retain at
  * least one direct email member, so a misconfigured or unreachable directory
  * can never leave the deployment without a rescuable admin.
  */
 export const GROUP_REF_PREFIX = 'group:';
 /**
  * Explicit ROLE token prefix in access.md entries: `role/<Name>` resolves to
- * the roles.yaml role only, never a group. A BARE name resolves ROLE-FIRST
+ * the role only, never a group. A BARE name resolves ROLE-FIRST
  * and falls back to the group, so a group that shares a role's name is
  * reached only as `group/<Name>` (see `GROUP_TOKEN_PREFIX`) — a group named
  * `Admin` never takes over the grants written for the Admin role. The prefix
@@ -119,7 +118,7 @@ export const ROLE_TOKEN_PREFIX = 'role/';
  * in the principal index under its `group/<canonical>` alias; the bare name
  * reaches the group only while no role of that name exists. The share dialog
  * and the access API always write groups this way. Reserved in the group
- * name-safety rules and in roles.yaml like `role/`.
+ * name-safety rules and in role names, like `role/`.
  */
 export const GROUP_TOKEN_PREFIX = 'group/';
 
@@ -258,88 +257,10 @@ export function isAccessMdPath(p: string): boolean {
 }
 
 /**
- * Extensions of node files whose OWN `---` frontmatter can carry access verbs
- * the resolver enforces (`readOwnEntries` → `parseOwnAccessEntries`). The
- * SINGLE source of truth for every surface that enumerates candidate files —
- * the access-declarations scan and the shared `KbReferenceScanner` (which
- * must scan/rewrite the same set, or a rename strands a live `.tool`
- * frontmatter grant). `access.md` is covered by `.md`.
- *
- * `.tool` is whole-document YAML: the file IS one `---` fenced block, and its
- * access verbs sit in it as ordinary keys beside the rest of the definition
- * (`parseOwnAccessEntries` ignores every key that is not a verb). It is
- * configuration rather than a graph node — it lives outside the typed
- * ontologies — but it is exactly the kind of file whose edits grant
- * capability, so it needs the same per-file governance as a node.
- *
- * This is the CORE set. An overlay that ships its own whole-document
- * configuration files adds their extensions through
- * {@link registerAccessFrontmatterExtensions} — the grammar is core's, the
- * file kinds are not necessarily.
- */
-const CORE_ACCESS_FRONTMATTER_EXTENSIONS = ['.md', '.tool'] as const;
-
-const accessFrontmatterExtensions = new Set<string>(CORE_ACCESS_FRONTMATTER_EXTENSIONS);
-
-/**
- * Extend the set of files whose own frontmatter carries access verbs.
- *
- * For overlays whose configuration files follow the same whole-document
- * convention and, like a `.tool`, grant capability by being edited. Call once
- * at boot, BEFORE any access resolution or reference scan — the declarations
- * scan and the reference scanner must agree on the set, and a scanner that
- * learned a new extension after a scan would leave a live grant unrewritten
- * on the next rename.
- *
- * Idempotent, and additive only: an extension cannot be removed, because
- * removing one would silently drop grants that are already enforced.
- */
-export function registerAccessFrontmatterExtensions(extensions: readonly string[]): void {
-  // Validate EVERYTHING first, then apply. These registrations decide which
-  // files' edits carry enforced access grants, so a typo (`workflow` for
-  // `.workflow`) must THROW rather than be skipped — a silent skip makes a
-  // failed registration indistinguishable from a successful one, at boot,
-  // where nobody is looking. And it must throw before the registry changes:
-  // a list that is half-applied when it throws leaves later scans governing a
-  // set nobody asked for.
-  const normalized = extensions.map((ext) => {
-    const n = ext.trim().toLowerCase();
-    if (!/^\.[a-z0-9]+$/.test(n)) {
-      throw new Error(
-        `access frontmatter extension "${ext}" is malformed — expected a leading dot, e.g. ".workflow"`,
-      );
-    }
-    return n;
-  });
-  for (const n of normalized) accessFrontmatterExtensions.add(n);
-}
-
-/** Every extension currently in the set, core's plus any an overlay registered. */
-export function accessFrontmatterExtensionList(): string[] {
-  return [...accessFrontmatterExtensions];
-}
-
-/**
- * True when `p` is a file the resolver reads access frontmatter from.
- *
- * Case-SENSITIVE on the path, as it always was: `doc.MD` is not a node and
- * carries no enforced grant. Registered extensions are normalized to lowercase
- * so `.Workflow` and `.workflow` register the same thing, but which FILES are
- * governed must not change because the set became registrable — widening it to
- * `X.MD` silently in a release would be an access-model change nobody asked
- * for, made in a refactor.
- */
-export function hasAccessFrontmatterExtension(p: string): boolean {
-  for (const ext of accessFrontmatterExtensions) {
-    if (p.endsWith(ext)) return true;
-  }
-  return false;
-}
-/**
  * The PRINCIPAL index — canonical name → member emails. Despite the name it
  * holds both kinds of named principal after `mergeGroupsIntoRoles` runs:
- * roles.yaml roles (`kind: 'role'`, the default) and the active group file's
- * groups (`kind: 'group'`). Grant resolution treats them identically — a
+ * roles (`kind: 'role'`, the default) and the groups that count under the
+ * groups source (`kind: 'group'`). Grant resolution treats them identically — a
  * grant names a principal, the principal has member emails — which is what
  * lets the whole closeness-first resolver work on groups without changes.
  *
@@ -358,6 +279,8 @@ export interface RolesIndex {
       pluginName?: string;
       /** For `kind: 'plugin'`: the repo-relative plugin directory, e.g. `Plugins/GTM`. */
       pluginDir?: string;
+      /** For `kind: 'plugin'`: the space the plugin's folder is in. `pluginDir` is a path inside it. */
+      pluginSpaceId?: string;
       /**
        * For `kind: 'plugin'`: the role and group keys whose members the
        * principal was expanded FROM — the non-user entries of the plugin's
@@ -430,17 +353,9 @@ interface Token {
   value: string;
 }
 
-function tokenise(
-  text: string,
-  opts?: { tolerateEmptyKeys?: boolean },
-): YamlErr | { ok: true; tokens: Token[] } {
+function tokenise(text: string): YamlErr | { ok: true; tokens: Token[] } {
   const lines = text.split(/\r?\n/);
   const tokens: Token[] = [];
-  // Tolerated blank keys are uniquified as runs of spaces so a SECOND blank
-  // key doesn't trip the duplicate-key check (which would retire every valid
-  // group after it). All-whitespace keys still canonicalize to '' downstream,
-  // so the entry-level "empty group name — skipped" handling sees them all.
-  let blankKeySeq = 0;
   for (let i = 0; i < lines.length; i++) {
     const stripped = stripComment(lines[i]).replace(/\s+$/, '');
     if (!stripped.trim()) continue;
@@ -458,28 +373,16 @@ function tokenise(
     if (colonIdx < 0) {
       return { ok: false, error: `line ${lineNum}: expected 'key:' or '- value' but got '${content}'` };
     }
-    let key = content.slice(0, colonIdx).trim();
+    const key = content.slice(0, colonIdx).trim();
     const valuePart = content.slice(colonIdx + 1).trim();
-    // An empty key is normally a hard error (roles.yaml/access.md want loud
-    // failures), but a parser with ENTRY-level forgiveness (the group files:
-    // one bad entry must not retire every other group) keeps it as a
-    // whitespace key for its own skip-with-warning handling.
-    if (!key) {
-      if (!opts?.tolerateEmptyKeys) {
-        return { ok: false, error: `line ${lineNum}: empty mapping key` };
-      }
-      key = ' '.repeat(++blankKeySeq);
-    }
+    if (!key) return { ok: false, error: `line ${lineNum}: empty mapping key` };
     tokens.push({ lineNum, indent, kind: 'kv', key, value: valuePart });
   }
   return { ok: true, tokens };
 }
 
-export function parseYamlSubset(
-  text: string,
-  opts?: { tolerateEmptyKeys?: boolean },
-): YamlOk | YamlErr {
-  const tok = tokenise(text, opts);
+export function parseYamlSubset(text: string): YamlOk | YamlErr {
+  const tok = tokenise(text);
   if (!tok.ok) return tok;
   if (tok.tokens.length === 0) return { ok: true, value: {} };
 
@@ -663,127 +566,67 @@ export function parseAccessEntry(
   return { ok: true, entry: { kind: 'role', role, displayRole: body, deny } };
 }
 // ---------------------------------------------------------------------------
-// roles.yaml + access.md parsers
+// Roles and groups + access.md parsers
 // ---------------------------------------------------------------------------
 
-export function parseRolesYaml(
-  text: string,
-): { ok: true; index: RolesIndex } | { ok: false; errors: string[] } {
-  const parsed = parseYamlSubset(text);
-  if (!parsed.ok) return { ok: false, errors: [`roles.yaml: ${parsed.error}`] };
+/** One role as the model takes it: its name, its direct members and the groups it is assigned to. */
+export interface RoleMembership {
+  displayName: string;
+  /** Direct members, by email. */
+  emails: Iterable<string>;
+  /** The groups the role is assigned to, by canonical name. */
+  groupRefs: Iterable<string>;
+}
 
-  const errors: string[] = [];
-  const root = parsed.value;
-  if (root == null || typeof root !== 'object' || Array.isArray(root)) {
-    return { ok: false, errors: [`roles.yaml: must be a top-level mapping`] };
+/**
+ * What is wrong with `displayName` as the name of a role, or null when
+ * nothing is. A role's name is a token in access entries, so it is not empty,
+ * not one of the built-in words, and does not start with a prefix that
+ * spells another kind of principal.
+ */
+export function roleNameProblem(displayName: string): string | null {
+  const canonical = canonicalRoleName(displayName);
+  if (!canonical) return 'a role needs a name';
+  if (RESERVED_ROLE_NAMES.has(canonical)) {
+    return `'${canonical}' has a special meaning in access entries and cannot name a role`;
   }
-
-  const rolesNode = (root as Record<string, YamlValue>).roles;
-  if (rolesNode == null || typeof rolesNode !== 'object' || Array.isArray(rolesNode)) {
-    return { ok: false, errors: [`roles.yaml: missing top-level 'roles:' mapping`] };
+  for (const prefix of [ROLE_TOKEN_PREFIX, GROUP_TOKEN_PREFIX, PLUGIN_TOKEN_PREFIX]) {
+    if (canonical.startsWith(prefix)) return `a role's name cannot start with '${prefix}'`;
   }
+  return null;
+}
 
-  const index: RolesIndex = {
-    byCanonical: new Map(),
-    byEmail: new Map(),
-  };
-
-  for (const [displayName, value] of Object.entries(rolesNode as Record<string, YamlValue>)) {
-    const canonical = canonicalRoleName(displayName);
-    if (!canonical) {
-      errors.push(`roles.yaml: empty role name`);
-      continue;
-    }
-    if (RESERVED_ROLE_NAMES.has(canonical)) {
-      errors.push(
-        `roles.yaml: role '${displayName}' uses reserved name '${canonical}' — this token has special meaning in access entries and cannot be a roles.yaml role`,
-      );
-      continue;
-    }
-    if (canonical.startsWith(ROLE_TOKEN_PREFIX)) {
-      errors.push(
-        `roles.yaml: role '${displayName}' starts with the reserved '${ROLE_TOKEN_PREFIX}' prefix — that spelling is the explicit role token in access entries`,
-      );
-      continue;
-    }
-    if (canonical.startsWith(GROUP_TOKEN_PREFIX)) {
-      errors.push(
-        `roles.yaml: role '${displayName}' starts with the reserved '${GROUP_TOKEN_PREFIX}' prefix — that spelling is the explicit group token in access entries`,
-      );
-      continue;
-    }
-    // A role spelled `plugin/…` would be overwritten by the synthesised plugin
-    // principal of the same key while its members kept the token — plugin
-    // access for people who are not plugin members. Refused at parse time,
-    // like the group name-safety rule.
-    if (canonical.startsWith(PLUGIN_TOKEN_PREFIX)) {
-      errors.push(
-        `roles.yaml: role '${displayName}' starts with the reserved '${PLUGIN_TOKEN_PREFIX}' prefix — that spelling is the plugin-principal token in access entries`,
-      );
-      continue;
-    }
-    if (index.byCanonical.has(canonical)) {
-      const prev = index.byCanonical.get(canonical)!.displayName;
-      errors.push(
-        `roles.yaml: role '${displayName}' canonicalises to '${canonical}', which is already declared as '${prev}'`,
-      );
-      continue;
-    }
-    if (!Array.isArray(value)) {
-      errors.push(`roles.yaml: role '${displayName}' must be a list of emails`);
-      continue;
-    }
+/**
+ * The principal index of `roles`, before groups are merged in
+ * (`mergeGroupsIntoRoles`). Forgiving: every role was checked when it was
+ * saved, so a second role of one name is left out here and nothing is
+ * refused. Members are canonicalised; an entry that is no email is left out.
+ */
+export function rolesIndexOf(roles: Iterable<RoleMembership>): RolesIndex {
+  const index: RolesIndex = { byCanonical: new Map(), byEmail: new Map() };
+  for (const role of roles) {
+    const canonical = canonicalRoleName(role.displayName);
+    if (!canonical || index.byCanonical.has(canonical)) continue;
     const emails = new Set<string>();
-    const groupRefs = new Set<string>();
-    for (const rawEmail of value) {
-      if (typeof rawEmail !== 'string') {
-        errors.push(`roles.yaml: role '${displayName}' has a non-string entry`);
-        continue;
-      }
-      // `- group:<Name>` assigns the role to a whole group (expanded against
-      // the active group source by `mergeGroupsIntoRoles`). Allowed on every
-      // role, Admin included — the Admin invariant below only demands at
-      // least one DIRECT email member so a broken directory can never leave
-      // the deployment adminless.
-      if (rawEmail.trim().toLowerCase().startsWith(GROUP_REF_PREFIX)) {
-        const refName = canonicalRoleName(rawEmail.trim().slice(GROUP_REF_PREFIX.length));
-        if (!refName) {
-          errors.push(`roles.yaml: role '${displayName}' has an empty group reference '${rawEmail}'`);
-          continue;
-        }
-        groupRefs.add(refName);
-        continue;
-      }
-      const email = canonicalEmail(rawEmail);
-      if (!EMAIL_REGEX.test(email)) {
-        errors.push(`roles.yaml: role '${displayName}' has malformed email '${rawEmail}'`);
-        continue;
-      }
+    for (const raw of role.emails) {
+      const email = canonicalEmail(raw);
+      if (!EMAIL_REGEX.test(email)) continue;
       emails.add(email);
-      let set = index.byEmail.get(email);
-      if (!set) {
-        set = new Set();
-        index.byEmail.set(email, set);
+      let held = index.byEmail.get(email);
+      if (!held) {
+        held = new Set();
+        index.byEmail.set(email, held);
       }
-      set.add(canonical);
+      held.add(canonical);
     }
-    index.byCanonical.set(canonical, { displayName: displayName.trim(), emails, groupRefs });
+    const groupRefs = new Set<string>();
+    for (const ref of role.groupRefs) {
+      const name = canonicalRoleName(ref);
+      if (name) groupRefs.add(name);
+    }
+    index.byCanonical.set(canonical, { displayName: role.displayName.trim(), emails, groupRefs });
   }
-
-  if (!index.byCanonical.has(ADMIN_CANONICAL)) {
-    errors.push(`roles.yaml: must declare at least one 'Admin' role`);
-  } else if (index.byCanonical.get(ADMIN_CANONICAL)!.emails.size === 0) {
-    // The kept invariant: Admin may reference groups, but must ALWAYS retain
-    // at least one direct email member — the rescue story requires an admin
-    // whose membership does not depend on a reachable, well-configured
-    // directory. A group-only Admin is as hard an error as an adminless one.
-    errors.push(
-      `roles.yaml: 'Admin' role has no direct email members — Admin must keep at least one individual email (group references alone are not enough)`,
-    );
-  }
-
-  if (errors.length) return { ok: false, errors };
-  return { ok: true, index };
+  return index;
 }
 /**
  * Merge the active group source into the principal index and expand role →
@@ -805,11 +648,7 @@ export function parseRolesYaml(
  *     resolve to a principal they belong to (bare + `role/` alias for roles,
  *     `group/` alias plus the bare name when the group owns it for groups).
  */
-export function mergeGroupsIntoRoles(
-  index: RolesIndex,
-  groups: GroupsIndex,
-  sourceFile: string,
-): string[] {
+export function mergeGroupsIntoRoles(index: RolesIndex, groups: GroupsIndex): string[] {
   const warnings: string[] = [];
   // Snapshot before any group lands: at this point the index holds roles only.
   const roleRecords = new Map(index.byCanonical);
@@ -822,7 +661,7 @@ export function mergeGroupsIntoRoles(
       const group = groups.get(ref);
       if (!group) {
         warnings.push(
-          `roles.yaml: role '${principal.displayName}' references unknown group '${ref}' — reference ignored`,
+          `role '${principal.displayName}' is assigned to a group '${ref}' that does not exist. The assignment is ignored.`,
         );
         continue;
       }
@@ -837,7 +676,7 @@ export function mergeGroupsIntoRoles(
     index.byCanonical.set(`${GROUP_TOKEN_PREFIX}${canonical}`, group);
     if (roleRecords.has(canonical)) {
       warnings.push(
-        `${sourceFile}: group '${def.displayName}' shares its name with a role — the bare name resolves to the ROLE; use '${GROUP_TOKEN_PREFIX}${canonical}' to reference the group`,
+        `group '${def.displayName}' shares its name with a role. The bare name means the role. Write '${GROUP_TOKEN_PREFIX}${canonical}' to name the group.`,
       );
       continue;
     }
@@ -899,32 +738,12 @@ export function accessMdDeclaresBodyRules(text: string): boolean {
 }
 
 /**
- * The access verbs an `access.md` declares FOR ITSELF — its frontmatter, and
- * only in the new format (body-governed). A legacy file cannot govern itself:
- * its frontmatter IS the folder's rules, so returning them as own-entries
- * would double-apply them at the file scope.
- *
- * Parsed forgivingly (like node frontmatter): the new-format frontmatter may
- * carry non-access keys, and a typo there must not make the file unreadable.
- */
-export function accessMdSelfEntries(text: string): Record<Verb, ParsedEntry[]> | null {
-  if (!accessMdDeclaresBodyRules(text)) return null;
-  return parseOwnAccessEntries(text);
-}
-
-/**
- * Parse one `access.md`'s FOLDER rules into its per-verb entry lists.
+ * Parse the rules an `access.md` states for its folder into per-verb entry
+ * lists, for the importer.
  *
  * Two formats (see {@link accessMdDeclaresBodyRules}): when the body declares
- * rules, the body is parsed (new format — frontmatter then governs the file
- * itself via {@link accessMdSelfEntries}); otherwise the frontmatter is parsed
- * (legacy format), exactly as before.
- *
- * Exported so read-only surfaces can report WHERE rules are declared without
- * reimplementing the parse (see `access-declarations.ts`). Exporting changes
- * nothing about resolution — this is the same function the resolver builds its
- * model from, so a display of declarations can never drift from the rules that
- * are actually enforced.
+ * rules, the body is parsed and the frontmatter is not read. Otherwise the
+ * frontmatter is parsed.
  */
 export function parseAccessFile(
   text: string,
@@ -1049,92 +868,13 @@ function verbValuesNeedFullYaml(root: unknown): boolean {
 }
 
 /**
- * Whether an access.md's FRONTMATTER says the file is private: its `read`
- * denies `everyone`, and every verb that confers read names nobody but
- * people ({@link readsPrivately}) — the shape the personal
- * template seeds (`deny everyone` and the owner), and what a person writes
- * to keep a plugin to a few named colleagues. A role or group beside the
- * denial is a roster, not a private list; no frontmatter, or a `read` that
- * never mentions `everyone`, is not a statement of privacy at all (what such
- * a file admits is whatever the folder above it says). The frontmatter
- * alone is read on purpose: it is the block a reader sees first and the one
- * the Library's "Private" mark reflects, so the mark and the file agree.
- */
-export function isPrivateAccessMd(text: string): boolean {
-  const own = parseOwnAccessEntries(text);
-  return own !== null && readsPrivately(own);
-}
-
-/**
- * Whether an access.md keeps its FOLDER private: the file says so
- * ({@link isPrivateAccessMd}) and so do the rules that govern the folder
- * ({@link parseAccessFile}: the body when it declares rules, else that same
- * frontmatter). A private frontmatter over a body that opens the folder is
- * not a private folder. A file that does not parse is not one either.
- */
-export function keepsFolderPrivate(text: string, relativePath: string): boolean {
-  if (!isPrivateAccessMd(text)) return false;
-  const parsed = parseAccessFile(text, relativePath);
-  return parsed.ok && readsPrivately(parsed.file.entries);
-}
-
-/**
- * Whether an access.md keeps its folder to ONE person: private
- * ({@link keepsFolderPrivate}), with that person its owner, and with nobody
- * else granted anything that confers read, in the file's own block or in
- * the rules that govern the folder. What a personal folder is handed to its
- * person by: a private folder that also names a second person is not theirs
- * alone, whoever wrote it.
- */
-export function keepsFolderTo(text: string, relativePath: string, email: string): boolean {
-  if (!keepsFolderPrivate(text, relativePath)) return false;
-  const own = parseOwnAccessEntries(text);
-  const parsed = parseAccessFile(text, relativePath);
-  if (own === null || !parsed.ok) return false;
-  const wanted = canonicalEmail(email);
-  const onlyTheirs = (entries: Record<Verb, ParsedEntry[]>) =>
-    sourceVerbsFor('read').every((verb) => entries[verb].every((e) => e.deny || (e.kind === 'user' && e.email === wanted)));
-  return grantsOwner(parsed.file.entries, wanted) && onlyTheirs(own) && onlyTheirs(parsed.file.entries);
-}
-
-/**
- * Whether the rules that govern a folder (`text`, its `access.md`, read by
- * {@link parseAccessFile}) grant `owner` to the person with `email`. Parsed,
- * never matched as text: an address in a comment, a denial or another verb
- * names no owner. {@link keepsFolderTo} asks the same question.
- */
-export function namesOwner(text: string, relativePath: string, email: string): boolean {
-  const parsed = parseAccessFile(text, relativePath);
-  return parsed.ok && grantsOwner(parsed.file.entries, canonicalEmail(email));
-}
-
-function grantsOwner(entries: Record<Verb, ParsedEntry[]>, canonical: string): boolean {
-  return entries.owner.some((e) => e.kind === 'user' && !e.deny && e.email === canonical);
-}
-
-/**
- * Rules whose `read` denies `everyone` and whose every grant that confers
- * read (`sourceVerbsFor('read')`: read, write, download, owner) names a
- * person. A role, a group or `everyone` granted any of those verbs could
- * open what the denial closes: a grant wins over a denial at the same scope.
- */
-function readsPrivately(entries: Record<Verb, ParsedEntry[]>): boolean {
-  const deniesEveryone = (e: ParsedEntry) => e.kind === 'role' && e.deny && e.role === EVERYONE_CANONICAL;
-  return (
-    entries.read.some(deniesEveryone) &&
-    sourceVerbsFor('read').every((verb) => entries[verb].every((e) => e.deny || e.kind === 'user'))
-  );
-}
-
-/**
- * Parse the access verbs a node file declares in its own YAML frontmatter.
- * Returns the per-verb entry lists, or null when the file has no frontmatter
- * or declares no access verb at all.
+ * Parse the access verbs a file states in its own YAML frontmatter, for the
+ * importer. Returns the per-verb entry lists, or null when the file has no
+ * frontmatter or states no access verb at all.
  *
- * Forgiving by design — a node's frontmatter legitimately carries non-access
- * keys (notably `nodeType:`), so unknown keys are ignored, and a malformed
- * entry is dropped rather than failing the file. A typo in a node's `owner:`
- * must never make the node unreadable; it just doesn't grant anything.
+ * Forgiving: a file's frontmatter carries other keys too (`nodeType:` for
+ * one), so unknown keys are ignored and a malformed entry is dropped, not
+ * failed.
  */
 export function parseOwnAccessEntries(text: string): OwnEntries | null {
   const fm = extractFrontmatter(text);
@@ -1164,26 +904,4 @@ export function parseOwnAccessEntries(text: string): OwnEntries | null {
     sawVerb = true;
   }
   return sawVerb ? entries : null;
-}
-
-/**
- * Whether a node file's frontmatter could be READ at all, which
- * {@link parseOwnAccessEntries} does not say: its null covers a file with no
- * frontmatter, one that names no access verb, and one whose frontmatter is
- * broken, and only the last of those is a failure to read.
- *
- * Readable: no frontmatter block at all (the file grants nothing), or a
- * block that parses to a mapping. Not readable: a block that is never
- * closed, or one that does not parse to a mapping. For a caller that must
- * not take "could not tell" for "grants nothing".
- */
-export function ownAccessReadable(text: string): boolean {
-  const scan = scanFrontmatter(text);
-  if (scan.kind === 'none') return true;
-  if (scan.kind === 'unterminated') return false;
-  const block = scan.fm.join('\n');
-  // An empty block says nothing, and says it readably.
-  if (!block.trim()) return true;
-  const root = ownEntriesRoot(block);
-  return root != null && typeof root === 'object' && !Array.isArray(root);
 }

@@ -2,20 +2,20 @@
 
 ```text
 {{kbDirName}}/
-├── {{knowledgeBaseDir}}/        ← the knowledge itself; organise it however suits you
-│   └── personal/<email part>-<id>/  ← one per person: their private knowledge
-├── {{skillsDir}}/               ← shared skills, organised by who owns them
-├── {{pluginsDir}}/              ← one folder per plugin: its tools, and links to skills
-├── roles.yaml            ← who holds which role
-├── groups.yaml           ← who is in which group
-└── access.md             ← the access rules at the root
+├── <Space>/              ← a space: a named place for content, of the Knowledge app or of Skills & Tools
+│   ├── …                 ← its files and folders
+│   └── access.md         ← the access rules of a folder, written by Hexis
+├── Personal Knowledge <code>/ ← a person's own space, listed for them alone (`my_knowledge_folder`)
+└── Nodes/                ← not files of a branch: roles and groups (`Nodes/role/<id>`, `Nodes/group/<id>`)
 ```
 
-(The three root names are this deployment's own: a deployment may rename them
-in its setup screen, and this guide names the folders in effect.)
+Everything is in a space, and a path names its space first:
+`{{kbDirName}}/<Space>/…`. `list_files` on `{{kbDirName}}` shows every space
+you may read. A name in angle brackets is a placeholder: use a name
+`list_files` shows.
 
-Tool paths are workspace-relative, and the workspace root holds this
-repository as the `{{kbDirName}}/` folder: a file in it is
+Tool paths are workspace-relative, and the workspace root holds the spaces
+under the `{{kbDirName}}/` folder: a file is
 `{{kbDirName}}/{{knowledgeBaseDir}}/Foo.md`. Write the prefix where you can, as
 every tool reports paths with it; a path without it is placed under
 `{{kbDirName}}/`, so `{{knowledgeBaseDir}}/Foo.md` and the app's Copy path
@@ -23,22 +23,28 @@ every tool reports paths with it; a path without it is placed under
 `./` and doubled slashes are tidied away; `..`, any other `.` segment,
 backslashes and other absolute paths are refused.
 
-Only those three folders are structural, and `Data/`, `Agents/` and
-`Workflows/` are reserved names on every deployment. Under
-`{{knowledgeBaseDir}}/`, subfolders, naming and whether a topic is one file or
-twenty are yours to decide. `{{skillsDir}}/` holds shared skills at any depth:
-the folder that holds a `SKILL.md` is the skill, and the folders above it are
-ownership (`{{skillsDir}}/<scope>/…/<skill>/SKILL.md`, with an `access.md` in
-any scope folder that needs its own rules). `{{pluginsDir}}/` has a layout the
-platform reads:
+A space may be kept in a git repository of its own. Its paths read the same
+on the default branch. One call takes paths in the spaces of one repository;
+a call that mixes two is refused (`space-branch-mismatch`), so make two calls.
+
+`create_space` makes a shared space, empty or from a GitHub repository. Use it
+when the person asks for a space, not to find a place for a file. It needs the
+"Create Spaces" role, and nobody but the person and admins sees the new space
+until you share it with `set_access`.
+
+In a Knowledge space, subfolders, naming and whether a topic is one file or
+twenty are yours to decide. A Skills & Tools space holds shared skills at any
+depth: the folder that holds a `SKILL.md` is the skill, and the folders above
+it are ownership (`{{skillsDir}}/<scope>/…/<skill>/SKILL.md`, with its own
+access rules on any scope folder that needs them). A plugin, in a Skills &
+Tools space, has a layout the platform reads:
 
 ```text
 {{pluginsDir}}/<Plugin>/plugin.json                  the manifest: what makes the folder a plugin; its `name` is the plugin's identity
 {{pluginsDir}}/<Plugin>/skills/<skill>/SKILL.md      a skill that lives inside the plugin
 {{pluginsDir}}/<Plugin>/mcp.json                     its MCP servers
 {{pluginsDir}}/<Plugin>/software.bevel.hexis/tools/  its `.tool` manuals
-{{pluginsDir}}/<Plugin>/access.md                    who can read and write the plugin
-{{pluginsDir}}/personal/<email part>-<id>/…          one per person, their skills and tools: private
+{{pluginsDir}}/<Plugin>/access.md                    who can read and write the plugin, written by Hexis
 ```
 
 **The manifest's `name` is the plugin.** It is a kebab-case identifier
@@ -78,21 +84,26 @@ runs on the user's machine through the local `hexis-mcp` server, never on the
 hosted endpoint; it should exit when its standard input closes.
 
 **Make plugins with the tools, not by writing files.** A folder is a plugin
-when it has a `plugin.json` (or the read-only `plugin.bundle.json` format), and
-it is listed only when it also has an `access.md`. Writing files into a new
-name under `{{pluginsDir}}/` makes neither: on a protected branch it is
-refused, and on a draft it makes a folder that is not a plugin. Use:
+when it has a `plugin.json` (or the read-only `plugin.bundle.json` format).
+Writing files into a new name under `{{pluginsDir}}/` does not make one: on a
+protected branch it is refused, and on a draft it makes a folder that is not a
+plugin. Use:
 
-- `my_plugin`: the user's personal plugin, `{{pluginsDir}}/personal/<email part>-<id>/`,
-  created on first use. Only its owner can read it, admins included, and it is
-  never listed as a plugin. Their own skills go in its `skills/` folder, each in
-  a folder with a `SKILL.md`. A note or any other document goes under
-  `{{knowledgeBaseDir}}/` instead (see `where-a-new-file-goes`).
-- `create_plugin`: a shared plugin, named, optionally inside a grouping folder
-  (`parent`). The caller runs it; others join through the app or are granted
-  in its `access.md`.
+- `my_plugin`: the user's personal space for skills and tools
+  (`Personal Skills and Tools <code>`), created on first use. Only its owner can read
+  it, admins included. It is no plugin: their own skills go straight in it,
+  each in a folder with a `SKILL.md`, and their own tools as `.tool` files. It
+  has no drafts. It holds plugins like any Skills & Tools space: make one with
+  `create_plugin`, and declare MCP servers in that plugin's `mcp.json`. A note
+  or any other document goes in a Knowledge space instead (see
+  `where-a-new-file-goes`).
+- `create_plugin`: a plugin, named, in a Skills & Tools space or a folder of
+  one (`in`). In a shared space the caller runs it, and others join through
+  the app or are granted access with `set_access`; in the caller's personal
+  space it is theirs alone.
 
-The app's **New plugin** button does the same. A skill moves from a personal
-plugin to a shared one by moving its folder. Symlinks are ignored anywhere
+The app's **New plugin** button does the same. A skill leaves a personal
+space by being written into the shared plugin and deleted from the personal
+space: `move_file` does not cross out of one. Symlinks are ignored anywhere
 under `{{pluginsDir}}/`: access is resolved by path, and a second path to the
 same file could disagree about who may read it.

@@ -17,7 +17,7 @@ import { VersionControlHooks } from '../../version-control/version-control-hooks
 import { ToolDescriptionNotes } from '../agent-access.gate.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
-import { AccessControlService } from '../../access/access-control.service.js';
+import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
 import { NodeFs } from '../../kb-fs/node-fs.js';
 import { BRANCH_REQUIRED_MESSAGE } from '../../../shared/domain-errors.js';
 import { callLine, compileCheck, exampleArguments } from '@bevel-software/platform-mcp-core';
@@ -64,7 +64,7 @@ beforeAll(async () => {
   const workspaceService = {
     getWorkspacePath: async () => root,
     ensureRemotesFetched: async () => undefined,
-  } as unknown as Parameters<typeof AccessControlService.prototype.constructor>[0];
+  } as unknown as ConstructorParameters<typeof AccessControlService>[0];
   const access = new AccessControlService(workspaceService as never, KB, new NodeFs());
   const fs = new LocalFilesystem({ basePath: root, contained: true });
   const resolve = async (auth: ToolAuth, signal: AbortSignal): Promise<ToolContext> =>
@@ -97,7 +97,6 @@ beforeAll(async () => {
     new RoutineWritePolicyService(),
     {} as never,
     // Skill check, change gate, uploads, guide, downloads, starter packs, disk: not this harness's business.
-    undefined,
     undefined,
     undefined,
     undefined,

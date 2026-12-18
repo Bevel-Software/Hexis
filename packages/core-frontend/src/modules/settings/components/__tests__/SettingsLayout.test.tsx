@@ -40,7 +40,7 @@ const stubRows: AdminMenuItem[] = [
     id: 'stub-elsewhere',
     order: 20,
     label: 'Stub elsewhere row',
-    path: '/workspace/connectors',
+    path: '/knowledge/connectors',
     onSelect: () => {},
   },
 ];
@@ -345,7 +345,7 @@ describe('SettingsLayout with pages the registry brings', () => {
   it('mounts no page at an address something else answers: a shell route, an app, a top-level route', () => {
     const page = (id: string, path: string): AdminMenuItem => ({ id, label: id, path, page: <div>{id}</div> });
     const registry = makeRegistry({
-      apps: [{ id: 'knowledge', label: 'Knowledge', path: '/workspace', element: <div /> }],
+      apps: [{ id: 'knowledge', label: 'Knowledge', path: '/knowledge', element: <div /> }],
       topLevelRoutes: [{ path: '/onboarding', element: <div /> }],
       adminMenuItems: [
         // One request's address, which the shell's `/change-requests/:number` answers.
@@ -354,8 +354,10 @@ describe('SettingsLayout with pages the registry brings', () => {
         page('sign-in-return', '/auth/oidc/callback'),
         page('embed', '/embed/link'),
         // An app's surface is its path and everything under it.
-        page('app-root', '/workspace'),
-        page('inside-app', '/workspace/main/settings'),
+        page('app-root', '/knowledge'),
+        page('inside-app', '/knowledge/KnowledgeBase/settings'),
+        // The address a file had before spaces, which the shell still answers with a redirect.
+        page('old-file-link', '/workspace/main/knowledge-base/KnowledgeBase/settings'),
         page('top-level', '/onboarding'),
         page('free', '/change-requests'),
       ],

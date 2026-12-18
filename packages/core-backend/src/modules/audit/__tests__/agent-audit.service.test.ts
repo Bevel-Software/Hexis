@@ -79,7 +79,7 @@ const key = (over: object) => ({
   createdAt: NOW - 10 * DAY,
   lastUsedAt: NOW - DAY,
   revokedAt: null,
-  revokedBy: null,
+  revokedBy: null, deletedAt: null, agentPath: null, botUserId: null,
   ...over,
 });
 const connection = (over: object) => ({
@@ -298,7 +298,7 @@ describe('AgentAuditService: last used is the last recorded call', () => {
   // recorded event says the agent was used.
   const FOUR_DAYS_AGO = NOW - 4 * DAY;
 
-  function listWith(over: { connections?: unknown[]; keys?: unknown[]; events?: unknown[] }) {
+  function listWith(over: { connections?: unknown[]; keys?: ReturnType<typeof key>[]; events?: unknown[] }) {
     return makeService(
       [[ALICE], over.connections ?? [], over.events ?? [], []],
       { listForUser: vi.fn(async () => over.keys ?? []) },

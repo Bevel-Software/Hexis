@@ -370,7 +370,7 @@ export interface AppDef {
   /** Route the switcher navigates to. Also drives the active highlight and
    * the surface's route (`<path>/*`): the app whose path is the longest
    * prefix of the current location is active. Core ships Knowledge at
-   * '/workspace' and Skills & Tools at '/skills-and-tools'; on locations no
+   * '/knowledge' and Skills & Tools at '/skills-and-tools'; on locations no
    * app claims (the standalone settings pages) no app is active. A '/' path
    * is still honored as a match-everything fallback for API stability, but
    * no core app uses it anymore. */
@@ -385,12 +385,14 @@ export interface AppDef {
    * Top-level folders of the knowledge base this app hosts, by name
    * (`['Agents', 'Workflows', 'Data']`), compared case-insensitively. Core claims none.
    *
-   * A claimed root leaves the Knowledge explorer, and a file URL under it
-   * (`/workspace/<branch>/<kbDir>/<root>/…`, the URL `kbFileUrl` builds) opens
-   * in THIS app: the shell renders `element` in place of the Knowledge surface
-   * and puts the switcher on this app. The URL space does not change, so every
-   * link to such a file lands here. `element` is then rendered under the
-   * `/workspace/*` route, so it must show its folder surface
+   * A claimed root leaves the Knowledge explorer, and the address of a file
+   * under it opens in THIS app: the shell renders `element` in place of the
+   * Knowledge surface and puts the switcher on this app. A file has an
+   * address only inside a space, so the root needs a space over it (a
+   * Knowledge space whose folder is the root, `/knowledge/<Space>/…`); the
+   * address space does not change, so every link to such a file lands here.
+   * `element` is then rendered under the `/knowledge/*` route, so it must
+   * show its folder surface
    * (`KnowledgeSurface` with `roots`) for a location it does not route itself.
    * Its own screens go in that same surface (`nav` and `page`), so the app
    * has one sidebar on every screen: its navigation above its folders.
@@ -450,14 +452,12 @@ export function appClaimingRoot(claims: ReadonlyMap<string, string>, root: strin
 /**
  * The app that hosts a workspace-relative path (`<kbDir>/<root>/…`), or
  * undefined when its root is claimed by none. The one reading of a claim:
- * the shell routes by it, the explorer hides by it, the file route keeps a
- * hosted file's URL by it.
+ * the shell routes by it and the explorer hides by it.
  *
  * A claim is on a root of the knowledge base, so a path outside the KB clone
  * (a first segment other than `kbDirName`) is hosted by no app. Until the
  * workspace has bootstrapped, `kbDirName` is null and the first segment is
- * taken as the URL `kbFileUrl` builds it, so a pasted link opens in its app
- * on the first render.
+ * taken as given, so a pasted link opens in its app on the first render.
  */
 export function appHostingPath(
   claims: ReadonlyMap<string, string>,
@@ -481,7 +481,7 @@ export function useRootClaims(): ReadonlyMap<string, string> {
  * prefix of the pathname, or undefined when no app claims it (the standalone
  * settings pages — no switcher checkmark, no pane toggles). A '/' app path
  * matches everything and only wins when no more specific path does; core no
- * longer registers one (Knowledge lives at '/workspace'), but the fallback
+ * longer registers one (Knowledge lives at '/knowledge'), but the fallback
  * semantics are kept for registries that do.
  */
 export function activeAppId(apps: AppDef[], pathname: string): string | undefined {
@@ -540,10 +540,13 @@ export interface AppRegistry {
   topLevelRoutes: RouteDef[];
   /**
    * Extra routes inside the viewer pane's `<Routes>`. The viewer pane is
-   * nested under the Knowledge surface's `/workspace/*` route, so these
-   * paths are RELATIVE to `/workspace` (a route registered as 'connectors'
-   * renders at `/workspace/connectors`). Surfaces that need a top-level URL
-   * of their own belong in `topLevelRoutes` instead.
+   * nested under the Knowledge surface's `/knowledge/*` route, so these
+   * paths are RELATIVE to `/knowledge` (a route registered as 'connectors'
+   * renders at `/knowledge/connectors`). The same place holds the spaces
+   * (`/knowledge/<Space name>`), and a route here wins: a space that has
+   * taken a route's name, in any case, cannot be opened by its address. So
+   * give a route a name no space would be given. Surfaces that need a
+   * top-level URL of their own belong in `topLevelRoutes` instead.
    */
   viewerRoutes: RouteDef[];
   /**
@@ -610,18 +613,9 @@ export interface AppRegistry {
    */
   signInOption?: SignInOptionDef;
   /**
-   * What the first-run storage screen calls the repository the deployment
-   * keeps for itself: the card a new admin is steered towards.
-   *
-   * WHO keeps it is a property of the distribution, not of the screen. On a
-   * core deployment it is this server ("This server keeps it"); a hosted
-   * distribution keeps it on the admin's behalf and says so by name. Absent
-   * means core's words.
-   *
-   * The description travels WITH the title for the same reason the
-   * `welcomeExit` label travels with its path: a caller renaming the keeper
-   * without the sentence under it is how the card would come to contradict
-   * itself.
+   * No longer read. It named the card of the first-run storage screen, which
+   * is gone: a deployment that names no repository keeps one itself and asks
+   * nobody (D127). Accepted so a distribution that still passes it compiles.
    */
   managedStorage?: { title: string; description: string };
   /**
@@ -735,6 +729,25 @@ export interface AppRegistry {
    * issue panel as it draws in the app.
    */
   kbGraphSource?: KbGraphSource;
+  /** The pages of nodes in no space, so a link in a file leads to one. Absent: such a link has no target. */
+  outsideSpaces?: OutsideSpaces;
+}
+
+/**
+ * See {@link AppRegistry.outsideSpaces}. A distribution keeps nodes in no
+ * space (tickets, workflows) and has pages for them; core knows only how a
+ * file names one.
+ */
+export interface OutsideSpaces {
+  /** The page of `Nodes/<kind>/<id>`, or of a path from the root whose first part names no space; null when there is none. */
+  addressOf(path: string): string | null;
+  /**
+   * Where what `path` names is, asked when an address finds no file. `path`
+   * starts with the space's name, as the address does: a file that became a
+   * node keeps being linked to by its old path, and a node by its id. Null
+   * when nothing is known of it.
+   */
+  find(path: string): Promise<string | null>;
 }
 
 /** See {@link AppRegistry.kbGraphSource}. What the graph is, is the distribution's; core carries it as is. */
@@ -774,10 +787,10 @@ export function useActiveAppId(): string | undefined {
 /**
  * Lets a surface rendered under ONE app's URL prefix claim ANOTHER app as
  * active. The path-prefix rule in {@link activeAppId} answers for every
- * ordinary location, but a canonical URL can put one app's surface under
- * another's prefix — library item pages live at `/workspace/...` file URLs
- * (see `WorkspaceItemGate`) — and the toolbar should highlight the app whose
- * surface is actually on screen. Call with an app id while such a surface is
+ * ordinary location, but an address can put one app's surface under
+ * another's prefix: a file under a root an app claims (`AppDef.roots`) has
+ * a Knowledge address and is drawn by that app. The toolbar should then
+ * highlight the app whose surface is actually on screen. Call with an app id while such a surface is
  * mounted and with `null` on unmount; the shell holds the claim above the
  * toolbar. No-op default so surfaces render unchanged outside the shell.
  */

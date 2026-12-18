@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, waitFor, screen, within, fireEvent } from '@testing-library/react';
 import { ConfirmProvider } from '../../../../shared/components';
@@ -8,9 +9,11 @@ import { ConfirmProvider } from '../../../../shared/components';
 const apiMocks = vi.hoisted(() => {
   class FakeWorkspaceApiError extends Error {
     status: number;
-    constructor(status: number, message?: string) {
+    kind?: string;
+    constructor(status: number, message?: string, kind?: string) {
       super(message ?? `HTTP ${status}`);
       this.status = status;
+      this.kind = kind;
       this.name = 'WorkspaceApiError';
     }
   }
@@ -69,9 +72,11 @@ const noticeIn = (s: UploadBanners, target = KNOWLEDGE_UPLOAD_TARGET) => s.uploa
 const errorIn = (s: UploadBanners, target = KNOWLEDGE_UPLOAD_TARGET) => s.uploadErrors.get(target) ?? null;
 
 
+const tabKey = (branch: string, workspaceBranch = branch) => `bevel.tabs.${encodeURIComponent(primaryBranch(workspaceBranch))}.${primaryBranch(branch)}`;
+
 const WORKSPACE_FIXTURE = {
   workspace: {
-    id: 'ws-1',
+    id: primaryBranch('ws-1'),
     name: 'Workspace',
     absolutePath: '/tmp/ws-1',
     createdAt: '2026-04-20T00:00:00.000Z',
@@ -107,7 +112,7 @@ describe('useWorkspaceState multi-tab', () => {
     const { result } = renderHook(() => useWorkspaceState(), {
       wrapper: ({ children }: { children: ReactNode }) => <ConfirmProvider>{children}</ConfirmProvider>,
     });
-    await waitFor(() => expect(result.current.workspaceId).toBe('ws-1'));
+    await waitFor(() => expect(result.current.workspaceId).toBe(primaryBranch('ws-1')));
     return result;
   }
 
@@ -213,13 +218,13 @@ describe('useWorkspaceState multi-tab', () => {
   it('closeTab closes nothing when the workspace moved to another branch while it asked', async () => {
     apiMocks.getOrCreateWorkspace.mockResolvedValue({
       ...WORKSPACE_FIXTURE,
-      workspace: { ...WORKSPACE_FIXTURE.workspace, id: 'main' },
+      workspace: { ...WORKSPACE_FIXTURE.workspace, id: encodeURIComponent(primaryBranch('main')) },
     });
     const { result } = renderHook(() => useWorkspaceState(), {
       wrapper: ({ children }: { children: ReactNode }) => <ConfirmProvider>{children}</ConfirmProvider>,
     });
-    await waitFor(() => expect(result.current.workspaceId).toBe('main'));
-    act(() => { result.current.setPersistenceBranch('main'); });
+    await waitFor(() => expect(result.current.workspaceId).toBe(primaryBranch('main')));
+    act(() => { result.current.setPersistenceBranch(primaryBranch('main')); });
     await act(async () => { await result.current.addTab('Knowledge/A.md'); });
     await act(async () => { result.current.setHasUnsavedFileChanges?.(true); });
     let closing!: Promise<{ closed: boolean }>;
@@ -230,10 +235,10 @@ describe('useWorkspaceState multi-tab', () => {
     // path is open there.
     apiMocks.getOrCreateWorkspace.mockResolvedValue({
       ...WORKSPACE_FIXTURE,
-      workspace: { ...WORKSPACE_FIXTURE.workspace, id: 'alice%2Fdraft' },
+      workspace: { ...WORKSPACE_FIXTURE.workspace, id: encodeURIComponent(primaryBranch('alice/draft')) },
     });
-    act(() => { result.current.setPersistenceBranch('alice/draft'); });
-    await waitFor(() => expect(result.current.workspaceId).toBe('alice%2Fdraft'));
+    act(() => { result.current.setPersistenceBranch(primaryBranch('alice/draft')); });
+    await waitFor(() => expect(result.current.workspaceId).toBe(encodeURIComponent(primaryBranch('alice/draft'))));
     await act(async () => { await result.current.addTab('Knowledge/A.md'); });
 
     await answer('Close anyway');
@@ -248,7 +253,7 @@ describe('useWorkspaceState multi-tab', () => {
     await act(async () => {
       outcome = await result.current.closeTab(result.current.openTabs[0], {
         skipConfirm: true,
-        workspaceId: 'some-other-branch',
+        workspaceId: encodeURIComponent(primaryBranch("some-other-branch")),
       });
     });
     expect(outcome.closed).toBe(false);
@@ -304,7 +309,7 @@ describe('useWorkspaceState multi-tab', () => {
     await act(async () => { await deleting; });
 
     expect(screen.queryAllByRole('dialog')).toHaveLength(0);
-    expect(apiMocks.deleteFile).toHaveBeenCalledWith('ws-1', 'OldDir');
+    expect(apiMocks.deleteFile).toHaveBeenCalledWith(primaryBranch('ws-1'), 'OldDir');
     expect(result.current.openTabs.map((t) => t.path)).toEqual(['Knowledge/keep.md']);
     expect(confirmSpy).not.toHaveBeenCalled();
   });
@@ -461,17 +466,17 @@ describe('useWorkspaceState multi-tab', () => {
     // has to be a branch-shaped id, not an opaque one.
     apiMocks.getOrCreateWorkspace.mockResolvedValue({
       ...WORKSPACE_FIXTURE,
-      workspace: { ...WORKSPACE_FIXTURE.workspace, id: 'alice%2Fdraft' },
+      workspace: { ...WORKSPACE_FIXTURE.workspace, id: encodeURIComponent(primaryBranch('alice/draft')) },
     });
     const { result } = renderHook(() => useWorkspaceState());
-    await waitFor(() => expect(result.current.workspaceId).toBe('alice%2Fdraft'));
-    act(() => { result.current.setPersistenceBranch('alice/draft'); });
+    await waitFor(() => expect(result.current.workspaceId).toBe(encodeURIComponent(primaryBranch('alice/draft'))));
+    act(() => { result.current.setPersistenceBranch(primaryBranch('alice/draft')); });
     await act(async () => { await result.current.hydrateTabs(['a.md', 'b.md'], 'b.md'); });
     await act(async () => { await result.current.addTab('c.md'); });
 
     // Wait for the 200ms debounce to flush.
     await waitFor(() => {
-      const raw = localStorage.getItem('bevel.tabs.alice%2Fdraft.alice/draft');
+      const raw = localStorage.getItem(tabKey('alice/draft'));
       expect(raw).not.toBeNull();
       const parsed = JSON.parse(raw!);
       expect(parsed.paths).toEqual(['a.md', 'b.md', 'c.md']);
@@ -491,11 +496,11 @@ describe('useWorkspaceState multi-tab', () => {
   it('an open during a hydration keeps the focus without discarding the restored tabs', async () => {
     apiMocks.getOrCreateWorkspace.mockResolvedValue({
       ...WORKSPACE_FIXTURE,
-      workspace: { ...WORKSPACE_FIXTURE.workspace, id: 'alice%2Fdraft' },
+      workspace: { ...WORKSPACE_FIXTURE.workspace, id: encodeURIComponent(primaryBranch('alice/draft')) },
     });
     const { result } = renderHook(() => useWorkspaceState());
-    await waitFor(() => expect(result.current.workspaceId).toBe('alice%2Fdraft'));
-    act(() => { result.current.setPersistenceBranch('alice/draft'); });
+    await waitFor(() => expect(result.current.workspaceId).toBe(encodeURIComponent(primaryBranch('alice/draft'))));
+    act(() => { result.current.setPersistenceBranch(primaryBranch('alice/draft')); });
 
     // The restore's reads hang; the click's read answers at once.
     const pendingReads: ((content: string) => void)[] = [];
@@ -521,7 +526,7 @@ describe('useWorkspaceState multi-tab', () => {
 
     // And persistence is live for this branch: the restore counted.
     await waitFor(() => {
-      const raw = localStorage.getItem('bevel.tabs.alice%2Fdraft.alice/draft');
+      const raw = localStorage.getItem(tabKey('alice/draft'));
       expect(raw).not.toBeNull();
       expect(JSON.parse(raw!).paths).toEqual(['a.md', 'b.md', 'c.md']);
     });
@@ -536,7 +541,7 @@ describe('useWorkspaceState multi-tab', () => {
   it('reports a hydration overtaken by a newer hydration as superseded', async () => {
     const { result } = await (async () => {
       const r = renderHook(() => useWorkspaceState());
-      await waitFor(() => expect(r.result.current.workspaceId).toBe('ws-1'));
+      await waitFor(() => expect(r.result.current.workspaceId).toBe(primaryBranch('ws-1')));
       return r;
     })();
 
@@ -572,15 +577,15 @@ describe('useWorkspaceState multi-tab', () => {
   it('never persists one branch\'s tabs under another branch\'s key during a switch', async () => {
     apiMocks.getOrCreateWorkspace.mockResolvedValue({
       ...WORKSPACE_FIXTURE,
-      workspace: { ...WORKSPACE_FIXTURE.workspace, id: 'main' },
+      workspace: { ...WORKSPACE_FIXTURE.workspace, id: encodeURIComponent(primaryBranch('main')) },
     });
     const { result } = renderHook(() => useWorkspaceState());
-    await waitFor(() => expect(result.current.workspaceId).toBe('main'));
+    await waitFor(() => expect(result.current.workspaceId).toBe(primaryBranch('main')));
 
-    act(() => { result.current.setPersistenceBranch('main'); });
+    act(() => { result.current.setPersistenceBranch(primaryBranch('main')); });
     await act(async () => { await result.current.hydrateTabs(['a.md'], 'a.md'); });
     await waitFor(() => {
-      expect(localStorage.getItem('bevel.tabs.main.main')).not.toBeNull();
+      expect(localStorage.getItem(tabKey('main'))).not.toBeNull();
     });
 
     // A second hydration against `main` goes in flight…
@@ -594,7 +599,7 @@ describe('useWorkspaceState multi-tab', () => {
     // …and mid-flight the user switches away. `persistenceBranch` moves to the
     // destination immediately; the destination's workspace never arrives.
     apiMocks.getOrCreateWorkspace.mockImplementation(() => new Promise(() => {}));
-    act(() => { result.current.setPersistenceBranch('someone/draft'); });
+    act(() => { result.current.setPersistenceBranch(primaryBranch('someone/draft')); });
 
     // Now `main`'s reads land. These bytes belong to `main` and to no other key.
     await act(async () => {
@@ -603,9 +608,9 @@ describe('useWorkspaceState multi-tab', () => {
     });
     await new Promise((r) => setTimeout(r, 300));
 
-    expect(localStorage.getItem('bevel.tabs.main.someone/draft')).toBeNull();
-    expect(localStorage.getItem('bevel.tabs.someone%2Fdraft.someone/draft')).toBeNull();
-    expect(JSON.parse(localStorage.getItem('bevel.tabs.main.main')!).paths)
+    expect(localStorage.getItem(tabKey('someone/draft', 'main'))).toBeNull();
+    expect(localStorage.getItem(tabKey('someone/draft'))).toBeNull();
+    expect(JSON.parse(localStorage.getItem(tabKey('main'))!).paths)
       .toEqual(['a.md', 'b.md']);
   });
 
@@ -619,21 +624,21 @@ describe('useWorkspaceState multi-tab', () => {
   it('a click during a switch never carries the previous branch\'s tabs into the new one', async () => {
     apiMocks.getOrCreateWorkspace.mockResolvedValue({
       ...WORKSPACE_FIXTURE,
-      workspace: { ...WORKSPACE_FIXTURE.workspace, id: 'main' },
+      workspace: { ...WORKSPACE_FIXTURE.workspace, id: encodeURIComponent(primaryBranch('main')) },
     });
     const { result } = renderHook(() => useWorkspaceState());
-    await waitFor(() => expect(result.current.workspaceId).toBe('main'));
-    act(() => { result.current.setPersistenceBranch('main'); });
+    await waitFor(() => expect(result.current.workspaceId).toBe(primaryBranch('main')));
+    act(() => { result.current.setPersistenceBranch(primaryBranch('main')); });
     await act(async () => { await result.current.hydrateTabs(['only-on-main.md'], 'only-on-main.md'); });
     expect(result.current.openTabs.map((t) => t.path)).toEqual(['only-on-main.md']);
 
     // Switch to the draft; its workspace arrives.
     apiMocks.getOrCreateWorkspace.mockResolvedValue({
       ...WORKSPACE_FIXTURE,
-      workspace: { ...WORKSPACE_FIXTURE.workspace, id: 'alice%2Fdraft' },
+      workspace: { ...WORKSPACE_FIXTURE.workspace, id: encodeURIComponent(primaryBranch('alice/draft')) },
     });
-    act(() => { result.current.setPersistenceBranch('alice/draft'); });
-    await waitFor(() => expect(result.current.workspaceId).toBe('alice%2Fdraft'));
+    act(() => { result.current.setPersistenceBranch(primaryBranch('alice/draft')); });
+    await waitFor(() => expect(result.current.workspaceId).toBe(encodeURIComponent(primaryBranch('alice/draft'))));
 
     // The draft's restore hangs; the user clicks a file meanwhile.
     const pendingReads: ((content: string) => void)[] = [];
@@ -652,7 +657,7 @@ describe('useWorkspaceState multi-tab', () => {
     // Only the draft's tabs: the restored one and the clicked one.
     expect(result.current.openTabs.map((t) => t.path)).toEqual(['restored.md', 'clicked.md']);
     await waitFor(() => {
-      const raw = localStorage.getItem('bevel.tabs.alice%2Fdraft.alice/draft');
+      const raw = localStorage.getItem(tabKey('alice/draft'));
       expect(raw).not.toBeNull();
       expect(JSON.parse(raw!).paths).toEqual(['restored.md', 'clicked.md']);
     });
@@ -671,10 +676,10 @@ describe('useWorkspaceState multi-tab', () => {
   ])('an activate re-read from the branch left behind lands nowhere (%s)', async (_label, settle) => {
     apiMocks.getOrCreateWorkspace.mockResolvedValue({
       ...WORKSPACE_FIXTURE,
-      workspace: { ...WORKSPACE_FIXTURE.workspace, id: 'main' },
+      workspace: { ...WORKSPACE_FIXTURE.workspace, id: encodeURIComponent(primaryBranch('main')) },
     });
     const { result } = renderHook(() => useWorkspaceState());
-    await waitFor(() => expect(result.current.workspaceId).toBe('main'));
+    await waitFor(() => expect(result.current.workspaceId).toBe(primaryBranch('main')));
     await act(async () => { await result.current.addTab('shared.md'); });
     await act(async () => { await result.current.addTab('other.md'); });
     // An fs bump invalidates the inactive tab; re-activating it re-reads.
@@ -685,7 +690,7 @@ describe('useWorkspaceState multi-tab', () => {
     let resolveOld: (c: string) => void = () => {};
     let rejectOld: (e: unknown) => void = () => {};
     apiMocks.readFile.mockImplementation((wsId: string, path: string) => {
-      if (wsId === 'main') {
+      if (wsId === primaryBranch('main')) {
         return new Promise<string>((resolve, reject) => { resolveOld = resolve; rejectOld = reject; });
       }
       return Promise.resolve(`content:draft:${path}`);
@@ -696,10 +701,10 @@ describe('useWorkspaceState multi-tab', () => {
     // Switch to the draft and open the same path there.
     apiMocks.getOrCreateWorkspace.mockResolvedValue({
       ...WORKSPACE_FIXTURE,
-      workspace: { ...WORKSPACE_FIXTURE.workspace, id: 'alice%2Fdraft' },
+      workspace: { ...WORKSPACE_FIXTURE.workspace, id: encodeURIComponent(primaryBranch('alice/draft')) },
     });
-    act(() => { result.current.setPersistenceBranch('alice/draft'); });
-    await waitFor(() => expect(result.current.workspaceId).toBe('alice%2Fdraft'));
+    act(() => { result.current.setPersistenceBranch(primaryBranch('alice/draft')); });
+    await waitFor(() => expect(result.current.workspaceId).toBe(encodeURIComponent(primaryBranch('alice/draft'))));
     await act(async () => { await result.current.addTab('shared.md'); });
 
     // main's answer arrives late.
@@ -723,7 +728,7 @@ describe('dispatchUpload: suggestion routing', () => {
   // the branch to ask "is this protected?".
   const PROTECTED_FIXTURE = {
     workspace: {
-      id: 'target-company-state',
+      id: encodeURIComponent(primaryBranch('target-company-state')),
       name: 'Workspace',
       absolutePath: '/tmp/ws',
       createdAt: '2026-04-20T00:00:00.000Z',
@@ -754,16 +759,16 @@ describe('dispatchUpload: suggestion routing', () => {
     apiMocks.uploadFile.mockReset().mockResolvedValue(undefined);
     accessApiMock.fetchFileAccess.mockReset();
     proposeMocks.ensureKnowledgeSuggestionWorkspace.mockReset().mockResolvedValue({
-      branch: 'suggestions/reader/knowledge',
-      workspaceId: 'suggestions%2Freader%2Fknowledge',
+      branch: primaryBranch('suggestions/reader/knowledge'),
+      workspaceId: encodeURIComponent(primaryBranch("suggestions/reader/knowledge")),
       kbDirName: 'knowledge-base',
       existingCr: null,
     });
     proposeMocks.ensureKnowledgeChangeRequest.mockReset().mockResolvedValue({
       number: 12,
       title: 'Changes from Rae Reader. Knowledge',
-      branch: 'suggestions/reader/knowledge',
-      base: 'target-company-state',
+      branch: primaryBranch('suggestions/reader/knowledge'),
+      base: primaryBranch('target-company-state'),
       state: 'open',
       createdAt: '2026-08-06T00:00:00.000Z',
       touchedNodePaths: [],
@@ -775,7 +780,7 @@ describe('dispatchUpload: suggestion routing', () => {
 
   async function mountProtected() {
     const { result } = renderHook(() => useWorkspaceState(), { wrapper });
-    await waitFor(() => expect(result.current.workspaceId).toBe('target-company-state'));
+    await waitFor(() => expect(result.current.workspaceId).toBe(primaryBranch('target-company-state')));
     return result;
   }
 
@@ -801,12 +806,12 @@ describe('dispatchUpload: suggestion routing', () => {
 
       // The ACL was asked about the TARGET folder, repo-relative.
       expect(accessApiMock.fetchFileAccess).toHaveBeenCalledWith(
-        'target-company-state',
+        primaryBranch('target-company-state'),
         'KnowledgeBase/Ops',
       );
       // The bytes went to the SUGGESTIONS workspace, same relative path.
       expect(apiMocks.uploadFile).toHaveBeenCalledWith(
-        'suggestions%2Freader%2Fknowledge',
+        encodeURIComponent(primaryBranch('suggestions/reader/knowledge')),
         'knowledge-base/KnowledgeBase/Ops/note.md',
         file,
         { defer: false },
@@ -899,7 +904,7 @@ describe('dispatchUpload: suggestion routing', () => {
     });
 
     expect(apiMocks.uploadFile).toHaveBeenCalledWith(
-      'target-company-state',
+      primaryBranch('target-company-state'),
       'knowledge-base/KnowledgeBase/Ops/note.md',
       file,
       { defer: false },
@@ -911,10 +916,10 @@ describe('dispatchUpload: suggestion routing', () => {
   it('never routes on a draft branch, even without write access', async () => {
     apiMocks.getOrCreateWorkspace.mockResolvedValue({
       ...PROTECTED_FIXTURE,
-      workspace: { ...PROTECTED_FIXTURE.workspace, id: 'alice%2Fdraft' },
+      workspace: { ...PROTECTED_FIXTURE.workspace, id: encodeURIComponent(primaryBranch('alice/draft')) },
     });
     const { result } = renderHook(() => useWorkspaceState(), { wrapper });
-    await waitFor(() => expect(result.current.workspaceId).toBe('alice%2Fdraft'));
+    await waitFor(() => expect(result.current.workspaceId).toBe(encodeURIComponent(primaryBranch('alice/draft'))));
     const file = new File(['hello'], 'note.md', { type: 'text/markdown' });
     await act(async () => {
       await result.current.dispatchUpload(
@@ -925,7 +930,7 @@ describe('dispatchUpload: suggestion routing', () => {
     // Drafts are free-for-all: no ACL question, no suggestion detour.
     expect(accessApiMock.fetchFileAccess).not.toHaveBeenCalled();
     expect(apiMocks.uploadFile).toHaveBeenCalledWith(
-      'alice%2Fdraft',
+      encodeURIComponent(primaryBranch('alice/draft')),
       'knowledge-base/KnowledgeBase/Ops/note.md',
       file,
       { defer: false },
@@ -956,7 +961,7 @@ describe('dispatchUpload: suggestion routing', () => {
 describe('dispatchUpload: the drop is never silent', () => {
   const PROTECTED_FIXTURE = {
     workspace: {
-      id: 'target-company-state',
+      id: encodeURIComponent(primaryBranch('target-company-state')),
       name: 'Workspace',
       absolutePath: '/tmp/ws',
       createdAt: '2026-04-20T00:00:00.000Z',
@@ -970,8 +975,8 @@ describe('dispatchUpload: the drop is never silent', () => {
   const SKILLS_FOLDER = 'knowledge-base/Skills/house-writing-standards';
 
   const SUGGESTION_TARGET = {
-    branch: 'suggestions/reader/knowledge',
-    workspaceId: 'suggestions%2Freader%2Fknowledge',
+    branch: primaryBranch('suggestions/reader/knowledge'),
+    workspaceId: encodeURIComponent(primaryBranch("suggestions/reader/knowledge")),
     kbDirName: 'knowledge-base',
     existingCr: null,
   };
@@ -979,8 +984,8 @@ describe('dispatchUpload: the drop is never silent', () => {
   const CHANGE_REQUEST = {
     number: 12,
     title: 'Changes from Rae Reader. Knowledge',
-    branch: 'suggestions/reader/knowledge',
-    base: 'target-company-state',
+    branch: primaryBranch('suggestions/reader/knowledge'),
+    base: primaryBranch('target-company-state'),
     state: 'open',
     createdAt: '2026-09-17T00:00:00.000Z',
     touchedNodePaths: [],
@@ -1031,7 +1036,7 @@ describe('dispatchUpload: the drop is never silent', () => {
 
   async function mountProtected() {
     const { result } = renderHook(() => useWorkspaceState(), { wrapper });
-    await waitFor(() => expect(result.current.workspaceId).toBe('target-company-state'));
+    await waitFor(() => expect(result.current.workspaceId).toBe(primaryBranch('target-company-state')));
     return result;
   }
 
@@ -1248,10 +1253,10 @@ describe('dispatchUpload: the drop is never silent', () => {
     // Off to another branch while the routing is still open.
     apiMocks.getOrCreateWorkspace.mockResolvedValue({
       ...PROTECTED_FIXTURE,
-      workspace: { ...PROTECTED_FIXTURE.workspace, id: 'alice%2Fdraft' },
+      workspace: { ...PROTECTED_FIXTURE.workspace, id: encodeURIComponent(primaryBranch('alice/draft')) },
     });
-    act(() => { result.current.setPersistenceBranch('alice/draft'); });
-    await waitFor(() => expect(result.current.workspaceId).toBe('alice%2Fdraft'));
+    act(() => { result.current.setPersistenceBranch(primaryBranch('alice/draft')); });
+    await waitFor(() => expect(result.current.workspaceId).toBe(encodeURIComponent(primaryBranch('alice/draft'))));
     expect(result.current.uploadNotices.size).toBe(0);
 
     // And the stale upload settling later does not put it back.
@@ -1372,6 +1377,34 @@ describe('dispatchUpload: the drop is never silent', () => {
     // And the in-progress notice does not outlive the upload it described.
     expect(noticeIn(result.current, SKILLS_TREE)).toBeNull();
   });
+
+  it('an access.md dropped is left out, said as a warning with the reason, not as an error', async () => {
+    accessApiMock.fetchFileAccess.mockResolvedValue({
+      canWrite: true,
+      eligible: { roles: [], users: [] },
+      owners: { roles: [], users: [] },
+    });
+    const reason =
+      'access.md is written by Hexis from the access settings and is not edited; change access in the Share dialog.';
+    apiMocks.uploadFile.mockImplementation(async (_ws: string, path: string) => {
+      if (path.endsWith('/access.md')) throw new WorkspaceApiError(409, reason, 'access-file-not-edited');
+    });
+    const result = await mountProtected();
+
+    await act(async () => {
+      await result.current.dispatchUpload(
+        { kind: 'files', files: [new File(['read: everyone'], 'access.md')] },
+        SKILLS_FOLDER,
+        SKILLS_TREE,
+      );
+    });
+
+    expect(errorIn(result.current, SKILLS_TREE)).toBeNull();
+    expect(noticeIn(result.current, SKILLS_TREE)).toEqual({
+      kind: 'skipped',
+      message: `1 file was not added. ${reason}`,
+    });
+  });
 });
 
 /**
@@ -1402,12 +1435,12 @@ describe('useWorkspaceState: bootstrap trace', () => {
     apiMocks.getOrCreateWorkspace.mockResolvedValue(WORKSPACE_FIXTURE);
 
     const { result } = renderHook(() => useWorkspaceState());
-    await waitFor(() => expect(result.current.workspaceId).toBe('ws-1'));
+    await waitFor(() => expect(result.current.workspaceId).toBe(primaryBranch('ws-1')));
 
     const calls = traceCalls(info);
     expect(calls.map((c) => c.event)).toEqual(['bootstrap:start', 'bootstrap:ok']);
     expect(calls[0].fields).toMatchObject({ branch: null });
-    expect(calls[1].fields).toMatchObject({ branch: null, workspaceId: 'ws-1', cancelled: false });
+    expect(calls[1].fields).toMatchObject({ branch: null, workspaceId: encodeURIComponent(primaryBranch("ws-1")), cancelled: false });
   });
 
   it('logs the status and message of a failed bootstrap, which still surfaces as bootstrapError', async () => {
@@ -1441,24 +1474,24 @@ describe('useWorkspaceState: bootstrap trace', () => {
     apiMocks.getOrCreateWorkspace.mockRejectedValue(new WorkspaceApiError(500));
 
     const { result } = renderHook(() => useWorkspaceState());
-    act(() => { result.current.setPersistenceBranch('alice/draft'); });
+    act(() => { result.current.setPersistenceBranch(primaryBranch('alice/draft')); });
     await waitFor(() =>
       expect(result.current.bootstrapError)
-        .toMatchObject({ branch: 'alice/draft', status: 500, message: 'HTTP 500' }),
+        .toMatchObject({ branch: primaryBranch('alice/draft'), status: 500, message: 'HTTP 500' }),
     );
     expect(result.current.workspaceId).toBeNull();
 
     // The outage clears; the reader presses Retry.
     apiMocks.getOrCreateWorkspace.mockResolvedValue({
       ...WORKSPACE_FIXTURE,
-      workspace: { ...WORKSPACE_FIXTURE.workspace, id: 'alice%2Fdraft' },
+      workspace: { ...WORKSPACE_FIXTURE.workspace, id: encodeURIComponent(primaryBranch('alice/draft')) },
     });
     act(() => { result.current.retryBootstrap(); });
 
-    await waitFor(() => expect(result.current.workspaceId).toBe('alice%2Fdraft'));
+    await waitFor(() => expect(result.current.workspaceId).toBe(encodeURIComponent(primaryBranch('alice/draft'))));
     expect(result.current.bootstrapError).toBeNull();
     // Retried for the branch that was asked for, not the default.
-    expect(apiMocks.getOrCreateWorkspace).toHaveBeenLastCalledWith('alice/draft');
+    expect(apiMocks.getOrCreateWorkspace).toHaveBeenLastCalledWith(primaryBranch('alice/draft'));
   });
 
   it('logs nothing without the flag', async () => {
@@ -1466,7 +1499,7 @@ describe('useWorkspaceState: bootstrap trace', () => {
     apiMocks.getOrCreateWorkspace.mockResolvedValue(WORKSPACE_FIXTURE);
 
     const { result } = renderHook(() => useWorkspaceState());
-    await waitFor(() => expect(result.current.workspaceId).toBe('ws-1'));
+    await waitFor(() => expect(result.current.workspaceId).toBe(primaryBranch('ws-1')));
 
     expect(traceCalls(info)).toHaveLength(0);
   });

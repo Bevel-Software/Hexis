@@ -18,6 +18,7 @@ import { ToolManualService } from '../../modules/tool-manuals/tool-manuals.servi
 import { realDisk } from '../../__tests__/real-disk.js';
 import { workspaceIdForBranch } from '../../shared/workspace-id.js';
 import { testKbContext } from '../../__tests__/kb-context.js';
+import { releasedPlacesOf, withSpaces, withWorkingCopyReads } from '../../__tests__/released-places.js';
 
 /**
  * The sign-in start against REAL tool files: the routes are wired to the real
@@ -97,7 +98,7 @@ async function serve() {
     getOrCreateForBranch: async () => ({ id: wsId }),
     getWorkspacePath: async (id: string) => join(root, id),
   } as unknown as WorkspaceService;
-  const toolManualService = new ToolManualService(workspaceService, accessControl, kb, disk, new KbPluginSource(disk, kb));
+  const toolManualService = withSpaces(new ToolManualService(withWorkingCopyReads(workspaceService, KB_DIR), accessControl, kb, disk, new KbPluginSource(disk, kb)), kb);
   toolManualService.setMcpAuthDiscovery({ statusFor: async () => ({ status: 'open' as const }) });
   const beginToolOAuthByKey = vi.fn(async () => ({ id: 'row-1', url: `${AUTHORIZE}?client_id=x` }));
   const deps = {
@@ -106,6 +107,7 @@ async function serve() {
     accessControl,
     connectionProbe: {},
     kb: { defaultWorkspaceId: () => wsId },
+    places: releasedPlacesOf(kb),
     stateSecret: 'state-secret',
     publicBackendUrl: 'http://localhost:3000',
     publicFrontendUrl: 'http://localhost:5173',

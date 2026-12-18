@@ -51,27 +51,45 @@ describe('the local runtime can run shell tools', () => {
 });
 
 describe('fetchLocalOnlyManuals', () => {
-  it('carries the slug the variable route is keyed by', async () => {
+  it('carries the slug the variable route is keyed by, and the plugin the deployment names', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ tools: [{ slug: 'git', name: 'git', path: 'Plugins/E/git.tool', plugin: 'eng' }] }), { status: 200 })),
+    );
+    expect(await fetchLocalOnlyManuals(config)).toEqual(local({ git: { slug: 'git', plugin: 'eng' } }));
+  });
+
+  it('gives a tool in no plugin no plugin', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(
         async () =>
-          new Response(JSON.stringify({ tools: [{ slug: 'git', name: 'git', path: 'Plugins/E/git.tool' }] }), {
-            status: 200,
-          }),
+          new Response(
+            JSON.stringify({
+              tools: [
+                { slug: 'git', name: 'git', path: 'Plugins/E/git.tool', plugin: 'eng' },
+                { slug: 'jq', name: 'jq', path: 'Plugins/jq.tool', plugin: null },
+              ],
+            }),
+            { status: 200 },
+          ),
       ),
     );
-    expect(await fetchLocalOnlyManuals(config)).toEqual(local({ git: { slug: 'git', path: 'Plugins/E/git.tool' } }));
+    // The plugin each tool is in, by id; a tool in no plugin has none.
+    expect(await fetchLocalOnlyManuals(config)).toEqual(
+      local({ git: { slug: 'git', plugin: 'eng' }, jq: { slug: 'jq', plugin: null } }),
+    );
   });
 
+  // Fixed in 11a159d75: a row with no slug falls back to the name.
   it('falls back to the name against a deployment that predates `slug`', async () => {
     // Old build, same `.tool` semantics — name and slug coincide there, so
     // falling back keeps this server working instead of resolving nothing.
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response(JSON.stringify({ tools: [{ name: 'git', path: 'p' }] }), { status: 200 })),
+      vi.fn(async () => new Response(JSON.stringify({ tools: [{ name: 'git', plugin: 'p' }] }), { status: 200 })),
     );
-    expect((await fetchLocalOnlyManuals(config)).get('git')).toEqual({ slug: 'git', path: 'p' });
+    expect((await fetchLocalOnlyManuals(config)).get('git')).toEqual({ slug: 'git', plugin: 'p' });
   });
 });
 
@@ -118,7 +136,7 @@ describe('HexisLocalVariableLoader', () => {
 
   it('resolves a local manual variable from its namespaced key', async () => {
     stubVariables({ git: { variables: { GITHUB_TOKEN: 'ghp_x' } } });
-    const loader = bind(local({ git: { slug: 'git', path: 'p' } }));
+    const loader = bind(local({ git: { slug: 'git', plugin: 'p' } }));
     expect(await loader.get('git_GITHUB_TOKEN')).toBe('ghp_x');
   });
 
@@ -126,7 +144,7 @@ describe('HexisLocalVariableLoader', () => {
     // Falling through to process.env would run the tool without its secrets
     // and hide why; the call fails in the rejected key's own words instead.
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 401 })));
-    const loader = bind(local({ git: { slug: 'git', path: 'p' } }));
+    const loader = bind(local({ git: { slug: 'git', plugin: 'p' } }));
     await expect(loader.get('git_GITHUB_TOKEN')).rejects.toThrow(
       'The connection key was rejected by https://x.example. Mint a new one in External agent access.',
     );
@@ -136,7 +154,7 @@ describe('HexisLocalVariableLoader', () => {
     // A remote manual's tools execute on the deployment and resolve their
     // credentials there — this loader must never be a route to those.
     const calls = stubVariables({ git: { variables: { GITHUB_TOKEN: 'ghp_x' } } });
-    const loader = bind(local({ git: { slug: 'git', path: 'p' } }));
+    const loader = bind(local({ git: { slug: 'git', plugin: 'p' } }));
     expect(await loader.get('hexis_SOMETHING')).toBeNull();
     expect(await loader.get('GITHUB_TOKEN')).toBeNull();
     expect(calls).toEqual([]);
@@ -144,7 +162,7 @@ describe('HexisLocalVariableLoader', () => {
 
   it('answers null for an undeclared variable of a local manual', async () => {
     stubVariables({ git: { variables: { GITHUB_TOKEN: 'ghp_x' } } });
-    const loader = bind(local({ git: { slug: 'git', path: 'p' } }));
+    const loader = bind(local({ git: { slug: 'git', plugin: 'p' } }));
     // Falls through to `process.env`, which is UTCP's last tier.
     expect(await loader.get('git_OTHER')).toBeNull();
   });
@@ -156,7 +174,7 @@ describe('HexisLocalVariableLoader', () => {
       git: { variables: { TOKEN: 'git-token' } },
       deploy: { variables: { TOKEN: 'deploy-token' } },
     });
-    const loader = bind(local({ git: { slug: 'git', path: 'p' }, deploy: { slug: 'deploy', path: 'q' } }));
+    const loader = bind(local({ git: { slug: 'git', plugin: 'p' }, deploy: { slug: 'deploy', plugin: 'q' } }));
     expect(await loader.get('git_TOKEN')).toBe('git-token');
     expect(await loader.get('deploy_TOKEN')).toBe('deploy-token');
   });
@@ -166,7 +184,7 @@ describe('HexisLocalVariableLoader', () => {
     // With `a` provisioning nothing overlapping, `a_b`'s KEY is the only claim.
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     stubVariables({ a: { variables: { OTHER: 'x' } }, ab: { variables: { KEY: 'right' } } });
-    const loader = bind(local({ a: { slug: 'a', path: 'p' }, a_b: { slug: 'ab', path: 'q' } }));
+    const loader = bind(local({ a: { slug: 'a', plugin: 'p' }, a_b: { slug: 'ab', plugin: 'q' } }));
     expect(await loader.get('a__b_KEY')).toBe('right');
     // …and the overlap is still reported, once, so the operator knows it exists.
     await loader.get('a__b_KEY');
@@ -179,7 +197,7 @@ describe('HexisLocalVariableLoader', () => {
     // asking, so resolving either way hands one manual the other's secret.
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     stubVariables({ a: { variables: { _b_KEY: 'from-a' } }, ab: { variables: { KEY: 'from-ab' } } });
-    const loader = bind(local({ a: { slug: 'a', path: 'p' }, a_b: { slug: 'ab', path: 'q' } }));
+    const loader = bind(local({ a: { slug: 'a', plugin: 'p' }, a_b: { slug: 'ab', plugin: 'q' } }));
     expect(await loader.get('a__b_KEY')).toBeNull();
     expect(errors.mock.calls.filter((c) => String(c[0]).includes('both provision'))).toHaveLength(1);
   });
@@ -188,7 +206,7 @@ describe('HexisLocalVariableLoader', () => {
     // "The other manual did not claim it" cannot be known from a blip, and
     // guessing wrong hands out a secret.
     stubVariables({ ab: { variables: { KEY: 'right' } } }); // manual `a` 404s
-    const loader = bind(local({ a: { slug: 'a', path: 'p' }, a_b: { slug: 'ab', path: 'q' } }));
+    const loader = bind(local({ a: { slug: 'a', plugin: 'p' }, a_b: { slug: 'ab', plugin: 'q' } }));
     expect(await loader.get('a__b_KEY')).toBeNull();
   });
 
@@ -197,7 +215,7 @@ describe('HexisLocalVariableLoader', () => {
     // object an unset one would come back as a function or an object, and
     // UTCP would substitute that into the invocation.
     stubVariables({ git: { variables: { TOKEN: 'ghp_x' } } });
-    const loader = bind(local({ git: { slug: 'git', path: 'p' } }));
+    const loader = bind(local({ git: { slug: 'git', plugin: 'p' } }));
     expect(await loader.get('git_constructor')).toBeNull();
     expect(await loader.get('git___proto__')).toBeNull();
     expect(await loader.get('git_hasOwnProperty')).toBeNull();
@@ -208,7 +226,7 @@ describe('HexisLocalVariableLoader', () => {
     // prototype rather than a key, so the name would never reach the wire —
     // the same trap this test exists to cover.
     stubVariables({ git: { variables: JSON.parse('{"constructor":"ctor-value","__proto__":"proto-value"}') } });
-    const loader = bind(local({ git: { slug: 'git', path: 'p' } }));
+    const loader = bind(local({ git: { slug: 'git', plugin: 'p' } }));
     expect(await loader.get('git_constructor')).toBe('ctor-value');
     expect(await loader.get('git___proto__')).toBe('proto-value');
   });
@@ -216,7 +234,7 @@ describe('HexisLocalVariableLoader', () => {
   it('asks the deployment once per manual, not once per variable', async () => {
     let now = 0;
     const calls = stubVariables({ git: { variables: { A: '1', B: '2' } } });
-    const loader = bind(local({ git: { slug: 'git', path: 'p' } }), () => now);
+    const loader = bind(local({ git: { slug: 'git', plugin: 'p' } }), () => now);
     // Concurrent asks during one tool call share a single request…
     expect(await Promise.all([loader.get('git_A'), loader.get('git_B')])).toEqual(['1', '2']);
     expect(calls).toHaveLength(1);
@@ -239,8 +257,8 @@ describe('HexisLocalVariableLoader', () => {
     // several. One process-wide binding meant the second to bind silently
     // pointed the first server's tools at the wrong deployment.
     stubVariables({ one: { variables: { TOKEN: 'from-one' } }, two: { variables: { TOKEN: 'from-two' } } });
-    const first = bind(local({ git: { slug: 'one', path: 'p' } }));
-    const second = bind(local({ git: { slug: 'two', path: 'p' } }));
+    const first = bind(local({ git: { slug: 'one', plugin: 'p' } }));
+    const second = bind(local({ git: { slug: 'two', plugin: 'p' } }));
     expect(await first.get('git_TOKEN')).toBe('from-one');
     expect(await second.get('git_TOKEN')).toBe('from-two');
   });
@@ -250,7 +268,7 @@ describe('HexisLocalVariableLoader', () => {
     // long-lived host that creates servers over time would otherwise keep both
     // for the life of the process.
     stubVariables({ git: { variables: { TOKEN: 'ghp_x' } } });
-    const id = bindLocalVariableResolver(config, local({ git: { slug: 'git', path: 'p' } }));
+    const id = bindLocalVariableResolver(config, local({ git: { slug: 'git', plugin: 'p' } }));
     const loader = new HexisLocalVariableLoader(id);
     expect(await loader.get('git_TOKEN')).toBe('ghp_x');
     resetLocalVariableResolver(id);
@@ -266,7 +284,7 @@ describe('HexisLocalVariableLoader', () => {
    */
   it('drops what a binding cached when its local manuals are swapped, and keeps the binding', async () => {
     const before = stubVariables({ git: { variables: { TOKEN: 'from-the-old-file' } } });
-    const manuals = local({ git: { slug: 'git', path: 'Plugins/Everyone/git.tool' } });
+    const manuals = local({ git: { slug: 'git', plugin: 'Everyone' } });
     const id = bindLocalVariableResolver(config, manuals);
     const loader = new HexisLocalVariableLoader(id);
     expect(await loader.get('git_TOKEN')).toBe('from-the-old-file');
@@ -276,7 +294,7 @@ describe('HexisLocalVariableLoader', () => {
     // The refresh: the deployment now answers for the redefined manual, the
     // live map is updated in place, and the cache is dropped with the old set.
     const after = stubVariables({ git: { variables: { TOKEN: 'from-the-new-file' } } });
-    manuals.set('git', { slug: 'git', path: 'Plugins/Everyone/git.tool' });
+    manuals.set('git', { slug: 'git', plugin: 'Everyone' });
     dropLocalVariableCache(id);
     expect(await loader.get('git_TOKEN')).toBe('from-the-new-file');
     expect(after).toHaveLength(1);
@@ -288,8 +306,8 @@ describe('HexisLocalVariableLoader', () => {
 
   it('releasing one binding leaves the others alone', async () => {
     stubVariables({ one: { variables: { TOKEN: 'from-one' } }, two: { variables: { TOKEN: 'from-two' } } });
-    const idA = bindLocalVariableResolver(config, local({ git: { slug: 'one', path: 'p' } }));
-    const idB = bindLocalVariableResolver(config, local({ git: { slug: 'two', path: 'p' } }));
+    const idA = bindLocalVariableResolver(config, local({ git: { slug: 'one', plugin: 'p' } }));
+    const idB = bindLocalVariableResolver(config, local({ git: { slug: 'two', plugin: 'p' } }));
     resetLocalVariableResolver(idA);
     expect(await new HexisLocalVariableLoader(idA).get('git_TOKEN')).toBeNull();
     expect(await new HexisLocalVariableLoader(idB).get('git_TOKEN')).toBe('from-two');
@@ -300,7 +318,7 @@ describe('HexisLocalVariableLoader', () => {
     // so logging per lookup buries whatever else the server is saying.
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     stubVariables({ dash: { variables: { KEY: 'x' } }, under: { variables: { KEY: 'y' } } });
-    const loader = bind(local({ 'a-b': { slug: 'dash', path: 'p' }, a_b: { slug: 'under', path: 'q' } }));
+    const loader = bind(local({ 'a-b': { slug: 'dash', plugin: 'p' }, a_b: { slug: 'under', plugin: 'q' } }));
     await loader.get('a__b_KEY');
     await loader.get('a__b_KEY');
     await loader.get('a__b_OTHER');
@@ -308,7 +326,7 @@ describe('HexisLocalVariableLoader', () => {
 
     // A SECOND binding with the same collision is a different server, and its
     // operator has not been told yet — it must say so again.
-    const second = bind(local({ 'a-b': { slug: 'dash', path: 'p' }, a_b: { slug: 'under', path: 'q' } }));
+    const second = bind(local({ 'a-b': { slug: 'dash', plugin: 'p' }, a_b: { slug: 'under', plugin: 'q' } }));
     await second.get('a__b_KEY');
     expect(errors.mock.calls.filter((c) => String(c[0]).includes('share one variable namespace'))).toHaveLength(2);
   });
@@ -319,7 +337,7 @@ describe('HexisLocalVariableLoader', () => {
     // the other — exactly the isolation this loader exists to provide — and
     // which one would depend on map order.
     stubVariables({ dash: { variables: { KEY: 'from-dash' } }, under: { variables: { KEY: 'from-under' } } });
-    const loader = bind(local({ 'a-b': { slug: 'dash', path: 'p' }, a_b: { slug: 'under', path: 'q' } }));
+    const loader = bind(local({ 'a-b': { slug: 'dash', plugin: 'p' }, a_b: { slug: 'under', plugin: 'q' } }));
     expect(await loader.get('a__b_KEY')).toBeNull();
   });
 
@@ -335,7 +353,7 @@ describe('HexisLocalVariableLoader', () => {
         return new Response(JSON.stringify({ variables: { A: 'recovered' }, missing: [] }), { status: 200 });
       }),
     );
-    const loader = bind(local({ git: { slug: 'git', path: 'p' } }), () => 0);
+    const loader = bind(local({ git: { slug: 'git', plugin: 'p' } }), () => 0);
     expect(await loader.get('git_A')).toBeNull();
     expect(await loader.get('git_A')).toBe('recovered');
   });
@@ -363,7 +381,7 @@ describe('dropLocalVariableCache with a fetch in flight', () => {
       }),
     );
     const loader = new HexisLocalVariableLoader(
-      bindLocalVariableResolver(config, local({ git: { slug: 'git', path: 'p' } })),
+      bindLocalVariableResolver(config, local({ git: { slug: 'git', plugin: 'p' } })),
     );
     const first = loader.get('git_GITHUB_TOKEN');
     await new Promise((resolve) => setTimeout(resolve, 0)); // the fetch is under way

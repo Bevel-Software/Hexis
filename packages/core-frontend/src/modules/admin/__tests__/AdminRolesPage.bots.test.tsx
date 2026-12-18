@@ -24,7 +24,7 @@ function role(over: Partial<RoleRosterEntry>): RoleRosterEntry {
     groups: [],
     capability: { description: 'Full administrative access.', groupAssignable: true },
     isAdmin: true,
-    referencedBy: [],
+    ruleCount: 0,
     ...over,
   };
 }
@@ -38,9 +38,6 @@ function renderPage() {
         lastSeen: null,
         markSeen: () => {},
         refresh: () => {},
-        rolesConfigCorrupted: false,
-        rolesConfigErrors: [],
-        runRolesRecovery: async () => {},
       }}
     >
       <AdminRolesPage />

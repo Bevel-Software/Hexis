@@ -353,10 +353,9 @@ async function prepareLocalManuals(
       continue;
     }
     try {
-      // `Plugins/<folder>/mcp.json` → the plugin to materialize.
-      const kbPath = localOnly.get(String(template.name))?.path ?? '';
-      const folder = kbPath.split('/')[1];
-      if (!folder) throw new Error(`cannot locate the plugin for "${String(template.name)}" (path "${kbPath}")`);
+      // The plugin to materialize, by its id.
+      const folder = localOnly.get(String(template.name))?.plugin;
+      if (!folder) throw new Error(`cannot locate the plugin for "${String(template.name)}"`);
       let plugin = materialized.get(folder);
       if (!plugin) {
         plugin = await materializePlugin(config, folder);

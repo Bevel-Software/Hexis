@@ -1,3 +1,4 @@
+import type { Response } from 'express';
 import { describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { InvalidGrantError, InvalidScopeError, InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
@@ -21,35 +22,39 @@ const FRONTEND = 'https://app.example.com';
  * {@link render}) and every row-lock mode passed to `.for` — so a test can
  * pin the row a statement lands on and how it is locked, not merely that a
  * statement ran. */
-function makeFakeDb(queue: any[]) {
+/** A row a statement was given, by column: each column as the service wrote it, read by the assertions as that. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- a column holds whatever the service wrote; the assertions pass it on as the type they expect.
+type Row = Record<string, any>;
+
+function makeFakeDb(queue: unknown[]) {
   const captured: {
-    values: any[];
-    set: any[];
+    values: Row[];
+    set: Row[];
     where: SQL[];
     updateTargets: unknown[];
-    onConflict: any[];
+    onConflict: Row[];
     lockModes: unknown[];
   } = { values: [], set: [], where: [], updateTargets: [], onConflict: [], lockModes: [] };
 
   function nextChain() {
     const result = queue.shift();
-    const chain: any = {};
-    const passthrough = (recorder?: (args: any[]) => void) =>
-      vi.fn((...args: any[]) => {
+    const chain: Record<string, unknown> = {};
+    const passthrough = (recorder?: (args: unknown[]) => void) =>
+      vi.fn((...args: unknown[]) => {
         recorder?.(args);
         return chain;
       });
-    chain.values = passthrough((a) => captured.values.push(a[0]));
-    chain.set = passthrough((a) => captured.set.push(a[0]));
-    chain.where = passthrough((a) => captured.where.push(a[0]));
+    chain.values = passthrough((a) => captured.values.push(a[0] as Row));
+    chain.set = passthrough((a) => captured.set.push(a[0] as Row));
+    chain.where = passthrough((a) => captured.where.push(a[0] as SQL));
     chain.limit = passthrough();
     chain.for = passthrough((a) => captured.lockModes.push(a[0]));
     chain.innerJoin = passthrough();
     chain.leftJoin = passthrough();
     chain.from = passthrough();
     chain.returning = passthrough();
-    chain.onConflictDoNothing = passthrough((a) => captured.onConflict.push(a[0]));
-    chain.then = (onF: any, onR: any) => Promise.resolve(result).then(onF, onR);
+    chain.onConflictDoNothing = passthrough((a) => captured.onConflict.push(a[0] as Row));
+    chain.then = (onF?: (value: unknown) => unknown, onR?: (reason: unknown) => unknown) => Promise.resolve(result).then(onF, onR);
     return chain;
   }
 
@@ -144,7 +149,7 @@ describe('BevelOAuthProvider', () => {
   it('authorize signs the request into state and redirects to /connect', async () => {
     const { provider } = makeProvider();
     const redirect = vi.fn();
-    const res: any = { redirect };
+    const res = { redirect } as unknown as Response;
 
     await provider.authorize(
       CLIENT,
@@ -353,7 +358,7 @@ describe('BevelOAuthProvider', () => {
     expect(captured.values[0]).toMatchObject({ connectionId: 'conn-1' });
     // The liveness check is a read of THAT connection, live rows only…
     // (three reads: the token, its connection, and the client's lock)
-    expect((db as any).select).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(db.select)).toHaveBeenCalledTimes(3);
     expect(render(captured.where[1])).toMatchObject({ params: ['conn-1'] });
     expect(render(captured.where[1]).sql).toMatch(/"agent_connections"."revoked_at" is null/);
     // …and the use is stamped separately, off the refresh's own path: the
@@ -692,12 +697,12 @@ describe('BevelOAuthProvider', () => {
   it('revokeByAccessToken revokes our own bearers and no-ops on foreign shapes', async () => {
     const { provider, db } = makeProvider([undefined /* revoke update */]);
     await provider.revokeByAccessToken('bevel-mcp_live');
-    expect((db as any).update).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(db.update)).toHaveBeenCalledTimes(1);
 
     const foreign = makeProvider([]);
     await foreign.provider.revokeByAccessToken('bevel_connectionkey'); // connection key
     await foreign.provider.revokeByAccessToken('eyJhbGciOiJIUzI1NiJ9.x.y'); // JWT
-    expect((foreign.db as any).update).not.toHaveBeenCalled();
+    expect(vi.mocked(foreign.db.update)).not.toHaveBeenCalled();
   });
 
   it('registerClient refuses a confidential client when no encryption key is configured', async () => {
@@ -707,13 +712,13 @@ describe('BevelOAuthProvider', () => {
         ...CLIENT,
         token_endpoint_auth_method: 'client_secret_post',
         client_secret: 'shhh',
-      } as any),
+      } as never),
     ).rejects.toThrow(/encryption key/i);
   });
 
   it('registerClient stores a public client and never persists a plaintext secret in metadata', async () => {
     const { provider, captured } = makeProvider([undefined /* insert */]);
-    const returned = await provider.clientsStore.registerClient!({ ...CLIENT } as any);
+    const returned = await provider.clientsStore.registerClient!({ ...CLIENT } as never);
     expect(returned).toMatchObject({ client_id: 'client-1' });
     expect(captured.values[0].clientSecretEncrypted).toBeNull();
     expect(JSON.stringify(captured.values[0].metadata)).not.toContain('client_secret');

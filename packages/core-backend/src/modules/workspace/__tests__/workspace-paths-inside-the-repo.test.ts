@@ -18,6 +18,7 @@ import type { IAdminAccessService } from '../../admin/index.js';
 import type { ICreatorAccess } from '../../access-model/index.js';
 import { createWorkspaceRoutes } from '../workspace.routes.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 
 /**
@@ -53,11 +54,11 @@ interface Harness {
 
 async function makeHarness(): Promise<Harness> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'paths-inside-repo-'));
-  const workspaceId = workspaceIdForBranch('feature-paths');
+  const workspaceId = workspaceIdForBranch(primaryBranch('main'));
   const workspaceDir = path.join(root, workspaceId);
   // The inner `.git` lets the service accept the workspace without cloning.
   await fs.mkdir(path.join(workspaceDir, KB, '.git'), { recursive: true });
-  const workspaceService = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB }), realDisk());
+  const workspaceService = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB, branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } }), realDisk());
   await workspaceService.getWorkspacePath(workspaceId);
 
   const asked: string[] = [];
@@ -74,6 +75,8 @@ async function makeHarness(): Promise<Harness> {
     // Each file of a zipped folder is judged too; this suite is about where
     // the FOLDER is placed, so the files all pass.
     canDownloadBatch: async (_w: string, _e: string, paths: string[]) => new Map(paths.map((p) => [p, true])),
+    // No folder or file here has access rules of its own.
+    rulesUnder: async () => [],
   } as unknown as IAccessControl;
 
   const locked: string[] = [];
@@ -91,10 +94,7 @@ async function makeHarness(): Promise<Harness> {
     commitChanges: vi.fn(async () => null),
   } as unknown as IVersionControlService;
 
-  const stubCreatorAccess: ICreatorAccess = {
-    planForCreate: async () => null,
-    noteAccessFileWritten: () => {},
-  } as unknown as ICreatorAccess;
+  const stubCreatorAccess: ICreatorAccess = { grantForCreate: async () => {} };
 
   const app = express();
   app.use(express.json());
@@ -110,7 +110,7 @@ async function makeHarness(): Promise<Harness> {
       versionControlService,
       { emit: vi.fn() } as unknown as VersionControlEventBus,
       accessControl,
-      testKbContext({ kbDirName: KB }),
+      testKbContext({ kbDirName: KB, branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } }),
       stubCreatorAccess,
       { isAdmin: async () => false } as unknown as IAdminAccessService,
       realDisk(),
@@ -441,9 +441,12 @@ describe('no code path outside the normaliser resolves a workspace path', () => 
     // is deliberately not matched; neither is a COMMENT that quotes the shape,
     // which both files do when they explain why there is only one left.
     const isComment = (line: string) => /^\s*(\/\/|\*|\/\*)/.test(line);
+    // Not a workspace path: the folder beside the workspaces root where a
+    // person's staged files are kept (89a210ce6), named once at construction.
+    const isStagedFilesRoot = (line: string) => /\bstagedFilesRoot\b[^=]*=\s*path\.resolve\(\s*workspacesRoot\s*,\s*'\.\.'\s*,\s*'staged-files'\s*\)/.test(line);
     const hits = lines
       .map((line, i) => ({ line, n: i + 1 }))
-      .filter(({ line }) => !isComment(line) && /path\.resolve\(\s*(workspaceDir|wsDir|workspacesRoot)\s*,/.test(line));
+      .filter(({ line }) => !isComment(line) && !isStagedFilesRoot(line) && /path\.resolve\(\s*(workspaceDir|wsDir|workspacesRoot)\s*,/.test(line));
 
     expect(hits.map((x) => `${path.basename(file)}:${x.n}`)).toHaveLength(1);
     // …and the one that is left is inside the designated helper.

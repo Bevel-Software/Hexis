@@ -722,7 +722,7 @@ describe('McpService — agent instructions', () => {
     expect(client.getInstructions()).toBe(PLATFORM);
     // The error itself rides along, so a terminal shows its stack.
     expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining('mcp-description.md'),
+      expect.stringContaining('could not read the agent description'),
       expect.objectContaining({ message: 'disk' }),
     );
     // And the four tools carry the fixed line alone — behind the call line,
@@ -777,7 +777,7 @@ describe('McpService — agent instructions', () => {
     const { tools } = await client.listTools();
     for (const name of KB_TOOLS) {
       expect(tools.find((t) => t.name === name)?.description).toContain(`\n\n${TOOL_PREFIX_LINE} Acme.`);
-      expect(tools.find((t) => t.name === name)?.description.startsWith('Call: ')).toBe(true);
+      expect(tools.find((t) => t.name === name)?.description?.startsWith('Call: ')).toBe(true);
     }
   });
 });
@@ -1036,7 +1036,7 @@ describe('McpService — the Audit log records what an agent calls', () => {
     expect(prompts.map((p) => p.name)).toEqual(['onboard', 'rfi']);
 
     const got = await client.getPrompt({ name: 'rfi' });
-    const text = got.messages[0].content.text as string;
+    const text = (got.messages[0].content as { type: 'text'; text: string }).text as string;
     expect(text).toContain('Answer the RFI.');
     expect(text).not.toContain('unmerged');
 
@@ -1049,7 +1049,7 @@ describe('McpService — the Audit log records what an agent calls', () => {
   it('offers the platform onboard prompt, pointing at the guide section, while no skill takes its name', async () => {
     const client = await setup();
     const got = await client.getPrompt({ name: 'onboard' });
-    expect(got.messages[0].content.text).toContain('get_agent_guide({ body: { section: "onboarding" } })');
+    expect((got.messages[0].content as { type: 'text'; text: string }).text).toContain('get_agent_guide({ body: { section: "onboarding" } })');
   });
 
   it("serves a workspace's own onboard skill in the platform prompt's place, and never the platform text when reading it fails", async () => {

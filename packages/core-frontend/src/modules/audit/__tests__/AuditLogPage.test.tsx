@@ -105,9 +105,6 @@ function renderPage(opts: { isAdmin?: boolean; me?: typeof ALICE } = {}) {
             lastSeen: null,
             markSeen: () => {},
             refresh: () => {},
-            rolesConfigCorrupted: false,
-            rolesConfigErrors: [],
-            runRolesRecovery: async () => {},
           }}
         >
           <AuditLogPage />

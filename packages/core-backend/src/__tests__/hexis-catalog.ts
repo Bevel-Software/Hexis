@@ -1,12 +1,12 @@
-import express from 'express';
+import express, { type RequestHandler } from 'express';
 import { codeModeMetaTools } from '@bevel-software/platform-mcp-core';
 import { testKbContext } from './kb-context.js';
 import { EXTERNAL_KB_MANUAL_NAME, registerToolManualsTools } from '../modules/tool-manuals/index.js';
 import { ToolRegistry, guideFirstDescription, type UtcpTool } from '../modules/tool-registry/index.js';
-import type { ToolAuth } from '../modules/tool-auth/index.js';
 import { RipgrepPatternMatcher, ToolDescriptionNotes } from '../modules/workspace/index.js';
 import { registerPluginsTools } from '../modules/plugins/index.js';
 import { registerSkillsTools } from '../modules/skills/index.js';
+import { registerSpacesTools } from '../modules/spaces/index.js';
 import { agentGuideSections, registerAgentGuideTool } from '../modules/agent-guide/index.js';
 import {
   RoutineWritePolicyService,
@@ -69,7 +69,7 @@ export async function hexisCatalog(
 ): Promise<{ internal: UtcpTool[]; external: UtcpTool[]; metaTools: ReturnType<typeof servedMetaTools> }> {
   const registry = new ToolRegistry();
   const router = express.Router();
-  const toolAuth = ((_req, _res, next) => next()) as unknown as ToolAuth;
+  const toolAuth = ((_req, _res, next) => next()) satisfies RequestHandler;
   const toolHandler = createToolHandlerFactory(unused());
   const kb = testKbContext();
   const gate = { recoveryBotEmail: 'bot@x', hooks: new VersionControlHooks(), notes: new ToolDescriptionNotes() };
@@ -97,21 +97,28 @@ export async function hexisCatalog(
     unused(),
     // The guide reader, not needed to build defs; then the download store,
     // mounted on the same terms as the upload one.
-    undefined,
     unused(),
     // Starter packs and the tree walk, not needed; then the grep matcher,
     // mounted on the same terms (it spawns no worker until a search runs).
     undefined,
     undefined,
     new RipgrepPatternMatcher(),
+    // The space directory and the node kinds, not needed; then the access
+    // tools, mounted on the same terms as the stores above.
+    undefined,
+    undefined,
+    unused(),
   );
   registerVersionControlTools(registry, router, toolAuth, toolHandler, kb, async () => true, { canRead: async () => true, canReadAtRef: async () => true, canReadBatch: async () => new Map(), canReadBatchAtRef: async () => new Map(), canWrite: async () => true } as never, { recoveryBotEmail: 'recovery@x', hooks: { runAgentRead: async () => undefined }, notes: { onChange: () => undefined } } as never);
   registerPluginsTools(registry, kb);
+  registerSpacesTools(registry, router, toolAuth, toolHandler, { spaces: unused(), mayManage: async () => true, kbDirName: kb.kbDirName, publicFrontendUrl: 'https://kb.example' });
   registerSkillsTools(registry, router, toolAuth, toolHandler, skills);
   registerToolManualsTools(registry, router, toolAuth, toolHandler, emptyManuals, {
     publicFrontendUrl: 'https://kb.example',
     accessControl: unused(),
     variableStatus: unused(),
+    places: unused(),
+    plugins: { catalog: async () => [] },
     kb,
   });
   // `open_page`, on the file tools' router with `read_file`'s own read, as the

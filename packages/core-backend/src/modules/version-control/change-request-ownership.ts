@@ -25,7 +25,7 @@ export interface ChangeRequestOwnership {
 }
 
 /** What the access layer answers for the changed paths of a request, or null when it cannot. */
-export type EligibleHoldersAtRef = Awaited<ReturnType<IAccessControl['eligibleWritersForPathsAtRef']>>;
+export type EligibleHoldersAtRef = Awaited<ReturnType<IAccessControl['eligibleWritersForPaths']>> | null;
 
 /**
  * The open's word on the owners of the changed paths. A path with no owner is

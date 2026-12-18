@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { NotDirectoryError, PermissionError } from '@mastra/core/workspace';
-import { accessSourceOf, hasAccessFrontmatterExtension, parseOwnAccessEntries } from '../access-model/index.js';
 import type { DraftStore } from './draft-store.js';
+import { StoredFileError, storedFileOf } from '../file-storage/index.js';
 import { gitBlobSha, objectFormatOf } from '../../shared/git-blob-sha.js';
 import type { StoreReadFiles } from './workspace.service.js';
 import type { StoreReadFilesystem } from './store-read-filesystem.js';
@@ -15,8 +15,7 @@ export interface DraftSaveRecord {
   readonly authorName: string;
   /** The person behind the author, when the author is a bot. */
   readonly madeBy?: { name: string; email: string };
-  readonly touchesAccess: boolean;
-  /** What the file held when it was saved, as a content id; null when no file was there (`draft_saves.base_blob_id`). */
+  /** What the file held when it was saved, as a content id; null when no file was there (`change_queue_items.base_blob_id`). */
   readonly baseBlobId: string | null;
 }
 
@@ -56,8 +55,14 @@ export interface DraftWriteDeps {
   readonly saves: DraftSaveSink;
   /** Absent, no change is noted for review (a harness about the saves alone). */
   readonly review?: DraftReviewSink;
-  /** The plugins root, for which files are an access source (`accessSourceOf`). */
-  readonly pluginsDir: string;
+  /**
+   * What a save of `bytes` at a path (from the repository's root) holds in
+   * the repository: the address of the file, when the deployment's file
+   * storage took it (D15), else the bytes. `before` is what the repository
+   * holds there now. Absent: always the bytes. `movedFrom`: `bytes` are an
+   * address, moved here from that path by the same change.
+   */
+  readonly stored?: (workspaceId: string, repositoryPath: string, bytes: Buffer, before: Buffer | null, movedFrom?: string) => Promise<Buffer>;
 }
 
 /** The one draft a writer writes to. */
@@ -86,6 +91,8 @@ export interface DraftChange {
 }
 
 export interface DraftAuthor {
+  /** The account's id, kept beside a change to the nodes. Absent, or no account's: the change names nobody there. */
+  readonly id?: string;
   readonly email: string;
   readonly name: string;
   /** The person behind the author, when the author is a bot acting through their connection. */
@@ -98,7 +105,7 @@ export interface DraftAuthor {
  * spelling, so no writer names a bot and drops the person.
  */
 export function draftAuthorOf(user: DraftAuthor): DraftAuthor {
-  return { email: user.email, name: user.name, ...(user.madeBy ? { madeBy: user.madeBy } : {}) };
+  return { ...(user.id ? { id: user.id } : {}), email: user.email, name: user.name, ...(user.madeBy ? { madeBy: user.madeBy } : {}) };
 }
 
 export const FILE_MODE = '100644';
@@ -106,7 +113,7 @@ export const EXECUTABLE_MODE = '100755';
 
 /**
  * Writes to a draft with no checkout: a change puts its content in the store
- * and records the file's save in the database (`draft_saves`) as its author;
+ * and records the file's save in the database (the change queue) as its author;
  * nothing is written to a disk and no folder is made. Every file of one
  * `record` is recorded together, so a change of several files (a move) never
  * half-lands. The bundler later commits the draft's saves, one commit per
@@ -148,7 +155,14 @@ export class DraftWriter {
     const entry = await files.lstatOrNull(abs);
     if (entry === null) return { kind: null, bytes: null, mode: null };
     if (entry.isDirectory()) return { kind: 'dir', bytes: null, mode: null };
-    return { kind: 'file', bytes: await files.readBytes(abs), mode: await files.modeOf(abs) };
+    // As the repository holds them: a save is made over these, and a move takes them along as they are.
+    return { kind: 'file', bytes: await files.keptBytes(abs), mode: await files.modeOf(abs) };
+  }
+
+  /** What a reader is shown for the file at `abs`, whose `bytes` are as {@link at} answers them: the file itself, where they are its address. */
+  async shown(abs: string, bytes: Buffer | null): Promise<Buffer | null> {
+    if (bytes === null || storedFileOf(bytes) === null) return bytes;
+    return (await this.place.read.files()).readBytes(abs);
   }
 
   /** Refuse `abs` when a file stands where one of its folders would be: nothing is below a file, as on a disk (`ENOTDIR`). */
@@ -191,7 +205,7 @@ export class DraftWriter {
     const out: DraftChange[] = [];
     for (const file of entry.isDirectory() ? await this.filesBelow(abs) : [abs]) {
       const at = await files.lstatOrNull(file);
-      out.push({ abs: file, bytes: null, mode: null, before: at?.isFile() ? await files.readBytes(file) : null });
+      out.push({ abs: file, bytes: null, mode: null, before: at?.isFile() ? await files.keptBytes(file) : null });
     }
     return out;
   }
@@ -212,7 +226,7 @@ export class DraftWriter {
     for (const change of changes) {
       const key = this.keyOf(change.abs, change.abs);
       if (wantPrior(key) && !priors.has(key)) priors.set(key, await this.deps.saves.saveAt(workspaceId, key));
-      const blobId = change.bytes === null ? null : await this.deps.store.putContent(change.bytes);
+      const blobId = change.bytes === null ? null : await this.deps.store.putContent(await this.kept(key, change.bytes, change.before, changes));
       // What the save was made over. Its id is worked out here where the new content's id says which
       // hash the repository uses; a removal has none to say it, so the repository is asked (the content is in it already).
       const baseBlobId =
@@ -230,7 +244,6 @@ export class DraftWriter {
         authorEmail: author.email,
         authorName: author.name,
         ...(author.madeBy ? { madeBy: author.madeBy } : {}),
-        touchesAccess: this.touchesAccess(key, change.before, change.bytes),
         baseBlobId,
       });
     }
@@ -252,29 +265,28 @@ export class DraftWriter {
     return priors;
   }
 
+  /**
+   * What the repository holds for a save of `bytes` at `key`: the bytes, or
+   * the address of the file when the file storage took it. An address is
+   * saved only where it is there already, unchanged, or where the same
+   * change takes it away elsewhere (a move): one written by hand could name
+   * a file its writer may not read.
+   */
+  private async kept(key: string, bytes: Buffer, before: Buffer | null, changes: ReadonlyArray<DraftChange>): Promise<Buffer> {
+    if (storedFileOf(bytes)) {
+      if (before?.equals(bytes)) return bytes;
+      // A move: `stored` says what the file is at its new place (one of that space, when it changes space).
+      const from = changes.find((other) => other.bytes === null && other.before?.equals(bytes));
+      if (from) return this.deps.stored ? this.deps.stored(this.place.workspaceId, key, bytes, before, this.keyOf(from.abs, from.abs)) : bytes;
+      throw new StoredFileError(`"${key}" would hold the address of a stored file, which only Hexis writes. Copy the file itself.`, 400, 'stored-file-address');
+    }
+    return this.deps.stored ? this.deps.stored(this.place.workspaceId, key, bytes, before) : bytes;
+  }
+
   /** Put back `key`'s earlier save, or none (the commit holds the file as it was). */
   async restore(key: string, prior: DraftSaveRecord | null): Promise<void> {
     const { workspaceId, branch } = this.place;
     if (prior === null) await this.deps.saves.forget(workspaceId, key);
     else await this.deps.saves.recordMany([{ ...prior, workspaceId, branch }]);
-  }
-
-  /**
-   * Whether a save of `key` changed the access rules: a rules file, or a
-   * file whose own frontmatter carries rules before or after the save (or
-   * cannot be read for them, which is taken as yes).
-   */
-  private touchesAccess(key: string, before: Buffer | null, after: Buffer | null): boolean {
-    if (accessSourceOf(key, this.deps.pluginsDir) !== null) return true;
-    if (!hasAccessFrontmatterExtension(key)) return false;
-    return [before, after].some((bytes) => bytes !== null && carriesRules(bytes.toString('utf-8')));
-  }
-}
-
-function carriesRules(text: string): boolean {
-  try {
-    return parseOwnAccessEntries(text) !== null;
-  } catch {
-    return true;
   }
 }

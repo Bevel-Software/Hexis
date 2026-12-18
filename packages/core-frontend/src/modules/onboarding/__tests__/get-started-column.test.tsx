@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useEffect } from 'react';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
@@ -8,6 +9,8 @@ import { AuthContext } from '../../auth/state/auth.context';
 import { authValue } from '../../library/__tests__/auth-harness';
 import { AdminContext, type AdminContextValue } from '../../admin/state/admin.context';
 import { WorkspaceContext } from '../../workspace/state/workspace.context';
+import { SpacesContext, type SpacesState } from '../../spaces';
+import { configureSpaces, firstSpaces, spaceFixture } from '../../../__tests__/space-addresses';
 import { makeWorkspaceFixture } from '../../workspace/__tests__/testFixtures';
 import { GetStartedColumn } from '../components/GetStartedColumn';
 import { InviteDialogProvider } from '../state/invite-dialog';
@@ -153,7 +156,7 @@ function plugin(folder: string): PluginSummary {
     writers: { roles: [], users: [] },
     readers: { roles: [], users: [], restricted: false },
     hasRequested: false,
-    requestNumber: null,
+    requestId: null,
   };
 }
 
@@ -165,9 +168,6 @@ function adminValue(isAdmin: boolean): AdminContextValue {
     lastSeen: null,
     markSeen: () => {},
     refresh: () => {},
-    rolesConfigCorrupted: false,
-    rolesConfigErrors: [],
-    runRolesRecovery: async () => {},
   };
 }
 
@@ -201,10 +201,16 @@ type MountOptions = {
   withPalette?: boolean;
   /** The branch on screen; the default one (the test setup's) unless a test is about a draft. */
   workspaceBranch?: string | null;
+  /**
+   * The spaces the provider says. A deployment older than spaces, read, unless
+   * said: its first repository's knowledge folder is a Knowledge space, which
+   * is where New page writes on a page of no space (864690236).
+   */
+  spaces?: Partial<SpacesState>;
 };
 
 /** The default branch the test setup pins: where a starter pack lands. */
-const DEFAULT_BRANCH = 'target-company-state';
+const DEFAULT_BRANCH = primaryBranch('target-company-state');
 
 /** The column in every context it reads; `rerender` it to move the app's state under it. */
 function columnUi({
@@ -212,10 +218,11 @@ function columnUi({
   onboardingDone = false,
   files = STARTER_TREE,
   openFilePath = null as string | null,
-  route = '/workspace',
+  route = '/knowledge',
   createFile = async () => {},
   withPalette = false,
   workspaceBranch = DEFAULT_BRANCH,
+  spaces = {},
 }: MountOptions = {}) {
   const auth = authValue({ user: sessionUser(onboardingDone) });
   const ui = (
@@ -231,12 +238,16 @@ function columnUi({
               workspaceBranch,
             })}
           >
-            <InviteDialogProvider>
-              {withPalette && <SearchPalette compact />}
-              <GetStartedColumn />
-              <LocationProbe />
-              <NavigateHandle />
-            </InviteDialogProvider>
+            <SpacesContext.Provider
+              value={{ spaces: firstSpaces(), mayManage: false, loading: false, known: true, refresh: async () => {}, put: () => {}, ...spaces }}
+            >
+              <InviteDialogProvider>
+                {withPalette && <SearchPalette compact />}
+                <GetStartedColumn />
+                <LocationProbe />
+                <NavigateHandle />
+              </InviteDialogProvider>
+            </SpacesContext.Provider>
           </WorkspaceContext.Provider>
         </AdminContext.Provider>
       </AuthContext.Provider>
@@ -451,13 +462,13 @@ describe('GetStartedColumn: what a member sees', () => {
   // Mid-switch, the URL names the destination branch while the workspace on
   // screen (and `createFile`) is still the branch being left; a page made in
   // that gap would land on the old branch and open on the new one, nowhere.
+  // The column reads where a page goes from `useCreatePage` (864690236), which
+  // names no place until the workspace on screen is the branch the address
+  // names: the step offers no New page meanwhile, rather than one that refuses.
   it('"New page" creates nothing while the workspace on screen is not the branch the URL names', async () => {
     const createFile = vi.fn(async () => {});
-    await mount({ createFile, route: '/workspace/alice%2Fdraft' });
-    await userEvent.click(within(row('Write your first page')!).getByRole('button', { name: 'New page' }));
-    expect(await within(row('Write your first page')!).findByRole('alert')).toHaveTextContent(
-      'Couldn’t create the page: the workspace is still loading.',
-    );
+    await mount({ createFile, route: '/knowledge/KnowledgeBase?draft=alice%2Fdraft' });
+    expect(screen.queryByRole('button', { name: 'New page' })).toBeNull();
     expect(createFile).not.toHaveBeenCalled();
     expect(openWorkspacePathMock).not.toHaveBeenCalled();
   });
@@ -482,7 +493,7 @@ describe('GetStartedColumn: what a member sees', () => {
     await settleRecheck();
     expect(row('Write your first page')).toBeNull();
     // A switch away and back lifts it: the branch is asked about afresh.
-    rerender(columnUi({ createFile, files: later, workspaceBranch: 'alice/draft' }));
+    rerender(columnUi({ createFile, files: later, workspaceBranch: primaryBranch('alice/draft') }));
     await settle();
     rerender(columnUi({ createFile, files: later }));
     await settle();
@@ -676,7 +687,7 @@ describe('GetStartedColumn: where New page writes', () => {
       return real(ws, paths, verb);
     });
     // The other protected branch: a draft asks about reading instead.
-    rerender(columnUi({ createFile, files: FOLDERS_TREE, workspaceBranch: 'current-company-state' }));
+    rerender(columnUi({ createFile, files: FOLDERS_TREE, workspaceBranch: primaryBranch('current-company-state') }));
     await userEvent.click(newPage());
     await settle();
     // The answer on hand still says Sales, but it was for the other branch: nothing is written yet.
@@ -692,7 +703,7 @@ describe('GetStartedColumn: where New page writes', () => {
     // reader's write, as the server's read-before-write gate does.
     access.writable = new Set();
     const createFile = vi.fn(async () => {});
-    await mount({ createFile, files: FOLDERS_TREE, workspaceBranch: 'alice/draft' });
+    await mount({ createFile, files: FOLDERS_TREE, workspaceBranch: primaryBranch('alice/draft') });
     await userEvent.click(newPage());
     expect(createFile).toHaveBeenCalledWith(`${KB}/KnowledgeBase/Untitled.md`, '# Untitled\n\n', { ifAbsent: true });
     expect(access.batch.mock.calls[0]![1]).toContain('KnowledgeBase');
@@ -706,7 +717,7 @@ describe('GetStartedColumn: where New page writes', () => {
     access.writable = new Set();
     access.readable = new Set(['KnowledgeBase/Sales', 'KnowledgeBase/Support']);
     const createFile = vi.fn(async () => {});
-    await mount({ createFile, files: FOLDERS_TREE, workspaceBranch: 'alice/draft' });
+    await mount({ createFile, files: FOLDERS_TREE, workspaceBranch: primaryBranch('alice/draft') });
     await userEvent.click(newPage());
     expect(createFile).toHaveBeenCalledWith(`${SALES}/Untitled.md`, '# Untitled\n\n', { ifAbsent: true });
     expect(createFile).toHaveBeenCalledTimes(1);
@@ -716,7 +727,7 @@ describe('GetStartedColumn: where New page writes', () => {
   it('on a draft branch prefers the folder of the page on screen when they may read it', async () => {
     access.readable = new Set(['KnowledgeBase/Sales', 'KnowledgeBase/Support']);
     const createFile = vi.fn(async () => {});
-    await mount({ createFile, files: FOLDERS_TREE, workspaceBranch: 'alice/draft', openFilePath: `${SUPPORT}/FAQ.md` });
+    await mount({ createFile, files: FOLDERS_TREE, workspaceBranch: primaryBranch('alice/draft'), openFilePath: `${SUPPORT}/FAQ.md` });
     await userEvent.click(newPage());
     expect(createFile).toHaveBeenCalledWith(`${SUPPORT}/Untitled.md`, '# Untitled\n\n', { ifAbsent: true });
   });
@@ -725,14 +736,14 @@ describe('GetStartedColumn: where New page writes', () => {
   // Knowledge; a click was refused and the step vanished.
   it('on a draft branch leaves the step out for someone who may read no Knowledge folder', async () => {
     access.readable = new Set();
-    await mount({ files: FOLDERS_TREE, workspaceBranch: 'alice/draft' });
+    await mount({ files: FOLDERS_TREE, workspaceBranch: primaryBranch('alice/draft') });
     await screen.findByRole('complementary', { name: 'Get set up' });
     expect(row(STEP)).toBeNull();
     expect(screen.getByText('1 of 4')).toBeInTheDocument();
   });
 
   it('on a draft branch offers nothing when the tree shows no Knowledge folder, asking nothing', async () => {
-    await mount({ files: [`${KB}/Skills/.gitkeep`], workspaceBranch: 'alice/draft' });
+    await mount({ files: [`${KB}/Skills/.gitkeep`], workspaceBranch: primaryBranch('alice/draft') });
     await screen.findByRole('complementary', { name: 'Get set up' });
     expect(row(STEP)).toBeNull();
     expect(access.batch).not.toHaveBeenCalled();
@@ -757,7 +768,7 @@ describe('GetStartedColumn: where New page writes', () => {
     const { rerender } = await mount({ createFile, files: FOLDERS_TREE });
     await userEvent.click(newPage());
     await settle();
-    rerender(columnUi({ createFile, files: FOLDERS_TREE, workspaceBranch: 'current-company-state' }));
+    rerender(columnUi({ createFile, files: FOLDERS_TREE, workspaceBranch: primaryBranch('current-company-state') }));
     await act(async () => release());
     await settle();
     // The withdrawal was for the branch left behind: the one on screen keeps New page…
@@ -1011,20 +1022,32 @@ describe('GetStartedColumn: a connected agent', () => {
    * pack's pages — placeholders until someone fills one in — do not count as
    * the first page.
    */
+  /**
+   * A pack lands in spaces of its own (D126): its pages are not in the tree
+   * on screen, and whether anyone wrote a page in its Knowledge space is the
+   * server's answer (`chosenPack.written`).
+   */
   describe('after a starter pack', () => {
-    const SALES_PAGES = [`${KB}/KnowledgeBase/Customers.md`, `${KB}/KnowledgeBase/Pricing.md`];
+    const SALES_PAGES = ['Sales/Customers.md', 'Sales/Pricing.md'];
     const SALES_PROMPT = 'Using our Hexis knowledge base, fill in the Customers page.';
-    const chosen = (starterPages: string[]): StarterPacksAnswer => ({
+    const chosen = (written: boolean, space: string | null = 'Sales'): StarterPacksAnswer => ({
       offered: false,
       chosen: 'sales',
       packs: [],
-      chosenPack: { id: 'sales', name: 'Sales', firstPagePrompt: `${SALES_PROMPT}\n`, starterPages },
+      chosenPack: {
+        id: 'sales',
+        name: 'Sales',
+        firstPagePrompt: `${SALES_PROMPT}\n`,
+        space,
+        starterPages: space === null ? [] : written ? [SALES_PAGES[1]!] : SALES_PAGES,
+        written,
+      },
     });
 
     it("asks the agent with the pack's prompt", async () => {
       fetchAgentConnectionMock.mockResolvedValue({ connected: true, client: 'Claude', kind: 'agent' });
-      fetchStarterPacksMock.mockResolvedValue(chosen(SALES_PAGES));
-      await mount({ files: [...STARTER_TREE, ...SALES_PAGES] });
+      fetchStarterPacksMock.mockResolvedValue(chosen(false));
+      await mount();
       const page = row('Write your first page')!;
       await waitFor(() =>
         expect(within(page).getByRole('link', { name: 'Ask Claude to write it' })).toHaveAttribute(
@@ -1038,19 +1061,32 @@ describe('GetStartedColumn: a connected agent', () => {
       );
     });
 
-    it("leaves the step open while the pack's pages are untouched, and ticks it once one is filled in", async () => {
-      fetchStarterPacksMock.mockResolvedValue(chosen(SALES_PAGES));
-      const files = [...STARTER_TREE, ...SALES_PAGES];
-      const { rerender } = await mount({ files });
+    it('leaves the step open while nobody wrote in the pack\'s space, and ticks it from the server\'s answer once somebody did', async () => {
+      fetchStarterPacksMock.mockResolvedValue(chosen(false));
+      const { rerender } = await mount();
       await waitFor(() => expect(fetchStarterPacksMock).toHaveBeenCalledTimes(1));
       expect(isDone('Write your first page')).toBe(false);
 
       // Somebody fills in Customers: the tree is fetched again, and the
-      // server no longer lists the page as a placeholder.
-      fetchStarterPacksMock.mockResolvedValue(chosen([SALES_PAGES[1]!]));
-      rerender(columnUi({ files }));
+      // server says the pack's space has a written page.
+      fetchStarterPacksMock.mockResolvedValue(chosen(true));
+      rerender(columnUi({ files: [...STARTER_TREE] }));
       await waitFor(() => expect(isDone('Write your first page')).toBe(true));
       expect(fetchStarterPacksMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('ticks at once when the server already says the pack\'s space has a written page, whatever the tree on screen holds', async () => {
+      fetchStarterPacksMock.mockResolvedValue(chosen(true));
+      await mount();
+      await waitFor(() => expect(isDone('Write your first page')).toBe(true));
+    });
+
+    it("judges a pack with a space by the server alone: a page in the first repository's folder does not tick it", async () => {
+      fetchStarterPacksMock.mockResolvedValue(chosen(false));
+      await mount({ files: [...STARTER_TREE, `${KB}/KnowledgeBase/Ours.md`] });
+      await waitFor(() => expect(fetchStarterPacksMock).toHaveBeenCalled());
+      await act(async () => {});
+      expect(isDone('Write your first page')).toBe(false);
     });
 
     it('keeps the generic prompt when the team skipped', async () => {
@@ -1062,43 +1098,46 @@ describe('GetStartedColumn: a connected agent', () => {
       expect(ask).toHaveAttribute('href', claudePromptUrl(FIRST_PAGE_PROMPT));
     });
 
-    it('does not tick the step before the answer is in: untouched pack pages are not a first page', async () => {
+    it('does not tick the step before the answer is in', async () => {
       let answer!: (a: StarterPacksAnswer) => void;
       fetchStarterPacksMock.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
-      await mount({ files: [...STARTER_TREE, ...SALES_PAGES] });
+      await mount();
       await waitFor(() => expect(fetchStarterPacksMock).toHaveBeenCalled());
       expect(isDone('Write your first page')).toBe(false);
-      answer(chosen(SALES_PAGES));
-      // Still open: both pages are placeholders. Filling one in would tick it.
+      answer(chosen(false));
+      // Still open: nobody wrote in the pack's space.
       await act(async () => {});
       expect(isDone('Write your first page')).toBe(false);
     });
 
-    it('reads the tree alone on a draft branch, where the default branch’s placeholders do not apply', async () => {
-      fetchStarterPacksMock.mockResolvedValue(chosen(SALES_PAGES));
-      await mount({ files: [...STARTER_TREE, ...SALES_PAGES], workspaceBranch: 'alice/draft' });
-      await waitFor(() => expect(fetchStarterPacksMock).toHaveBeenCalled());
+    it('asks no more once the pack\'s space is gone: the step reads the tree on screen', async () => {
+      fetchStarterPacksMock.mockResolvedValue(chosen(false, null));
+      const { rerender } = await mount();
+      await waitFor(() => expect(fetchStarterPacksMock).toHaveBeenCalledTimes(1));
+      expect(isDone('Write your first page')).toBe(false);
+      rerender(columnUi({ files: [...STARTER_TREE, `${KB}/KnowledgeBase/Ours.md`] }));
       await waitFor(() => expect(isDone('Write your first page')).toBe(true));
+      expect(fetchStarterPacksMock).toHaveBeenCalledTimes(1);
     });
 
     it('asks again for a tree change that lands while the previous answer is still on its way', async () => {
       const resolvers: ((a: StarterPacksAnswer) => void)[] = [];
       fetchStarterPacksMock.mockImplementation(() => new Promise((resolve) => resolvers.push(resolve)));
-      const files = [...STARTER_TREE, ...SALES_PAGES];
+      const files = [...STARTER_TREE];
       const { rerender } = await mount({ files });
       await waitFor(() => expect(resolvers).toHaveLength(1));
-      resolvers[0]!(chosen(SALES_PAGES));
+      resolvers[0]!(chosen(false));
       await waitFor(() => expect(isDone('Write your first page')).toBe(false));
 
       // Two tree changes in a row: the first starts a request, the second
       // lands while it is out. One more request follows, and it is that one
-      // which reports the page filled in.
+      // which reports the page written.
       rerender(columnUi({ files: [...files] }));
       await waitFor(() => expect(resolvers).toHaveLength(2));
       rerender(columnUi({ files: [...files] }));
-      resolvers[1]!(chosen(SALES_PAGES));
+      resolvers[1]!(chosen(false));
       await waitFor(() => expect(resolvers).toHaveLength(3));
-      resolvers[2]!(chosen([SALES_PAGES[1]!]));
+      resolvers[2]!(chosen(true));
       await waitFor(() => expect(isDone('Write your first page')).toBe(true));
     });
   });
@@ -1188,11 +1227,12 @@ describe('GetStartedColumn: a connected agent', () => {
 });
 
 describe('GetStartedColumn: what an admin sees', () => {
-  it('lists all eight steps, storage already done', async () => {
+  // Nobody chooses where the knowledge lives any more (D127): that step is gone.
+  it('lists all seven steps, with no step about where the knowledge lives', async () => {
     await mount({ admin: true });
     await screen.findByRole('complementary', { name: 'Get set up' });
-    expect(screen.getByText('2 of 8')).toBeInTheDocument();
-    expect(isDone('Choose where your knowledge lives')).toBe(true);
+    expect(screen.getByText('1 of 7')).toBeInTheDocument();
+    expect(row('Choose where your knowledge lives')).toBeNull();
     expect(isDone('Create a plugin for your team')).toBe(false);
     expect(isDone('Invite your team')).toBe(false);
   });
@@ -1206,6 +1246,20 @@ describe('GetStartedColumn: what an admin sees', () => {
 
     listPluginsMock.mockResolvedValue([plugin('Plugins/GTM')]);
     await mount({ admin: true });
+    await waitFor(() => expect(isDone('Create a plugin for your team')).toBe(true));
+  });
+
+  // FAULT (old-layout hunt, by space). `isTeamPlugin` (components/GetStartedColumn.tsx:80)
+  // asks `isPersonalPluginDir` of the plugin's folder, which reads a first
+  // segment `Plugins` as the old plugins root. In a new deployment a Skills &
+  // Tools space a person named "Plugins" has catalogue folders `Plugins/<folder>`,
+  // so its team plugin in a folder `personal-finance` reads as a personal
+  // shelf. Rendered: the step stays undone. Same class as F3 and F7.
+  it.fails('ticks the plugin step for a plugin of a space named Plugins in a folder called personal-finance', async () => {
+    const tools = spaceFixture({ id: 'tools', app: 'skills', name: 'Plugins', repositoryKey: 'team-tools', defaultBranch: '~team-tools~main', folder: '' });
+    configureSpaces([tools]);
+    listPluginsMock.mockResolvedValue([plugin('Plugins/personal-finance')]);
+    await mount({ admin: true, spaces: { spaces: [tools] } });
     await waitFor(() => expect(isDone('Create a plugin for your team')).toBe(true));
   });
 
@@ -1270,6 +1324,21 @@ describe('GetStartedColumn: what an admin sees', () => {
 });
 
 /**
+ * A new deployment, which has no Knowledge space (D114, b34e9d7a8): on a page
+ * of no space there is nowhere to write a page, and the column draws without
+ * the step, rather than waiting for an answer nobody asks for.
+ */
+describe('GetStartedColumn: no Knowledge space', () => {
+  it('draws on the Knowledge home without the "Write your first page" step', async () => {
+    await mount({ files: [`${KB}/access.md`], spaces: { spaces: [], known: true } });
+    expect(await screen.findByRole('complementary', { name: 'Get set up' })).toBeInTheDocument();
+    expect(row('Create your workspace')).not.toBeNull();
+    expect(row('Write your first page')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New page' })).toBeNull();
+  });
+});
+
+/**
  * Finishing the list is a moment, not a disappearance: the column says
  * "You're set up" — when the last tick lands, or on arrival for a list that
  * was finished and never celebrated — and goes for good once that is closed.
@@ -1288,9 +1357,9 @@ describe('GetStartedColumn: all done', () => {
     listAccountsMock.mockResolvedValue([account('juan@bevel.software'), account('ana@bevel.software')]);
     fetchAgentConnectionMock.mockResolvedValue({ connected: true, client: 'Claude', kind: 'agent' });
     const everythingBut = { admin: true, onboardingDone: true, openFilePath: GUIDE };
-    // One step short, the settled column shows the seven it has...
+    // One step short, the settled column shows the six it has...
     const { rerender } = await mount(everythingBut);
-    expect(await screen.findByText('7 of 8')).toBeInTheDocument();
+    expect(await screen.findByText('6 of 7')).toBeInTheDocument();
     expect(complete()).toBeNull();
     // ...and the page landing in the tree finishes it.
     rerender(columnUi({ ...everythingBut, files: WITH_PAGE }));

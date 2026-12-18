@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { configureSpaces, firstSpaces } from '../../../../../__tests__/space-addresses';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { getFileRenderer } from '..';
@@ -13,8 +14,14 @@ import { PageLinkHomeContext } from '../htmlToolBridge';
  */
 
 const HtmlRenderer = getFileRenderer('Dashboards/Roadmap.html');
-const PATH = 'knowledge-base/Dashboards/Roadmap.html';
-const AT = '/workspace/main/knowledge-base/Dashboards/Roadmap.html';
+const PATH = 'knowledge-base/KnowledgeBase/Dashboards/Roadmap.html';
+const AT = '/knowledge/KnowledgeBase/Dashboards/Roadmap.html';
+
+// The first spaces are read on `main` here, the branch the workspace is on:
+// an address in this suite says no draft.
+beforeEach(() => {
+  configureSpaces(firstSpaces('main'));
+});
 
 const workspace = { workspaceId: 'main', kbDirName: 'knowledge-base' } as unknown as WorkspaceContextValue;
 const git = { status: { branch: 'main' } } as unknown as GitContextValue;
@@ -69,8 +76,8 @@ describe('a link inside an HTML page', () => {
   it('opens the linked file in a new tab and leaves this tab where it is', async () => {
     const open = stubWindowOpen();
     const { container } = onFilePage(AT);
-    await clickInFrame(container, '../Knowledge/Plan.md');
-    expect(open).toHaveBeenCalledWith('/workspace/main/knowledge-base/Knowledge/Plan.md', '_blank');
+    await clickInFrame(container, '../Team/Plan.md');
+    expect(open).toHaveBeenCalledWith('/knowledge/KnowledgeBase/Team/Plan.md', '_blank');
     expect(screen.getByTestId('location').textContent).toBe(AT);
   });
 
@@ -78,7 +85,7 @@ describe('a link inside an HTML page', () => {
     const open = stubWindowOpen();
     const { container } = onFilePage(`${AT}?fullscreen=1`);
     await clickInFrame(container, 'Board.html#totals');
-    expect(open).toHaveBeenCalledWith('/workspace/main/knowledge-base/Dashboards/Board.html#totals', '_blank');
+    expect(open).toHaveBeenCalledWith('/knowledge/KnowledgeBase/Dashboards/Board.html#totals', '_blank');
     expect(screen.getByTestId('location').textContent).toBe(`${AT}?fullscreen=1`);
   });
 
@@ -88,7 +95,8 @@ describe('a link inside an HTML page', () => {
     const frame = await frameOf(container);
     const post = vi.spyOn(frame.contentWindow!, 'postMessage');
     await clickInFrame(container, 'Roadmap.html#q3');
-    await clickInFrame(container, '/workspace/main/knowledge-base/Dashboards/Roadmap.html#q4');
+    // The page's own address, as a citation writes it.
+    await clickInFrame(container, '/knowledge/KnowledgeBase/Dashboards/Roadmap.html#q4');
     expect(open).not.toHaveBeenCalled();
     expect(post).toHaveBeenCalledWith({ type: 'bevel.jump', hash: '#q3' }, '*');
     expect(post).toHaveBeenCalledWith({ type: 'bevel.jump', hash: '#q4' }, '*');
@@ -140,7 +148,7 @@ describe('a link inside an HTML page', () => {
     const frame = await frameOf(container);
     const post = vi.spyOn(frame.contentWindow!, 'postMessage');
     await clickInFrame(container, 'template.md');
-    expect(open).toHaveBeenCalledWith('/workspace/main/knowledge-base/Skills/report/template.md', '_blank');
+    expect(open).toHaveBeenCalledWith('/skills-and-tools/Skills/report/template.md', '_blank');
     await clickInFrame(container, 'view.html#steps');
     expect(post).toHaveBeenCalledWith({ type: 'bevel.jump', hash: '#steps' }, '*');
     expect(open).toHaveBeenCalledTimes(1);
@@ -160,7 +168,7 @@ describe('a link inside an HTML page', () => {
     await clickInFrame(container, '#q3', true);
     await clickInFrame(container, 'Roadmap.html#q4', true);
     expect(open.mock.calls).toEqual([
-      ['/workspace/main/knowledge-base/Dashboards/Board.html', '_blank'],
+      ['/knowledge/KnowledgeBase/Dashboards/Board.html', '_blank'],
       [`${AT}#q3`, '_blank'],
       [`${AT}#q4`, '_blank'],
     ]);

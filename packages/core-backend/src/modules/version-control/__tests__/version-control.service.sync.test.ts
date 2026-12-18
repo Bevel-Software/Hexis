@@ -7,7 +7,6 @@ import type { IChangeRequestReviewService } from '../change-request-review/chang
 import type { WorkspaceService } from '../../workspace/workspace.service.js';
 import type { IAccessControl } from '../../access/access-control.interface.js';
 import type { FileLockService } from '../file-lock.service.js';
-import type { PendingCommitsService } from '../pending-commits.service.js';
 import type { VersionControlEventBus } from '../event-bus.js';
 import type { Database } from '../../database/connection.js';
 import { VersionControlService, syncConflictMessage } from '../version-control.service.js';
@@ -19,15 +18,15 @@ import { openChangeGate } from '../../../__tests__/open-change-gate.js';
  * Built on a fake git whose one call, `syncFromRemote`, answers what the real
  * one observes under a single hold of the clone. The assertions are about
  * the CONTRACT: what gets announced when content changed, what does not
- * when it did not, that a conflict is both queued for the usual recovery and
- * reported as an outcome, and that nothing here ever throws.
+ * when it did not, that a conflict is reported as an outcome and to the
+ * branch's banner (nothing is queued for it: the old commit queue is gone),
+ * and that nothing here ever throws.
  */
 const PULLED: RemoteSyncPullResult = { before: 'aaa', after: 'bbb', treeChanged: true, changedPaths: [] };
 
 function build(opts: { sync: () => Promise<RemoteSyncPullResult> }) {
   const git = { syncFromRemote: vi.fn(opts.sync) } as unknown as GitService;
   const prs = { invalidateListCache: vi.fn() } as unknown as PullRequestService;
-  const pendingCommits = { enqueueIfAbsent: vi.fn(async () => true) } as unknown as PendingCommitsService;
   const events = { emit: vi.fn() } as unknown as VersionControlEventBus;
   const svc = new VersionControlService(
     {} as Database,
@@ -37,12 +36,11 @@ function build(opts: { sync: () => Promise<RemoteSyncPullResult> }) {
     {} as WorkspaceService,
     {} as IAccessControl,
     {} as FileLockService,
-    pendingCommits,
     testKbContext(),
     openChangeGate(),
     events,
   );
-  return { svc, git, prs, pendingCommits, emit: events.emit as ReturnType<typeof vi.fn> };
+  return { svc, git, prs, emit: events.emit as ReturnType<typeof vi.fn> };
 }
 
 const kinds = (emit: ReturnType<typeof vi.fn>) =>
@@ -137,8 +135,8 @@ describe('VersionControlService.syncWorkspaceFromRemote', () => {
     expect(kinds(emit)).toEqual(['fs-tree-changed']);
   });
 
-  it('a conflict queues the same recovery as a normal update, and is reported with the files', async () => {
-    const { svc, pendingCommits, emit } = build({
+  it('a conflict is reported with the files, to the caller and the banner', async () => {
+    const { svc, emit } = build({
       sync: async () => {
         throw new PullRebaseConflictError('main', ['Plugins/x/SKILL.md'], 'CONFLICT (content)');
       },
@@ -151,13 +149,12 @@ describe('VersionControlService.syncWorkspaceFromRemote', () => {
       conflictedPaths: ['Plugins/x/SKILL.md'],
       error: message,
     });
+    // Nothing is queued for a conflict: the sentence promises no recovery.
+    expect(message).not.toMatch(/recovery|queued/i);
     expect(message).toBe(
       'main is not in sync yet: Plugins/x/SKILL.md changed both in Hexis and on the git host. ' +
-        'Recovery is queued; if this stays, open the files on main in Hexis, keep what you want, and save.',
+        'Open the files on main in Hexis, keep what you want, and save.',
     );
-    // The retry → recovery-agent → escalate ladder — one row, never reset by
-    // a repeat (the sync can fire on every hook).
-    expect(pendingCommits.enqueueIfAbsent).toHaveBeenCalledTimes(1);
     // The branch's banner gets the same sentence, plus the files to open.
     expect(emit).toHaveBeenCalledTimes(1);
     expect(emit.mock.calls[0][0]).toMatchObject({
@@ -182,9 +179,9 @@ describe('VersionControlService.syncWorkspaceFromRemote', () => {
     expect(emit.mock.calls[0][0]).toMatchObject({ reason: message, conflictedPaths: paths });
   });
 
-  it('a second sync of a still-conflicted branch answers the same, and asks for recovery idempotently', async () => {
+  it('a second sync of a still-conflicted branch answers the same', async () => {
     let pulls = 0;
-    const { svc, pendingCommits } = build({
+    const { svc } = build({
       sync: async () => {
         pulls++;
         throw new PullRebaseConflictError('main', ['a.md'], 'CONFLICT');
@@ -194,18 +191,16 @@ describe('VersionControlService.syncWorkspaceFromRemote', () => {
     const second = await svc.syncWorkspaceFromRemote('main');
     expect(second).toEqual(first);
     expect(pulls).toBe(2);
-    expect(pendingCommits.enqueueIfAbsent).toHaveBeenCalledTimes(2);
   });
 
-  it('a branch deleted on the host is remote-gone: no banner, no recovery', async () => {
-    const { svc, emit, pendingCommits } = build({
+  it('a branch deleted on the host is remote-gone: no banner', async () => {
+    const { svc, emit } = build({
       sync: async () => {
         throw new RemoteBranchGoneError('ali/x');
       },
     });
     expect(await svc.syncWorkspaceFromRemote('ali%2Fx')).toEqual({ branch: 'ali/x', outcome: 'remote-gone' });
     expect(emit).not.toHaveBeenCalled();
-    expect(pendingCommits.enqueueIfAbsent).not.toHaveBeenCalled();
   });
 
   it('any other pull failure is an error outcome with a sanitised message, and raises the banner', async () => {
@@ -259,7 +254,7 @@ describe('VersionControlService.retireRemoteGoneClone', () => {
     } as unknown as WorkspaceService;
     const svc = new VersionControlService(
       {} as Database, git, {} as PullRequestService, {} as IChangeRequestReviewService,
-      workspaceService, {} as IAccessControl, {} as FileLockService, {} as PendingCommitsService,
+      workspaceService, {} as IAccessControl, {} as FileLockService,
       testKbContext(),
       openChangeGate(),
     );
@@ -327,7 +322,7 @@ describe('VersionControlService.retireRemoteGoneClone — what can bring the bra
     } as unknown as WorkspaceService;
     const svc = new VersionControlService(
       {} as Database, git, {} as PullRequestService, {} as IChangeRequestReviewService,
-      workspaceService, {} as IAccessControl, {} as FileLockService, {} as PendingCommitsService,
+      workspaceService, {} as IAccessControl, {} as FileLockService,
       testKbContext(),
       openChangeGate(),
     );
@@ -356,7 +351,7 @@ describe('VersionControlService.retireRemoteGoneClone — what can bring the bra
     } as unknown as WorkspaceService;
     const svc = new VersionControlService(
       {} as Database, git, {} as PullRequestService, {} as IChangeRequestReviewService,
-      workspaceService, {} as IAccessControl, {} as FileLockService, {} as PendingCommitsService,
+      workspaceService, {} as IAccessControl, {} as FileLockService,
       testKbContext(),
       openChangeGate(),
     );

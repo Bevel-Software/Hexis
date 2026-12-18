@@ -447,7 +447,7 @@ describe('normalizePathArgs', () => {
     ];
     for (const args of calls) {
       expect(() => normalizePathArgs(args, KB, { tool: 'save_file' })).toThrow(
-        /is a tmp ref, and save_file does not take one there: the workspace's tmp folder is read-only through the ref\..*copy_file/,
+        /is a tmp ref, and save_file does not take one there: a staged file is read-only through the ref\..*copy_file/,
       );
     }
     // A tool that takes a ref in `src` still refuses one in `dest`.

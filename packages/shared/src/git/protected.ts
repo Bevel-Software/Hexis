@@ -1,3 +1,5 @@
+import { gitBranchOf, isBranchRef } from './branch-ref.js';
+
 /**
  * The default branch + the set of protected branch slugs in the KB repo, and
  * their user-visible display names. Single source of truth for BOTH sides of
@@ -157,7 +159,8 @@ export function resolveBranchModel(model: BranchModel): BranchModelValue {
   return Object.freeze({
     defaultBranch: model.defaultBranch.trim(),
     protectedBranches: new Set(list),
-    displayNames: Object.freeze(Object.fromEntries(list.map((slug) => [slug, deriveDisplayName(slug)]))),
+    // A name may be a branch reference (`~key~branch`): what a person reads is made from the branch's own name.
+    displayNames: Object.freeze(Object.fromEntries(list.map((slug) => [slug, deriveDisplayName(gitBranchOf(slug))]))),
   });
 }
 
@@ -180,11 +183,34 @@ export function configureBranchModel(model: BranchModel): void {
  * effect is the configured one.
  */
 export function currentBranchModel(): BranchModelValue {
+  if (OTHER_REPOSITORY_DEFAULTS.length === 0) {
+    return {
+      defaultBranch: DEFAULT_BRANCH,
+      protectedBranches: PROTECTED_BRANCHES,
+      displayNames: PROTECTED_BRANCH_DISPLAY_NAMES,
+    };
+  }
+  const displayNames: Record<string, string> = { ...PROTECTED_BRANCH_DISPLAY_NAMES };
+  for (const ref of OTHER_REPOSITORY_DEFAULTS) displayNames[ref] = deriveDisplayName(gitBranchOf(ref));
   return {
     defaultBranch: DEFAULT_BRANCH,
-    protectedBranches: PROTECTED_BRANCHES,
-    displayNames: PROTECTED_BRANCH_DISPLAY_NAMES,
+    protectedBranches: new Set([...PROTECTED_BRANCHES, ...OTHER_REPOSITORY_DEFAULTS]),
+    displayNames,
   };
+}
+
+/** The default branches of the repositories beside the first, as branch references (`~key~branch`). */
+let OTHER_REPOSITORY_DEFAULTS: readonly string[] = [];
+
+/**
+ * Tell the BROWSER'S model which branches are the default branches of the
+ * deployment's other repositories (a space may live in a repository of its
+ * own). Each is protected as the first repository's default branch is: a
+ * change reaches it directly only under the access rules, and otherwise
+ * through a change request. Called whenever the list of spaces is read.
+ */
+export function configureOtherRepositoryDefaults(branchRefs: readonly string[]): void {
+  OTHER_REPOSITORY_DEFAULTS = [...new Set(branchRefs.filter((ref) => isBranchRef(ref) && gitBranchOf(ref) !== ''))].sort();
 }
 
 /**

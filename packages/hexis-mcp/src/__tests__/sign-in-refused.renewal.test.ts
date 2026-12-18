@@ -120,7 +120,7 @@ describe('a sign-in refused for good', () => {
       throw new SignInRefusedError(SENTENCE);
     });
     const loader = new HexisLocalVariableLoader(
-      bindLocalVariableResolver(config, new Map([['git', { slug: 'git', path: 'p' }]])),
+      bindLocalVariableResolver(config, new Map([['git', { slug: 'git', plugin: 'p' }]])),
     );
     await expect(loader.get('git_GITHUB_TOKEN')).rejects.toThrow(SENTENCE);
   });

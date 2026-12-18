@@ -9,10 +9,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
  * apart as its own error, status kept.
  */
 
-const wsMock = vi.hoisted(() => ({ getOrCreateWorkspace: vi.fn(), readFile: vi.fn() }));
+const wsMock = vi.hoisted(() => ({ openBranch: vi.fn(), readFile: vi.fn() }));
 vi.mock('../../workspace/services/workspace.api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../workspace/services/workspace.api')>()),
-  getOrCreateWorkspace: wsMock.getOrCreateWorkspace,
+  openBranch: wsMock.openBranch,
   readFile: wsMock.readFile,
 }));
 
@@ -21,11 +21,10 @@ import { WorkspaceApiError } from '../../workspace/services/workspace.api';
 import { BranchUnavailableError, failureReason, isDenial, statusOf } from '../utils/readFailure';
 
 beforeEach(() => {
-  wsMock.getOrCreateWorkspace.mockReset();
+  wsMock.openBranch.mockReset();
   wsMock.readFile.mockReset();
-  wsMock.getOrCreateWorkspace.mockResolvedValue({
+  wsMock.openBranch.mockResolvedValue({
     workspace: { id: 'ws-7', kbDirName: 'knowledge-base' },
-    fileTree: null,
   });
 });
 
@@ -33,7 +32,7 @@ describe('readFileOnBranch', () => {
   it('reads the file inside the branch workspace, under its knowledge-base folder', async () => {
     wsMock.readFile.mockResolvedValue('bands:\n');
     await expect(readFileOnBranch('ali/payroll', 'Finance/bands.yaml')).resolves.toBe('bands:\n');
-    expect(wsMock.getOrCreateWorkspace).toHaveBeenCalledWith('ali/payroll');
+    expect(wsMock.openBranch).toHaveBeenCalledWith('ali/payroll');
     expect(wsMock.readFile).toHaveBeenCalledWith('ws-7', 'knowledge-base/Finance/bands.yaml');
   });
 
@@ -46,7 +45,7 @@ describe('readFileOnBranch', () => {
   });
 
   it("answers a branch that could not be opened apart from the file's own errors", async () => {
-    wsMock.getOrCreateWorkspace.mockRejectedValue(
+    wsMock.openBranch.mockRejectedValue(
       new WorkspaceApiError(404, 'There is no branch named ali/payroll.'),
     );
     const err = await readFileOnBranch('ali/payroll', 'Finance/bands.yaml').catch((e: unknown) => e);
@@ -63,14 +62,14 @@ describe('readFileOnBranch', () => {
   });
 
   it('keeps the status of a refused branch, so a refusal still reads as one', async () => {
-    wsMock.getOrCreateWorkspace.mockRejectedValue(new WorkspaceApiError(403));
+    wsMock.openBranch.mockRejectedValue(new WorkspaceApiError(403));
     const err = await readFileOnBranch('ali/payroll', 'Finance/bands.yaml').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(BranchUnavailableError);
     expect(isDenial(err)).toBe(true);
   });
 
   it('carries no status for a branch open that never completed', async () => {
-    wsMock.getOrCreateWorkspace.mockRejectedValue(new TypeError('Failed to fetch'));
+    wsMock.openBranch.mockRejectedValue(new TypeError('Failed to fetch'));
     const err = await readFileOnBranch('ali/payroll', 'Finance/bands.yaml').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(BranchUnavailableError);
     expect(statusOf(err)).toBeNull();

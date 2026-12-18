@@ -5,6 +5,7 @@
  */
 
 import type { AuthUser } from '@bevel-software/platform-shared';
+import type { ITreeWalker } from '../../shared/fs.contract.js';
 import type { StarterPackSummary } from './starter-packs.js';
 
 /** `GET /api/onboarding/starter-packs`. */
@@ -24,13 +25,19 @@ export interface ChosenStarterPack {
   name: string;
   /** The team's own "write your first page" request. */
   firstPagePrompt: string;
+  /** The Knowledge space the pack made for its pages, by name; null when it is not there (removed, or renamed). */
+  space: string | null;
   /**
-   * The pack's pages that still hold exactly what the pack wrote, as
-   * workspace-relative paths — those the caller may read, and no other:
-   * placeholders, not pages anyone wrote, so they do not tick "Write your
-   * first page".
+   * The pack's pages that still hold exactly what the pack wrote, as space
+   * paths (`Sales/Customers.md`): those the caller may read, and no other.
+   * Placeholders, not pages anyone wrote.
    */
   starterPages: string[];
+  /**
+   * Whether the pack's space holds a page somebody wrote, as the caller may
+   * see it: one that is not a placeholder. It ticks "Write your first page".
+   */
+  written: boolean;
 }
 
 /** `POST /api/onboarding/starter-pack`. */
@@ -43,13 +50,34 @@ export interface StarterPackApplied {
   skills: number;
   /** What to tell the person: "Added 4 pages and 4 skills for Engineering." Empty for `none`. */
   summary: string;
+  /** The spaces the pack was written into, by name: its Knowledge space, then its Skills and Tools space. Empty for `none`. */
+  spaces: string[];
 }
 
-/** The workspaces the service reads and writes: the default branch's checkout, by its id. */
+/** A space as the service needs it: its name, who keeps it, and the branch people read it on. */
+export interface StarterPackSpace {
+  name: string;
+  app: 'knowledge' | 'skills';
+  source: 'hexis' | 'mirror' | 'database';
+  defaultBranch: string | null;
+}
+
+/** The spaces a pack makes for itself (D126): kept by Hexis, owned by the admin who chose the pack. */
+export interface StarterPackSpaces {
+  list(): Promise<StarterPackSpace[]>;
+  create(request: { app: 'knowledge' | 'skills'; name: string; createdBy: string; creatorEmail: string }): Promise<StarterPackSpace>;
+}
+
+/** The workspaces the service reads and writes: a branch's checkout, by its id. */
 export interface StarterPackWorkspaces {
   getOrCreateForBranch(branch: string): Promise<{ id: string }>;
   getWorkspacePath(workspaceId: string): Promise<string>;
   hasBootstrappedWorkspace(workspaceId: string): Promise<boolean>;
+  /**
+   * A default branch's files as they are now (the nodes of its spaces over
+   * the working copy), to list and read; null for a branch that has none.
+   */
+  defaultBranchFiles(workspaceId: string, repoDir: string): (ITreeWalker & { readTextFile(abs: string): Promise<string> }) | null;
 }
 
 /**
@@ -68,6 +96,8 @@ export interface StarterPackSettings {
 /** The plugin creation's identity lock, held over the name check and the commit of a pack's plugins. */
 export interface PluginIdentityLocks {
   withIdentities<T>(names: string[], fn: () => Promise<T>): Promise<T>;
+  /** The plugin of any Skills and Tools space that answers to `name`, as its catalogue path, or null. */
+  pluginNamed(name: string): Promise<string | null>;
 }
 
 /**

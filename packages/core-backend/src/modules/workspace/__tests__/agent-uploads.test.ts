@@ -14,7 +14,7 @@ import type { ToolContext } from '../../tool-helpers/index.js';
 import type { ToolAuth } from '../../tool-auth/index.js';
 import type { IAccessControl } from '../../access/index.js';
 import { AccessDeniedError, toKbRelative, type IChangeReadGate } from '../../access-model/index.js';
-import { normalizeWorkspacePath, PathHeldError } from '../../kb-fs/index.js';
+import { AccessFileNotEditedError, isAccessFile, normalizeWorkspacePath, PathHeldError } from '../../kb-fs/index.js';
 import { PushNeedsAgentResolutionError } from '../../../shared/domain-errors.js';
 import { READ_ONLY_CODE, type IWriteAccess } from '../../write-access/index.js';
 import { registerWorkspaceTools } from '../workspace.tools.js';
@@ -54,8 +54,10 @@ const KB_DIR = 'knowledge-base';
 /** A draft branch — not one `testKbContext` protects. */
 const DRAFT = 'draft';
 /** A branch the test context protects, where the lock gate's write rules apply. */
-const PROTECTED = 'target-company-state';
+const PROTECTED = '~primary~target-company-state';
 const PUBLIC_BASE = 'https://kb.example.com';
+const ACCESS_FILE_SENTENCE =
+  'access.md is written by Hexis from the access settings and is not edited; change access in the Share dialog.';
 /** Every id names an account: for the suites that are not about an account going away. */
 const everyAccount = async (): Promise<boolean> => true;
 
@@ -65,12 +67,12 @@ const allowAll = {
   canWrite: async () => true,
   canDownload: async () => true,
   canOwner: async () => true,
-  canWriteBatchAtRef: async () => null,
-  eligibleWritersAtRef: async () => ({ roles: ['Admin'], users: [] }),
+  canWriteBatch: async (_w: string, _u: string, rels: string[]) => new Map(rels.map((rel) => [rel, true])),
+  eligibleWriters: async () => ({ roles: ['Admin'], users: [] }),
 } as unknown as IAccessControl;
 
 /**
- * Access control that, at HEAD on a protected branch, denies `write` for an
+ * Access control that, on a protected branch, denies `write` for an
  * explicit set of repo-relative paths — the verdict the destination's
  * preflight (`writeBlocked`) and each path's lock (the write rule
  * `acquireLock` asks) consult. Everything else is allowed, so a test says
@@ -80,9 +82,9 @@ function denyWritesAtHead(denied: (rel: string) => boolean): IAccessControl {
   return {
     ...allowAll,
     canRead: async () => true,
-    canWriteBatchAtRef: async (_w: string, _ref: string, _u: string, rels: string[]) =>
-      new Map(rels.map((rel) => [rel, !denied(rel)])),
-    eligibleWritersAtRef: async () => ({ roles: ['Editor'], users: [{ name: 'Ada', email: 'ada@x' }] }),
+    canWrite: async (_w: string, _u: string, rel: string) => !denied(rel),
+    canWriteBatch: async (_w: string, _u: string, rels: string[]) => new Map(rels.map((rel) => [rel, !denied(rel)])),
+    eligibleWriters: async () => ({ roles: ['Editor'], users: [{ name: 'Ada', email: 'ada@x' }] }),
   } as unknown as IAccessControl;
 }
 
@@ -200,15 +202,13 @@ async function start(options: StartOptions = {}): Promise<string> {
   ) => {
     const ws = encodeURIComponent(branch);
     /** The refusal the gates give `wsPath`'s lock, or null when they give it. */
-    const lockRefusal = async (wsPath: string): Promise<AccessDeniedError | null> => {
+    const lockRefusal = async (wsPath: string): Promise<AccessDeniedError | AccessFileNotEditedError | null> => {
+      if (isAccessFile(wsPath)) return new AccessFileNotEditedError(wsPath);
       const rel = toKbRelative(wsPath, KB_DIR);
       if (rel === null) return null;
-      if (kb.isProtectedBranch(branch)) {
-        const verdicts = await access.canWriteBatchAtRef(ws, 'HEAD', userEmail, [rel]);
-        if (verdicts && verdicts.get(rel) !== true) {
-          const eligible = await access.eligibleWritersAtRef(ws, 'HEAD', rel);
-          return new AccessDeniedError({ path: wsPath, eligibleRoles: eligible?.roles ?? [], eligibleUsers: eligible?.users ?? [] });
-        }
+      if (kb.isProtectedBranch(branch) && !(await access.canWrite(ws, userEmail, rel))) {
+        const eligible = await access.eligibleWriters(ws, rel);
+        return new AccessDeniedError({ path: wsPath, eligibleRoles: eligible.roles, eligibleUsers: eligible.users });
       }
       if (await access.canRead(ws, userEmail, rel)) return null;
       return new AccessDeniedError({ path: wsPath, eligibleRoles: [], eligibleUsers: [], unreadable: rel });
@@ -376,7 +376,7 @@ const send = (
   fetch(`${base}/api/agent/uploads/${encodeURIComponent(token)}?filename=${encodeURIComponent(filename)}`, {
     method: 'POST',
     headers: { 'content-type': contentType },
-    body: data,
+    body: new Uint8Array(data),
   });
 
 interface ApplyAnswer {
@@ -1067,34 +1067,31 @@ describe('apply_file_upload', () => {
     expect(await readFile(join(tempDir, KB_DIR, 'Locked/secret.md'), 'utf8')).toBe('theirs\n');
   });
 
-  // Scenario: a zip that carries a folder's access rules beside its files.
-  it('lands an access.md and a .bevelignore in the same batch as the files beside them', async () => {
+  // Scenario: a zip that carries a folder's ignore rules beside its files.
+  it('lands a .bevelignore in the same batch as the files beside it', async () => {
     const base = await start();
     const { token } = await request(base);
     await send(base, token, 'team.zip', zipOf({
-      'Team/access.md': '---\nread:\n  - Finance\n---\n',
       'Team/.bevelignore': 'drafts/\n',
       'Team/page.md': 'page',
     }));
     const answer = await apply(base, { branch: DRAFT, token, destination: KB_DIR });
-    expect(answer.files.map((f) => f.outcome)).toEqual(['created', 'created', 'created']);
+    expect(answer.files.map((f) => f.outcome)).toEqual(['created', 'created']);
     expect(batches).toHaveLength(1);
-    expect([...batches[0]].sort()).toEqual([`${KB_DIR}/Team/.bevelignore`, `${KB_DIR}/Team/access.md`, `${KB_DIR}/Team/page.md`]);
-    expect(await readFile(join(tempDir, KB_DIR, 'Team/access.md'), 'utf8')).toBe('---\nread:\n  - Finance\n---\n');
+    expect([...batches[0]].sort()).toEqual([`${KB_DIR}/Team/.bevelignore`, `${KB_DIR}/Team/page.md`]);
+    expect(await readFile(join(tempDir, KB_DIR, 'Team/.bevelignore'), 'utf8')).toBe('drafts/\n');
   });
 
-  // Scenario: a zip that carries a file the platform reads by its fixed name at the root.
-  it.each(['roles.yaml', 'groups.yaml', 'synced-groups.yaml'])('refuses the whole upload when it carries %s, and lands nothing', async (name) => {
+  // Scenario: a zip that carries a file of a name the roles and groups once had at the root.
+  // Roles and groups are not files: it lands like any other file.
+  it.each(['roles.yaml', 'groups.yaml', 'synced-groups.yaml'])('lands %s at the root like any other file', async (name) => {
     const base = await start();
     const { token } = await request(base);
     await send(base, token, 'drop.zip', zipOf({ 'ok.md': 'ok', [name]: 'roles: {}\n' }));
-    const res = await call(base, 'apply_file_upload', { branch: DRAFT, token, destination: KB_DIR });
-    expect(res.status).toBe(422);
-    expect((await json<ApplyAnswer & { kind?: string }>(res)).error).toBe(
-      `${name} never comes from an archive: edit the file itself, where the change is checked. Nothing in the archive was landed.`,
-    );
-    expect(batches).toEqual([]);
-    await expect(readFile(join(tempDir, KB_DIR, 'ok.md'))).rejects.toThrow();
+    const answer = await apply(base, { branch: DRAFT, token, destination: KB_DIR });
+    expect(outcomeAt(answer, `${KB_DIR}/${name}`)).toMatchObject({ outcome: 'created' });
+    expect(answer.count).toBe(2);
+    expect(await readFile(join(tempDir, KB_DIR, name), 'utf8')).toBe('roles: {}\n');
   });
 
   it('lands a plugin manifest like any other file', async () => {
@@ -1106,36 +1103,46 @@ describe('apply_file_upload', () => {
     expect(answer.count).toBe(2);
   });
 
-  // Scenario: the zip's own access.md cannot land.
-  it('refuses the whole upload when its access.md may not be written, and lands nothing', async () => {
-    const base = await start({ access: denyWritesAtHead((rel) => rel === 'Locked/access.md') });
-    const { token } = await request(base);
-    await send(base, token, 'drop.zip', zipOf({ 'open.md': 'open', 'Locked/access.md': '---\nwrite:\n  - everyone\n---\n' }));
-    const res = await call(base, 'apply_file_upload', { branch: PROTECTED, token, destination: KB_DIR });
-    expect(res.status).toBe(403);
-    const body = await json<ApplyAnswer & { kind?: string }>(res);
-    expect(body.kind).toBe('archive-refused');
-    expect(body.error).toBe(
-      `"${KB_DIR}/Locked/access.md" could not land: You don't have permission to write to "${KB_DIR}/Locked/access.md". ` +
-        'Eligible: Editor; Ada <ada@x>. An archive\'s access rules land with its files or not at all, so nothing in it was landed.',
-    );
-    expect(batches).toEqual([]);
-    // Refused whole, the token is still good for a retry somewhere it may land.
-    const retry = await apply(base, { branch: DRAFT, token, destination: KB_DIR });
-    expect(retry.count).toBe(2);
-  });
-
-  it('refuses the whole upload when its access.md is refused by the mode, and lands nothing', async () => {
+  // Scenario: the zip holds an access.md, which no upload lands.
+  it.each([
+    { where: 'on a draft, in a new folder', branch: DRAFT, there: false },
+    { where: 'on a draft, over the one that is there', branch: DRAFT, there: true },
+    { where: 'on a protected branch the caller may write', branch: PROTECTED, there: true },
+  ])('lands a zip that holds an access.md without that file ($where), and answers it refused with the one sentence', async ({ branch, there }) => {
     const base = await start();
-    await mkdir(join(tempDir, KB_DIR, 'Team'), { recursive: true });
-    await writeFile(join(tempDir, KB_DIR, 'Team/access.md'), '---\nread:\n  - Finance\n---\n');
+    const before = '---\nread:\n  - Finance\n---\n';
+    if (there) {
+      await mkdir(join(tempDir, KB_DIR, 'Team'), { recursive: true });
+      await writeFile(join(tempDir, KB_DIR, 'Team/access.md'), before);
+    }
     const { token } = await request(base);
     await send(base, token, 'drop.zip', zipOf({ 'Team/access.md': '---\nread:\n  - everyone\n---\n', 'Team/page.md': 'page' }));
-    const res = await call(base, 'apply_file_upload', { branch: DRAFT, token, destination: KB_DIR });
-    expect(res.status).toBe(409);
-    expect((await json<ApplyAnswer>(res)).error).toContain(`"${KB_DIR}/Team/access.md" could not land:`);
-    expect(batches).toEqual([]);
-    expect(await readdir(join(tempDir, KB_DIR, 'Team'))).toEqual(['access.md']);
+    const answer = await apply(base, { branch, token, destination: KB_DIR, mode: 'overwrite' });
+    expect(outcomeAt(answer, `${KB_DIR}/Team/access.md`)).toMatchObject({
+      outcome: 'refused',
+      error: 'access-file-not-edited',
+      message: ACCESS_FILE_SENTENCE,
+    });
+    expect(outcomeAt(answer, `${KB_DIR}/Team/page.md`)).toMatchObject({ outcome: 'created' });
+    expect(answer.count).toBe(1);
+    expect(batches).toEqual([[`${KB_DIR}/Team/page.md`]]);
+    // The one on disk is never overwritten, and none is made where none was.
+    expect((await readdir(join(tempDir, KB_DIR, 'Team'))).sort()).toEqual(there ? ['access.md', 'page.md'] : ['page.md']);
+    if (there) expect(await readFile(join(tempDir, KB_DIR, 'Team/access.md'), 'utf8')).toBe(before);
+  });
+
+  it('refuses a single uploaded file named access.md as that path\'s own outcome, and lands nothing', async () => {
+    const base = await start();
+    const { token } = await request(base);
+    await send(base, token, 'access.md', Buffer.from('---\nread:\n  - everyone\n---\n'));
+    const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Team` });
+    expect(answer.files).toEqual([
+      expect.objectContaining({ path: `${KB_DIR}/Team/access.md`, outcome: 'refused', error: 'access-file-not-edited', message: ACCESS_FILE_SENTENCE }),
+    ]);
+    expect(answer.count).toBe(0);
+    // No path was left to land.
+    expect(batches.flat()).toEqual([]);
+    expect(await readdir(join(tempDir, KB_DIR, 'Team')).catch(() => [])).toEqual([]);
   });
 
   // Scenario: one entry lands in a folder the caller cannot read.
@@ -1166,15 +1173,16 @@ describe('apply_file_upload', () => {
     expect(await readFile(join(tempDir, KB_DIR, 'Sealed/peek.md'), 'utf8')).toBe('theirs\n');
   });
 
-  it('refuses the whole upload when its access.md is in a folder the caller cannot read, and lands nothing', async () => {
+  it('refuses an access.md in a folder the caller cannot read with the same sentence as anywhere, and lands the others', async () => {
     const sealed = { ...allowAll, canRead: async (_w: string, _u: string, rel: string) => !rel.startsWith('Sealed/') } as unknown as IAccessControl;
     const base = await start({ access: sealed });
     const { token } = await request(base);
     await send(base, token, 'drop.zip', zipOf({ 'open.md': 'open', 'Sealed/access.md': '---\nread:\n  - everyone\n---\n' }));
-    const res = await call(base, 'apply_file_upload', { branch: DRAFT, token, destination: KB_DIR });
-    expect(res.status).toBe(403);
-    expect((await json<ApplyAnswer & { kind?: string }>(res)).kind).toBe('archive-refused');
-    expect(batches).toEqual([]);
+    const answer = await apply(base, { branch: DRAFT, token, destination: KB_DIR });
+    // It says nothing about the folder they cannot read.
+    expect(outcomeAt(answer, `${KB_DIR}/Sealed/access.md`)).toMatchObject({ outcome: 'refused', message: ACCESS_FILE_SENTENCE });
+    expect(outcomeAt(answer, `${KB_DIR}/open.md`)).toMatchObject({ outcome: 'created' });
+    expect(batches).toEqual([[`${KB_DIR}/open.md`]]);
   });
 
   it('refuses an entry that would create the checkout folder\'s own name at the root', async () => {
@@ -1366,7 +1374,7 @@ describe('apply_file_upload', () => {
     expect(outcomeAt(answer, `${KB_DIR}/Drop/fine.md`)).toMatchObject({ outcome: 'created' });
   });
 
-  it('lands nothing when the access.md it holds fails its checksum', async () => {
+  it('refuses an access.md that fails its checksum as that path\'s own outcome, and lands the rest', async () => {
     const base = await start();
     const { token } = await request(base);
     // `Team/access.md` sorts first, so it is the FIRST entry whose checksum is broken.
@@ -1376,10 +1384,10 @@ describe('apply_file_upload', () => {
     archive.writeUInt32LE((archive.readUInt32LE(firstLocal + 14) ^ 0xffffffff) >>> 0, firstLocal + 14);
     archive.writeUInt32LE((archive.readUInt32LE(firstCentral + 16) ^ 0xffffffff) >>> 0, firstCentral + 16);
     await send(base, token, 'drop.zip', archive);
-    const res = await call(base, 'apply_file_upload', { branch: DRAFT, token, destination: KB_DIR });
-    expect(res.status).toBe(422);
-    expect((await json<ApplyAnswer>(res)).error).toContain(`"${KB_DIR}/Team/access.md" could not land: "Team/access.md" could not be read`);
-    expect(batches).toEqual([]);
+    const answer = await apply(base, { branch: DRAFT, token, destination: KB_DIR });
+    expect(answer.files.find((f) => f.path.endsWith('Team/access.md'))).toMatchObject({ outcome: 'refused' });
+    expect(outcomeAt(answer, `${KB_DIR}/Team/page.md`)).toMatchObject({ outcome: 'created' });
+    expect(batches).toEqual([[`${KB_DIR}/Team/page.md`]]);
   });
 
   // Scenario: a zip holds 60 entries.
@@ -2227,7 +2235,7 @@ describe('the token travels in the path or in a header', () => {
     fetch(`${base}/api/agent/uploads?filename=${encodeURIComponent(filename)}`, {
       method: 'POST',
       headers: { 'content-type': contentType, 'x-upload-token': token },
-      body: data,
+      body: new Uint8Array(data),
     });
 
   it('takes the token as a header on the bare address, and the apply lands those bytes', async () => {

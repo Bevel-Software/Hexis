@@ -30,15 +30,21 @@ const TOKEN_KEY = 'bevel_token';
 const keyPrefix = (account: string) => `bevel.account/${account}/htmlPage.allowedWrite.`;
 const KEY_PREFIX = keyPrefix('user-a');
 
-/** A page whose button makes one writing call and shows how it went. */
-const SOURCE = `<button id="write">write</button><pre id="out"></pre>
+/**
+ * A page whose button makes one writing call and shows how it went. Disabled
+ * until the script listens: the button is on screen before that, and a click
+ * in between does nothing. Playwright waits for a button to be enabled.
+ */
+const SOURCE = `<button id="write" disabled>write</button><pre id="out"></pre>
 <script>
-document.getElementById('write').addEventListener('click', () => {
+const write = document.getElementById('write');
+write.addEventListener('click', () => {
   window.bevel.tools.callTool('edit_file', { body: { branch: 'main', path: 'Notes.md' } }).then(
     (r) => { document.getElementById('out').textContent = 'ok ' + JSON.stringify(r); },
     (e) => { document.getElementById('out').textContent = 'failed ' + e.code; },
   );
 });
+write.disabled = false;
 </script>`;
 
 const HOST = '<!doctype html><html><body style="margin:0"><div id="root"></div></body></html>';

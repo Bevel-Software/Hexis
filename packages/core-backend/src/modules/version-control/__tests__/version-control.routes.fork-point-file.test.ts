@@ -20,9 +20,7 @@ const SHA = 'c'.repeat(40);
 const CR = { number: 7, branch: 'alice/deal', base: 'current-company-state' };
 
 async function makeHarness() {
-  const canReadAtRef = vi.fn(async (_w: string, _r: string, _e: string, p: string) =>
-    p.includes('Secret') ? false : p.includes('Unknown') ? null : true,
-  );
+  const canRead = vi.fn(async (_w: string, _e: string, p: string) => !p.includes('Secret'));
   const versionControl = {
     getChangeRequest: vi.fn(async (n: number) => (n === 7 ? CR : null)),
     fileAtForkPoint: vi.fn(async () => 'price: 100\n'),
@@ -44,7 +42,7 @@ async function makeHarness() {
       workspaceService,
       { getUserById: vi.fn(async () => USER) } as unknown as AuthService,
       { subscribe: vi.fn(), publish: vi.fn() } as unknown as VersionControlEventBus,
-      { canReadAtRef } as unknown as IAccessControl,
+      { canRead } as unknown as IAccessControl,
       'knowledge-base',
     ),
   );
@@ -52,7 +50,7 @@ async function makeHarness() {
     const s = app.listen(0, () => resolve(s));
   });
   const { port } = server.address() as AddressInfo;
-  return { server, versionControl, canReadAtRef, baseUrl: `http://127.0.0.1:${port}` };
+  return { server, versionControl, canRead, baseUrl: `http://127.0.0.1:${port}` };
 }
 
 describe('GET /workflow/change-requests/:number/fork-point-file', () => {
@@ -64,17 +62,12 @@ describe('GET /workflow/change-requests/:number/fork-point-file', () => {
   const get = (n: number, p: string, sha = SHA) =>
     fetch(`${h!.baseUrl}/api/workflow/change-requests/${n}/fork-point-file?path=${encodeURIComponent(p)}&sha=${sha}`);
 
-  it('serves the file at the fork point, authorized on the target branch', async () => {
+  it('serves the file at the fork point, authorized by the live rules', async () => {
     h = await makeHarness();
     const res = await get(7, 'Sales/Deal.md');
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ content: 'price: 100\n', forkSha: SHA });
-    expect(h.canReadAtRef).toHaveBeenCalledWith(
-      'ws-alice',
-      'origin/current-company-state',
-      USER.email,
-      'Sales/Deal.md',
-    );
+    expect(h.canRead).toHaveBeenCalledWith('ws-alice', USER.email, 'Sales/Deal.md');
     expect(h.versionControl.fileAtForkPoint).toHaveBeenCalledWith(
       'ws-alice',
       'current-company-state',
@@ -83,10 +76,9 @@ describe('GET /workflow/change-requests/:number/fork-point-file', () => {
     );
   });
 
-  it('a denied or unresolvable read is 403, and git is never consulted', async () => {
+  it('a denied read is 403, and git is never consulted', async () => {
     h = await makeHarness();
     expect((await get(7, 'Secret/x.md')).status).toBe(403);
-    expect((await get(7, 'Unknown/x.md')).status).toBe(403);
     expect(h.versionControl.fileAtForkPoint).not.toHaveBeenCalled();
   });
 
@@ -128,13 +120,13 @@ describe('GET /workflow/change-requests/:number/fork-point-file', () => {
     h = await makeHarness();
     expect((await fetch(`${h.baseUrl}/api/workflow/change-requests/7/fork-point-file?sha=${SHA}`)).status).toBe(400);
     expect((await fetch(`${h.baseUrl}/api/workflow/change-requests/abc/fork-point-file?path=Sales%2FDeal.md`)).status).toBe(400);
-    expect(h.canReadAtRef).not.toHaveBeenCalled();
+    expect(h.canRead).not.toHaveBeenCalled();
     expect(h.versionControl.fileAtForkPoint).not.toHaveBeenCalled();
   });
 
   it('an access-model error fails closed, not open', async () => {
     h = await makeHarness();
-    h.canReadAtRef.mockRejectedValueOnce(new Error('access tree unreadable'));
+    h.canRead.mockRejectedValueOnce(new Error('access tree unreadable'));
     const res = await get(7, 'Sales/Deal.md');
     expect(res.status).toBeGreaterThanOrEqual(500);
     expect(h.versionControl.fileAtForkPoint).not.toHaveBeenCalled();

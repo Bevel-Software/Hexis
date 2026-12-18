@@ -1,16 +1,14 @@
 import {
-  DEFAULT_BRANCH,
   branchSegment,
   suggestionsBranchPrefixFor,
   type PullRequestSummary,
 } from '@bevel-software/platform-shared';
 import { createBranch, deleteBranch, GitApiError } from '../../git';
-import { getOrCreateWorkspace, writeFile } from '../../workspace';
+import { openBranch, writeFile } from '../../workspace';
 import { openChangeRequest, fetchPrDetail } from '../../pr';
 import { listMyChangeRequests } from './change-requests.api';
+import { siblingBranch } from '../../spaces';
 
-/** The default branch's workspace id (id = encodeURIComponent(branch)), read lazily. */
-const defaultWorkspaceId = () => encodeURIComponent(DEFAULT_BRANCH);
 
 // The segment cleaner lives in `@bevel-software/platform-shared` now — the
 // server judges "may this caller delete this suggestions branch?" from the
@@ -37,13 +35,16 @@ export interface ProposalAuthor {
  * proposal. A slice of the stable user id disambiguates; the local part stays
  * for the human reading the branch list.
  */
-export function knowledgeSuggestionBranchFor(user: ProposalAuthor): string {
-  return `${suggestionsBranchPrefixFor(user)}knowledge`;
+export function knowledgeSuggestionBranchFor(user: ProposalAuthor, homeBranch: string): string {
+  // A branch of the repository the file is in: `homeBranch` is that repository's default branch.
+  return siblingBranch(homeBranch, `${suggestionsBranchPrefixFor(user)}knowledge`);
 }
 
 export interface ProposeKnowledgeChangeInput {
   /** Repo-root-relative path of the file being proposed on (no kbDirName prefix). */
   repoRelativePath: string;
+  /** The default branch of the repository the file is in: what the proposal is made against. */
+  homeBranch: string;
   /** The file's full new text — what the author typed in the editor. */
   content: string;
   userEmail: string;
@@ -66,10 +67,7 @@ export interface ProposeKnowledgeChangeInput {
 export async function proposeKnowledgeChange(
   input: ProposeKnowledgeChangeInput,
 ): Promise<{ branch: string }> {
-  const target = await ensureKnowledgeSuggestionWorkspace({
-    email: input.userEmail,
-    id: input.userId,
-  });
+  const target = await ensureKnowledgeSuggestionWorkspace({ email: input.userEmail, id: input.userId }, input.homeBranch);
   await writeFile(
     target.workspaceId,
     `${target.kbDirName}/${input.repoRelativePath}`,
@@ -87,6 +85,8 @@ export async function proposeKnowledgeChange(
  */
 export interface KnowledgeSuggestionTarget {
   branch: string;
+  /** The default branch of the repository the suggestions branch is in: what its change request goes into. */
+  targetBranch: string;
   workspaceId: string;
   kbDirName: string;
   /** The caller's open request on this branch, or null when the write must open one. */
@@ -103,23 +103,27 @@ const ensuringByBranch = new Map<string, Promise<KnowledgeSuggestionTarget>>();
 
 export function ensureKnowledgeSuggestionWorkspace(
   user: ProposalAuthor,
+  /** The default branch of the repository the proposal is for. */
+  homeBranch: string,
 ): Promise<KnowledgeSuggestionTarget> {
-  const branch = knowledgeSuggestionBranchFor(user);
+  const branch = knowledgeSuggestionBranchFor(user, homeBranch);
   const inFlight = ensuringByBranch.get(branch);
   // Joining saves a duplicate of work that would have reached the same
   // answer — it does not make the first flow's FAILURE this caller's answer.
   // The map entry is already gone by the time this rejects (the `finally`
   // below is attached first), so the fallback is a fresh attempt, not a
   // re-join of the same dead promise.
-  if (inFlight) return inFlight.catch(() => ensureKnowledgeSuggestionWorkspace(user));
-  const ensuring = ensureFresh(branch).finally(() => {
+  if (inFlight) return inFlight.catch(() => ensureKnowledgeSuggestionWorkspace(user, homeBranch));
+  const ensuring = ensureFresh(branch, homeBranch).finally(() => {
     if (ensuringByBranch.get(branch) === ensuring) ensuringByBranch.delete(branch);
   });
   ensuringByBranch.set(branch, ensuring);
   return ensuring;
 }
 
-async function ensureFresh(branch: string): Promise<KnowledgeSuggestionTarget> {
+async function ensureFresh(branch: string, homeBranch: string): Promise<KnowledgeSuggestionTarget> {
+  // The workspace of the repository's default branch (id = encodeURIComponent(branch)): where its branches are made.
+  const homeWorkspaceId = encodeURIComponent(homeBranch);
   // FRESH, not the 30s cache: a second proposal inside the cache window must
   // see the request the first one just opened, or it opens a duplicate
   // against the same branch.
@@ -128,7 +132,7 @@ async function ensureFresh(branch: string): Promise<KnowledgeSuggestionTarget> {
 
   if (!existingCr) {
     try {
-      await createBranch(defaultWorkspaceId(), branch, DEFAULT_BRANCH);
+      await createBranch(homeWorkspaceId, branch, homeBranch);
     } catch (err) {
       // ONLY an already-exists refusal is evidence of a leftover branch (a
       // withdrawn round, a merge whose retirement failed) worth resetting —
@@ -144,8 +148,8 @@ async function ensureFresh(branch: string): Promise<KnowledgeSuggestionTarget> {
         // The server recognises `suggestions/<who>-<id>/…` as the caller's
         // own, so this needs no admin role.
         try {
-          await deleteBranch(defaultWorkspaceId(), branch);
-          await createBranch(defaultWorkspaceId(), branch, DEFAULT_BRANCH);
+          await deleteBranch(homeWorkspaceId, branch);
+          await createBranch(homeWorkspaceId, branch, homeBranch);
         } catch {
           // Strictly best-effort: on any refusal fall back to plain reuse —
           // the change request is what makes the branch reviewable either way.
@@ -156,8 +160,8 @@ async function ensureFresh(branch: string): Promise<KnowledgeSuggestionTarget> {
     }
   }
 
-  const { workspace } = await getOrCreateWorkspace(branch);
-  return { branch, workspaceId: workspace.id, kbDirName: workspace.kbDirName, existingCr };
+  const { workspace } = await openBranch(branch);
+  return { branch, targetBranch: homeBranch, workspaceId: workspace.id, kbDirName: workspace.kbDirName, existingCr };
 }
 
 /**
@@ -230,7 +234,7 @@ async function openKnowledgeChangeRequest(
   try {
     created = await openChangeRequest({
       sourceBranch: target.branch,
-      targetBranch: DEFAULT_BRANCH,
+      targetBranch: target.targetBranch,
       title: `Changes from ${userName}. Knowledge`,
     });
   } catch (err) {

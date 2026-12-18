@@ -1,3 +1,4 @@
+import { releasedPlacesOf } from '../../../__tests__/released-places.js';
 import { readFileSync } from 'node:fs';
 import express from 'express';
 import { describe, expect, it } from 'vitest';
@@ -8,6 +9,7 @@ import { registerChangeRequestReadTools } from '../../../__tests__/tool-wiring.j
 import { registerWorkspaceTools } from '../../../__tests__/tool-wiring.js';
 import { registerSkillsTools } from '../../skills/index.js';
 import { registerPluginsTools } from '../../plugins/index.js';
+import { registerSpacesTools } from '../../spaces/index.js';
 import { registerToolManualsTools } from '../../tool-manuals/index.js';
 import { registerEmbedTools } from '../../../__tests__/tool-wiring.js';
 import { registerAgentGuideTool } from '../../agent-guide/index.js';
@@ -94,6 +96,11 @@ const MODULES: ReadonlyArray<{ name: string; register: (registry: ToolRegistry) 
   },
   { name: 'registerPluginsTools', register: (registry) => registerPluginsTools(registry, testKbContext()) },
   {
+    name: 'registerSpacesTools',
+    register: (registry) =>
+      registerSpacesTools(registry, express.Router(), pass, handler, { spaces: nothing, mayManage: nothing, kbDirName: testKbContext().kbDirName, publicFrontendUrl: 'https://kb.example' }),
+  },
+  {
     name: 'registerEmbedTools',
     register: (registry) =>
       registerEmbedTools(registry, express.Router(), pass, handler, {
@@ -108,7 +115,7 @@ const MODULES: ReadonlyArray<{ name: string; register: (registry: ToolRegistry) 
   {
     name: 'registerToolManualsTools',
     register: (registry) =>
-      registerToolManualsTools(registry, express.Router(), pass, handler, nothing, {
+      registerToolManualsTools(registry, express.Router(), pass, handler, nothing, {places: releasedPlacesOf(testKbContext()),plugins: { catalog: async () => [] },
         publicFrontendUrl: 'https://kb.example',
         accessControl: nothing,
         variableStatus: nothing,

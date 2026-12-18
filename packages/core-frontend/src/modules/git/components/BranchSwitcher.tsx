@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ChevronDown, GitBranch, Plus, Lock, Check, GitPullRequest, Trash2, Loader2 } from 'lucide-react';
@@ -7,16 +7,29 @@ import {
   currentBranchModel,
   isOwnBranch,
   ownDraftPrefixFor,
-  DEFAULT_BRANCH,
 } from '@bevel-software/platform-shared';
 import { useGit } from '../state/git.context';
 import { isBranchDeleteConfirmSkipped, skipBranchDeleteConfirm } from '../state/branch-delete-confirm';
 import { useConfirm } from '../../../shared/components';
 import { parseGitError, type GitErrorInfo } from '../services/error-messages';
 import { useAuth } from '../../auth';
-import { useWorkspace, kbFileUrl, KB_ROUTE_PREFIX } from '../../workspace';
+import { useWorkspace, kbFileUrl } from '../../workspace';
 import { useCrCreationPort } from '../../../core/registry';
-import { fetchFileAccess } from '../../access';
+import { AdminContext } from '../../admin';
+import {
+  DRAFT_PARAM,
+  addressInSpace,
+  branchLabel as nameOf,
+  currentSpaceAddresses,
+  defaultBranchNear,
+  hasDrafts,
+  inSameRepository,
+  siblingBranch,
+  spaceOfRepository,
+  useSpaceLocation,
+  useSpaces,
+  withAddressParam,
+} from '../../spaces';
 
 /**
  * Convert a free-text "what are you changing?" answer into a branch name slug.
@@ -73,33 +86,13 @@ export function BranchSwitcher() {
   const { user } = useAuth();
   const { openFilePath, workspaceId } = useWorkspace();
   const crPort = useCrCreationPort();
-  // True iff the current user is an admin per the active workspace's
-  // `roles.yaml`. We piggy-back on the existing per-file access endpoint —
-  // `canWrite` on `roles.yaml` already encodes "is admin" in the backend's
-  // access model (only admins can rotate that file). Saves us from adding a
-  // dedicated `/access/me` route just for this affordance. Defaults to
-  // `false` while the fetch is in flight; the backend gate is authoritative
-  // anyway, so a brief false-negative just means the delete button appears
-  // a moment later.
-  const [isAdmin, setIsAdmin] = useState(false);
-  useEffect(() => {
-    // No workspace → nothing to fetch and no admin-only affordance to render
-    // (the branch list is empty too, so canDelete has no rows to apply to).
-    // Skip resetting state — the next mount with a real workspaceId fetches
-    // fresh, so a stale `true` can't cross a workspace boundary.
-    if (!workspaceId) return;
-    let cancelled = false;
-    fetchFileAccess(workspaceId, 'roles.yaml')
-      .then((r) => {
-        if (!cancelled) setIsAdmin(r.canWrite);
-      })
-      .catch(() => {
-        if (!cancelled) setIsAdmin(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [workspaceId]);
+  // Whether the signed-in person is an admin: the app's one answer to that
+  // (`/api/admin/access`, held by the admin provider). Read through the
+  // context, so a switcher drawn without the provider (a host app's, a
+  // test's) still draws: nobody is an admin there. False until the answer
+  // lands. The server decides a delete anyway, so until then the delete
+  // button of somebody else's draft is only not on screen yet.
+  const isAdmin = useContext(AdminContext)?.isAdmin ?? false;
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newBranchName, setNewBranchName] = useState('');
@@ -112,22 +105,36 @@ export function BranchSwitcher() {
   const [panelPos, setPanelPos] = useState<ReturnType<
     typeof computePanelPosition
   > | null>(null);
-  // Derived from URL: branch the route is pointing at. Used to label the
-  // picker "Switching to X…" while the per-branch workspace bootstrap is
-  // resolving in the background. Under the per-branch workspace model the
-  // "switch" is purely the workspace re-bootstrap — there's no git op to
-  // track an in-flight flag on, so we infer mid-switch from the URL-vs-status
-  // mismatch directly. When the bootstrap completes, useGitState refreshes
-  // status against the new workspaceId, status.branch flips to urlBranch,
-  // and this falls back to null.
-  const urlBranch = useMemo(() => {
-    const prefix = `${KB_ROUTE_PREFIX}/`;
-    if (!location.pathname.startsWith(prefix)) return null;
-    const rest = location.pathname.slice(prefix.length);
-    const slash = rest.indexOf('/');
-    const branchPart = slash === -1 ? rest : rest.slice(0, slash);
-    return branchPart ? decodeURIComponent(branchPart) : null;
-  }, [location.pathname]);
+  // Derived from the address: the branch it names (its space's default
+  // branch, or the draft in `?draft=`). Used to label the picker "Switching
+  // to X…" while the per-branch workspace bootstrap is resolving in the
+  // background. Under the per-branch workspace model the "switch" is purely
+  // the workspace re-bootstrap. There's no git op to track an in-flight flag
+  // on, so we infer mid-switch from the address-vs-status mismatch directly.
+  // When the bootstrap completes, useGitState refreshes status against the
+  // new workspaceId, status.branch flips to urlBranch, and this falls back
+  // to null.
+  const here = useSpaceLocation();
+  const urlBranch = here?.branch ?? null;
+
+  /**
+   * The address of where the person is, on another branch of the same
+   * repository. In a space it is the same space and the same path, and only
+   * the draft changes: named in `?draft=` on a draft, absent on the space's
+   * default branch. On a page that names no space it is the open file's own
+   * address on that branch, or else the first space of the repository. Null
+   * when the repository has no space: there is no address to go to.
+   */
+  function addressOn(name: string): string | null {
+    if (here && inSameRepository(here.space.defaultBranch, name)) {
+      const draft = name === here.space.defaultBranch ? null : nameOf(name);
+      return withAddressParam(`${location.pathname}${location.search}${location.hash}`, DRAFT_PARAM, draft);
+    }
+    const file = openFilePath ? kbFileUrl(name, openFilePath) : null;
+    if (file !== null) return file;
+    const space = spaceOfRepository(name);
+    return space ? addressInSpace(space, '', name) : null;
+  }
   const switchingTo =
     urlBranch && git.status?.branch && urlBranch !== git.status.branch
       ? urlBranch
@@ -190,7 +197,13 @@ export function BranchSwitcher() {
     };
   }, [open]);
 
-  const branch = git.status?.branch ?? '…';
+  // A branch of another repository is shown by its own name, never by the
+  // whole string the application passes around (`nameOf`).
+  const branch = git.status?.branch ? nameOf(git.status.branch) : '…';
+  // Drafts and change requests belong to a repository: inside a space kept
+  // in another one, the default branch is that space's, not the deployment's.
+  const { spaces } = useSpaces();
+  const repositoryDefault = defaultBranchNear(git.status?.branch, { ...currentSpaceAddresses(), spaces });
   // Under the per-branch workspace model the workspace IS the current branch.
   // Derive "is this the row I'm on?" from `git.status.branch` instead of a
   // `BranchInfo.isCurrent` flag (which no longer exists — see
@@ -201,7 +214,7 @@ export function BranchSwitcher() {
   // protected branch (Current/Target company state) calling it "your active
   // shared draft" is wrong, it's the official version everyone sees.
   const branchLabel = (() => {
-    if (switchingTo) return `Switching to ${switchingTo}…`;
+    if (switchingTo) return `Switching to ${nameOf(switchingTo)}…`;
     const protectedName = protectedBranchDisplayName(currentBranchModel(), git.status?.branch);
     if (protectedName) return `${protectedName} (official version)`;
     return 'Your active shared draft';
@@ -229,7 +242,7 @@ export function BranchSwitcher() {
       try {
         answer = await confirm({
           title: 'Delete shared draft',
-          message: `Delete shared draft "${name}"? This removes it from the remote for everyone.`,
+          message: `Delete shared draft "${nameOf(name)}"? This removes it from the remote for everyone.`,
           confirmLabel: 'Delete',
           destructive: true,
           offerDontAskAgain: true,
@@ -248,9 +261,9 @@ export function BranchSwitcher() {
   }
 
   /**
-   * Move to another branch. Under the per-branch workspace model the URL IS
-   * the switch — changing it triggers the bootstrap — so there is no git
-   * operation to perform here.
+   * Move to another branch. Under the per-branch workspace model the address
+   * IS the switch: changing its draft triggers the bootstrap. So there is no
+   * git operation to perform here.
    */
   function doSwitch(name: string) {
     // No-op when the user clicks the branch they're already on — otherwise a dirty
@@ -268,8 +281,9 @@ export function BranchSwitcher() {
 
     // No dirty-tree pre-flight — lock release auto-commits any pending
     // edits and pushes them. FileRoute owns the actual switch; we just
-    // declare intent by changing the URL.
-    navigate(kbFileUrl(name, openFilePath ?? ''));
+    // declare intent by changing the address.
+    const to = addressOn(name);
+    if (to !== null) navigate(to);
   }
 
   /**
@@ -284,7 +298,10 @@ export function BranchSwitcher() {
     // navigation below lands on the branch that was made. With nobody signed
     // in there is nobody to name it for, and the server would refuse the call.
     if (!text || !user) return;
-    const name = slugifyDraftName(user, text);
+    // In the repository the person is in: a draft made inside a space kept
+    // elsewhere is a branch of that space's repository.
+    const slug = slugifyDraftName(user, text);
+    const name = git.status?.branch ? siblingBranch(git.status.branch, slug) : slug;
     try {
       // Create the branch server-side on the current workspace's clone, then
       // navigate to the new branch's URL. The URL change triggers the
@@ -294,7 +311,8 @@ export function BranchSwitcher() {
       setNewBranchName('');
       setCreating(false);
       setOpen(false);
-      navigate(kbFileUrl(name, openFilePath ?? ''));
+      const to = addressOn(name);
+      if (to !== null) navigate(to);
     } catch (err) {
       setError(parseGitError(err));
     }
@@ -332,11 +350,13 @@ export function BranchSwitcher() {
     .sort((a, b) => {
       if (a.isProtected !== b.isProtected) return a.isProtected ? -1 : 1;
       if (a.isProtected && b.isProtected) {
-        if (a.name === DEFAULT_BRANCH) return -1;
-        if (b.name === DEFAULT_BRANCH) return 1;
+        if (a.name === repositoryDefault) return -1;
+        if (b.name === repositoryDefault) return 1;
       }
       return a.name.localeCompare(b.name);
     });
+
+  if (!hasDrafts(urlBranch ?? git.status?.branch)) return null;
 
   return (
     <div ref={ref} className="relative min-w-0">
@@ -375,7 +395,7 @@ export function BranchSwitcher() {
           <GitBranch size={13} />
         )}
         <span className="max-w-[160px] truncate">
-          {switchingTo ?? branch}
+          {switchingTo ? nameOf(switchingTo) : branch}
         </span>
         <ChevronDown size={12} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
@@ -437,7 +457,7 @@ export function BranchSwitcher() {
                   // Default destination for shared drafts: visually distinguish
                   // the default branch so users see the recommended path without
                   // having to read the slug. Others stay available, just quieter.
-                  const isDefaultTarget = b.name === DEFAULT_BRANCH;
+                  const isDefaultTarget = b.name === repositoryDefault;
                   return (
                     <button
                       key={b.name}
@@ -450,7 +470,7 @@ export function BranchSwitcher() {
                     >
                       {b.isProtected && <Lock size={11} className="text-ink-muted" />}
                       {displayName ? (
-                        <span className="truncate flex-1" title={b.name}>
+                        <span className="truncate flex-1" title={nameOf(b.name)}>
                           {displayName}
                           {isDefaultTarget && (
                             <span className="ml-1.5 text-[10px] uppercase tracking-wide text-emerald-600">
@@ -459,7 +479,7 @@ export function BranchSwitcher() {
                           )}
                         </span>
                       ) : (
-                        <span className="truncate flex-1" title={b.name}>{b.name}</span>
+                        <span className="truncate flex-1" title={nameOf(b.name)}>{nameOf(b.name)}</span>
                       )}
                     </button>
                   );
@@ -525,20 +545,20 @@ export function BranchSwitcher() {
               //      ref away too so the discard is total. Confirm dialog
               //      lives in doDelete because this is destructive for
               //      every teammate who could see the draft.
-              //   3. Admin cleanup — current user is admin per `roles.yaml`.
+              //   3. Admin cleanup — the current user is an admin.
               //      Admins can delete any non-protected, non-current branch,
               //      including teammates' drafts AND unprefixed CLI branches
               //      that have no author. Backend gate at
               //      `GitService.deleteBranch` is the authoritative check.
               // The current branch and protected branches are never
               // deletable (regression-guarded server-side too).
-              const isAuthoredByMe = isOwnBranch(b.name, { email: user?.email, id: user?.id });
+              const isAuthoredByMe = isOwnBranch(nameOf(b.name), { email: user?.email, id: user?.id });
               const isOrphan = b.hasRemote === false;
               const canDelete =
                 !b.isProtected && !current && (isOrphan || isAuthoredByMe || isAdmin);
               const deleteTitle = isOrphan
                 ? 'Delete this draft (no longer shared)'
-                : `Delete shared draft "${b.name}": removes it for everyone`;
+                : `Delete shared draft "${nameOf(b.name)}": removes it for everyone`;
               return (
                 <div
                   key={b.name}
@@ -558,7 +578,7 @@ export function BranchSwitcher() {
                   >
                     {current ? <Check size={12} /> : <span className="w-3" />}
                     {b.isProtected && <Lock size={11} className="text-ink-muted" />}
-                    <span className="truncate flex-1" title={b.name}>{b.name}</span>
+                    <span className="truncate flex-1" title={nameOf(b.name)}>{nameOf(b.name)}</span>
                   </button>
                   {canDelete && (
                     <button

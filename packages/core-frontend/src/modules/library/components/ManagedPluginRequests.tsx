@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useLibrary } from '../state/library-data';
 import { useWorkspace } from '../../workspace';
+import { catalogueFileOf } from '../../spaces';
 import { ManageAccessDialog } from '../../access/components/ManageAccessDialog';
 import { PluginJoinRequests } from './PluginJoinRequests';
 
@@ -21,8 +22,9 @@ import { PluginJoinRequests } from './PluginJoinRequests';
 export function ManagedPluginRequests() {
   const { pluginSummaries, reload, reloadPlugins } = useLibrary();
   const { kbDirName } = useWorkspace();
-  /** Repo-relative folder whose `access.md` the Manage-access dialog is on. */
+  /** The folder the Manage-access dialog is on, by its catalogue path. */
   const [manageFolder, setManageFolder] = useState<string | null>(null);
+  const manageFile = manageFolder && kbDirName ? catalogueFileOf(manageFolder, kbDirName) : null;
   /** Bumped when an access edit lands, so the request surfaces refetch. */
   const [accessRevision, setAccessRevision] = useState(0);
 
@@ -47,14 +49,14 @@ export function ManagedPluginRequests() {
         />
       ))}
 
-      {/* `kbDirName` gates it — the resolver addresses files repo-relative
-          and the dialog strips that prefix, so without it the path we hand
-          over is not the path we mean. */}
-      {manageFolder && kbDirName && (
+      {/* The folder is named by its catalogue path, and its rules are
+          edited on the default branch of the space that keeps it. */}
+      {manageFile && manageFolder && (
         <ManageAccessDialog
+          workspaceId={manageFile.workspaceId}
           entry={{
             name: manageFolder.split('/').pop() ?? manageFolder,
-            relativePath: `${kbDirName}/${manageFolder}`,
+            relativePath: manageFile.workspacePath,
             type: 'directory',
           }}
           onClose={() => {

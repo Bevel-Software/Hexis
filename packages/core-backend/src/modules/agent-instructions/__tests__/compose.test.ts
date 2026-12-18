@@ -96,7 +96,9 @@ describe('composeAgentInstructions: the handshake text', () => {
     expect(over.truncated).toBe(true);
     expect(over.instructions).toBe(`${PLATFORM}\n\n${exact}\n${PREAMBLE_TRUNCATION_MARKER}`);
     expect(PREAMBLE_TRUNCATION_MARKER).toContain('6,000');
-    expect(PREAMBLE_TRUNCATION_MARKER).toContain('mcp-description.md');
+    // The description is a deployment setting now: the marker names where it is edited, never the former file.
+    expect(PREAMBLE_TRUNCATION_MARKER).not.toContain('mcp-description.md');
+    expect(PREAMBLE_TRUNCATION_MARKER).toContain('External agent access');
   });
 
   it('reports the count before truncation', () => {

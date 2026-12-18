@@ -1,10 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, within, act } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
-import { DEFAULT_BRANCH, type FileTreeEntry } from '@bevel-software/platform-shared';
+import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import { WorkspaceContext, type WorkspaceContextValue } from '../../workspace';
 import { makeWorkspaceFixture } from '../../../__tests__/workspace-fixture';
-import { PluginsTree, SkillsTree } from '../components/SkillsTree';
+import { PluginsTree, SkillsTree, type RootRow } from '../components/SkillsTree';
 import { LibraryContext } from '../state/library-context';
 import type { LibraryContextValue } from '../state/library-data';
 
@@ -90,7 +90,7 @@ describe('SkillsTree', () => {
   });
 
   it('reveals and marks the file the URL names — the Library never sets an open tab', () => {
-    renderTree(`/workspace/${DEFAULT_BRANCH}/${KB}/Skills/Sales/discovery-call/checklist.md`, {
+    renderTree('/skills-and-tools/Skills/Sales/discovery-call/checklist.md', {
       openFilePath: null,
     });
     expect(row('checklist.md')).toHaveAttribute('aria-current', 'true');
@@ -104,9 +104,12 @@ describe('SkillsTree', () => {
     fireEvent.click(row('Sales'));
     fireEvent.click(row('discovery-call'));
     fireEvent.click(row('SKILL.md'));
-    expect(screen.getByLabelText('pathname')).toHaveTextContent(
-      `/workspace/${DEFAULT_BRANCH}/${KB}/Skills/Sales/discovery-call/SKILL.md`,
-    );
+    expect(screen.getByLabelText('pathname')).toHaveTextContent('/skills-and-tools/Skills/Sales/discovery-call/SKILL.md');
+  });
+
+  it('marks no row for the same file in a draft: the tree draws the default branch', () => {
+    renderTree('/skills-and-tools/Skills/Sales/discovery-call/checklist.md?draft=ali%2Ffix', { openFilePath: null });
+    expect(screen.queryByRole('button', { name: 'checklist.md' })).not.toBeInTheDocument();
   });
 
   it('draws the Skills folder even when the knowledge base has none yet, and creates it on first use', () => {
@@ -246,12 +249,14 @@ describe('PluginsTree', () => {
     over: Partial<WorkspaceContextValue> = {},
     onCreatePlugin?: (parent: string) => void,
     isGroupingFolder?: (rel: string) => boolean,
+    /** Drawn as a space: the root row under the space's name. */
+    spaceRow?: RootRow,
   ) {
     const workspace = makeWorkspaceFixture({ fileTree: PLUGINS, kbDirName: KB, ...over });
     return render(
       <MemoryRouter initialEntries={[url]}>
         <WorkspaceContext.Provider value={workspace}>
-          <PluginsTree onCreatePlugin={onCreatePlugin} isGroupingFolder={isGroupingFolder} />
+          <PluginsTree onCreatePlugin={onCreatePlugin} isGroupingFolder={isGroupingFolder} row={spaceRow} />
           <LocationProbe />
         </WorkspaceContext.Provider>
       </MemoryRouter>,
@@ -272,9 +277,7 @@ describe('PluginsTree', () => {
     renderPlugins('/skills-and-tools');
     fireEvent.click(row('GTM'));
     fireEvent.click(row('Plugin settings'));
-    expect(screen.getByLabelText('pathname')).toHaveTextContent(
-      `/workspace/${DEFAULT_BRANCH}/${KB}/Plugins/GTM/plugin.json`,
-    );
+    expect(screen.getByLabelText('pathname')).toHaveTextContent('/skills-and-tools/Plugins/GTM/plugin.json');
   });
 
   it("names a plugin's plugin.json Plugin settings, with the real name on hover", () => {
@@ -306,14 +309,14 @@ describe('PluginsTree', () => {
     const labels = within(rootMenu).getAllByRole('menuitem').map((i) => i.textContent);
     expect(labels.indexOf('New plugin')).toBeGreaterThan(labels.indexOf('New folder'));
     fireEvent.click(within(rootMenu).getByRole('menuitem', { name: 'New plugin' }));
-    // The root: the plugin goes at the top of Plugins/.
-    expect(onCreatePlugin).toHaveBeenLastCalledWith('');
+    // The root: the plugin goes at the top of Plugins/, named by its path from the repository's root.
+    expect(onCreatePlugin).toHaveBeenLastCalledWith('Plugins');
     expect(screen.queryByRole('menu')).toBeNull();
 
-    // A folder below it: the plugin goes INSIDE, named by its path below the root.
+    // A folder below it: the plugin goes INSIDE, named by its path from the repository's root.
     fireEvent.contextMenu(row('GTM'));
     fireEvent.click(within(screen.getByRole('menu', { name: 'Actions for GTM' })).getByRole('menuitem', { name: 'New plugin' }));
-    expect(onCreatePlugin).toHaveBeenLastCalledWith('GTM');
+    expect(onCreatePlugin).toHaveBeenLastCalledWith('Plugins/GTM');
 
     fireEvent.click(row('GTM'));
     fireEvent.contextMenu(row('Plugin settings'));
@@ -340,6 +343,21 @@ describe('PluginsTree', () => {
     expect(within(screen.getByRole('menu', { name: 'Actions for skills' })).queryByRole('menuitem', { name: 'New plugin' })).toBeNull();
   });
 
+  it('keeps New plugin on the row of a space and on a folder inside it, made where the person clicked', () => {
+    const onCreatePlugin = vi.fn();
+    // The Plugins root drawn as the open space of the sidebar, under the space's name.
+    renderPlugins('/skills-and-tools/Team%20Plugins', {}, onCreatePlugin, undefined, { label: 'Team Plugins' });
+
+    fireEvent.contextMenu(row('Team Plugins'));
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Actions for Team Plugins' })).getByRole('menuitem', { name: 'New plugin' }));
+    // The tree says the folder; the layout turns it into the space's catalogue path.
+    expect(onCreatePlugin).toHaveBeenLastCalledWith('Plugins');
+
+    fireEvent.contextMenu(row('GTM'));
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Actions for GTM' })).getByRole('menuitem', { name: 'New plugin' }));
+    expect(onCreatePlugin).toHaveBeenLastCalledWith('Plugins/GTM');
+  });
+
   it('offers no New plugin when nothing is wired — the tree grows no verb of its own', () => {
     renderPlugins('/skills-and-tools');
     fireEvent.contextMenu(row('Plugins'));
@@ -353,8 +371,8 @@ describe('PluginsTree', () => {
  * skill. Before, the page stayed on the item that was gone.
  */
 describe('SkillsTree: deleting the item on screen', () => {
-  const ON_SCREEN = `/workspace/${DEFAULT_BRANCH}/${KB}/Skills/Sales/discovery-call/SKILL.md`;
-  const OTHER = `/workspace/${DEFAULT_BRANCH}/${KB}/Skills/Engineering/deploy/SKILL.md`;
+  const ON_SCREEN = '/skills-and-tools/Skills/Sales/discovery-call/SKILL.md';
+  const OTHER = '/skills-and-tools/Skills/Engineering/deploy/SKILL.md';
 
   /** Opens `ON_SCREEN`, as a link would, while the delete runs. */
   function GoToSkill() {

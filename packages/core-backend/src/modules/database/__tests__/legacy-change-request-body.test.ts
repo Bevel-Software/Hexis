@@ -5,8 +5,8 @@ import { parseLegacyChangeRequestBody } from '@bevel-software/platform-shared';
  * The grammar bodies carried before a request's body became its description:
  * the generated `## Affected owners` block, an access request's level and
  * note in hidden markers, and identity markers. `moveLegacyRequestBodies`
- * reads every stored body through this once; what it keeps and what it moves
- * is pinned here.
+ * reads every stored body through this once; what it keeps and what it
+ * drops is pinned here.
  */
 const GENERATED = [
   '## Affected owners',
@@ -43,7 +43,7 @@ describe('parseLegacyChangeRequestBody', () => {
   });
 
 
-  it("moves an access request's level and note out of the prose, keeping the quoted lines as prose", () => {
+  it("strips an access request's level and note markers, keeping the quoted lines as prose", () => {
     const body = [
       '<!--hexis:access-request-level:owner-->',
       'Rita \\(rita@x\\.io\\) asked for **Owner** on Research\\.',
@@ -70,21 +70,17 @@ describe('parseLegacyChangeRequestBody', () => {
         '',
         "Anyone who can edit this folder's access answers it.",
       ].join('\n'),
-      accessRequestLevel: 'owner',
-      accessRequestNote: 'I maintain these pages *now*\nand the index',
       changed: true,
     });
   });
 
-  it('reads a level with no note, and a level alone', () => {
+  it('strips a level marker with no note, and a level marker alone', () => {
     expect(parseLegacyChangeRequestBody('<!--hexis:access-request-level:write-->\nAna asked for **Can edit**.')).toEqual({
       description: 'Ana asked for **Can edit**.',
-      accessRequestLevel: 'write',
       changed: true,
     });
     expect(parseLegacyChangeRequestBody('<!--hexis:access-request-level:owner-->')).toEqual({
       description: '',
-      accessRequestLevel: 'owner',
       changed: true,
     });
   });

@@ -3,7 +3,6 @@ import type { ConnectionScope } from '../agent-scope/index.js';
 import type { LocalFilesystem } from '@mastra/core/workspace';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { VersionControlEventBus } from '../version-control/index.js';
-import type { WriteValidator } from '../kb-fs/index.js';
 
 /**
  * The hosting/execution contract a module works against when it lets `toolHelpers`
@@ -25,6 +24,13 @@ import type { WriteValidator } from '../kb-fs/index.js';
  */
 export interface ToolContext {
   user: AuthUser;
+  /**
+   * Set by the file tools for a call into a space: a path as the caller
+   * names it (its space first) and as the handler takes it (from the
+   * repository's root), each way. For what a handler reads out of a file
+   * and writes into one, such as the links of a page.
+   */
+  spacePaths?: { inward: (path: string) => string; outward: (path: string) => string };
   scope: 'read' | 'write';
   // `session` (browser JWT) only ever reaches the read-only manual endpoint, not
   // a tool handler, so in practice a built context is always internal/external —
@@ -81,13 +87,6 @@ export interface ToolContext {
    * context built without it), `getFilesystem` answers.
    */
   getReadFilesystem?(branch: string): Promise<LocalFilesystem>;
-  /**
-   * The agent's pre-disk write gate for `branch`'s workspace (cached) — the
-   * one the filesystem above runs before a byte lands (`roles.yaml`: must
-   * parse, no new role, no unknown group). A tool that writes content by
-   * another road than that filesystem (a merge resolution) takes it too.
-   */
-  getWriteValidator(branch: string): Promise<WriteValidator>;
 }
 
 /**

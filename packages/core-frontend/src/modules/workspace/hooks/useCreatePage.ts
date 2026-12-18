@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { useLocation } from 'react-router-dom';
-import { KNOWLEDGE_BASE_DIR, type FileTreeEntry } from '@bevel-software/platform-shared';
+import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import { useWorkspace } from '../state/workspace.context';
 import { WorkspaceApiError } from '../services/workspace.api';
-import { branchFromPathname, useFileNav } from '../routing/kb-routes';
+import { useFileNav } from '../routing/kb-routes';
+import { inSameRepository, useSpaceLocation, useSpaces } from '../../spaces';
 import { useMergedWorkspaceTree } from './useMergedWorkspaceTree';
 import { pathExistsInTree } from '../utils/fileTree';
 import { useKnowledgeWriteTarget } from './useKnowledgeWriteTarget';
@@ -105,18 +105,32 @@ export function useCreatePage(): CreatePage {
   const { kbDirName, createFile, workspaceBranch } = useWorkspace();
   const { tree } = useMergedWorkspaceTree();
   const { openWorkspacePath } = useFileNav();
-  const { pathname } = useLocation();
   // Where the page would be WRITTEN against where it would OPEN. `createFile`
   // writes to the workspace on screen (`workspaceBranch`), while the page
-  // opens on the branch the URL names; mid-switch those differ, the URL
-  // already naming the destination. A page made in that gap lands on the
-  // branch the person just left, and the viewer then looks for it on the new
-  // one and finds nothing. So there is no folder to create in until the two
-  // agree. No branch in the URL (the Library) means the workspace on screen
+  // opens on the branch the address names; mid-switch those differ, the
+  // address already naming the destination. A page made in that gap lands on
+  // the branch the person just left, and the viewer then looks for it on the
+  // new one and finds nothing. So there is no folder to create in until the
+  // two agree. An address that names no space means the workspace on screen
   // is the destination, as `openWorkspacePath` reads it.
-  const destination = branchFromPathname(pathname) ?? workspaceBranch;
+  const at = useSpaceLocation();
+  const { spaces } = useSpaces();
+  const destination = at?.branch ?? workspaceBranch;
   const ready = kbDirName !== null && workspaceBranch !== null && destination === workspaceBranch;
-  const knowledgeRoot = ready ? `${kbDirName}/${KNOWLEDGE_BASE_DIR}` : null;
+  // A page is made in the Knowledge space on screen, at the folder of its
+  // repository the space shows. On a page of no space: in the first
+  // Knowledge space of the repository the workspace is on. Anywhere else
+  // there is no place for a page (a deployment with no space).
+  const rootOnScreen = ((): string | null => {
+    if (kbDirName === null) return null;
+    const rootOf = (space: { folder: string }) => [kbDirName, space.folder].filter(Boolean).join('/');
+    if (at) return at.space.app === 'knowledge' ? rootOf(at.space) : null;
+    const near = spaces.find(
+      (space) => space.app === 'knowledge' && workspaceBranch !== null && inSameRepository(space.defaultBranch, workspaceBranch),
+    );
+    return near ? rootOf(near) : null;
+  })();
+  const knowledgeRoot = ready ? rootOnScreen : null;
 
   // Where the person may write is asked of the workspace on screen whatever
   // the URL says, so the list and the menu know it mid-switch too; only the
@@ -127,7 +141,7 @@ export function useCreatePage(): CreatePage {
     recheck,
     resolve,
     withdraw,
-  } = useKnowledgeWriteTarget(kbDirName !== null ? `${kbDirName}/${KNOWLEDGE_BASE_DIR}` : null);
+  } = useKnowledgeWriteTarget(rootOnScreen);
 
   // What a create was started on. A switch of branch while it waits (for a
   // recheck, for a refused attempt) would otherwise let it write to the

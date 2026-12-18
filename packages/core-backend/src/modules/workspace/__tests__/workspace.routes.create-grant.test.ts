@@ -20,13 +20,11 @@ import { createWorkspaceRoutes } from '../workspace.routes.js';
 import type { ArchiveEntryJudge, WorkspaceService } from '../workspace.service.js';
 
 /**
- * Contract test for the creator read-grant hooks on the creation routes:
- * PUT /file and POST /upload (a new root folder's seed before the file),
- * POST /directory (the seed before the .gitkeep cycle), POST /unzip (the
- * read gate on the destination before extraction, and no seed of its own:
- * the extraction's batch plans it). The planner itself is unit-tested in
- * creator-access.test.ts — here it's mocked to return canned plans and the
- * assertion is on what the route writes, locks, and invalidates.
+ * Contract test for the creator's read rule on the creation routes: PUT
+ * /file, POST /upload and POST /directory ask for it before anything is
+ * written, and POST /unzip leaves it to the extraction's batch. The rule
+ * itself is a row the access module writes. Here it is a mock, and the
+ * assertion is on what the route asks, writes and locks.
  */
 
 const USER_ID = 'user-1';
@@ -42,10 +40,7 @@ interface Harness {
   binaryWrites: Array<{ path: string; bytes: Buffer }>;
   lockedPaths: string[];
   writeFileMock: ReturnType<typeof vi.fn>;
-  creatorAccess: {
-    planForCreate: ReturnType<typeof vi.fn>;
-    noteAccessFileWritten: ReturnType<typeof vi.fn>;
-  };
+  creatorAccess: { grantForCreate: ReturnType<typeof vi.fn> };
   unzipFileMock: ReturnType<typeof vi.fn>;
 }
 
@@ -59,6 +54,7 @@ async function makeHarness(opts: { extracted?: string[]; changeGate?: IChangeRea
   });
   const unzipFileMock = vi.fn(async () => ({ extracted: opts.extracted ?? [] }));
   const workspaceService = {
+    maxUploadBytes: () => 50 * 1024 * 1024,
     writeFile: writeFileMock,
     writeFileBinary: vi.fn(async (_id: string, p: string, data: Uint8Array) => {
       writes.push({ path: p, content: Buffer.from(data).toString('utf8') });
@@ -86,10 +82,7 @@ async function makeHarness(opts: { extracted?: string[]; changeGate?: IChangeRea
     releaseLockNoCommit: vi.fn(async () => undefined),
   } as unknown as IVersionControlService;
 
-  const creatorAccess = {
-    planForCreate: vi.fn(async () => null),
-    noteAccessFileWritten: vi.fn(),
-  };
+  const creatorAccess = { grantForCreate: vi.fn(async () => undefined) };
 
   const authService = { getUserById: vi.fn(async () => USER) } as unknown as AuthService;
   const eventBus = { emit: vi.fn() } as unknown as VersionControlEventBus;
@@ -150,103 +143,59 @@ describe('creator read-grant hooks on the creation routes', () => {
     h = null;
   });
 
-  it('PUT /file asks the planner about the new file and writes the content as given', async () => {
+  it('PUT /file asks for the creator\'s read rule for the new file, then writes the content as given under its lock', async () => {
     h = await makeHarness();
+    const filePath = `${KB}/KnowledgeBase/Mine/new.md`;
     const res = await fetch(
-      `${h.baseUrl}/api/workspace/${WS}/file?path=${encodeURIComponent(`${KB}/KnowledgeBase/new.md`)}`,
+      `${h.baseUrl}/api/workspace/${WS}/file?path=${encodeURIComponent(filePath)}`,
       { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ content: '# New\n' }) },
     );
     expect(res.status).toBe(200);
-    expect(h.creatorAccess.planForCreate).toHaveBeenCalledWith(
-      WS, USER, `${KB}/KnowledgeBase/new.md`, 'file',
-    );
-    // No plan rewrites file content: the one grant that exists is seeded into
-    // a new root folder's access.md, never into the file.
-    expect(h.writes).toEqual([{ path: `${KB}/KnowledgeBase/new.md`, content: '# New\n' }]);
+    expect(h.creatorAccess.grantForCreate).toHaveBeenCalledWith(WS, USER, filePath, 'file');
+    // The rule is a row. No file carries it: the one write and the one lock are the file's own.
+    expect(h.writes).toEqual([{ path: filePath, content: '# New\n' }]);
+    expect(h.lockedPaths).toEqual([filePath]);
   });
 
-  it('PUT /file with a seed plan writes the access.md under its own lock BEFORE the file', async () => {
+  it('a creator\'s read rule that cannot be written fails the creation before anything lands: a new folder must not appear invisible to its creator', async () => {
     h = await makeHarness();
-    const seedPath = `${KB}/KnowledgeBase/Mine/access.md`;
-    h.creatorAccess.planForCreate.mockResolvedValue({
-      kind: 'seed-access-md',
-      wsRelPath: seedPath,
-      apply: (current: string) => current + '---\nread:\n  - Alice <alice@example.com>\n---\n',
-    });
-    const filePath = `${KB}/KnowledgeBase/Mine/doc.md`;
-    const res = await fetch(
-      `${h.baseUrl}/api/workspace/${WS}/file?path=${encodeURIComponent(filePath)}`,
-      { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ content: 'body' }) },
-    );
-    expect(res.status).toBe(200);
-    expect(h.writes.map((w) => w.path)).toEqual([seedPath, filePath]);
-    // The file content is untouched — the grant lives in the seeded access.md.
-    expect(h.writes[1].content).toBe('body');
-    expect(h.lockedPaths).toEqual([seedPath, filePath]);
-    expect(h.creatorAccess.noteAccessFileWritten).toHaveBeenCalledWith(WS);
-  });
-
-  it('a failing seed fails the creation before anything lands — a root folder must not appear invisible to its creator', async () => {
-    h = await makeHarness();
-    h.creatorAccess.planForCreate.mockResolvedValue({
-      kind: 'seed-access-md',
-      wsRelPath: `${KB}/KnowledgeBase/Mine/access.md`,
-      apply: () => 'seed',
-    });
-    // The seed write blows up; the file write must then never be attempted.
-    h.writeFileMock.mockImplementation(async (_id: string, p: string, content: string) => {
-      if (p.endsWith('/access.md')) throw new Error('boom');
-      h!.writes.push({ path: p, content });
-    });
+    h.creatorAccess.grantForCreate.mockRejectedValue(new Error('boom'));
     const res = await fetch(
       `${h.baseUrl}/api/workspace/${WS}/file?path=${encodeURIComponent(`${KB}/KnowledgeBase/Mine/doc.md`)}`,
       { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ content: 'body' }) },
     );
     expect(res.status).toBe(500);
     expect(h.writes).toEqual([]);
+    expect(h.lockedPaths).toEqual([]);
   });
 
-  it('POST /unzip writes and locks nothing of its own ahead of the extraction, a new root folder\'s seed included', async () => {
+  it('POST /unzip writes and locks nothing of its own ahead of the extraction', async () => {
     h = await makeHarness({ extracted: [`${KB}/KnowledgeBase/Fresh/a.md`] });
-    h.creatorAccess.planForCreate.mockResolvedValue({
-      kind: 'seed-access-md',
-      wsRelPath: `${KB}/KnowledgeBase/Fresh/access.md`,
-      apply: () => 'seed',
-    });
     const res = await fetch(`${h.baseUrl}/api/workspace/${WS}/unzip`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ path: `${KB}/KnowledgeBase/drop.zip`, destination: `${KB}/KnowledgeBase/Fresh` }),
     });
     expect(res.status).toBe(200);
-    // The seed rides the extraction's own commit (the landing's batch plans
-    // it: see unzip-lands-as-one-commit.test.ts), so the route lands none first.
+    // The creator's rule is asked for by the extraction's own batch (the
+    // landing), so the route asks for none and lands nothing first.
+    expect(h.creatorAccess.grantForCreate).not.toHaveBeenCalled();
     expect(h.writes).toEqual([]);
     expect(h.lockedPaths).toEqual([]);
     expect(h.unzipFileMock).toHaveBeenCalledOnce();
   });
 
-  it('POST /directory seeds the new folder access.md before the .gitkeep cycle', async () => {
+  it('POST /directory asks for the creator\'s read rule for the new folder, and locks only its .gitkeep', async () => {
     h = await makeHarness();
-    const seedPath = `${KB}/KnowledgeBase/Projects/access.md`;
-    h.creatorAccess.planForCreate.mockResolvedValue({
-      kind: 'seed-access-md',
-      wsRelPath: seedPath,
-      apply: () => '---\nread:\n  - Alice <alice@example.com>\n---\n',
-    });
     const res = await fetch(`${h.baseUrl}/api/workspace/${WS}/directory`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ path: `${KB}/KnowledgeBase/Projects` }),
     });
     expect(res.status).toBe(200);
-    expect(h.creatorAccess.planForCreate).toHaveBeenCalledWith(
-      WS, USER, `${KB}/KnowledgeBase/Projects`, 'dir',
-    );
-    // Seed written (and locked) before the .gitkeep lock cycle.
-    expect(h.writes.map((w) => w.path)).toEqual([seedPath]);
-    expect(h.lockedPaths[0]).toBe(seedPath);
-    expect(h.lockedPaths[1]).toBe(`${KB}/KnowledgeBase/Projects/.gitkeep`);
+    expect(h.creatorAccess.grantForCreate).toHaveBeenCalledWith(WS, USER, `${KB}/KnowledgeBase/Projects`, 'dir');
+    expect(h.writes).toEqual([]);
+    expect(h.lockedPaths).toEqual([`${KB}/KnowledgeBase/Projects/.gitkeep`]);
   });
 
   it('POST /upload lands an uploaded .md as given, with no grant folded in', async () => {

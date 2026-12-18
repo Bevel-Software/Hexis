@@ -82,6 +82,4 @@ export interface IWorkspaceService {
    * that is not a working copy), so a caller acting on `'gone'` never acts on a guess.
    */
   workingCopyOf(workspaceId: string): Promise<'live' | 'gone'>;
-  /** Remove the workspace's transient `tmp/` dir (staged docs, tool-chain spills). */
-  clearTmp(workspaceId: string): Promise<void>;
 }

@@ -4,7 +4,8 @@ import { useLocation } from 'react-router-dom';
 import { useFileNav } from '../../routing/kb-routes';
 import type { FileRendererProps, RendererSaveState } from './types';
 import { buildSandboxedHtml, sanitizeAgentHtml } from './htmlSandbox';
-import { useRendererSurface } from './rendererSurface';
+import { usePageImageSources } from '../../hooks/usePageImageSources';
+import { useHostGrowsWithContent } from './rendererSurface';
 import { usePageLinkHome } from './htmlToolBridge';
 import { useHtmlToolBridge } from './useHtmlToolBridge';
 import {
@@ -58,10 +59,10 @@ export function HtmlRenderer({
   // reaches: the frame is handed it as `bevel.jump` once it has loaded, the
   // same message a click on a section link inside the page is answered with.
   const { hash: arrivalHash } = useLocation();
-  const surface = useRendererSurface();
-  // Whether the surface's host grows with the page (an issue panel) rather
-  // than giving it a pane to scroll in (the app, the MCP App's pane).
-  const sizesToContent = surface?.sizesToContent === true;
+  // Whether the host grows with the page (an issue panel, a file opened in
+  // Skills and Tools) rather than giving it a pane to scroll in (Knowledge,
+  // the MCP App's pane).
+  const sizesToContent = useHostGrowsWithContent();
   // The file this page's links resolve against, where the host's `filePath`
   // is not a workspace path on this tab's branch (a skill page).
   const linkHome = usePageLinkHome();
@@ -73,7 +74,9 @@ export function HtmlRenderer({
    * page — a frame is its own document, and a height read off a page that
    * is itself laid out in the frame feeds back into itself.
    */
-  const [frameHeight, setFrameHeight] = useState(() => (sizesToContent ? rememberedFrameHeight() : HTML_FRAME_STANDARD_HEIGHT));
+  // Read whether or not the host grows with the page now: a page opened
+  // filling the window gets its own height when the reader leaves that view.
+  const [frameHeight, setFrameHeight] = useState(rememberedFrameHeight);
   const frameHeightRef = useRef(frameHeight);
   const [dragging, setDragging] = useState(false);
   const handleRef = useRef<HTMLDivElement | null>(null);
@@ -134,8 +137,11 @@ export function HtmlRenderer({
   // and had the new one swapped in mid-load, and Chromium leaves a sandboxed
   // frame whose srcdoc is replaced that early unpainted — blank on every
   // Refresh.
+  const imageSources = usePageImageSources(toolBridge.tools);
+  // The frame is mounted once, with its own document: so not before the image sources are known.
+  const awaitingImageSources = toolBridge.tools && imageSources === null;
   const preview = useMemo((): { srcdoc: string; error: null } | { srcdoc: null; error: string } | null => {
-    if (mode !== 'preview') return null;
+    if (mode !== 'preview' || awaitingImageSources) return null;
     try {
       const srcdoc = buildSandboxedHtml({
         title: filePath,
@@ -150,12 +156,16 @@ export function HtmlRenderer({
         // host is not a workspace path (a skill page), else the file page's
         // tab: the same branch its links resolve on. Absent on a surface.
         branch: linkHome?.branch ?? tabBranch ?? undefined,
+        // Where the page's tools answer, its images may load from where the
+        // links `request_file_download` gives lead. Without tools the frame
+        // loads nothing.
+        imageSources: imageSources ?? undefined,
       });
       return { srcdoc, error: null };
     } catch (err) {
       return { srcdoc: null, error: err instanceof Error ? err.message : 'Failed to build preview' };
     }
-  }, [mode, savedValue, filePath, toolBridge, linkHome, tabBranch]);
+  }, [mode, savedValue, filePath, toolBridge, linkHome, tabBranch, imageSources, awaitingImageSources]);
   const bundledSrcdoc = preview?.srcdoc ?? null;
   const previewError = preview?.error ?? null;
 
@@ -168,8 +178,8 @@ export function HtmlRenderer({
   // `window.bevel.openNode(href)` or clicking an `<a>` whose href points at a
   // node — both post a `bevel.navigate` message (the iframe sandbox can't
   // navigate the host window itself). `openLink` resolves the href the same
-  // way the markdown renderer does (absolute `/workspace/…` URLs keep their
-  // branch; relative paths resolve against this file) and follows it by the
+  // way the markdown renderer does (a file's own address, `/knowledge/…`,
+  // keeps its space and branch; relative paths resolve against this file) and follows it by the
   // rule for links inside a file: another file opens in a new tab, and this
   // page — its state, its scroll, its full-screen view — stays as it was.
   // A link to a section of this same page (`Roadmap.html#q3` from inside

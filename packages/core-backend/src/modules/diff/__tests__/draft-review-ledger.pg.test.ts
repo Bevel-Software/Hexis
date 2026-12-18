@@ -59,7 +59,7 @@ describe.skipIf(!PG_ADMIN_URL)('DraftReviewLedger', () => {
     expect((await ledger.before(WS, 'Guide.md'))!.before!.toString()).toBe('as it was');
     expect(await ledger.before(WS, 'New.md')).toEqual({ before: null });
     expect(await ledger.before(WS, 'data.csv')).toBeUndefined();
-    expect((await ledger.bytesOf(rows.get('Team/Notes.md')!.blobId!)).toString()).toBe('notes');
+    expect((await ledger.bytesOf(rows.get('Team/Notes.md')!.blobId!, WS)).toString()).toBe('notes');
     // Content is put once per row made, never for a file that had one.
     expect([...store.held.keys()].sort()).toEqual(["id-of:as it was", "id-of:bob's", 'id-of:notes']);
   });

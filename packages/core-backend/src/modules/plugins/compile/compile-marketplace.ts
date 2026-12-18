@@ -1,5 +1,3 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import {
   HEXIS_EXTENSION_NS,
   PLUGIN_MANIFEST_FILE,
@@ -9,7 +7,6 @@ import {
   pluginManifestName,
 } from '@bevel-software/platform-shared';
 import { BUNDLE_FILE as BUNDLE_MANIFEST_FILE } from '../discovery/bundle-dialect/bundle.source.js';
-import type { ITreeWalker } from '../../../shared/fs.contract.js';
 import { containsVariableReference } from '../../../shared/variable-refs.js';
 import { judgeMcpServerEntry } from '../../tool-manuals/index.js';
 import type { SkillSummary } from '../../skills/index.js';
@@ -95,11 +92,16 @@ export interface MarketplaceOptions {
   knowledgeBaseMcp?: { name: string; url: string };
 }
 
+/** The files of the released spaces, by catalogue path, whichever repository holds them. */
+export interface CatalogueFiles {
+  /** The files under a folder, as paths relative to it, leaving out names `skip` says yes to. */
+  walk(folder: string, skip: (name: string) => boolean): Promise<string[]>;
+  read(file: string): Promise<Buffer>;
+}
+
 export interface CompileInput {
-  /** The walk that lists a skill folder's files. */
-  disk: ITreeWalker;
-  /** Absolute path of the KB checkout (the folder holding `Plugins/`, `Skills/`, …). */
-  kbRoot: string;
+  /** Where every file the tree copies is read. */
+  files: CatalogueFiles;
   /** The released catalog, UNFILTERED — `readable` does the filtering. */
   skills: SkillSummary[];
   /** The plugins as the configured source discovered them (manifests and servers already parsed). */
@@ -127,7 +129,8 @@ const RESERVED_SLUGS = new Set([BUNDLE_NAME, SKILLS_PLUGIN_NAME]);
 const NEVER_SHIPPED = new Set(['access.md', '.bevelignore']);
 
 export async function compileMarketplace(input: CompileInput): Promise<VirtualTree> {
-  const { disk, kbRoot, skills, plugins, membership, readable, options } = input;
+  const { skills, plugins, membership, readable, options } = input;
+  const source = input.files;
   const files = new Map<string, Buffer>();
   const warnings: string[] = [];
   const put = (rel: string, content: string | Buffer) =>
@@ -137,10 +140,9 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
   // its own repo path. A skill's reference files go through it exactly as a
   // plugin's CONVENTIONS.md does.
   const copyReadable = async (folder: string, dest: string, ships: (rel: string) => boolean = () => true) => {
-    const abs = path.join(kbRoot, folder);
-    for (const rel of await disk.walkFiles(abs, (name) => !NEVER_SHIPPED.has(name))) {
+    for (const rel of await source.walk(folder, (name) => NEVER_SHIPPED.has(name))) {
       if (!ships(rel) || !(await readable(`${folder}/${rel}`))) continue;
-      put(`${dest}/${rel}`, await fs.readFile(path.join(abs, rel)));
+      put(`${dest}/${rel}`, await source.read(`${folder}/${rel}`));
     }
   };
 
@@ -175,7 +177,7 @@ export async function compileMarketplace(input: CompileInput): Promise<VirtualTr
   const byName = new Map(plugins.map((p) => [p.name, p]));
   for (const [name, links] of [...membership.byPlugin.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     const plugin = byName.get(name);
-    if (!plugin || plugin.personal || !plugin.exists) continue;
+    if (!plugin || plugin.personal) continue;
     // The plugin itself is its manifest, whichever file discovery read it
     // from: a caller who may not read it sees nothing of the plugin, not its
     // name, its servers or its files. The skills it links are not withheld

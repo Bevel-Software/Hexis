@@ -33,7 +33,7 @@ const coreLikeApps: AppDef[] = [
   {
     id: 'knowledge',
     label: 'Knowledge',
-    path: '/workspace',
+    path: '/knowledge',
     description: 'Browse and edit your knowledge base',
     order: 10,
     element: <div />,
@@ -105,7 +105,7 @@ describe('AppSwitcher as a segmented toggle (few apps, wide toolbar)', () => {
   const nav = () => screen.getByRole('navigation', { name: 'Apps' });
 
   it('shows the brand as text and both core apps side by side, with no menu', () => {
-    renderSwitcher({ path: '/workspace' });
+    renderSwitcher({ path: '/knowledge' });
     expect(screen.getByText(/^Hexis by/).closest('button')).toBeNull();
     const links = within(nav()).getAllByRole('link');
     expect(links.map((l) => l.textContent)).toEqual(['Knowledge', 'Skills & Tools']);
@@ -113,7 +113,7 @@ describe('AppSwitcher as a segmented toggle (few apps, wide toolbar)', () => {
   });
 
   it('marks the app matching the current location as current', () => {
-    renderSwitcher({ path: '/workspace/main/Skills' });
+    renderSwitcher({ path: '/knowledge/KnowledgeBase/Team' });
     expect(within(nav()).getByRole('link', { name: 'Knowledge' })).toHaveAttribute(
       'aria-current',
       'page',
@@ -123,11 +123,11 @@ describe('AppSwitcher as a segmented toggle (few apps, wide toolbar)', () => {
     );
   });
 
-  // See the menu's equivalent below: a skill page at its canonical
-  // /workspace URL CLAIMS Skills & Tools, and the toggle follows the claim.
+  // See the menu's equivalent below: a surface drawn under another app's
+  // address CLAIMS its own app, and the toggle follows the claim.
   it('honours a shell-provided active app over the URL prefix', () => {
     renderSwitcher({
-      path: '/workspace/main/knowledge-base/Plugins/Sales/create-sales-deck/SKILL.md',
+      path: '/knowledge/Agents/coder.agent',
       shellActiveId: 'skills-tools',
     });
     expect(within(nav()).getByRole('link', { name: 'Skills & Tools' })).toHaveAttribute(
@@ -147,7 +147,7 @@ describe('AppSwitcher as a segmented toggle (few apps, wide toolbar)', () => {
   });
 
   it('navigates to the chosen app and moves the current mark with it', async () => {
-    renderSwitcher({ path: '/workspace' });
+    renderSwitcher({ path: '/knowledge' });
     await userEvent.click(within(nav()).getByRole('link', { name: 'Skills & Tools' }));
     expect(screen.getByTestId('pathname')).toHaveTextContent('/skills-and-tools');
     expect(within(nav()).getByRole('link', { name: 'Skills & Tools' })).toHaveAttribute(
@@ -157,13 +157,13 @@ describe('AppSwitcher as a segmented toggle (few apps, wide toolbar)', () => {
   });
 
   it('stays put when the current app is clicked from a deep link inside it', async () => {
-    renderSwitcher({ path: '/workspace/main/Skills' });
+    renderSwitcher({ path: '/knowledge/KnowledgeBase/Team' });
     await userEvent.click(within(nav()).getByRole('link', { name: 'Knowledge' }));
-    expect(screen.getByTestId('pathname')).toHaveTextContent('/workspace/main/Skills');
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/knowledge/KnowledgeBase/Team');
   });
 
   it('leaves a modified or middle click on the current app to the browser, for a new tab', () => {
-    renderSwitcher({ path: '/workspace/main/Skills' });
+    renderSwitcher({ path: '/knowledge/KnowledgeBase/Team' });
     const link = within(nav()).getByRole('link', { name: 'Knowledge' });
     // `fireEvent` answers whether the default action survived: false means cancelled.
     expect(fireEvent.click(link)).toBe(false);
@@ -171,7 +171,7 @@ describe('AppSwitcher as a segmented toggle (few apps, wide toolbar)', () => {
     expect(fireEvent.click(link, { metaKey: true })).toBe(true);
     expect(fireEvent.click(link, { shiftKey: true })).toBe(true);
     expect(fireEvent.click(link, { button: 1 })).toBe(true);
-    expect(screen.getByTestId('pathname')).toHaveTextContent('/workspace/main/Skills');
+    expect(screen.getByTestId('pathname')).toHaveTextContent('/knowledge/KnowledgeBase/Team');
   });
 
   it('still fits a third, registry-contributed app', () => {
@@ -191,7 +191,7 @@ describe('AppSwitcher as a segmented toggle (few apps, wide toolbar)', () => {
 
   it('falls back to the menu on a compact toolbar', () => {
     setViewportWidth(600);
-    renderSwitcher({ path: '/workspace' });
+    renderSwitcher({ path: '/knowledge' });
     expect(screen.queryByRole('navigation', { name: 'Apps' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Switch app' })).toHaveTextContent('Knowledge');
   });
@@ -202,7 +202,7 @@ describe('AppSwitcher as a segmented toggle (few apps, wide toolbar)', () => {
   // which for the hosted cloud is its Impressum.
   it("links the maker's name at the foot of the compact menu, where the registry says", async () => {
     setViewportWidth(600);
-    renderSwitcher({ path: '/workspace', makerLink: '/impressum' });
+    renderSwitcher({ path: '/knowledge', makerLink: '/impressum' });
     await userEvent.click(screen.getByRole('button', { name: 'Switch app' }));
     const link = within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Hexis by Bevel' });
     expect(link).toHaveAttribute('href', '/impressum');
@@ -213,7 +213,7 @@ describe('AppSwitcher as a segmented toggle (few apps, wide toolbar)', () => {
   // the app, not only behind the maker's name.
   it("names the maker's link in the compact menu as the registry says", async () => {
     setViewportWidth(600);
-    renderSwitcher({ path: '/workspace', makerLink: '/impressum', makerLinkLabel: 'Impressum' });
+    renderSwitcher({ path: '/knowledge', makerLink: '/impressum', makerLinkLabel: 'Impressum' });
     await userEvent.click(screen.getByRole('button', { name: 'Switch app' }));
     const link = within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Impressum' });
     expect(link).toHaveAttribute('href', '/impressum');
@@ -222,7 +222,7 @@ describe('AppSwitcher as a segmented toggle (few apps, wide toolbar)', () => {
 
   it("names it after the product when the registry's label is blank, as when it is absent", async () => {
     setViewportWidth(600);
-    renderSwitcher({ path: '/workspace', makerLink: '/impressum', makerLinkLabel: '  ' });
+    renderSwitcher({ path: '/knowledge', makerLink: '/impressum', makerLinkLabel: '  ' });
     await userEvent.click(screen.getByRole('button', { name: 'Switch app' }));
     expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Hexis by Bevel' })).toHaveAttribute(
       'href',
@@ -253,21 +253,22 @@ describe('AppSwitcher as a menu (more than three apps)', () => {
   });
 
   it('names the current app on a deep link inside it', () => {
-    renderMenu({ path: '/workspace/main/Skills' });
+    renderMenu({ path: '/knowledge/KnowledgeBase/Team' });
     expect(screen.getByRole('button', { name: 'Switch app' })).toHaveTextContent(
       'Knowledge',
     );
   });
 
   /**
-   * The shell's answer beats the prefix rule. A skill page at its canonical
-   * /workspace URL CLAIMS Skills & Tools (WorkspaceItemGate via
-   * AppClaimContext → the shell's ActiveAppIdContext) — the switcher must
-   * name the surface on screen, not the app that owns the URL prefix.
+   * The shell's answer beats the prefix rule. A file under a root folder an
+   * app claims has a Knowledge address and is drawn by that app, which
+   * CLAIMS itself (AppClaimContext → the shell's ActiveAppIdContext). The
+   * switcher must name the surface on screen, not the app that owns the
+   * address's prefix.
    */
   it('honours a shell-provided active app over the URL prefix', () => {
     renderMenu({
-      path: '/workspace/main/knowledge-base/Plugins/Sales/create-sales-deck/SKILL.md',
+      path: '/knowledge/Agents/coder.agent',
       shellActiveId: 'skills-tools',
     });
     expect(screen.getByRole('button', { name: 'Switch app' })).toHaveTextContent(
@@ -284,7 +285,7 @@ describe('AppSwitcher as a menu (more than three apps)', () => {
   });
 
   it('updates the named app after switching', async () => {
-    renderMenu({ path: '/workspace' });
+    renderMenu({ path: '/knowledge' });
     await userEvent.click(screen.getByRole('button', { name: 'Switch app' }));
     await userEvent.click(screen.getByRole('menuitem', { name: /Skills & Tools/ }));
     expect(screen.getByRole('button', { name: 'Switch app' })).toHaveTextContent(
@@ -324,7 +325,7 @@ describe('AppSwitcher as a menu (more than three apps)', () => {
   });
 
   it('marks Knowledge as current on a KB deep link', async () => {
-    renderMenu({ path: '/workspace/main/Skills' });
+    renderMenu({ path: '/knowledge/KnowledgeBase/Team' });
     await userEvent.click(screen.getByRole('button', { name: 'Switch app' }));
     const current = screen.getByLabelText('Current app');
     expect(current.closest('[role="menuitem"]')).toHaveTextContent('Knowledge');

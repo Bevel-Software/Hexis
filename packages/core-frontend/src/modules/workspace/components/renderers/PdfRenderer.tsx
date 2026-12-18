@@ -6,7 +6,7 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { Button } from '../../../../shared/components';
 import { RetryReadButton } from './RetryReadButton';
 import { useReadRetry } from './useReadRetry';
-import { useRendererRawRead } from './rendererRawRead';
+import { readFailure, useRendererRawRead } from './rendererRawRead';
 import { DownloadFileButton } from './DownloadFileButton';
 import type { FileRendererProps } from './types';
 
@@ -89,7 +89,8 @@ export function PdfRenderer({ filePath }: FileRendererProps) {
         const res = await rawRead.fetch(filePath);
         if (cancelled) return;
         if (!res.ok) {
-          setError(`Failed to load PDF (HTTP ${res.status})`);
+          const failure = await readFailure(res, `Failed to load PDF (HTTP ${res.status})`);
+          if (!cancelled) setError(failure);
           return;
         }
         const buffer = await res.arrayBuffer();

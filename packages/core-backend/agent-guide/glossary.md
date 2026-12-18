@@ -8,8 +8,10 @@
   visible to whoever opens the draft.
 - **Change request**: the request to merge a draft into a protected branch.
 - **Plugin**: a package: a folder under `{{pluginsDir}}/` with a `plugin.json`.
-  It holds or links skills and declares tools, and its `access.md` says who
-  uses it. Each person also has a private one (`my_plugin`).
+  It holds or links skills and declares tools, and its access rules say who
+  uses it. A person's own skills and tools go in their personal space
+  (`my_plugin`), which only they can open. It is no plugin, and it holds
+  plugins like any other Skills & Tools space.
 - **MCP server**: a connection to another service, declared in a plugin's
   `mcp.json`. Its tools appear in the tool list as `<server>_<tool>`.
 - **Tool**: one action an agent can call: one of the platform's own
@@ -27,10 +29,11 @@
 - **Connect page**: where each person sets their personal secrets and signs in
   to tools.
 - **Role**: a capability the platform defines, such as `Admin`, with the people
-  who hold it, in `roles.yaml`. Roles are pre-set: never create one.
-- **Group**: a named set of people, such as a team or a project, in
-  `groups.yaml` or synced from the organisation's directory. Groups are what
-  `access.md` files usually grant.
-- **`access.md`**: a folder's rules: who may `read`, `write`, `download` or be
-  `owner` of what is in it. A folder inherits from the folders above it, and
-  the nearest rule that names you decides.
+  who hold it, at `Nodes/role/<id>`. Roles are pre-set: never create one.
+- **Group**: a named set of people, such as a team or a project, at
+  `Nodes/group/<id>`, made in the app or synced from the organisation's
+  directory. Groups are what access rules usually grant.
+- **Access rules**: who may `read`, `write`, `download` or be `owner` of a
+  file or a folder. A folder inherits from the folders above it, and the
+  nearest rule that names you decides. Read with `get_access`, changed with
+  `set_access`. A folder with rules has an `access.md`, a copy Hexis writes.

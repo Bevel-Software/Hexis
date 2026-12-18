@@ -11,11 +11,9 @@ export * from './workspace/agent-preamble.js';
 export * from './workspace/filename.js';
 export * from './workspace/entry-exists.js';
 export * from './workspace/kb-layout.js';
-export * from './workspace/join-request.js';
 export * from './workspace/frontmatter.js';
 export * from './workspace/md-links.js';
 export * from './workspace/placeholder.js';
-export * from './workspace/frontmatter-carriers.js';
 export * from './workspace/platform-files.js';
 export * from './workspace/access-verbs.js';
 
@@ -29,6 +27,7 @@ export * from './hash/sha384.js';
 // Git
 export * from './git/types.js';
 export * from './git/pr.types.js';
+export * from './git/branch-ref.js';
 export * from './git/protected.js';
 export * from './git/branchAuthor.js';
 export * from './git/review.types.js';

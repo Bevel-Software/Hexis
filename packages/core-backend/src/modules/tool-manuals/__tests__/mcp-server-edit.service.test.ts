@@ -1,8 +1,10 @@
+import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { DEFAULT_BRANCH, type AuthUser } from '@bevel-software/platform-shared';
+import { DEFAULT_BRANCH as DEFAULT_GIT_BRANCH, type AuthUser } from '@bevel-software/platform-shared';
+const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import type { WorkspaceService } from '../../workspace/index.js';
 import type { IAccessControl } from '../../access/index.js';
@@ -10,6 +12,8 @@ import type { IToolManualService, ToolManualSummary } from '../tool-manuals.cont
 import { McpServerEditService } from '../mcp-server-edit.service.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { realDisk } from '../../../__tests__/real-disk.js';
+import { withRecordedChanges, type RecordedChanges } from '../../../__tests__/recorded-changes.js';
+import { withSpaces } from '../../../__tests__/released-places.js';
 
 const KB = 'knowledge-base';
 const USER: AuthUser = { id: 'u-1', email: 'ali@example.com', name: 'Ali' } as AuthUser;
@@ -17,7 +21,8 @@ const USER: AuthUser = { id: 'u-1', email: 'ali@example.com', name: 'Ali' } as A
 let root: string;
 let repo: string;
 let svc: McpServerEditService;
-let commits: { runPendingCommit: ReturnType<typeof vi.fn> };
+/** The changes made to the nodes: each the one commit the queue makes of it. */
+let recorded: RecordedChanges;
 let canWrite: boolean;
 let invalidated: number;
 
@@ -43,7 +48,6 @@ beforeEach(async () => {
   repo = path.join(wsDir, KB);
   canWrite = true;
   invalidated = 0;
-  commits = { runPendingCommit: vi.fn(async () => undefined) };
 
   await write('Plugins/GTM/mcp.json', {
     mcpServers: {
@@ -64,10 +68,15 @@ beforeEach(async () => {
     },
   });
 
-  const workspaceService = {
-    getOrCreateForBranch: vi.fn(async () => ({ id: workspaceIdForBranch(DEFAULT_BRANCH) })),
-    getWorkspacePath: vi.fn(async () => wsDir),
-  } as unknown as WorkspaceService;
+  const made = withRecordedChanges(
+    {
+      getOrCreateForBranch: vi.fn(async () => ({ id: workspaceIdForBranch(DEFAULT_BRANCH) })),
+      getWorkspacePath: vi.fn(async () => wsDir),
+    },
+    root,
+  );
+  recorded = made.recorded;
+  const workspaceService = made.workspace as unknown as WorkspaceService;
   const accessControl = {
     canWrite: vi.fn(async () => canWrite),
   } as unknown as IAccessControl;
@@ -78,7 +87,8 @@ beforeEach(async () => {
     }),
   } as unknown as IToolManualService;
 
-  svc = new McpServerEditService(workspaceService, commits, accessControl, toolManuals, testKbContext({ kbDirName: KB }), realDisk());
+  const kb = testKbContext({ kbDirName: KB });
+  svc = withSpaces(new McpServerEditService(workspaceService, accessControl, toolManuals, kb, realDisk()), kb);
 });
 
 afterEach(async () => {
@@ -126,7 +136,7 @@ describe('getServer', () => {
 });
 
 describe('putServer', () => {
-  it('rewrites both files and commits the folder once', async () => {
+  it('rewrites both files as one change, as the person', async () => {
     await svc.putServer(USER, 'vendor', {
       transport: 'streamable-http',
       url: 'https://v2.example/mcp',
@@ -140,13 +150,17 @@ describe('putServer', () => {
       url: 'https://v2.example/mcp',
       headers: { 'X-V': '3' },
     });
-    expect(commits.runPendingCommit).toHaveBeenCalledTimes(1);
-    expect(commits.runPendingCommit).toHaveBeenCalledWith(
-      workspaceIdForBranch(DEFAULT_BRANCH),
-      DEFAULT_BRANCH,
-      `${KB}/Plugins/GTM`,
-      USER,
-    );
+    // Both files as ONE change, as the person, under the message the queue commits.
+    expect(recorded.changes).toEqual([
+      {
+        author: USER.email,
+        message: 'Update Plugins/GTM/mcp.json',
+        items: [
+          { op: 'write', path: `${KB}/Plugins/GTM/mcp.json` },
+          { op: 'write', path: `${KB}/Plugins/GTM/plugin.json` },
+        ],
+      },
+    ]);
     expect(invalidated).toBe(1);
   });
 
@@ -266,7 +280,7 @@ describe('putServer', () => {
     await expect(
       svc.putServer(USER, 'vendor', { newName: 'vendor_eu', transport: 'streamable-http', url: 'https://v.example/mcp' }),
     ).rejects.toMatchObject({ status: 409 });
-    expect(commits.runPendingCommit).not.toHaveBeenCalled();
+    expect(recorded.changes).toEqual([]);
     // The original key survives untouched.
     const after = await readJson('Plugins/GTM/mcp.json');
     expect(Object.keys(after.mcpServers as object).sort()).toEqual(['vendor', 'vendor_eu']);
@@ -284,7 +298,7 @@ describe('putServer', () => {
     await expect(
       svc.putServer(USER, 'vendor', { transport: 'streamable-http', url: 'not-a-url' }),
     ).rejects.toMatchObject({ status: 422 });
-    expect(commits.runPendingCommit).not.toHaveBeenCalled();
+    expect(recorded.changes).toEqual([]);
   });
 
   it('422s a malformed variables declaration instead of persisting a server discovery will drop', async () => {
@@ -324,7 +338,7 @@ describe('putServer', () => {
       ).rejects.toMatchObject({ status: 422 });
     }
     // Nothing landed: no commit, no file change.
-    expect(commits.runPendingCommit).not.toHaveBeenCalled();
+    expect(recorded.changes).toEqual([]);
     expect(await readJson('Plugins/GTM/plugin.json')).toEqual(before);
   });
 
@@ -341,7 +355,7 @@ describe('putServer', () => {
     await expect(
       svc.putServer(USER, 'vendor', { transport: 'streamable-http', url: 'https://v.example/mcp' }),
     ).rejects.toMatchObject({ status: 422 });
-    expect(commits.runPendingCommit).not.toHaveBeenCalled();
+    expect(recorded.changes).toEqual([]);
     expect(await readJson('Plugins/GTM/plugin.json')).toEqual(before);
     // Supplying valid declarations IS the repair path — that save lands.
     await svc.putServer(USER, 'vendor', {
@@ -349,7 +363,7 @@ describe('putServer', () => {
       url: 'https://v.example/mcp',
       variables: [{ name: 'VENDOR_KEY', scope: 'user' }],
     });
-    expect(commits.runPendingCommit).toHaveBeenCalledTimes(1);
+    expect(recorded.changes).toHaveLength(1);
   });
 
   it('writes a stdio entry with command/args and no url', async () => {

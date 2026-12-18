@@ -174,9 +174,6 @@ function renderToolbar(overrides?: {
                         lastSeen: null,
                         markSeen: () => {},
                         refresh: () => {},
-                        rolesConfigCorrupted: false,
-                        rolesConfigErrors: [],
-                        runRolesRecovery: async () => {},
                       }}
                     >
                       <AppRegistryContext.Provider
@@ -316,15 +313,15 @@ describe('Toolbar', () => {
     // settings-specific toggle instead of reusing SidebarToggle.
     it.each([
       ['the Library, by active app', '/skills-and-tools', false, undefined],
-      ['Knowledge, by its sidebar pane', '/workspace/main', true, undefined],
+      ['Knowledge, by its sidebar pane', '/knowledge/KnowledgeBase', true, undefined],
       ['both at once, without doubling up', '/skills-and-tools', true, undefined],
       ['a settings page, by its route table', '/secrets', false, undefined],
-      // The regression this predicate change exists for: a skill page at its
-      // canonical /workspace URL claims Skills & Tools, and the toggle must
-      // follow the claim — the old path test made it vanish here.
+      // The active app is the shell's answer, not the address's prefix: a
+      // surface drawn under another app's address claims its own app, and the
+      // toggle follows the claim.
       [
-        'a canonical /workspace item URL, by the claimed app',
-        '/workspace/main/knowledge-base/Plugins/Sales/create-sales-deck/SKILL.md',
+        'an address under another app, by the claimed app',
+        '/knowledge/Agents/coder.agent',
         false,
         'skills-tools',
       ],
@@ -387,7 +384,7 @@ describe('Toolbar', () => {
       // in the other direction.
       it('still renders where the surface declares a sidebar pane', () => {
         stubCompact();
-        renderToolbar({ route: '/workspace/main', layout: { canToggleExplorer: true } });
+        renderToolbar({ route: '/knowledge/KnowledgeBase', layout: { canToggleExplorer: true } });
         expect(
           screen.getByRole('button', { name: /(hide|show) sidebar/i }),
         ).toBeInTheDocument();
@@ -404,7 +401,7 @@ describe('Toolbar', () => {
     beforeEach(() => setSidebarCollapsed(false));
 
     const apps: AppDef[] = [
-      { id: 'knowledge', label: 'Knowledge', path: '/workspace', order: 10, element: <div /> },
+      { id: 'knowledge', label: 'Knowledge', path: '/knowledge', order: 10, element: <div /> },
       { id: 'skills-tools', label: 'Skills & Tools', path: '/skills-and-tools', order: 20, element: <div /> },
     ];
     const renderAt = (route: string) =>

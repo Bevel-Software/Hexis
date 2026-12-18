@@ -426,7 +426,6 @@ describe('events route — delivery rule', () => {
       accessControl: {
         canRead: async (_ws, email, rel) => email !== USERS.bob!.email || !rel.startsWith('Finance/'),
         canReadBatch: async () => new Map(),
-        canReadBatchAtRef: async () => null,
       },
       kbDirName: 'knowledge-base',
       getChangeRequest: async () => null,
@@ -750,7 +749,6 @@ describe('EventDelivery', () => {
 describe('createEventAccess', () => {
   const calls: string[] = [];
   const batches: string[] = [];
-  const atRef: string[] = [];
   const requestReads: number[] = [];
   /** The branches the server holds a checkout of: `main` yes, `release` no. */
   const checkedOut = new Set([WS]);
@@ -759,11 +757,6 @@ describe('createEventAccess', () => {
       canRead: async (ws, email, rel) => (calls.push(`${ws}|${email}|${rel}`), !rel.startsWith('Finance/')),
       canReadBatch: async (ws, email, paths) => {
         batches.push(`${ws}|${email}|${paths.join(',')}`);
-        return new Map(paths.map((p) => [p, !p.startsWith('Finance/')]));
-      },
-      canReadBatchAtRef: async (ws, ref, email, paths) => {
-        atRef.push(`${ws}|${ref}|${email}|${paths.join(',')}`);
-        if (ref === 'origin/gone') return null;
         return new Map(paths.map((p) => [p, !p.startsWith('Finance/')]));
       },
     },
@@ -800,31 +793,23 @@ describe('createEventAccess', () => {
     await expect(access.mayReadPath(WS, 'a@x', '/etc/passwd')).rejects.toThrow();
   });
 
-  it("judges paths at a target from the target branch's own checkout when the server holds one — one batch, no git", async () => {
+  it('judges paths at a target by the live rules: one batch', async () => {
     batches.length = 0;
-    atRef.length = 0;
     expect(await access.readableAtTarget('main', 'a@x', [PUBLIC_REPO, FINANCE_REPO, PUBLIC_REPO])).toEqual(new Set([PUBLIC_REPO]));
     expect(batches).toEqual([`${WS}|a@x|${PUBLIC_REPO},${FINANCE_REPO}`]);
-    expect(atRef).toEqual([]);
   });
 
-  it('falls back to the published ref, in any clone, for a target with no checkout — and grants nothing on a ref that does not resolve', async () => {
+  it('judges a target the server holds no checkout of by the same rules: the branch only names the repository', async () => {
     batches.length = 0;
-    atRef.length = 0;
     expect(await access.readableAtTarget('release', 'a@x', [PUBLIC_REPO, FINANCE_REPO])).toEqual(new Set([PUBLIC_REPO]));
-    expect(await access.readableAtTarget('gone', 'a@x', [PUBLIC_REPO])).toEqual(new Set());
     expect(await access.readableAtTarget('release', 'a@x', [])).toEqual(new Set());
-    expect(batches).toEqual([]);
-    expect(atRef).toEqual([`${WS}|origin/release|a@x|${PUBLIC_REPO},${FINANCE_REPO}`, `${WS}|origin/gone|a@x|${PUBLIC_REPO}`]);
+    expect(batches).toEqual([`release|a@x|${PUBLIC_REPO},${FINANCE_REPO}`]);
   });
 
-  it("judges a request's files at its published base, as the request tools do — even when the server holds a checkout of it", async () => {
+  it("judges a request's files by the same rules, as the request tools do: one batch", async () => {
     batches.length = 0;
-    atRef.length = 0;
     expect(await access.readableAtBase('main', 'a@x', [PUBLIC_REPO, FINANCE_REPO, PUBLIC_REPO])).toEqual(new Set([PUBLIC_REPO]));
-    expect(await access.readableAtBase('gone', 'a@x', [PUBLIC_REPO])).toEqual(new Set());
-    expect(batches).toEqual([]);
-    expect(atRef).toEqual([`${WS}|origin/main|a@x|${PUBLIC_REPO},${FINANCE_REPO}`, `${WS}|origin/gone|a@x|${PUBLIC_REPO}`]);
+    expect(batches).toEqual([`${WS}|a@x|${PUBLIC_REPO},${FINANCE_REPO}`]);
   });
 
   it("reads a request once for one event's whole fan-out, and again for the next", async () => {
@@ -844,8 +829,7 @@ describe('createEventAccess', () => {
     const moved = createEventAccess({
       accessControl: {
         canRead: async () => true,
-        canReadBatch: async () => new Map(),
-        canReadBatchAtRef: async (_ws, _ref, _email, paths) => new Map(paths.map((p) => [p, !p.startsWith('Finance/')])),
+        canReadBatch: async (_ws, _email, paths) => new Map(paths.map((p) => [p, !p.startsWith('Finance/')])),
       },
       kbDirName: 'knowledge-base',
       getChangeRequest: async (number) =>

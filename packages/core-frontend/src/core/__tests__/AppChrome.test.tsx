@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { AppChrome } from '../CoreAppShell';
 import { AppRegistryContext, makeRegistry, type AppDef } from '../registry';
@@ -10,9 +10,6 @@ vi.mock('../../modules/toolbar/components/Toolbar', () => ({
 }));
 vi.mock('../../modules/layout/components/DemoBanner', () => ({
   DemoBanner: () => null,
-}));
-vi.mock('../../modules/admin/components/RolesCorruptedBanner', () => ({
-  RolesCorruptedBanner: () => null,
 }));
 
 /**
@@ -80,7 +77,33 @@ function renderChrome(width: number) {
   );
 }
 
+/**
+ * The list of spaces the chrome waits for before it draws its toolbar and
+ * routes. Every other request goes where it went before. Answers how to
+ * release a list that was held back.
+ */
+function serveSpaces({ held = false }: { held?: boolean } = {}): () => void {
+  const real = globalThis.fetch;
+  let release: () => void = () => {};
+  const gate = held ? new Promise<void>((resolve) => (release = resolve)) : Promise.resolve();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== '/api/spaces') return real(input, init);
+      await gate;
+      return new Response(JSON.stringify({ spaces: [], mayManage: false }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }),
+  );
+  return () => release();
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
 beforeEach(() => {
+  serveSpaces();
   setViewportWidth(1400);
   // Module state: open the sidebar the previous test may have left collapsed.
   // Its `narrow` flag needs no reset here, because nothing in this file sets
@@ -92,10 +115,17 @@ beforeEach(() => {
 });
 
 describe('AppChrome: narrow navigation', () => {
-  it('closes a manually opened sidebar after a narrow-screen navigation', () => {
+  it('closes a manually opened sidebar after a narrow-screen navigation', async () => {
     renderChrome(375);
-    expect(screen.getByRole('status', { name: 'sidebar state' })).toHaveTextContent(
-      'collapsed',
+    await screen.findByRole('status', { name: 'sidebar state' });
+    // The harness appears in the render of the first answer of the spaces,
+    // which lands outside act while findByRole waits; its effects may not
+    // have run yet. Let every pending render and effect land, and the
+    // narrow-screen collapse with them, before the gesture: the click is then
+    // the last thing to touch the sidebar.
+    await act(async () => {});
+    await waitFor(() =>
+      expect(screen.getByRole('status', { name: 'sidebar state' })).toHaveTextContent('collapsed'),
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Toggle sidebar' }));
@@ -109,9 +139,9 @@ describe('AppChrome: narrow navigation', () => {
     );
   });
 
-  it('does not change sidebar state after a wide-screen navigation', () => {
+  it('does not change sidebar state after a wide-screen navigation', async () => {
     renderChrome(1400);
-    expect(screen.getByRole('status', { name: 'sidebar state' })).toHaveTextContent(
+    expect(await screen.findByRole('status', { name: 'sidebar state' })).toHaveTextContent(
       'expanded',
     );
 
@@ -125,7 +155,7 @@ describe('AppChrome: narrow navigation', () => {
 // The registry alone puts an app's settings page on screen: a row with a
 // `path` and a `page`, and nothing handed to the routes by the test.
 describe('AppChrome: a settings page the registry brings', () => {
-  it('mounts the page of a registry row at its path, inside the settings nav', () => {
+  it('mounts the page of a registry row at its path, inside the settings nav', async () => {
     setViewportWidth(1400);
     const row = { id: 'executors', label: 'Executors', path: '/executors', page: <div data-testid="executors-page" /> };
     render(
@@ -135,8 +165,33 @@ describe('AppChrome: a settings page the registry brings', () => {
         </AppRegistryContext.Provider>
       </MemoryRouter>,
     );
-    expect(screen.getByTestId('executors-page')).toBeInTheDocument();
+    expect(await screen.findByTestId('executors-page')).toBeInTheDocument();
     const settingsNav = screen.getByRole('navigation', { name: 'Settings' });
     expect(within(settingsNav).getByRole('link', { name: 'Executors' })).toHaveAttribute('aria-current', 'page');
+  });
+});
+
+/**
+ * An address names a space, and every link to a file is built from the list
+ * of spaces. So nothing that reads or builds one is drawn before the list
+ * has answered once: a pasted address would read as "no such space".
+ */
+describe('AppChrome: the first answer of the spaces', () => {
+  it('draws no route until the list of spaces has answered, then the page the address names', async () => {
+    const release = serveSpaces({ held: true });
+    renderChrome(1400);
+
+    expect(await screen.findByText('Loading…')).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'sidebar state' })).not.toBeInTheDocument();
+
+    release();
+    expect(await screen.findByRole('status', { name: 'sidebar state' })).toBeInTheDocument();
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+  });
+
+  it('draws the app when the list cannot be read: no spaces is an answer too', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('nope', { status: 500 })));
+    renderChrome(1400);
+    expect(await screen.findByRole('status', { name: 'sidebar state' })).toBeInTheDocument();
   });
 });

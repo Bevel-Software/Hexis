@@ -142,7 +142,7 @@ describe('ManageAccessDialog: a public node', () => {
     api.fetchFileAccess.mockResolvedValue({
       ...PUBLIC_VIEW,
       readers: readers([], false),
-      sources: { 'r:everyone': { read: [{ kind: 'ancestor', path: 'Sales/access.md' }] } },
+      sources: { 'r:everyone': { read: [{ kind: 'ancestor', path: 'Sales' }] } },
     } as AccessResponse);
     render(<ManageAccessDialog entry={ENTRY} onClose={() => {}} />);
     expect((await reachLine()).textContent).toMatch(/— inherited from Sales\./);
@@ -154,14 +154,11 @@ describe('ManageAccessDialog: a public node', () => {
 });
 
 /**
- * Which BRANCH an access edit lands on.
+ * Which workspace an access edit is addressed in.
  *
- * The file explorer edits the branch the user is looking at, so the ambient
- * workspace is the right default and stays the default. The Library is the
- * other case entirely: it describes the default branch no matter which branch
- * happens to be open, so a plugin's access edit has to be pinned. Without the
- * pin the same click would splice `access.md` on a draft — a rule that looks
- * written and governs nothing.
+ * Access is the same on every branch, but the item is named in a workspace:
+ * the ambient one by default, or the one a surface pins (the Library pins
+ * the one it describes).
  */
 describe('ManageAccessDialog: which workspace the edit targets', () => {
   const PINNED = 'target-company-state';
@@ -269,8 +266,8 @@ describe('ManageAccessDialog: naming the rules', () => {
       view({
         readers: { restricted: true, roles: [], users: [A, { name: 'Bo', email: 'bo@x.com' }] },
         sources: {
-          'u:alice@x.com': { read: [{ kind: 'ancestor', path: 'Sales/access.md' }] },
-          'u:bo@x.com': { read: [{ kind: 'ancestor', path: 'Sales/EMEA/access.md' }] },
+          'u:alice@x.com': { read: [{ kind: 'ancestor', path: 'Sales' }] },
+          'u:bo@x.com': { read: [{ kind: 'ancestor', path: 'Sales/EMEA' }] },
         },
       }),
     );
@@ -288,7 +285,7 @@ describe('ManageAccessDialog: naming the rules', () => {
     api.fetchFileAccess.mockResolvedValue(
       view({
         readers: { restricted: true, roles: [], users: [A] },
-        sources: { 'u:alice@x.com': { read: [{ kind: 'ancestor', path: 'Sales/access.md' }] } },
+        sources: { 'u:alice@x.com': { read: [{ kind: 'ancestor', path: 'Sales' }] } },
       }),
     );
     render(
@@ -309,7 +306,7 @@ describe('ManageAccessDialog: naming the rules', () => {
     api.fetchFileAccess.mockResolvedValue(
       view({
         readers: { restricted: true, roles: [], users: [A] },
-        sources: { 'u:alice@x.com': { read: [{ kind: 'ancestor', path: 'Sales/access.md' }] } },
+        sources: { 'u:alice@x.com': { read: [{ kind: 'ancestor', path: 'Sales' }] } },
       }),
     );
     render(<ManageAccessDialog entry={ENTRY} onClose={() => {}} />);
@@ -319,22 +316,14 @@ describe('ManageAccessDialog: naming the rules', () => {
 });
 
 /**
- * A file that cannot carry frontmatter (a PDF, a deck, an image) has no rules
- * of its own. The sheet says so in the same sentence the routes refuse with,
- * offers the folder's sheet instead of the field and the rows, and still shows
- * who can open the file.
+ * Any file can have rules of its own: a deck, a PDF, an image as much as a
+ * Markdown note. The sheet offers the field and the rows for each.
  */
-describe('ManageAccessDialog: a file whose folder governs its access', () => {
+describe('ManageAccessDialog: any kind of file', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     api.suggestPrincipals.mockResolvedValue({ roles: [], groups: [], people: [], peopleWithheld: false });
   });
-
-  const DECK: FileTreeEntry = {
-    name: 'Deck.pptx',
-    relativePath: `${KB}/Sales/Deck.pptx`,
-    type: 'file',
-  } as unknown as FileTreeEntry;
 
   const binaryView = {
     canRead: true, canWrite: true, canDownload: true, canOwner: true,
@@ -343,84 +332,21 @@ describe('ManageAccessDialog: a file whose folder governs its access', () => {
     owners: { roles: [], users: [] },
     downloaders: { roles: [], users: [] },
     sources: {
-      'u:alice@x.com': { read: [{ kind: 'ancestor', path: 'Sales/access.md' }], write: [{ kind: 'ancestor', path: 'Sales/access.md' }] },
-      'u:bo@x.com': { read: [{ kind: 'ancestor', path: 'Sales/access.md' }] },
+      'u:alice@x.com': { read: [{ kind: 'ancestor', path: 'Sales' }], write: [{ kind: 'ancestor', path: 'Sales' }] },
+      'u:bo@x.com': { read: [{ kind: 'ancestor', path: 'Sales' }] },
     },
-    governedByFolder: 'Sales',
   } as AccessResponse;
 
-  it('shows the folder sentence and a button to the folder in place of the field and rows, keeping who can open it', async () => {
-    const user = userEvent.setup();
-    const onManageAncestor = vi.fn();
-    api.fetchFileAccess.mockResolvedValue(binaryView);
-    render(<ManageAccessDialog entry={DECK} onClose={() => {}} onManageAncestor={onManageAncestor} />);
-
-    expect(
-      await screen.findByText("This file's access comes from its folder. Manage access on Sales instead."),
-    ).toBeInTheDocument();
-    // No field, no editable rows, no per-folder disclosures.
-    expect(screen.queryByPlaceholderText(/Add people, groups, roles or plugins/)).not.toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: /On this file/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /People invited to Sales/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Remove/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /can edit/i })).not.toBeInTheDocument();
-    // The read side is still there, read-only.
-    expect(screen.getByRole('heading', { name: /Who can open it/i })).toBeInTheDocument();
-    expect(screen.getByText('Alice')).toBeInTheDocument();
-    expect(screen.getByText('Bo')).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Manage access on Sales' }));
-    expect(onManageAncestor).toHaveBeenCalledWith(
-      expect.objectContaining({ name: 'Sales', relativePath: `${KB}/Sales`, type: 'directory' }),
-    );
-    expect(api.grantAccess).not.toHaveBeenCalled();
-    expect(api.revokeAccess).not.toHaveBeenCalled();
-  });
-
-  it('a file at the root points at the whole workspace', async () => {
-    const user = userEvent.setup();
-    const onManageAncestor = vi.fn();
-    api.fetchFileAccess.mockResolvedValue({ ...binaryView, governedByFolder: '' });
-    const blob = { name: 'blob', relativePath: `${KB}/blob`, type: 'file' } as unknown as FileTreeEntry;
-    render(<ManageAccessDialog entry={blob} onClose={() => {}} onManageAncestor={onManageAncestor} />);
-
-    expect(
-      await screen.findByText(
-        "This file's access comes from its folder. Manage access on the whole workspace instead.",
-      ),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Manage access on the whole workspace' }));
-    expect(onManageAncestor).toHaveBeenCalledWith(
-      expect.objectContaining({ relativePath: KB, type: 'directory' }),
-    );
-  });
-
-  it('a Markdown note keeps the field and its rows', async () => {
-    api.fetchFileAccess.mockResolvedValue({ ...binaryView, governedByFolder: undefined });
-    render(<ManageAccessDialog entry={ENTRY} onClose={() => {}} onManageAncestor={() => {}} />);
-    expect(await screen.findByRole('heading', { name: /On this file/i })).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/Add people, groups, roles or plugins/)).toBeInTheDocument();
-    expect(screen.queryByText(/access comes from its folder/)).not.toBeInTheDocument();
-  });
-
-  it("the server's ruling decides: a binary saved as .md shows the folder pointer", async () => {
-    api.fetchFileAccess.mockResolvedValue({ ...binaryView, governedByFolder: 'Sales' });
-    const fake = { name: 'Fake.md', relativePath: `${KB}/Sales/Fake.md`, type: 'file' } as unknown as FileTreeEntry;
-    render(<ManageAccessDialog entry={fake} onClose={() => {}} onManageAncestor={() => {}} />);
-    expect(
-      await screen.findByText("This file's access comes from its folder. Manage access on Sales instead."),
-    ).toBeInTheDocument();
-    expect(screen.queryByPlaceholderText(/Add people, groups, roles or plugins/)).not.toBeInTheDocument();
-  });
-
-  it("the server's ruling decides: an overlay-registered kind the server accepts keeps the field", async () => {
-    api.fetchFileAccess.mockResolvedValue({ ...binaryView, governedByFolder: undefined });
-    const flow = { name: 'Flow.workflow', relativePath: `${KB}/Sales/Flow.workflow`, type: 'file' } as unknown as FileTreeEntry;
-    render(<ManageAccessDialog entry={flow} onClose={() => {}} onManageAncestor={() => {}} />);
-    expect(await screen.findByRole('heading', { name: /On this file/i })).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/Add people, groups, roles or plugins/)).toBeInTheDocument();
-    expect(screen.queryByText(/access comes from its folder/)).not.toBeInTheDocument();
-  });
+  for (const name of ['Deck.pptx', 'Report.pdf', 'Note.md']) {
+    it(`${name} keeps the field and its rows`, async () => {
+      api.fetchFileAccess.mockResolvedValue(binaryView);
+      const entry = { name, relativePath: `${KB}/Sales/${name}`, type: 'file' } as unknown as FileTreeEntry;
+      render(<ManageAccessDialog entry={entry} onClose={() => {}} onManageAncestor={() => {}} />);
+      expect(await screen.findByRole('heading', { name: /On this file/i })).toBeInTheDocument();
+      expect(screen.getByPlaceholderText(/Add people, groups, roles or plugins/)).toBeInTheDocument();
+      expect(screen.queryByText(/access comes from its folder/)).not.toBeInTheDocument();
+    });
+  }
 });
 
 // ── group principals in the picker ──
@@ -906,7 +832,7 @@ describe('ManageAccessDialog: the reworked layout', () => {
     downloaders: { roles: [], users: [] },
     sources: {
       'u:alice@x.com': { read: [{ kind: 'direct' }], write: [{ kind: 'direct' }] },
-      'u:bo@x.com': { read: [{ kind: 'ancestor', path: 'Sales/access.md' }] },
+      'u:bo@x.com': { read: [{ kind: 'ancestor', path: 'Sales' }] },
     },
   } as AccessResponse;
 
@@ -1118,7 +1044,7 @@ describe('ManageAccessDialog: explaining the access words', () => {
       view({
         eligible: { roles: [], users: [A] },
         readers: { restricted: true, roles: [], users: [A] },
-        sources: { 'u:alice@x.com': { read: [{ kind: 'ancestor', path: 'access.md' }] } },
+        sources: { 'u:alice@x.com': { read: [{ kind: 'ancestor', path: '' }] } },
       }),
     );
     render(
@@ -1150,7 +1076,7 @@ describe('ManageAccessDialog: explaining the access words', () => {
       view({
         eligible: { roles: [], users: [A] },
         readers: { restricted: true, roles: [], users: [A] },
-        sources: { 'u:alice@x.com': { read: [{ kind: 'ancestor', path: 'access.md' }] } },
+        sources: { 'u:alice@x.com': { read: [{ kind: 'ancestor', path: '' }] } },
       }),
     );
     api.revokeAccess.mockResolvedValue(view());
@@ -1170,7 +1096,7 @@ describe('ManageAccessDialog: explaining the access words', () => {
       kind: 'file',
       principal: { kind: 'user', email: 'alice@x.com', displayName: 'Alice' },
       mode: 'remove-from-parent',
-      // The root `access.md` with its file name stripped: the workspace root.
+      // The top folder, as the view's source names it: the workspace root.
       ancestor: '',
       verb: undefined,
     });
@@ -1186,7 +1112,7 @@ describe('ManageAccessDialog: explaining the access words', () => {
     api.fetchFileAccess.mockResolvedValue(
       view({
         eligible: { roles: ['Admin'], users: [] },
-        sources: { 'r:admin': { write: [{ kind: 'ancestor', path: 'access.md' }] } },
+        sources: { 'r:admin': { write: [{ kind: 'ancestor', path: '' }] } },
       }),
     );
     api.revokeAccess.mockRejectedValue(new Error(ADMIN_ROOT_WRITE));

@@ -39,7 +39,7 @@ const FOLDER: FileTreeEntry = {
   type: 'directory',
 } as unknown as FileTreeEntry;
 const ALICE = { name: 'Alice', email: 'alice@x.com' };
-const PARENT = 'Sales/access.md';
+const PARENT = 'Sales';
 
 const BLANK = {
   canRead: true,

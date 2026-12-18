@@ -6,13 +6,14 @@ import { configureBranchModel } from '@bevel-software/platform-shared';
 // test file, and the barrel would drag React components and their icon
 // imports into the setup of suites that never touch them.
 import { resetMcpUrlForTests } from './shared/mcp/connect-snippets';
+import { configureSpaces, firstSpaces } from './__tests__/space-addresses';
 
 // The branch model is applied during boot now, not read from the environment
 // at import. In the browser that is `loadServerConfig()`; here it is this,
 // pinned to the historical two-branch pair the suites assert against.
 configureBranchModel({
-  defaultBranch: 'target-company-state',
-  protectedBranches: ['current-company-state', 'target-company-state'],
+  defaultBranch: '~primary~target-company-state',
+  protectedBranches: ['~primary~current-company-state', '~primary~target-company-state'],
 });
 
 function createInMemoryStorage(): Storage {
@@ -72,6 +73,13 @@ beforeEach(() => {
    * real address cannot leak it into the next one.
    */
   resetMcpUrlForTests();
+  /**
+   * The spaces an address can name are module-global too. In the browser the
+   * spaces provider says them after its first answer; here every test starts
+   * from the spaces a deployment starts with, so a file of the knowledge
+   * base has an address, and a suite that says other spaces cannot leak them.
+   */
+  configureSpaces(firstSpaces());
 });
 
 afterEach(() => {

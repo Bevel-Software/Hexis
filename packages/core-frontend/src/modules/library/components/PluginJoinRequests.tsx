@@ -20,9 +20,8 @@ export interface PluginJoinRequestsProps {
   onManage(folder: string): void;
   /**
    * Bump to refetch. The pages raise it after the Manage-access dialog
-   * closes: granting there can settle a request, and this surface would
-   * otherwise keep offering proposals that have already landed until its
-   * next natural fetch.
+   * closes: a request answered elsewhere would otherwise stay on offer here
+   * until its next natural fetch.
    */
   reloadSignal?: number;
   /**
@@ -43,7 +42,7 @@ export function PluginJoinRequests({
   onVisible,
   className,
 }: PluginJoinRequestsProps) {
-  const requests = useJoinRequests(plugin, folders[0] ?? null);
+  const requests = useJoinRequests(plugin);
   const { reload } = requests;
 
   useEffect(() => {
@@ -69,7 +68,7 @@ export function PluginJoinRequests({
       folders={folders}
       requests={requests.requests}
       onManage={onManage}
-      onAccept={(r, p) => void requests.accept(r, p)}
+      onAccept={(r) => void requests.accept(r)}
       onDecline={(r) => void requests.decline(r)}
       className={className}
     />

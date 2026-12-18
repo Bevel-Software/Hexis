@@ -1,3 +1,4 @@
+import { primaryBranch } from '../../../__tests__/branch-refs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -59,7 +60,7 @@ import {
 } from '../../workspace/state/workspace.context';
 
 const KB = 'knowledge-base';
-const WS = 'target-company-state';
+const WS = primaryBranch('target-company-state');
 const SHA = '1111111111111111111111111111111111111111';
 
 function makeCommit(partial: Partial<CommitAttribution> = {}): CommitAttribution {
@@ -110,7 +111,7 @@ function renderPane(
   commit: CommitAttribution = makeCommit(),
 ) {
   return render(
-    <MemoryRouter initialEntries={[`/workspace/${WS}/${KB}/${repoPath}`]}>
+    <MemoryRouter initialEntries={['/knowledge']}>
       <WorkspaceContext.Provider value={workspace}>
         <GitContext.Provider value={git}>
           <HistoryVersionPreview filePath={`${KB}/${repoPath}`} commit={commit} />
@@ -426,7 +427,7 @@ describe('HistoryVersionPreview — the viewer is bound to the selected save', (
     // function reference, so the pane's own load effect would not even re-run
     // and the assertion below would hold with no memoization at all.
     rerender(
-      <MemoryRouter initialEntries={[`/workspace/${WS}/Docs/logo.png`]}>
+      <MemoryRouter initialEntries={['/knowledge']}>
         <WorkspaceContext.Provider value={workspace}>
           <GitContext.Provider value={pngGit()}>
             <HistoryVersionPreview filePath={`${KB}/Docs/logo.png`} commit={commit} />

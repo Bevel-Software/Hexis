@@ -89,8 +89,8 @@ describe('schema per knowledge base', () => {
 
 describe('assertSearchPath', () => {
   const answering = (schema: string | null) => ({
-    execute: async () => ({ rows: [{ schema }] }) as never,
-  });
+    execute: async () => ({ rows: [{ schema }] }),
+  }) as unknown as Parameters<typeof assertSearchPath>[0];
 
   it('passes when the server searches the configured schema first', async () => {
     await expect(assertSearchPath(answering('t_acme'), 't_acme')).resolves.toBeUndefined();

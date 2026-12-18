@@ -12,14 +12,14 @@ export const BOT_ERASURE_REFUSAL =
   'This is a bot, not a person: it is retired when its definition is removed, and its row is kept for the history that names it.';
 import type { IChangeRequestReviewService } from '../version-control/index.js';
 import {
+  accessChanges,
+  changeQueue,
   changeRequests,
-  draftSaves,
   externalApiKeys,
   fileLocks,
   oauthAuthCodes,
   oauthTokens,
-  pendingCommits,
-  pluginJoinRequests,
+  accessRequests,
   prFileApprovals,
   prMergeLog,
   users,
@@ -87,8 +87,9 @@ export interface IErasureParticipant {
  *
  *  - Rows that ARE the user's personal data are hard-deleted: API/OAuth
  *    tokens, held file locks, the user row itself, and every registered
- *    participant's module-owned rows (chat threads incl. message memory,
- *    Microsoft connection, feedback, revalidation requests, upload tokens).
+ *    participant's module-owned rows (their personal spaces with every file
+ *    in them, chat threads incl. message memory, Microsoft connection,
+ *    feedback, revalidation requests, upload tokens).
  *    Deleting the user row cascades whatever FKs onto it with ON DELETE
  *    CASCADE (account links, watchlist sources/findings, connector configs,
  *    vault secrets); deleting a connection key cascades its usage metering.
@@ -213,28 +214,12 @@ export class AccountErasureService implements IAccountErasureService {
 
       // Personal-data rows the core owns.
       await tx.delete(fileLocks).where(eq(fileLocks.holderUserId, userId));
-      // Recorded plugin join requests. DELETED, not anonymised like the audit
-      // rows below: the row carries the person's address and name, it is not
-      // part of the review trail (the change request it opened is, and that
-      // is anonymised with the rest), and the table is unique on
-      // `(requester_email, plugin_key)` — so a row left behind would be
-      // INHERITED by a later account signing in with the same address, which
-      // would see a stranger's request as its own and be unable to make a new
-      // one. Sign-in is get-or-create by email, so that is not hypothetical.
-      //
-      // A JOB MAY BE MID-FLIGHT against one of these rows, and this statement
-      // says nothing to it — it is a background clone and push in another
-      // stack, possibly in another process, with no transaction to join. What
-      // stops it opening a change request in an erased person's name is the
-      // other side of the same delete: the job holds a fencing token from
-      // `plugin_join_requests.claim_token`, it re-beats that claim before the
-      // change request (see `PluginJoinRequestJobs.attempt`), and a beat
-      // against a row that no longer exists matches nothing. The job reads
-      // that as its claim being gone and stops without opening anything or
-      // writing anything back — so no row is resurrected here either.
-      await tx
-        .delete(pluginJoinRequests)
-        .where(eq(pluginJoinRequests.requesterEmailBidx, emailBidx));
+      // Requests for access. Deleted, not anonymised like the audit rows
+      // below: a row carries the person's address and name, and one left
+      // behind would be inherited by a later account signing in with the
+      // same address. Sign-in is get-or-create by email, so that is not
+      // hypothetical.
+      await tx.delete(accessRequests).where(eq(accessRequests.requesterEmailBidx, emailBidx));
 
       // Audit rows: anonymize in place (no user FK on these; they key by email).
       //
@@ -268,29 +253,30 @@ export class AccountErasureService implements IAccountErasureService {
         .update(changeRequests)
         .set({ applyFailedByName: target.erasedName, applyFailedByEmailBidx: erasedBidx })
         .where(eq(changeRequests.applyFailedByEmailBidx, emailBidx));
-      // Queued-but-uncommitted saves: the eventual git commit is authored with
-      // the placeholder instead of the erased identity. The file content still
-      // lands — erasing an account must not lose other people's KB state.
-      await tx
-        .update(pendingCommits)
-        .set({ authorEmail: target.erasedEmail, authorEmailBidx: erasedBidx, authorName: target.erasedName })
-        .where(eq(pendingCommits.authorEmailBidx, emailBidx));
       // The person behind a bot's actions (`modules/bots`): named beside the
       // bot on its queued saves, its saves of a draft held in the database,
       // the requests it opened and the merges it made, and erased there as
       // everywhere else.
-      for (const table of [pendingCommits, draftSaves, changeRequests, prMergeLog] as const) {
+      // The change queue (a change to a space, applied or still waiting): its
+      // author is rewritten the same way, so a commit the runner has yet to
+      // make carries the placeholder, and no applied entry keeps the name.
+      await tx
+        .update(changeQueue)
+        .set({ authorEmail: target.erasedEmail, authorEmailBidx: erasedBidx, authorName: target.erasedName })
+        .where(eq(changeQueue.authorEmailBidx, emailBidx));
+      // The record of changes to access rules keeps what was changed and loses
+      // whose address it was. A rule that still names the person is the
+      // knowledge base's own, and goes with the option to remove them from it.
+      await tx
+        .update(accessChanges)
+        .set({ principalEmail: null, principalEmailBidx: null })
+        .where(eq(accessChanges.principalEmailBidx, emailBidx));
+      for (const table of [changeQueue, changeRequests, prMergeLog] as const) {
         await tx
           .update(table)
           .set({ madeByEmail: target.erasedEmail, madeByEmailBidx: erasedBidx, madeByName: target.erasedName })
           .where(eq(table.madeByEmailBidx, emailBidx));
       }
-      // The same for a draft's saves held in the database (a draft with no
-      // checkout): its bundle's commit is authored with the placeholder.
-      await tx
-        .update(draftSaves)
-        .set({ authorEmail: target.erasedEmail, authorEmailBidx: erasedBidx, authorName: target.erasedName })
-        .where(eq(draftSaves.authorEmailBidx, emailBidx));
 
       // Module-owned rows, before the users delete so FKs onto users are
       // still satisfiable — and so a participant that MISSES rows makes the
@@ -336,17 +322,11 @@ export class AccountErasureService implements IAccountErasureService {
         ),
       );
 
-    // Once more, after the commit, for the one writer that can still be
-    // holding the person's name: a join-request job that confirmed its claim
-    // just before the delete above landed and opened its change request just
-    // after. The delete is what stops it — the next confirmation finds no
-    // row — but the open it was already inside lands in the real name. The
-    // update is idempotent, so a second pass costs one statement and closes
-    // that window for a request that landed by now; the job's own re-check
-    // of the requester right before it opens (see `PluginJoinRequestJobs`)
-    // narrows what can land after. Only while NO account answers to the
-    // address: one made again with the same email since the commit is a new
-    // person, and their requests are their own.
+    // Once more, after the commit, for a change request that was being
+    // opened in the person's name while the erasure ran. The update is
+    // idempotent, so a second pass costs one statement. Only while NO account
+    // answers to the address: one made again with the same email since the
+    // commit is a new person, and their requests are their own.
     await this.db
       .update(changeRequests)
       .set({ authorEmail: target.erasedEmail, authorEmailBidx: erasedBidx, authorName: target.erasedName })
@@ -364,10 +344,10 @@ export class AccountErasureService implements IAccountErasureService {
     // rewrite or is refused; for those this is the belt, as for the
     // approvals above. A queued save, and a draft's save held in the
     // database, do neither: the bytes are already written, so the save is
-    // never refused (`PendingCommitsService.enqueue`), and this pass is what
+    // never refused, and this pass is what
     // takes a row recorded while the erasure ran. Same statement, same
     // guard, same reason.
-    for (const table of [changeRequests, prFileApprovals, pendingCommits, draftSaves, prMergeLog] as const) {
+    for (const table of [changeRequests, prFileApprovals, changeQueue, prMergeLog] as const) {
       await this.db
         .update(table)
         .set({ madeByEmail: target.erasedEmail, madeByEmailBidx: erasedBidx, madeByName: target.erasedName })
@@ -393,16 +373,17 @@ export class AccountErasureService implements IAccountErasureService {
         ),
       );
 
-    // And a draft's saves held in the database: a write this person (or an
-    // agent acting as them) was inside when the commit landed records its
-    // save after the rewrite above, in the real name, and the bundle would
-    // author a commit with it. Same statement, same guard, same reason.
+    // And the change queue: a change to a space, or a draft's save (a write
+    // this person, or an agent acting as them, was inside when the commit
+    // landed), is queued in the real name after the rewrite above, and its
+    // commit would be authored with it. Same statement, same guard, same
+    // reason.
     await this.db
-      .update(draftSaves)
+      .update(changeQueue)
       .set({ authorEmail: target.erasedEmail, authorEmailBidx: erasedBidx, authorName: target.erasedName })
       .where(
         and(
-          eq(draftSaves.authorEmailBidx, emailBidx),
+          eq(changeQueue.authorEmailBidx, emailBidx),
           notExists(this.db.select({ id: users.id }).from(users).where(eq(users.emailBidx, emailBidx))),
         ),
       );

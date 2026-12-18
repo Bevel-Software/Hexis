@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Presentation } from 'lucide-react';
 import { RetryReadButton } from './RetryReadButton';
 import { useReadRetry } from './useReadRetry';
-import { useRendererRawRead } from './rendererRawRead';
+import { readFailure, useRendererRawRead } from './rendererRawRead';
 import { DownloadFileButton } from './DownloadFileButton';
 import { extractPptxOutline, type PptxSlide } from './pptxOutline';
 import { readBodyCapped } from './readBodyCapped';
@@ -76,7 +76,8 @@ export function PptxRenderer({ filePath }: FileRendererProps) {
         const res = await rawRead.fetch(filePath, { signal: abort.signal });
         if (cancelled) return;
         if (!res.ok) {
-          setError(`Failed to load presentation (HTTP ${res.status})`);
+          const failure = await readFailure(res, `Failed to load presentation (HTTP ${res.status})`);
+          if (!cancelled) setError(failure);
           return;
         }
         // The parser's decompression caps only run once the whole response is

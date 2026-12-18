@@ -33,3 +33,25 @@ draft or a change request does), update that text in the same pull request.
 
 Prose in the guide follows the house style: plain, short sentences, no em
 dashes.
+
+## Put a backend test in the smallest group that can fail for the right reason
+
+The name of a test file in `packages/core-backend` says what it needs, and
+`src/shared/__tests__/test-groups.test.ts` holds it to that. CI runs every group
+on every pull request, each as a check of its own.
+
+| File name | What it tests | Run it with |
+| --- | --- | --- |
+| `*.test.ts` | One rule or one part. No database, no git, no server. | `pnpm test` |
+| `*.git.test.ts`, `*.pg.test.ts` | One part against real git or a real Postgres. | `pnpm test:integration` |
+| `*.live.test.ts` | One part against a real third-party API. Skipped without an API key, so never in CI. | `pnpm test:live` |
+| `*.server.test.ts` | A whole Hexis: HTTP, the agent tools, git and Postgres. | `pnpm test:server` |
+
+- Run these in `packages/core-backend`. The tests that need Postgres skip
+  without `TEST_DATABASE_URL`.
+- Start with a unit test. Write a full-server test only for what shows when the
+  parts meet, such as a tool call that has to end up in git. The cases of one
+  rule belong in the unit tests, not in a server test each.
+- To wait for something the server does after its answer, call
+  `eventually(what, check)` from `src/__tests__/eventually.ts`. Do not use a
+  fixed sleep.

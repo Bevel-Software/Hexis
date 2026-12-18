@@ -13,12 +13,14 @@ read.
 
 ### The frame
 
-- **No fetching.** No `fetch`, XHR, WebSocket or external file. Put the
+- **No fetching.** No `fetch`, XHR, WebSocket or external file, but for an
+  image's download link (below). Put the
   data in the page, or read it through `window.bevel.tools` (below). A script
   can still navigate its own frame to any address, with data in the URL.
 - **Inline scripts and styles only.** `<script src>`, `<link>`, `<iframe>`,
   `<object>`, `<embed>`, `<base>` and `<meta>` are removed. An image is a
-  `data:` URL. A script, `on…` attribute or `javascript:` URL added at runtime,
+  `data:` URL: a path in `src` is removed (for an image file, see
+  `request_file_download` below). A script, `on…` attribute or `javascript:` URL added at runtime,
   even through `innerHTML`, runs only if its text is already in the page: use
   `addEventListener`.
 - **The body is the page.** The app shows the sanitised contents of `<body>`
@@ -120,6 +122,33 @@ it. An Allow covers the page's code, and what it does may depend on the files it
 Every call a page makes is recorded in the Audit log under the viewer, with
 the page's path as the agent; a denied call is recorded as refused.
 
+**Showing an image file: `request_file_download`.** The one address an
+`<img>` may load, beside a `data:` URL, is a link this tool gives:
+`files[0].downloadUrl` of its answer, for a file the viewer may read and
+download. This is the one way a page shows an image file, wherever it is
+kept; the browser loads it from where it is kept, so a large one in the object
+storage is fine. A link lasts 15 minutes, and one to a file that is not kept in the object
+storage works once: ask for it when the image comes near the screen, never
+for all at once, and give each image a `width` and `height` so the ones
+further down are not near it:
+
+```js
+// <img data-file="{{knowledgeBaseDir}}/Charts/q3.png" width="640" height="360">
+const tools = window.bevel?.tools;
+const near = new IntersectionObserver((entries) => {
+  for (const { isIntersecting, target } of entries) {
+    if (!isIntersecting) continue;
+    near.unobserve(target);
+    tools
+      .callTool('request_file_download', { body: { branch: window.bevel.branch, paths: [target.dataset.file] } })
+      .then((answer) => { target.src = answer.files[0].downloadUrl; })
+      .catch(() => { target.alt = 'This image is not available.'; });
+  }
+}, { rootMargin: '600px' });
+// Without tools no image can be shown.
+if (tools) document.querySelectorAll('img[data-file]').forEach((img) => near.observe(img));
+```
+
 **Putting a file in: `uploadFile`.** `write_file` carries text only, so a
 spreadsheet, a document, an image or a zip the viewer picks goes in through
 `uploadFile(file, { branch, destination, mode })`. `file` is a `File` (from an
@@ -136,9 +165,8 @@ message names it), a destination the viewer may not write, or, when nothing
 landed, the first path's refusal, with its code in `error.code` (`exists`
 under `create`, `missing` under `update`). A zip that one of its entries
 refuses whole has no `error.code` and its message ends with
-`{"kind":"archive-refused","entry":…}`, the entry that decided it: an `access.md` or `.bevelignore` that cannot land,
-or a `roles.yaml`, `groups.yaml` or `synced-groups.yaml` at the repository
-root. A refused upload writes nothing,
+`{"kind":"archive-refused","entry":…}`, the entry that decided it: a `.bevelignore` that cannot land.
+A refused upload writes nothing,
 and the bytes it sent are deleted at once. An upload is a writing call: the
 first one shows the card above, and an Allow covers it and every later upload
 and writing call of the page view. The upload's token stays in
