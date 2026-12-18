@@ -28,7 +28,7 @@ export interface S3Config {
  * The file storage's settings from the environment, or null when no bucket
  * is named: the file storage is optional, and `S3_BUCKET` is what turns it on.
  * `folder` is the folder of the bucket this deployment keeps its files under:
- * its tenant id, so deployments that share a bucket never share a folder.
+ * its tenant id, so deployments with different tenant ids never share a folder.
  * It is no setting: a changed folder would hide every file saved before.
  */
 export function s3ConfigFromEnv(env: Record<string, string | undefined>, folder: string): S3Config | null {

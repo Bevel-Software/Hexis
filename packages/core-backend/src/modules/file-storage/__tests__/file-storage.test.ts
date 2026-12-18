@@ -154,14 +154,14 @@ describe('the file storage from the environment', () => {
   });
 
   it('is AWS by default: its region, the bucket in the host name, the credentials the SDK finds', () => {
-    expect(s3ConfigFromEnv({ S3_BUCKET: 'files' }, '')).toEqual({
+    expect(s3ConfigFromEnv({ S3_BUCKET: 'files' }, 'acme')).toEqual({
       bucket: 'files',
       endpoint: undefined,
       region: 'us-east-1',
       accessKeyId: undefined,
       secretAccessKey: undefined,
       forcePathStyle: false,
-      prefix: '',
+      prefix: 'acme/',
     });
   });
 

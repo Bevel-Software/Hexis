@@ -1696,7 +1696,7 @@ async function buildCoreServices(
     if (fileStorageBuilt?.from === from) return fileStorageBuilt.storage;
     let storage: FileStorage | null = null;
     try {
-      // Under the tenant id, so deployments that share a bucket never share a folder.
+      // The folder is the tenant id: deployments with the same TENANT_ID share one, so each needs its own.
       const s3 = ports.objectStore ? null : s3ConfigFromEnv(env, config.tenantId);
       const objectStore = ports.objectStore ?? (s3 ? new S3ObjectStore(s3) : null);
       const sizes = storedFileSizesFromEnv(env);
