@@ -43,9 +43,12 @@ export function usePageImages(
   // The resolver changes when any image of the workspace changes. A page on
   // screen is not rebuilt for that: its scripts would start over.
   const resolveRef = useRef(resolve);
-  resolveRef.current = resolve;
   const surfaceRef = useRef(surface);
-  surfaceRef.current = surface;
+  // Before the reading effect below, so it reads with the latest of both.
+  useEffect(() => {
+    resolveRef.current = resolve;
+    surfaceRef.current = surface;
+  });
   const key = useMemo(() => JSON.stringify([view, sources]), [view, sources]);
   const [loaded, setLoaded] = useState<{ key: string; images: ReadonlyMap<string, string> } | null>(null);
 
