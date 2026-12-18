@@ -42,6 +42,7 @@
  */
 export {
   CanDownloadContext,
+  HostGrowsWithContentContext,
   hasFileViewer,
   isBinaryFile,
   isViewOnlyFile,

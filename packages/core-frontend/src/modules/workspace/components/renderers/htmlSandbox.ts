@@ -146,30 +146,11 @@ function isKeptLink(rawUrl: string): boolean {
 }
 
 /**
- * The image files a page names in its markup: the `src` of each `<img>` that
- * is a path (`chart.png`, `../Images/q3.png`, `/knowledge-base/…`) and not an
- * address with a scheme, each once, as written. The app reads these for the
- * viewer and hands them to {@link sanitizeAgentHtml} as `data:` URLs.
- */
-export function pageImageSources(html: string): string[] {
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  const sources = new Set<string>();
-  const images = doc.querySelectorAll('img[src]');
-  for (let i = 0; i < images.length; i += 1) {
-    const src = (images[i].getAttribute('src') ?? '').trim();
-    if (src !== '' && !src.startsWith('#') && !src.startsWith('//') && schemeOf(src) === null) sources.add(src);
-  }
-  return [...sources];
-}
-
-/**
  * Strip dangerous elements and external URL attributes from agent-authored
  * HTML. Returns the cleaned-up `<body>` inner HTML — the bundler wraps it
- * in our own `<html>` / `<head>` shell. `images` holds the page's image
- * files by their `src` as written, each as a `data:image/*` URL: an `<img>`
- * that names one shows it.
+ * in our own `<html>` / `<head>` shell.
  */
-export function sanitizeAgentHtml(html: string, images: ReadonlyMap<string, string> = new Map()): string {
+export function sanitizeAgentHtml(html: string): string {
   const doc = new DOMParser().parseFromString(html, 'text/html');
 
   // Hoist <style> and inline <script> from <head> into the start of <body>.
@@ -233,14 +214,6 @@ export function sanitizeAgentHtml(html: string, images: ReadonlyMap<string, stri
         if (!isKeptLink(value)) el.removeAttribute(attr);
         continue;
       }
-      // An image file of the knowledge base the app read for this viewer
-      // (`pageImageSources`): the page gets its bytes, since the frame loads
-      // no address.
-      const inlined = el.tagName.toLowerCase() === 'img' && attr === 'src' ? images.get(value.trim()) : undefined;
-      if (inlined?.startsWith('data:image/')) {
-        el.setAttribute(attr, inlined);
-        continue;
-      }
       if (!isAllowedUrl(value)) el.removeAttribute(attr);
     }
   }
@@ -256,7 +229,9 @@ export function sanitizeAgentHtml(html: string, images: ReadonlyMap<string, stri
  *
  * - `default-src 'none'`         everything is denied unless explicitly allowed
  * - `style-src  'unsafe-inline'` only inline styles
- * - `img-src    data:`           only data: URIs (no remote pixels)
+ * - `img-src    data:`           only data: URIs (no remote pixels), and, where
+ *                                the host says so, the addresses a file's
+ *                                download links lead to (see `imageSources`)
  * - `font-src   data:`           only data: URIs (no font CDNs)
  * - `connect-src 'none'`         no fetch/XHR/EventSource/WebSocket/sendBeacon
  * - `form-action 'none'`         forms cannot submit anywhere
@@ -277,6 +252,32 @@ const CSP_DIRECTIVES = [
   "base-uri 'none'",
   "frame-src 'none'",
 ];
+
+/**
+ * Whether `source` can stand in a policy as a place images load from: an
+ * http(s) address of a folder, written the one way an address is written,
+ * with nothing a policy would read as a second source or a directive. The
+ * trailing slash makes it a path prefix: every link below it matches, and
+ * nothing else of that server.
+ */
+export function isPageImageSource(source: unknown): source is string {
+  if (typeof source !== 'string' || /[\s;,'"*]/.test(source) || !source.endsWith('/')) return false;
+  let url: URL;
+  try {
+    url = new URL(source);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
+  return url.username === '' && url.password === '' && url.search === '' && url.hash === '' && url.href === source;
+}
+
+/** `img-src` for a document: `data:` alone, or with the host's `imageSources` beside it. */
+function imgSrcFor(imageSources: readonly string[] | undefined): string {
+  const bad = imageSources?.find((source) => !isPageImageSource(source));
+  if (bad !== undefined) throw new Error('An image source must be an http(s) address of a folder, ending with "/".');
+  return ['img-src data:', ...(imageSources ?? [])].join(' ');
+}
 
 /**
  * The `script-src` of one document: the hash of every inline script and
@@ -697,6 +698,16 @@ interface BuildSandboxedHtmlOptions {
    * embed, a mail body), where the member is `null`.
    */
   branch?: string;
+  /**
+   * The addresses the page's images may load from, beside `data:` URLs: what
+   * every link of `request_file_download` starts with, as the server says it
+   * (its own download address, and the object storage's where that answers
+   * files itself). A page shows an image file by asking for such a link and
+   * setting it as an `<img>`'s `src`, so the browser loads the file itself.
+   * Given only where the page has the tools to ask with; absent, the frame
+   * loads no address at all.
+   */
+  imageSources?: readonly string[];
 }
 
 /**
@@ -751,7 +762,8 @@ ${opts.bodyHtml}
   // cannot disagree. Hash sources are base64 and keyword quotes, nothing that
   // could end the attribute.
   const scriptSrc = scriptPoliciesFor(head + rest);
-  const csp = [CSP_DIRECTIVES[0], scriptSrc.sha256, ...CSP_DIRECTIVES.slice(1)].join('; ');
+  const fixed = CSP_DIRECTIVES.map((directive) => (directive === 'img-src data:' ? imgSrcFor(opts.imageSources) : directive));
+  const csp = [fixed[0], scriptSrc.sha256, ...fixed.slice(1)].join('; ');
   const second = scriptSrc.sha384 === null ? '' : `<meta http-equiv="Content-Security-Policy" content="${scriptSrc.sha384}">
 `;
   return `${head}<meta http-equiv="Content-Security-Policy" content="${csp}">

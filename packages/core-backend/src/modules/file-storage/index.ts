@@ -14,7 +14,7 @@ export {
   storedFileGone,
   type StoredFileReads,
 } from './file-storage.js';
-export type { ObjectStore } from './object-store.contract.js';
+export type { ObjectLinkAnswer, ObjectStore } from './object-store.contract.js';
 export {
   S3ObjectStore,
   STORED_FILE_SIZE_SETTING_MAX_MB,

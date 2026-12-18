@@ -26,4 +26,23 @@ export interface ObjectStore {
    * the objects whose keys only start as it does.
    */
   purge(prefix: string): Promise<void>;
+  /**
+   * An address the bucket itself answers the object at, to whoever holds it,
+   * until `seconds` have passed: the bytes then never pass through this
+   * server. Absent on a store that has no address a browser can reach.
+   */
+  link?(key: string, version: string | null, as: ObjectLinkAnswer & { seconds: number }): Promise<string>;
+  /**
+   * What every address `link` gives starts with, up to and with the folder
+   * this deployment keeps its objects in: it ends with `/`.
+   */
+  linkBase?(): Promise<string>;
+}
+
+/** What a linked object is answered as. */
+export interface ObjectLinkAnswer {
+  /** The `Content-Type` of the answer. */
+  contentType: string;
+  /** The `Content-Disposition` of the answer. */
+  disposition: string;
 }

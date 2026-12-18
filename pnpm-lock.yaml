@@ -120,6 +120,9 @@ importers:
       '@aws-sdk/client-s3':
         specifier: ^3.1193.0
         version: 3.1193.0
+      '@aws-sdk/s3-request-presigner':
+        specifier: 3.1193.0
+        version: 3.1193.0
       '@bevel-software/platform-mcp-core':
         specifier: workspace:*
         version: link:../mcp-core
@@ -572,6 +575,10 @@ packages:
 
   '@aws-sdk/nested-clients@3.998.10':
     resolution: {integrity: sha512-WMKqcts+bR+F6tWUuQD7k/B1W5swrHzB2sB0zrq+CqweUd6yLYsAPVHXXAeDZ43/yir0pJiWmmSZAb384JZ55g==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/s3-request-presigner@3.1193.0':
+    resolution: {integrity: sha512-zRWu6x3Tnu5qpF5U2b0OVzMKFaIXBbWCBC4kpxc0YMPl3vyo3WiTNMydPRBoZr+NhTqhyChepbd1yczL49tppQ==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/signature-v4-multi-region@3.996.53':
@@ -5100,6 +5107,15 @@ snapshots:
       '@smithy/core': 3.43.2
       '@smithy/fetch-http-handler': 5.8.1
       '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws-sdk/s3-request-presigner@3.1193.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/signature-v4-multi-region': 3.996.53
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.2
       '@smithy/types': 4.21.0
       tslib: 2.8.1
 

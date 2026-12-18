@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { ObjectStore } from './object-store.contract.js';
+import type { ObjectLinkAnswer, ObjectStore } from './object-store.contract.js';
 import { StoredFileError, storedFileOf, type StoredFile } from './stored-file.js';
 
 /** A file that is not text goes to the file storage from this size on, in a space kept in a repository. */
@@ -96,7 +96,26 @@ export class FileStorage {
     if (bytes === null) throw storedFileGone();
     return bytes;
   }
+
+  /**
+   * An address the bucket itself answers the file at for `seconds`, so its
+   * bytes never pass through this server; null when the bucket gives none.
+   * `as` says what it is answered as, from the file's first bytes. A file
+   * that is gone is said so here, and no link to nothing is given.
+   */
+  async linkTo(file: StoredFile, as: (head: Buffer) => ObjectLinkAnswer, seconds: number): Promise<string | null> {
+    if (!this.store.link) return null;
+    return this.store.link(file.key, file.version, { ...as(await this.bytesOf(file, LINK_HEAD_BYTES)), seconds });
+  }
+
+  /** What every address `linkTo` gives starts with; null when the bucket gives none. */
+  async linkBase(): Promise<string | null> {
+    return (await this.store.linkBase?.()) ?? null;
+  }
 }
+
+/** How much of a file is read to say what its link is answered as. */
+const LINK_HEAD_BYTES = 512;
 
 /** The id every state of the file is kept under (`<space>/<file>/<state>`), or null for a key of another shape. */
 const fileIdOf = (file: StoredFile): string | null => {
@@ -129,6 +148,12 @@ export interface StoredFileReads {
    * address is of; else `bytes`. `first`: at most that many bytes of the file.
    */
   resolved(workspaceId: string, repositoryPath: string, bytes: Buffer, first?: number): Promise<Buffer>;
+  /** The stored file `bytes` are the address of, when the path is in a space that address is of; else null. */
+  fileAt(workspaceId: string, repositoryPath: string, bytes: Buffer): StoredFile | null;
+  /** `FileStorage.linkTo`, of the deployment's file storage as it is set now. */
+  linkTo(file: StoredFile, as: (head: Buffer) => ObjectLinkAnswer, seconds: number): Promise<string | null>;
+  /** `FileStorage.linkBase`, of the deployment's file storage as it is set now; null with none. */
+  linkBase(): Promise<string | null>;
 }
 
 /** The stored file an address stands for, when `bytes` are one a reader in `spaceId` follows. */

@@ -3,6 +3,7 @@ import cors from 'cors';
 import path from 'node:path';
 import { createHmac } from 'node:crypto';
 import type { Router, RequestHandler } from 'express';
+import { logger } from '../shared/logging.js';
 import { createAuthRoutes } from '../modules/auth/auth.routes.js';
 import { authCookieSecure } from '../modules/auth/auth.middleware.js';
 import { createWorkspaceRoutes } from '../modules/workspace/workspace.routes.js';
@@ -349,6 +350,23 @@ export async function createCoreServer(
    */
   app.get('/api/config', (_req, res) => {
     res.json(publicConfig(core.kb, { marketplaceGitUrl: marketplaceGitUrl.toString(), mcpUrl: mcpResourceUrl.toString() }));
+  });
+
+  /**
+   * What every link `request_file_download` gives starts with: this server's
+   * own download address, and the object storage's when it answers files
+   * itself. An HTML page's frame may load images from these and from nowhere
+   * else. Signed in only: the second names the deployment's bucket.
+   */
+  app.get('/api/page-image-sources', core.authMiddleware, async (_req, res) => {
+    // The server's own links work whatever the object storage says: a storage that cannot name its address is left out.
+    const storage = await core.workspaceService.storedFileLinkBase().catch((err: unknown) => {
+      logger('page-images').error('the object storage could not name the address its links start with:', { err });
+      return null;
+    });
+    // Each as a browser writes an address (the host in small letters, no default port), which is how the app compares them.
+    const sources = [core.agentDownloadStore.downloadUrlFor(''), ...(storage === null ? [] : [storage])].map((source) => new URL(source).href);
+    res.json({ sources });
   });
 
   // The per-user marketplace as a git remote. Outside `/api` and ahead of

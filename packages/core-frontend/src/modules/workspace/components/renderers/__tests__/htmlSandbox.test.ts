@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import vm from 'node:vm';
 import { createHash } from 'node:crypto';
-import { sanitizeAgentHtml, buildSandboxedHtml, pageImageSources } from '../htmlSandbox';
+import { sanitizeAgentHtml, buildSandboxedHtml, isPageImageSource } from '../htmlSandbox';
 import { runBridge } from './bridgeHarness';
 
 describe('sanitizeAgentHtml', () => {
@@ -80,30 +80,6 @@ describe('sanitizeAgentHtml', () => {
   it('strips relative URLs (they would not resolve in srcdoc)', () => {
     const out = sanitizeAgentHtml('<img src="../private/secret.png">');
     expect(out).not.toContain('../private/secret.png');
-  });
-
-  it('names the image files of the markup: paths, each once, never an address with a scheme', () => {
-    const html =
-      '<img src="charts/q3.png"><img src=" charts/q3.png "><img src="/knowledge-base/Team/logo.svg">' +
-      '<img src="https://example.com/x.png"><img src="//cdn.example.com/x.png"><img src="data:image/png;base64,AAAA"><img src="#"><img>';
-    expect(pageImageSources(html)).toEqual(['charts/q3.png', '/knowledge-base/Team/logo.svg']);
-  });
-
-  it('shows an image file the app read as its data: URL, and strips one it did not', () => {
-    const png = 'data:image/png;base64,iVBORw0KGgo=';
-    const out = sanitizeAgentHtml('<img src="charts/q3.png"><img src="charts/other.png"><a href="charts/q3.png">x</a>', new Map([['charts/q3.png', png]]));
-    expect(out).toContain(`<img src="${png}">`);
-    expect(out).not.toContain('charts/other.png');
-    // Only an <img> shows it: a link to the same path is still no address.
-    expect(out).not.toContain('href="charts/q3.png"');
-  });
-
-  it('never takes anything but a data:image/* URL for an image file', () => {
-    const out = sanitizeAgentHtml('<img src="a.png"><img src="b.png">', new Map([['a.png', 'https://evil.example/a.png'], ['b.png', 'data:text/html,<b>x</b>']]));
-    expect(out).not.toContain('evil.example');
-    expect(out).not.toContain('data:text/html');
-    expect(out).not.toContain('src="a.png"');
-    expect(out).not.toContain('src="b.png"');
   });
 
   it('keeps fragment links', () => {
@@ -354,7 +330,35 @@ describe('buildSandboxedHtml', () => {
     expect(out).toContain("form-action 'none'");
     expect(out).toContain("base-uri 'none'");
     expect(out).toContain("frame-src 'none'");
-    expect(out).toContain('img-src data:');
+    expect(out).toContain('img-src data:;');
+  });
+
+  it("lets the page's images load from where the host says download links lead, and from nowhere else", () => {
+    const out = buildSandboxedHtml({
+      ...okOpts,
+      imageSources: ['https://kb.example.com/base/api/agent/downloads/', 'https://storage.example.com/bucket/tenant/'],
+    });
+    expect(out).toContain('img-src data: https://kb.example.com/base/api/agent/downloads/ https://storage.example.com/bucket/tenant/;');
+    // Still no fetching, and no other directive moved.
+    expect(out).toContain("connect-src 'none'");
+    expect(out).toContain("default-src 'none'");
+  });
+
+  it('takes no address for the images but an http(s) folder, written as one source', () => {
+    for (const source of [
+      'https://kb.example.com/api/agent/downloads',
+      'https://kb.example.com/api/agent/downloads/ https://evil.example',
+      "https://kb.example.com/api/agent/downloads/; script-src 'unsafe-inline'",
+      'https://user@kb.example.com/api/agent/downloads/',
+      'https://kb.example.com/downloads/?any=1/',
+      'https://kb.example.com/a/../',
+      'javascript://kb.example.com/api/agent/downloads/',
+      'https://*.example.com/',
+      '*',
+    ]) {
+      expect(isPageImageSource(source)).toBe(false);
+      expect(() => buildSandboxedHtml({ ...okOpts, imageSources: [source] })).toThrow();
+    }
   });
 
   it('includes the lib source verbatim and exposes window.bevel', () => {

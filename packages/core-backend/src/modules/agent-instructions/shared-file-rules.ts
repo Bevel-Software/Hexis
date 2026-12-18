@@ -168,7 +168,7 @@ export function sharedFileRules(layout: KbLayout, defaultBranch = ''): readonly 
         'image, a PDF or a zip cannot be sent at all. For those, call `request_file_upload`, POST the file (or one ' +
         'zip of many) with any HTTP client (`curl -X POST --data-binary @<file> ' +
         '"<uploadUrl>?filename=<name>"`), then `apply_file_upload` lands it in one commit. To take copies OUT, ' +
-        '`request_file_download` answers a one-time link per file and a zip per folder (`curl -o <name> ' +
+        '`request_file_download` answers a link per file and a zip per folder, most of them good for one fetch (`curl -o <name> ' +
         '"<downloadUrl>"`). Either way no bytes pass through the conversation.',
     },
     {

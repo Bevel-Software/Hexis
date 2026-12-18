@@ -13,16 +13,14 @@ read.
 
 ### The frame
 
-- **No fetching.** No `fetch`, XHR, WebSocket or external file. Put the
+- **No fetching.** No `fetch`, XHR, WebSocket or external file, but for an
+  image's download link (below). Put the
   data in the page, or read it through `window.bevel.tools` (below). A script
   can still navigate its own frame to any address, with data in the URL.
 - **Inline scripts and styles only.** `<script src>`, `<link>`, `<iframe>`,
   `<object>`, `<embed>`, `<base>` and `<meta>` are removed. An image is a
-  `data:` URL, or an image file named by its path in the markup:
-  `<img src="charts/q3.png">`, relative to the page's file, or
-  `/{{kbDirName}}/<path>`. The app puts it in the page for each viewer; one
-  they may not read, or over 10 MB, is left out. An `<img>` a script adds
-  shows a `data:` URL only. A script, `on…` attribute or `javascript:` URL added at runtime,
+  `data:` URL: a path in `src` is removed (for an image file, see
+  `request_file_download` below). A script, `on…` attribute or `javascript:` URL added at runtime,
   even through `innerHTML`, runs only if its text is already in the page: use
   `addEventListener`.
 - **The body is the page.** The app shows the sanitised contents of `<body>`
@@ -123,6 +121,33 @@ card is the app's, outside the frame: the page cannot draw, dismiss or answer
 it. An Allow covers the page's code, and what it does may depend on the files it reads.
 Every call a page makes is recorded in the Audit log under the viewer, with
 the page's path as the agent; a denied call is recorded as refused.
+
+**Showing an image file: `request_file_download`.** The one address an
+`<img>` may load, beside a `data:` URL, is a link this tool gives:
+`files[0].downloadUrl` of its answer, for a file the viewer may read and
+download. This is the one way a page shows an image file, wherever it is
+kept; the browser loads it from where it is kept, so a large one is fine. A
+link lasts 15 minutes, and one to a file that is not kept in the object
+storage works once: ask for it when the image comes near the screen, never
+for all at once, and give each image a `width` and `height` so the ones
+further down are not near it:
+
+```js
+// <img data-file="{{knowledgeBaseDir}}/Charts/q3.png" width="640" height="360">
+const tools = window.bevel?.tools;
+const near = new IntersectionObserver((entries) => {
+  for (const { isIntersecting, target } of entries) {
+    if (!isIntersecting) continue;
+    near.unobserve(target);
+    tools
+      .callTool('request_file_download', { body: { branch: window.bevel.branch, paths: [target.dataset.file] } })
+      .then((answer) => { target.src = answer.files[0].downloadUrl; })
+      .catch(() => { target.alt = 'This image is not available.'; });
+  }
+}, { rootMargin: '600px' });
+// Without tools no image can be shown.
+if (tools) document.querySelectorAll('img[data-file]').forEach((img) => near.observe(img));
+```
 
 **Putting a file in: `uploadFile`.** `write_file` carries text only, so a
 spreadsheet, a document, an image or a zip the viewer picks goes in through

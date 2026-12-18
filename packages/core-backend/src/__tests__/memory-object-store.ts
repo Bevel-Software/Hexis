@@ -12,7 +12,20 @@ export class MemoryObjectStore implements ObjectStore {
   private readonly removed = new Set<string>();
   private made = 0;
 
-  constructor(private readonly keepsVersions: boolean) {}
+  /** As a bucket with an address of its own: set only when the store was made with one. */
+  link?: ObjectStore['link'];
+  linkBase?: ObjectStore['linkBase'];
+
+  /** `linksAt`: the address the bucket's own links start with, ending with `/`; without it the bucket gives none. */
+  constructor(
+    private readonly keepsVersions: boolean,
+    linksAt?: string,
+  ) {
+    if (linksAt === undefined) return;
+    this.link = async (key, version, as) =>
+      `${linksAt}${key}?version=${version ?? ''}&type=${encodeURIComponent(as.contentType)}&as=${encodeURIComponent(as.disposition)}&seconds=${as.seconds}`;
+    this.linkBase = async () => linksAt;
+  }
 
   async put(key: string, bytes: Buffer): Promise<{ version: string | null }> {
     const version = this.keepsVersions ? `v${++this.made}` : null;

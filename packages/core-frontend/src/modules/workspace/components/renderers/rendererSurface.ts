@@ -108,6 +108,21 @@ export function useRendererSurface(): RendererSurface | null {
 }
 
 /**
+ * Whether the place a renderer is shown in grows with its content, inside
+ * the app: true in a frame that scrolls as one page (a file opened in Skills
+ * and Tools), false in a pane (Knowledge). A surface outside the app says
+ * the same through {@link RendererSurface.sizesToContent}.
+ */
+export const HostGrowsWithContentContext = createContext(false);
+
+/** Whether this renderer's host grows with its content, on a surface or in the app. */
+export function useHostGrowsWithContent(): boolean {
+  const surface = useContext(RendererSurfaceContext);
+  const inApp = useContext(HostGrowsWithContentContext);
+  return surface?.sizesToContent === true || inApp;
+}
+
+/**
  * How a renderer reads a file's bytes on the surface it is mounted on.
  *
  * `url` for the places a URL is the whole interface — an `<img src>`, an

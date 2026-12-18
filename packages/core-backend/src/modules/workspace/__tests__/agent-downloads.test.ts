@@ -27,6 +27,7 @@ import { AgentDownloadStore, DOWNLOAD_TOKEN_REFUSAL } from '../agent-download.st
 import { attachmentDisposition, createAgentDownloadRoutes, createDownloadFetcherIdentifier } from '../agent-download.routes.js';
 import jwt from 'jsonwebtoken';
 import { buildDownload, DOWNLOAD_PERMISSION_REQUIRED, NOT_FOUND } from '../agent-download.builder.js';
+import { storedFileGone } from '../../file-storage/index.js';
 import { sharedFileRules } from '../../agent-instructions/index.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import { MemorySharedState } from '../../../state-memory/index.js';
@@ -843,6 +844,71 @@ describe('limits', () => {
     expect(built.refused).toEqual([]);
   });
 
+  /** Build deps over two named files and the folder they are in; `linked` are the ones the object storage answers itself. */
+  const withLinks = (linked: Record<string, { url: string; bytes: number; sha256: string } | Error>, maxBytes = 10) => {
+    const sizes: Record<string, number> = { 'a/big.bin': 500, 'a/note.md': 4 };
+    const files = Object.entries(sizes).map(([path, bytes]) => ({ path, bytes }));
+    return {
+      kbDirName: KB,
+      maxBytes,
+      maxFiles: 100,
+      candidatesAt: async (p: string) => {
+        if (p === `${KB}/a`) return { kind: 'folder' as const, files };
+        const rel = p.slice(KB.length + 1);
+        return rel in sizes ? { kind: 'file' as const, files: [{ path: rel, bytes: sizes[rel]! }] } : { kind: 'missing' as const };
+      },
+      canReadBatch: async (ps: string[]) => new Map(ps.map((p) => [p, true])),
+      canDownloadBatch: async (ps: string[]) => new Map(ps.map((p) => [p, true])),
+      notifyRead: async () => undefined,
+      readFile: vi.fn(async (p: string) => Buffer.alloc(sizes[p.slice(KB.length + 1)]!, 1)),
+      contentTypeOf: () => 'application/octet-stream',
+      linkOf: vi.fn(async (p: string) => {
+        const link = linked[p] ?? null;
+        if (link instanceof Error) throw link;
+        return link;
+      }),
+    };
+  };
+  const BIG = { url: 'https://bucket.test/kept/big', bytes: 500, sha256: 'abc' };
+
+  it("answers a named file the object storage holds with the storage's link: it is not read, and counts toward no limit", async () => {
+    const deps = withLinks({ [`${KB}/a/big.bin`]: BIG });
+    // 500 bytes against a limit of 10: only the file that is read counts.
+    const built = await buildDownload([`${KB}/a/big.bin`, `${KB}/a/note.md`], deps);
+    expect(built.refused).toEqual([]);
+    expect(built.files).toEqual([
+      { path: `${KB}/a/big.bin`, bytes: 500, sha256: 'abc', downloadUrl: BIG.url },
+      expect.objectContaining({ path: `${KB}/a/note.md`, bytes: 4 }),
+    ]);
+    expect(built.files[1]).not.toHaveProperty('downloadUrl');
+    // One artifact: the file that has no link of its own.
+    expect(built.artifacts.map((a) => a.filename)).toEqual(['note.md']);
+    expect(deps.readFile.mock.calls.map(([p]) => p)).toEqual([`${KB}/a/note.md`]);
+  });
+
+  it('still packs such a file into the zip of a folder that was asked for with it, and asks for no link for a file only a folder holds', async () => {
+    const deps = withLinks({ [`${KB}/a/big.bin`]: BIG }, 1000);
+    const built = await buildDownload([`${KB}/a/big.bin`, `${KB}/a`], deps);
+    expect(built.files.map((f) => [f.path, f.downloadUrl])).toEqual([
+      [`${KB}/a/big.bin`, BIG.url],
+      [`${KB}/a/note.md`, undefined],
+    ]);
+    expect(built.folders).toEqual([{ path: `${KB}/a`, bytes: 504, files: [`${KB}/a/big.bin`, `${KB}/a/note.md`] }]);
+    expect(built.artifacts.map((a) => a.filename)).toEqual(['note.md', 'a.zip']);
+    expect(deps.linkOf.mock.calls.map(([p]) => p)).toEqual([`${KB}/a/big.bin`]);
+    // The folder alone: every file is read, as before.
+    const alone = withLinks({ [`${KB}/a/big.bin`]: BIG }, 1000);
+    await buildDownload([`${KB}/a`], alone);
+    expect(alone.linkOf).not.toHaveBeenCalled();
+  });
+
+  it('leaves out a file the object storage no longer has, in its own words, and still hands over the rest', async () => {
+    const deps = withLinks({ [`${KB}/a/big.bin`]: storedFileGone() });
+    const built = await buildDownload([`${KB}/a/big.bin`, `${KB}/a/note.md`], deps);
+    expect(built.files.map((f) => f.path)).toEqual([`${KB}/a/note.md`]);
+    expect(built.refused).toEqual([{ path: `${KB}/a/big.bin`, reason: storedFileGone().message }]);
+  });
+
   it('counts calls still building against the cap, so parallel calls cannot all pass it', async () => {
     const h = await start({ maxOpenPerUser: 2 });
     const answers = await Promise.all([1, 2, 3, 4].map(() => request(h.base, [`${KB}/Shared/Open.md`])));
@@ -1292,7 +1358,7 @@ describe('what agents are told', () => {
     expect(rule.heading).toMatch(/download out/);
     expect(rule.body).toContain('`request_file_upload`');
     expect(rule.body).toContain('`request_file_download`');
-    expect(rule.body).toContain('one-time link');
+    expect(rule.body).toContain('a link per file');
   });
 
   it('mounts the tool with a description that names the links, the refusals and the way back up', async () => {

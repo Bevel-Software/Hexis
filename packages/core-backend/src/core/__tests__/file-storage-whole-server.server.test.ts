@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { promisify } from 'node:util';
 import AdmZip from 'adm-zip';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -19,7 +19,8 @@ const KB = 'knowledge-base';
  */
 describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
   let p: PersonalPlatform;
-  const bucket = new MemoryObjectStore(true);
+  const BUCKET_LINKS = 'https://bucket.test/kept/';
+  const bucket = new MemoryObjectStore(true, BUCKET_LINKS);
   const main = `/workspace/${encodeURIComponent('~primary~main')}`;
 
   beforeAll(async () => {
@@ -97,6 +98,39 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
     expect((await fileOf(p.admin, main, VIDEO, `&ref=${changes[0]!.sha}&side=before`)).equals(first)).toBe(true);
   }, PG_TEST_TIMEOUT);
 
+  it("answers a download of the file with the bucket's own link, and of a file in git with the server's", async () => {
+    const small = 'KnowledgeBase/Files/dot.bin';
+    const answer = ok(await p.admin.tool('request_file_download', { branch: 'main', paths: [`${KB}/${VIDEO}`, `${KB}/${small}`] }));
+    expect(answer.refused).toEqual([]);
+    const [video, dot] = answer.files as Array<{ path: string; bytes: number; sha256: string; downloadUrl: string }>;
+    // The file in the bucket: the bucket's link to the state the default branch has, with the file's own size and hash.
+    const key = bucket.keys()[0]!;
+    const latest = bucket.objects.get(key)!.at(-1)!.version;
+    expect(video).toMatchObject({ path: `${KB}/${VIDEO}`, bytes: second.byteLength, sha256: createHash('sha256').update(second).digest('hex') });
+    expect(video!.downloadUrl.startsWith(`${BUCKET_LINKS}${key}?version=${latest}&type=`)).toBe(true);
+    // Answered as a download named as the file is.
+    expect(video!.downloadUrl).toContain(`&as=${encodeURIComponent('attachment; filename="video.bin"')}`);
+    expect(video!.downloadUrl.endsWith('&seconds=900')).toBe(true);
+    // The file in git: the server's own one-time link, which serves the file.
+    expect(dot!.downloadUrl).toContain('/api/agent/downloads/');
+    const fetched = await fetch(dot!.downloadUrl);
+    expect(fetched.status).toBe(200);
+    expect((await fetched.arrayBuffer()).byteLength).toBe(8);
+    expect(answer.expiresInSeconds as number).toBeGreaterThan(800);
+
+    // A folder's zip still packs the file itself.
+    const zipped = ok(await p.admin.tool('request_file_download', { branch: 'main', paths: [`${KB}/KnowledgeBase/Files`] }));
+    const [folder] = zipped.folders as Array<{ downloadUrl: string }>;
+    const zip = new AdmZip(Buffer.from(await (await fetch(folder!.downloadUrl)).arrayBuffer()));
+    expect(zip.getEntry('KnowledgeBase/Files/video.bin')!.getData().equals(second)).toBe(true);
+
+    // An HTML page's frame may load images from where those links lead, and the app is told so.
+    const { sources } = ok(await p.admin.call('GET', '/page-image-sources')) as { sources: string[] };
+    expect(sources).toHaveLength(2);
+    expect(dot!.downloadUrl.startsWith(sources[0]!)).toBe(true);
+    expect(sources[1]).toBe(BUCKET_LINKS);
+  }, PG_TEST_TIMEOUT);
+
   it("gives a draft's save an object of its own, and the default branch keeps its file", async () => {
     const draft = (ok(await p.admin.tool('create_branch', { branch: 'main', name: 'admin/video' })).branch as { name: string }).name;
     const ws = `/workspace/${encodeURIComponent(draft.startsWith('~') ? draft : `~primary~${draft}`)}`;
@@ -105,6 +139,11 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
     await upload(p.admin, ws, VIDEO, third);
     expect(bucket.keys()).toHaveLength(2);
     expect((await fileOf(p.admin, ws, VIDEO)).equals(third)).toBe(true);
+    // A download on the draft is linked to the draft's own object.
+    const onDraft = ok(await p.admin.tool('request_file_download', { branch: draft, paths: [`${KB}/${VIDEO}`] }));
+    const [linked] = onDraft.files as Array<{ bytes: number; downloadUrl: string }>;
+    expect(linked!.bytes).toBe(third.byteLength);
+    expect(linked!.downloadUrl.startsWith(`${BUCKET_LINKS}${bucket.keys()[1]!}?`)).toBe(true);
     expect((await fileOf(p.admin, main, VIDEO)).equals(second)).toBe(true);
   }, PG_TEST_TIMEOUT);
 
@@ -186,8 +225,13 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
     expect((await fileOf(gus, ws, 'logo.png', `&ref=${changes[1]!.sha}`)).equals(logo)).toBe(true);
     expect((await fileOf(gus, ws, 'logo.png', `&ref=${changes[0]!.sha}`)).equals(redrawn)).toBe(true);
 
-    // An agent copies it there: the copy is a file of its own in the bucket, and reads as the file.
     const top = `${KB}/${space.name}`;
+    // A download of it is the bucket's own link, as an image.
+    const [linked] = ok(await gus.tool('request_file_download', { branch: 'main', paths: [`${top}/logo.png`] })).files as Array<{ bytes: number; downloadUrl: string }>;
+    expect(linked!.bytes).toBe(redrawn.byteLength);
+    expect(linked!.downloadUrl.startsWith(`${BUCKET_LINKS}${space.id}/`)).toBe(true);
+    expect(linked!.downloadUrl).toContain('&type=image%2Fpng&');
+    // An agent copies it there: the copy is a file of its own in the bucket, and reads as the file.
     expect(ok(await gus.tool('copy_file', { branch: 'main', src: `${top}/logo.png`, dest: `${top}/logo-copy.png` }))).toMatchObject({ copied: true });
     expect(bucket.keys().filter((key) => key.startsWith(`${space.id}/`))).toHaveLength(2);
     expect((await fileOf(gus, ws, 'logo-copy.png')).equals(redrawn)).toBe(true);

@@ -19,7 +19,7 @@ export {
 // A surface that mounts these renderers outside the app (the embed) and
 // what a renderer asks of it: the one door for both, so a surface is built
 // and a renderer is tested through this module's entry, never its files.
-export { RendererSurfaceContext, useRendererSurface, type RendererRawRead, type RendererSurface } from './rendererSurface';
+export { HostGrowsWithContentContext, RendererSurfaceContext, useRendererSurface, type RendererRawRead, type RendererSurface } from './rendererSurface';
 export { CanDownloadContext } from './DownloadFileButton';
 // The page tool bridge, for every renderer that shows an HTML page: the one
 // controller a renderer calls for a page's `window.bevel.tools`, and the two

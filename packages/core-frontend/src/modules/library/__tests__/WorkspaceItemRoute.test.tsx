@@ -56,9 +56,13 @@ vi.mock('../components/tool-page/ToolPage', () => ({
 }));
 // The Knowledge file route, rendered by the item route for a loose file:
 // its own behaviour lives with the workspace tests.
-vi.mock('../../workspace/components/FileRoute', () => ({
-  FileRoute: () => <div aria-label="file-view" />,
-}));
+vi.mock('../../workspace/components/FileRoute', async () => {
+  const { useContext } = await import('react');
+  const { HostGrowsWithContentContext } = await import('../../workspace');
+  return {
+    FileRoute: () => <div aria-label="file-view" data-host-grows={String(useContext(HostGrowsWithContentContext))} />,
+  };
+});
 
 import { LibraryRoutes } from '../routes/LibraryRoutes';
 import { isLibraryLocation } from '../routes/library-paths';
@@ -267,6 +271,9 @@ describe('WorkspaceItemRoute', () => {
     );
     await waitFor(() => expect(screen.getByLabelText('file-view')).toBeInTheDocument());
     expect(screen.queryByLabelText('skill-page')).not.toBeInTheDocument();
+    // This frame scrolls as one page, and the file's viewer is told so: an
+    // HTML page takes a height of its own instead of a pane's.
+    expect(screen.getByLabelText('file-view').getAttribute('data-host-grows')).toBe('true');
   });
 
   it("a skill's HTML page opens as the file it is at `?as=file` — the embed's Open in the platform, a new tab with no router state", async () => {

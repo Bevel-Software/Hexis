@@ -7,7 +7,8 @@ import {
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
-import type { ObjectStore } from './object-store.contract.js';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import type { ObjectLinkAnswer, ObjectStore } from './object-store.contract.js';
 
 /** Where a deployment's bucket is, and how it is signed in to. */
 export interface S3Config {
@@ -150,6 +151,31 @@ export class S3ObjectStore implements ObjectStore {
       if ((err as { name?: string }).name === 'InvalidRange') return Buffer.alloc(0);
       throw err;
     }
+  }
+
+  /** Signed by this server alone: the bucket is not asked, so a link to an object that is gone is still given. */
+  link(key: string, version: string | null, as: ObjectLinkAnswer & { seconds: number }): Promise<string> {
+    return getSignedUrl(
+      this.client,
+      new GetObjectCommand({
+        ...this.at(key),
+        ...(version === null ? {} : { VersionId: version }),
+        ResponseContentType: as.contentType,
+        ResponseContentDisposition: as.disposition,
+      }),
+      { expiresIn: as.seconds },
+    );
+  }
+
+  private base: Promise<string> | null = null;
+
+  linkBase(): Promise<string> {
+    // Read off a link to a key of one letter: where the bucket's name goes (the host or the path) is the SDK's to say.
+    this.base ??= getSignedUrl(this.client, new GetObjectCommand(this.at('x')), { expiresIn: 60 }).then((link) => {
+      const url = new URL(link);
+      return `${url.origin}${url.pathname.slice(0, -1)}`;
+    });
+    return this.base;
   }
 
   async remove(key: string): Promise<void> {

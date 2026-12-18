@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import type { FileTreeEntry } from '@bevel-software/platform-shared';
-import { useWorkspace, asksForFilePage, useAddressedFile } from '../../workspace';
+import { useWorkspace, asksForFilePage, useAddressedFile, HostGrowsWithContentContext } from '../../workspace';
 import { folderHolds, inSameRepository, pathBelowKbDir, useSpaceLocation } from '../../spaces';
 import { useLibrary } from '../state/library-data';
 import type { PluginSummary } from '../services/plugins.api';
@@ -122,7 +122,11 @@ export function WorkspaceItemRoute() {
           changed would be linked by its old name. The file itself waits for
           nothing. */}
       <PluginFileNote plugin={holder} />
-      <FileRoute />
+      {/* This frame scrolls as one page: a viewer that draws in a frame of
+          its own (an HTML page) is told so, and takes a height of its own. */}
+      <HostGrowsWithContentContext.Provider value>
+        <FileRoute />
+      </HostGrowsWithContentContext.Provider>
     </>
   );
 

@@ -124,6 +124,11 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
     return this.tree.readBytes(p);
   }
 
+  /** At most the first `n` of {@link keptBytes}. */
+  keptHead(p: string, n: number): Promise<Buffer> {
+    return this.tree.readHead(p, n);
+  }
+
   /** `p` from the repository's root, `/`-separated. */
   private fromRoot(p: string): string {
     return path.relative(this.tree.root, p).split(path.sep).join('/');

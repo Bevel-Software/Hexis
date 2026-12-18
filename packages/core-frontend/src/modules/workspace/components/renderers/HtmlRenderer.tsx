@@ -3,11 +3,9 @@ import { Pencil, Eye, RotateCw } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { useFileNav } from '../../routing/kb-routes';
 import type { FileRendererProps, RendererSaveState } from './types';
-import { buildSandboxedHtml, pageImageSources, sanitizeAgentHtml } from './htmlSandbox';
-import { useRendererSurface } from './rendererSurface';
-import { useRendererWorkspaceId } from './rendererWorkspace';
-import { useWorkspaceImageResolver } from '../../hooks/useWorkspaceImageResolver';
-import { usePageImages } from '../../hooks/usePageImages';
+import { buildSandboxedHtml, sanitizeAgentHtml } from './htmlSandbox';
+import { usePageImageSources } from '../../hooks/usePageImageSources';
+import { useHostGrowsWithContent } from './rendererSurface';
 import { usePageLinkHome } from './htmlToolBridge';
 import { useHtmlToolBridge } from './useHtmlToolBridge';
 import {
@@ -61,11 +59,10 @@ export function HtmlRenderer({
   // reaches: the frame is handed it as `bevel.jump` once it has loaded, the
   // same message a click on a section link inside the page is answered with.
   const { hash: arrivalHash } = useLocation();
-  const surface = useRendererSurface();
-  const workspaceId = useRendererWorkspaceId();
-  // Whether the surface's host grows with the page (an issue panel) rather
-  // than giving it a pane to scroll in (the app, the MCP App's pane).
-  const sizesToContent = surface?.sizesToContent === true;
+  // Whether the host grows with the page (an issue panel, a file opened in
+  // Skills and Tools) rather than giving it a pane to scroll in (Knowledge,
+  // the MCP App's pane).
+  const sizesToContent = useHostGrowsWithContent();
   // The file this page's links resolve against, where the host's `filePath`
   // is not a workspace path on this tab's branch (a skill page).
   const linkHome = usePageLinkHome();
@@ -100,13 +97,6 @@ export function HtmlRenderer({
   const viewKey = useMemo(() => ({ reloadKey, mode, savedValue, filePath }), [reloadKey, mode, savedValue, filePath]);
   // The source a preview's document is built from is the saved content.
   const { toolBridge, cards } = useHtmlToolBridge({ iframeRef, filePath, viewKey, source: savedValue });
-
-  // The image files the page names (`<img src="chart.png">`), read for the
-  // viewer and written into the page: the frame itself loads nothing. A path
-  // resolves as a link of the page does, against the page's own file.
-  const resolveImage = useWorkspaceImageResolver(workspaceId, linkHome?.path ?? filePath);
-  const imageSources = useMemo(() => (mode === 'preview' ? pageImageSources(savedValue) : []), [mode, savedValue]);
-  const { ready: imagesReady, images } = usePageImages(imageSources, resolveImage, `${reloadKey}\n${filePath}`);
 
   const dirty = !readOnly && value !== savedValue;
 
@@ -145,11 +135,11 @@ export function HtmlRenderer({
   // and had the new one swapped in mid-load, and Chromium leaves a sandboxed
   // frame whose srcdoc is replaced that early unpainted — blank on every
   // Refresh.
-  //
-  // A page that names image files waits for them first ("Loading preview…"),
-  // so its frame is still built once, with the images in it.
+  const imageSources = usePageImageSources(toolBridge.tools);
+  // The frame is mounted once, with its own document: so not before the image sources are known.
+  const awaitingImageSources = toolBridge.tools && imageSources === null;
   const preview = useMemo((): { srcdoc: string; error: null } | { srcdoc: null; error: string } | null => {
-    if (mode !== 'preview' || !imagesReady) return null;
+    if (mode !== 'preview' || awaitingImageSources) return null;
     try {
       const srcdoc = buildSandboxedHtml({
         title: filePath,
@@ -158,18 +148,22 @@ export function HtmlRenderer({
         // including the graph API the client talks to, is an enterprise
         // extension.)
         libModuleSources: [],
-        bodyHtml: sanitizeAgentHtml(savedValue, images),
+        bodyHtml: sanitizeAgentHtml(savedValue),
         toolBridge,
         // The branch the page is viewed on — the real home of a page whose
         // host is not a workspace path (a skill page), else the file page's
         // tab: the same branch its links resolve on. Absent on a surface.
         branch: linkHome?.branch ?? tabBranch ?? undefined,
+        // Where the page's tools answer, its images may load from where the
+        // links `request_file_download` gives lead. Without tools the frame
+        // loads nothing.
+        imageSources: imageSources ?? undefined,
       });
       return { srcdoc, error: null };
     } catch (err) {
       return { srcdoc: null, error: err instanceof Error ? err.message : 'Failed to build preview' };
     }
-  }, [mode, savedValue, filePath, toolBridge, linkHome, tabBranch, imagesReady, images]);
+  }, [mode, savedValue, filePath, toolBridge, linkHome, tabBranch, imageSources, awaitingImageSources]);
   const bundledSrcdoc = preview?.srcdoc ?? null;
   const previewError = preview?.error ?? null;
 
