@@ -44,7 +44,7 @@ import { othersPendingBesides } from '../../change-requests';
 import { ChangeRequestDialog } from '../../change-requests/components/ChangeRequestDialog';
 import { PR_STALE_EVENT } from '../../../core/events';
 import { suggestedPages } from '../utils/fileTree';
-import { PageToolsContext, getRendererLayout, isViewOnlyFile, pickFileRenderer } from './renderers';
+import { HostGrowsWithContentContext, PageToolsContext, getRendererLayout, isViewOnlyFile, pickFileRenderer } from './renderers';
 import { READ_PANE } from './renderers/readPane';
 import { CanDownloadContext } from './renderers/DownloadFileButton';
 import type { RendererSaveState } from './renderers';
@@ -944,6 +944,7 @@ export function FileViewer() {
   // document to be back (`filling`).
   const fullScreen = useFullScreenView();
   const filling = fullScreen.fullscreen && activeTab === 'content';
+  const hostGrowsWithContent = useContext(HostGrowsWithContentContext);
   const readPaneRef = useRef<HTMLDivElement>(null);
   // How far into the document the reader was when the view switched. The
   // pane leaving the shell's flow collapses the shell's scroll height (and
@@ -1345,6 +1346,10 @@ export function FileViewer() {
     // renderer without widening the renderer contract. The page-tools
     // provider is what answers an HTML page's `window.bevel.tools` here,
     // under its own path (`htmlToolBridge.ts` lists every host that does).
+    // Filling the window, the read pane is a pane of the window's height
+    // wherever the file was opened, so its host no longer grows with the
+    // content: a page's frame fills it instead of keeping a height of its own.
+    <HostGrowsWithContentContext.Provider value={hostGrowsWithContent && !filling}>
     <CanDownloadContext.Provider value={access.canDownload}>
     <PageToolsContext.Provider value={{ pagePath: repoRelativePath ?? openFilePath }}>
     {/* eslint-disable-next-line react-hooks/static-components */}
@@ -1405,6 +1410,7 @@ export function FileViewer() {
     />
     </PageToolsContext.Provider>
     </CanDownloadContext.Provider>
+    </HostGrowsWithContentContext.Provider>
   );
 
   // The pane bar's write action — the labelled button at the frame's top

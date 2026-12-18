@@ -153,6 +153,16 @@ describe('branchInRepository', () => {
     expect(() => branchInRepository('~docs~main', 'primary', defaults)).toThrow(SpaceRefusedError);
   });
 
+  it('reads the one branch of a space kept in the database as the default branch of a git space', () => {
+    // A page in a personal space names its own branch and asks for a file of another space.
+    expect(branchInRepository(`~~${NOTES_ID}`, 'docs', defaults)).toBe('~docs~trunk');
+    expect(resolve(`~~${NOTES_ID}`, 'KnowledgeBase/charts/q3.png')).toMatchObject({
+      repositoryKey: 'primary',
+      branch: '~primary~main',
+      path: 'KnowledgeBase/charts/q3.png',
+    });
+  });
+
   it('qualifies the default branch name itself for a repository whose default is not known yet', () => {
     expect(branchInRepository('main', 'new', defaults)).toBe('~new~main');
   });

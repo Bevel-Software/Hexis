@@ -97,6 +97,18 @@ describe('HtmlRenderer on a surface', () => {
     expect(handle().getAttribute('aria-valuenow')).toBe('480');
   });
 
+  it('gives a page first shown in a pane the height its reader last chose, once its host grows with the content (leaving full screen)', async () => {
+    window.localStorage.setItem(STORED, '640');
+    const shown = (grows: boolean) => (
+      <HostGrowsWithContentContext.Provider value={grows}>{page(surface({}), '<h1>Board</h1>')}</HostGrowsWithContentContext.Provider>
+    );
+    const { container, rerender } = render(shown(false));
+    const iframe = await frameOf(container);
+    expect(iframe.className).toContain('flex-1');
+    rerender(shown(true));
+    await waitFor(() => expect(iframe.style.height).toBe('640px'));
+  });
+
   it('the reader drags the handle to make the frame taller or shorter, and the choice is kept in this browser', async () => {
     const { container, unmount } = mount(surface({ sizesToContent: true }));
     const iframe = await frameOf(container);

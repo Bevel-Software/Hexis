@@ -74,7 +74,9 @@ export function HtmlRenderer({
    * page — a frame is its own document, and a height read off a page that
    * is itself laid out in the frame feeds back into itself.
    */
-  const [frameHeight, setFrameHeight] = useState(() => (sizesToContent ? rememberedFrameHeight() : HTML_FRAME_STANDARD_HEIGHT));
+  // Read whether or not the host grows with the page now: a page opened
+  // filling the window gets its own height when the reader leaves that view.
+  const [frameHeight, setFrameHeight] = useState(rememberedFrameHeight);
   const frameHeightRef = useRef(frameHeight);
   const [dragging, setDragging] = useState(false);
   const handleRef = useRef<HTMLDivElement | null>(null);

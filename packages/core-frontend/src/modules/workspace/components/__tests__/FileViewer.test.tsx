@@ -4,7 +4,7 @@ import { configureOtherRepositoryDefaults } from '@bevel-software/platform-share
 import { render, screen, waitFor, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route, useLocation, useNavigationType } from 'react-router-dom';
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { PAGE_HEADER_TESTID } from '../../../../shared/theme/header';
 import type {
   BranchInfo,
@@ -159,7 +159,7 @@ import { OpenChangeRequestsContext } from '../../state/open-change-requests.cont
 import { OPEN_COMPARISON_EVENT } from '../../../../core/events';
 import { AppRegistryContext, makeRegistry, type FileRendererDef } from '../../../../core/registry';
 import { Dialog } from '../../../../shared/components';
-import type { FileRendererProps } from '../renderers';
+import { HostGrowsWithContentContext, type FileRendererProps } from '../renderers';
 import { configureSpaces, firstSpaces, spaceFixture } from '../../../../__tests__/space-addresses';
 import { SpacesContext, anyDefaultBranch, type ReachableSpace, type SpacesState } from '../../../spaces';
 
@@ -2341,6 +2341,27 @@ describe('FileViewer full screen', () => {
     expect(readPane()).toHaveAttribute('data-full-screen');
     expect(readPane()).toHaveClass('fixed', 'inset-0');
     expect(screen.getByRole('button', { name: 'Exit full screen' })).toBeInTheDocument();
+  });
+
+  it('tells the renderer its host no longer grows with the content while it fills the window (a file opened in Skills and Tools)', async () => {
+    const user = userEvent.setup();
+    function GrowsProbe() {
+      return <div data-testid="stub-renderer" data-host-grows={String(useContext(HostGrowsWithContentContext))} />;
+    }
+    render(
+      <HostGrowsWithContentContext.Provider value>
+        <ViewerHarness
+          filePath="knowledge-base/Dashboards/Roadmap.html"
+          renderers={[{ extensions: ['.html'], Component: GrowsProbe }]}
+        />
+      </HostGrowsWithContentContext.Provider>,
+    );
+    expect(screen.getByTestId('stub-renderer')).toHaveAttribute('data-host-grows', 'true');
+    await user.click(screen.getByRole('button', { name: 'Full screen' }));
+    // A page's frame fills the window there, and keeps no height of its own.
+    expect(screen.getByTestId('stub-renderer')).toHaveAttribute('data-host-grows', 'false');
+    await user.click(screen.getByRole('button', { name: 'Exit full screen' }));
+    expect(screen.getByTestId('stub-renderer')).toHaveAttribute('data-host-grows', 'true');
   });
 
   it('does not remount the renderer across the toggle: its state survives both ways', async () => {
