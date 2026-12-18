@@ -71,7 +71,15 @@ export class KbRepositories implements IKbRepositories {
   }
 
   all(): IKbRepository[] {
-    const others = [...this.opts.otherKeys()].sort().map((key) => this.ofKey(key));
+    const keys = [...this.opts.otherKeys()];
+    // A repository that is gone is forgotten here too, so one made again under its key is built anew.
+    for (const [key, repository] of this.made) {
+      if (!keys.includes(key)) {
+        repository.forget();
+        this.made.delete(key);
+      }
+    }
+    const others = keys.sort().map((key) => this.ofKey(key));
     return [...(this.hasPrimary() ? [this.primary] : []), ...others.filter((repository): repository is IKbRepository => repository !== null)];
   }
 

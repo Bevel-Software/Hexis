@@ -29,7 +29,8 @@ export function githubRepositoryNameOf(url: string): string | null {
   } catch {
     return null;
   }
-  if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'github.com') return null;
+  // Only the default port: `URL` drops an explicit `:443`, and any other port is not GitHub.
+  if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'github.com' || parsed.port !== '') return null;
   const parts = parsed.pathname.replace(/\/+$/, '').replace(/\.git$/i, '').split('/').filter(Boolean);
   return parts.length === 2 ? `${parts[0]}/${parts[1]}` : null;
 }

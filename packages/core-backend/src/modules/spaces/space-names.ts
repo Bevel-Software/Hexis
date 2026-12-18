@@ -22,6 +22,8 @@ export const RESERVED_SPACE_NAME = NODE_ADDRESS_ROOT;
 export function spaceNameProblem(name: string): string | null {
   if (name.trim() === '') return 'A space needs a name.';
   if (name !== name.trim()) return 'A space name cannot start or end with a space.';
+  // eslint-disable-next-line no-control-regex
+  if (/[\x00-\x1f\x7f]/.test(name)) return 'A space name cannot contain a control character.';
   if (name.includes('/') || name.includes('\\')) return 'A space name cannot contain a slash.';
   if (name.startsWith('.')) return 'A space name cannot start with a dot.';
   if (name.toLowerCase() === RESERVED_SPACE_NAME.toLowerCase()) return `"${RESERVED_SPACE_NAME}" is reserved and cannot name a space.`;

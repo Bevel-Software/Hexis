@@ -25,7 +25,12 @@ export function perRepository<T>(repositories: IKbRepositories, make: (repositor
   };
   return Object.assign((branchRef: string) => of(repositories.ofBranch(branchRef)), {
     of,
-    all: () => repositories.all().map((repository) => ({ repository, value: of(repository) })),
+    all: () => {
+      const now = repositories.all();
+      // What was built for a repository that is gone is let go.
+      for (const key of made.keys()) if (!now.some((repository) => repository.key === key)) made.delete(key);
+      return now.map((repository) => ({ repository, value: of(repository) }));
+    },
   });
 }
 

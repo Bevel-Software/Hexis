@@ -49,10 +49,10 @@ export class NodeRetention {
     const now = (this.deps.now ?? Date.now)();
     if (now - this.lastSweepAt < SWEEP_INTERVAL_MS) return;
     this.lastSweepAt = now;
-    const days = this.deps.days();
-    if (days === null) return;
-    const cutoff = new Date(now - days * 24 * 60 * 60_000);
     try {
+      const days = this.deps.days();
+      if (days === null) return;
+      const cutoff = new Date(now - days * 24 * 60 * 60_000);
       const nodes = await this.deps.nodes.purgeDeletedBefore(cutoff);
       const versions = await this.deps.versions.pruneOlderThan(cutoff);
       if (nodes > 0 || versions > 0) log.info(`removed ${versions} versions and ${nodes} deleted nodes older than ${days} days`);

@@ -276,7 +276,7 @@ describe('what the guide tells an agent', () => {
     expect(placement).toContain('What the person calls private goes in their personal space, without a question.');
     expect(placement).toContain("`my_knowledge_folder` returns its name (`<Name>'s Knowledge`) and makes it on first use");
     expect(placement).toContain('It has no drafts: a change applies at once, and the earlier text is kept as a version.');
-    expect(placement).toContain('It holds text files only.');
+    expect(placement).toContain('It holds text files, and others when the deployment has an object storage.');
     // The folder in the repository is no longer where private knowledge goes.
     expect(placement).not.toContain('Docs/personal/<email part>-<id>/');
     expect(placement).not.toContain('personal knowledge folder');

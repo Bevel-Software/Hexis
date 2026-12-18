@@ -188,9 +188,9 @@ export interface IChangeRequestReviewService {
     approvals: FileApprovalState[],
     state: PullRequestState,
     prTitle: string,
-    /** The PR's base branch: what the merge lands on, and what its gate is asked for. */
+    /** The PR's base branch, as the caller read it. The merge lands on the target the request's own row names. */
     baseBranch: string,
-    /** A workspace of the request's repository, which the merge is made through. Who is an admin does not depend on it. */
+    /** A workspace of the request's repository. The merge is made through the workspace of the request's target branch. Who is an admin does not depend on it. */
     workspaceId: string,
     /**
      * When true, proceed even if missing approvals (files of any type with an

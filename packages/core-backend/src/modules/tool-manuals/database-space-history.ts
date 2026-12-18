@@ -34,7 +34,10 @@ export async function heldSinceInDatabaseSpace(
     const earlier = summary.deleted ? null : await deps.versions.get(node.id, summary.version);
     if (!earlier || earlier.content === null || !holds(earlier.content)) break;
     // Before the oldest version kept, only the file's first is known to have been there since the file was made.
-    since = versions[k + 1]?.savedAt ?? (summary.version === 1 ? node.createdAt : summary.savedAt);
+    // A deletion before this version frees the name: the claim then starts no earlier than this version's own save.
+    since = versions[k + 1]?.deleted
+      ? summary.savedAt
+      : (versions[k + 1]?.savedAt ?? (summary.version === 1 ? node.createdAt : summary.savedAt));
   }
   return since.getTime();
 }

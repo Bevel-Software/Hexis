@@ -33,7 +33,7 @@ export function validatePrincipal(p: Principal): Principal {
     if (CONTROL_CHARS.test(displayName) || displayName.includes('<') || displayName.includes('>') || displayName.includes('#') || displayName.includes(':')) {
       throw new PrincipalError(`invalid display name: ${JSON.stringify(p.displayName)}`);
     }
-    if (!/^[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+$/.test(email)) {
+    if (CONTROL_CHARS.test(email) || !/^[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+$/.test(email)) {
       throw new PrincipalError(`invalid email: ${JSON.stringify(p.email)}`);
     }
     const round = parseAccessEntry(`${displayName} <${email}>`);

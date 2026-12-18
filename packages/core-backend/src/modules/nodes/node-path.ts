@@ -38,6 +38,8 @@ export function assertNodePath(path: string): void {
  * otherwise a path, with a trailing slash allowed and taken off.
  */
 export function folderPrefix(prefix: string): string {
+  // A lone slash is no spelling of the space itself: it is refused, not read as `''`.
+  if (prefix === '/') assertNodePath(prefix);
   const folder = prefix.endsWith('/') ? prefix.slice(0, -1) : prefix;
   if (folder !== '') assertNodePath(folder);
   return folder;

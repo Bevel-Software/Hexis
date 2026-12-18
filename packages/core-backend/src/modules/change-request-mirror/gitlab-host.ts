@@ -9,7 +9,12 @@ function gitlabMergeRequestsApiOf(url: string): string {
     throw new PullRequestHostError('refused', "The repository's address is not a GitLab project address: a group and a project are expected.");
   }
   // The project is named by its whole path, groups included, as one encoded segment.
-  const project = encodeURIComponent(parts.map((part) => decodeURIComponent(part)).join('/'));
+  let project: string;
+  try {
+    project = encodeURIComponent(parts.map((part) => decodeURIComponent(part)).join('/'));
+  } catch {
+    throw new PullRequestHostError('refused', "The repository's address is not a GitLab project address: it has a percent sign that encodes nothing.");
+  }
   return `https://${parsed.host}/api/v4/projects/${project}/merge_requests`;
 }
 

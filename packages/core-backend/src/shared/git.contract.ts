@@ -150,7 +150,10 @@ export function gitCredentials(
 export function redactGitToken(text: string, token: string | null | undefined | ReadonlyArray<string | null | undefined>): string {
   // One token, or every repository's (`IGitRunner.tokens`).
   const tokens = typeof token === 'string' || token == null ? [token] : token;
-  const scrubbed = tokens.reduce<string>((out, one) => (one ? out.replaceAll(one, '***') : out), text);
+  // The longest first: a token that is part of another must not break it up before it is scrubbed.
+  const scrubbed = [...new Set(tokens.filter((one): one is string => !!one))]
+    .sort((a, b) => b.length - a.length)
+    .reduce((out, one) => out.replaceAll(one, '***'), text);
   // URL userinfo as well: a remote spelled `https://user:pass@host` would
   // otherwise leak `pass` verbatim through every git failure that quotes the
   // URL back, whatever the token setting.

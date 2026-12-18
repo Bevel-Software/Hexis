@@ -57,8 +57,14 @@ export class NodesFollow {
   private want(target: Target): void {
     if (this.stopped) return;
     this.wanted.add(target);
+    this.start();
+  }
+
+  private start(): void {
     this.running ??= this.drain().finally(() => {
       this.running = null;
+      // What was asked for after the read's last look and before this line has no reader yet.
+      if (this.wanted.size > 0 && !this.stopped) this.start();
     });
   }
 

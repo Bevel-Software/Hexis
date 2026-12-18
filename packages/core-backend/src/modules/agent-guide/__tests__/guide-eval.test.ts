@@ -113,7 +113,7 @@ const TASKS: Task[] = [
       ['sign-in', /- Sign-in \(OAuth\): a personal secret filled by signing in/],
       ['role', /- Role: a capability the platform defines/],
       ['group', /- Group: a named set of people/],
-      ['access.md', /- Access rules: who may .*Read with `get_access`, changed with `set_access`\. Each folder's `access\.md` is a copy Hexis writes/],
+      ['access.md', /- Access rules: who may .*Read with `get_access`, changed with `set_access`\. A folder with rules has an `access\.md`, a copy Hexis writes/],
     ],
   },
   {

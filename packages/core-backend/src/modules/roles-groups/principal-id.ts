@@ -12,7 +12,8 @@ export function idFromName(name: string, fallback: string): string {
     // A combining mark belongs to its letter: a vowel sign in Hindi, say.
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
     .replace(/^-+|-+$/g, '');
-  return id === '' ? fallback : id;
+  // Marks alone name nothing: an id has a letter or a digit.
+  return /[\p{L}\p{N}]/u.test(id) ? id : fallback;
 }
 
 /** `base`, or `base-2`, `base-3`… : the first that `taken` does not hold. */

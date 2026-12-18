@@ -25,8 +25,8 @@ export async function mergeTexts(git: Pick<IGitRunner, 'run'>, base: string, our
       return stdout;
     } catch (err) {
       // It exits with the number of conflicts (1 to 127); anything else is a failure to run it.
-      const code = (err as { exitCode?: number }).exitCode;
-      if (typeof code === 'number' && code >= 1 && code <= 127) return null;
+      const { exitCode: code, timedOut } = err as { exitCode?: number; timedOut?: boolean };
+      if (!timedOut && typeof code === 'number' && code >= 1 && code <= 127) return null;
       throw err;
     }
   } finally {

@@ -10,7 +10,7 @@ import { IGNORE_FILENAME, isAbsence, type IgnoreRules } from '../../shared/fs.co
  * the `.bevelignore` earlier releases seeded at a repository's root; ignore
  * rules start at a space's root now, so they are the platform's own.
  */
-const PLATFORM_HIDDEN: Ignore = ignore().add(['.github/', '.claude/', '.gitignore', '.gitattributes', '.gitkeep', 'access.md']);
+const PLATFORM_HIDDEN: Ignore = ignore().add(['.git/', '.github/', '.claude/', '.gitignore', '.gitattributes', '.gitkeep', 'access.md']);
 
 /** One .bevelignore file's rules, scoped to the directory it lives in. */
 interface IgnoreLayer {

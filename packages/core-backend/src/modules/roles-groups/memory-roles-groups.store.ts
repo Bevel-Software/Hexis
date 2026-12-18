@@ -36,7 +36,8 @@ export class MemoryRolesGroupsStore implements IRolesGroupsStore {
 
   /** The versions kept of the role or group with this address id, oldest first. */
   versionsOf(kind: StoredPrincipal['kind'], id: string): KeptVersion[] {
-    for (const [key, versions] of this.kept) {
+    // The newest first: an address id made again after a removal names the new one.
+    for (const [key, versions] of [...this.kept].reverse()) {
       if (key.startsWith(`${kind}\n${id}\n`)) return [...versions];
     }
     return [];
