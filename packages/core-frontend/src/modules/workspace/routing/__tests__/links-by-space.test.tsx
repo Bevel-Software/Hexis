@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
 import { renderHook } from '@testing-library/react';
-import { GitContext, type GitContextValue } from '../../../git/state/git.context';
+import { GitContext, type GitContextValue } from '../../../git';
 import { WorkspaceContext } from '../../state/workspace.context';
 import { makeWorkspaceFixture } from '../../__tests__/testFixtures';
 import { configureSpaces, firstSpaces, spaceFixture } from '../../../../__tests__/space-addresses';

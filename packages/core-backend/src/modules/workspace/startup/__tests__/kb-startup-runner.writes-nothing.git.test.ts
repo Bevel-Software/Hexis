@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { primaryBranch, primaryWorkspaceId } from '../../../../__tests__/branch-refs.js';
 import { newKbStartupRunner } from '../../../../__tests__/workspace-service.js';
 import { realDisk } from '../../../../__tests__/real-disk.js';
-import { NodeGitRunner } from '../../../version-control/git/node-git-runner.js';
+import { NodeGitRunner } from '../../../version-control/index.js';
 import { gitCredentials } from '../../../../shared/git.contract.js';
 import { MemoryRolesGroupsStore, RolesGroups, type IRolesGroups } from '../../../roles-groups/index.js';
 import { RolesGroupsImportStep } from '../steps/roles-groups-import.step.js';

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { configureSpaces, firstSpaces, spaceFixture } from '../../../../__tests__/space-addresses';
-import { kbFileUrl } from '../../../workspace/routing/kb-routes';
+import { kbFileUrl } from '../../../workspace';
 import { shouldOpenBesideDiff } from '../ReviewPanel';
 
 /**

@@ -7,7 +7,7 @@ import { repositoryKeyOfBranch } from '../shared/workspace-id.js';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { KbRepository, repositoryDirFor } from '../modules/workspace/kb-repository.js';
 import type { IKbRepository } from '../modules/workspace/kb-repository.contract.js';
-import { onlyRepository, type IKbRepositories } from '../modules/workspace/kb-repositories.js';
+import { onlyRepository, type IKbRepositories } from '../modules/workspace/index.js';
 import { WorkspaceService } from '../modules/workspace/workspace.service.js';
 import { KbStartupRunner, type KbStartupRunnerOptions } from '../modules/workspace/startup/kb-startup-runner.js';
 import { recordTestRepositoryRoot } from './test-repositories.js';

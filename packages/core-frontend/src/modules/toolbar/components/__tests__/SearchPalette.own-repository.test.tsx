@@ -4,19 +4,17 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import type { FileTreeEntry } from '@bevel-software/platform-shared';
 import { SearchPalette } from '../SearchPalette';
+// The mocked file itself, so the spy below is the function the palette calls.
 import { listSkills } from '../../../library/services/library.api';
-import { GitContext, type GitContextValue } from '../../../git/state/git.context';
-import { WorkspaceContext } from '../../../workspace/state/workspace.context';
-import { makeWorkspaceFixture } from '../../../workspace/__tests__/testFixtures';
-import { AdminContext, type AdminContextValue } from '../../../admin/state/admin.context';
-import { AuthContext } from '../../../auth/state/auth.context';
+import { GitContext, type GitContextValue } from '../../../git';
+import { WorkspaceContext } from '../../../workspace';
+import { makeWorkspaceFixture } from '../../../../__tests__/workspace-fixture';
+import { AdminContext, type AdminContextValue } from '../../../admin';
+import { AuthContext } from '../../../auth';
 import { authValue } from '../../../library/__tests__/auth-harness';
 import { InviteDialogContext } from '../../../onboarding/state/invite-dialog.context';
 import { resetOnboardingForTests } from '../../../onboarding/state/onboarding';
-import { SpacesContext, type SpacesState } from '../../../spaces/state/spaces-context';
-import type { FoundFile, SpaceSummary } from '../../../spaces/services/spaces.api';
-import type { ReachableSpace } from '../../../spaces/utils/space-location';
-import { configureSpaceAddresses } from '../../../spaces/utils/space-address';
+import { SpacesContext, configureSpaceAddresses, type FoundFile, type ReachableSpace, type SpaceSummary, type SpacesState } from '../../../spaces';
 import { ActiveAppIdContext, AppRegistryContext, makeRegistry, type AppDef } from '../../../../core/registry';
 
 /**

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
-import { urlForLibraryItem } from '../../library/routes/library-paths';
+import { urlForLibraryItem } from '../../library';
 import { catalogueFileOf, cataloguePlaceOf } from '../utils/catalogue-place';
 import type { ReachableSpace } from '../utils/space-location';
 import { configureSpaces } from '../../../__tests__/space-addresses';

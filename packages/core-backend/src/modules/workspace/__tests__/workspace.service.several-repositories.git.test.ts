@@ -10,7 +10,7 @@ import { testKbContext } from '../../../__tests__/kb-context.js';
 import { newKbStartupRunner, newWorkspaceService } from '../../../__tests__/workspace-service.js';
 import type { KbContext } from '../../../shared/kb-context.js';
 import { NodeFs } from '../../kb-fs/node-fs.js';
-import { NodeGitRunner } from '../../version-control/git/node-git-runner.js';
+import { NodeGitRunner } from '../../version-control/index.js';
 import { NO_GIT_CREDENTIALS } from '../../../shared/git.contract.js';
 import { BranchNotFoundError } from '../../../shared/domain-errors.js';
 import { repositoryDirOf, repositoryKeyOfDir } from '../../../shared/repository-dirs.js';

@@ -16,8 +16,8 @@ import {
 } from '../../state/workspace.context';
 import { makeWorkspaceFixture } from '../../__tests__/testFixtures';
 import { configureSpaces, firstSpaces, spaceFixture } from '../../../../__tests__/space-addresses';
-import { SpacesContext, type SpacesState } from '../../../spaces/state/spaces-context';
-import type { ReachableSpace } from '../../../spaces/utils/space-location';
+import { SpacesContext, type SpacesState } from '../../../spaces';
+import type { ReachableSpace } from '../../../spaces';
 import { GitContext, type GitContextValue } from '../../../git';
 import { AuthContext, type AuthContextValue } from '../../../auth';
 import { OpenChangeRequestsContext } from '../../state/open-change-requests.context';

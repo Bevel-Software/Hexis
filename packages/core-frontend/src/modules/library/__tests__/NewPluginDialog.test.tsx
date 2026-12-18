@@ -22,7 +22,7 @@ vi.mock('../services/plugins.api', () => ({
 import { NewPluginDialog } from '../components/NewPluginDialog';
 import { LibraryToastProvider } from '../state/toast';
 import { SpacesContext, type SpacesState } from '../../spaces';
-import type { ReachableSpace } from '../../spaces/utils/space-location';
+import type { ReachableSpace } from '../../spaces';
 import { firstSpaces, spaceFixture } from '../../../__tests__/space-addresses';
 
 function LocationProbe() {
