@@ -268,8 +268,9 @@ export class DraftWriter {
   /**
    * What the repository holds for a save of `bytes` at `key`: the bytes, or
    * the address of the file when the file storage took it. An address is
-   * saved as it is only where the same change takes it away elsewhere (a
-   * move): one written by hand could name a file its writer may not read.
+   * saved only where it is there already, unchanged, or where the same
+   * change takes it away elsewhere (a move): one written by hand could name
+   * a file its writer may not read.
    */
   private async kept(key: string, bytes: Buffer, before: Buffer | null, changes: ReadonlyArray<DraftChange>): Promise<Buffer> {
     if (storedFileOf(bytes)) {
