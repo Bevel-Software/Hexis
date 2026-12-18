@@ -81,9 +81,11 @@ export interface SpaceFilesDeps {
   /**
    * Told after a change has been saved: the space, and the paths written,
    * moved or removed (a folder stands for everything in it). For whoever
-   * keeps something read from these files. Absent: nobody is told.
+   * keeps something read from these files. `placesChanged`: a file or folder
+   * went, moved or came back, so a path may lead to another file now, or to
+   * none. Absent: nobody is told.
    */
-  onChanged?: (spaceId: string, paths: readonly string[]) => void;
+  onChanged?: (spaceId: string, paths: readonly string[], placesChanged: boolean) => void;
   /**
    * Where the default branch of a space is kept in git, or null for a space
    * kept in the database. Absent: every space is kept in the database.
@@ -143,6 +145,8 @@ interface OpenChange {
   tx: DbExecutor | null;
   readonly items: ChangeQueueItem[];
   readonly paths: string[];
+  /** Something in it went, moved or came back (`onChanged`). */
+  placesChanged: boolean;
 }
 
 const refuse = (message: string, kind: string, status = 400): never => {
@@ -433,7 +437,7 @@ export class SpaceFiles {
   async change<T>(spaceId: string, as: ChangeBy | undefined, message: string, make: () => Promise<T>): Promise<T> {
     if (this.open.getStore()) throw new Error('a change to a space is already being made here: one change is not made inside another');
     const kept = this.keptIn(spaceId, as);
-    const whole: OpenChange = { spaceId, as, tx: null, items: [], paths: [] };
+    const whole: OpenChange = { spaceId, as, tx: null, items: [], paths: [], placesChanged: false };
     const out = await this.deps.transact(async (tx) => {
       await this.inOrder(kept, tx);
       whole.tx = tx;
@@ -443,7 +447,7 @@ export class SpaceFiles {
       return made;
     });
     if (whole.paths.length > 0) {
-      this.deps.onChanged?.(spaceId, whole.paths);
+      this.deps.onChanged?.(spaceId, whole.paths, whole.placesChanged);
       if (kept) this.deps.queued?.(kept.at.workspaceId);
     }
     return out;
@@ -526,14 +530,15 @@ export class SpaceFiles {
   }
 
   /** After the transaction: whoever reads these files is told, and the runner is woken. */
-  private told(spaceId: string, kept: { at: SpaceRepository } | null, paths: readonly string[]): void {
+  private told(spaceId: string, kept: { at: SpaceRepository } | null, paths: readonly string[], placesChanged = false): void {
     // Part of a grouped change: told once, when the whole change is saved.
     const whole = this.open.getStore();
     if (whole) {
       whole.paths.push(...paths);
+      whole.placesChanged ||= placesChanged;
       return;
     }
-    this.deps.onChanged?.(spaceId, paths);
+    this.deps.onChanged?.(spaceId, paths, placesChanged);
     if (kept) this.deps.queued?.(kept.at.workspaceId);
   }
 
@@ -628,7 +633,7 @@ export class SpaceFiles {
       await this.queue(kept, [{ operation: 'delete', path, nodeId: node.id }, ...keep], `Delete ${path}`, tx);
       return gone;
     });
-    if (removed !== null) this.told(spaceId, kept, [path]);
+    if (removed !== null) this.told(spaceId, kept, [path], true);
     return removed ?? 0;
   }
 
@@ -656,7 +661,7 @@ export class SpaceFiles {
       await this.ensureFolders(spaceId, node.path, by, tx);
       return this.deps.nodes.restore(node.id, tx);
     });
-    if (back?.path) this.told(spaceId, null, [back.path]);
+    if (back?.path) this.told(spaceId, null, [back.path], true);
     return back;
   }
 
@@ -698,7 +703,7 @@ export class SpaceFiles {
       const keep = await this.keepIfEmpty(spaceId, left, kept, by, tx);
       await this.queue(kept, [{ operation: 'move', path: fromPath, newPath: toPath, nodeId: node!.id }, ...keep], `Move ${fromPath} to ${toPath}`, tx);
     });
-    this.told(spaceId, kept, [fromPath, toPath]);
+    this.told(spaceId, kept, [fromPath, toPath], true);
   }
 
   /** Give every folder `path` lies in its node. Refuses a file standing where a folder is needed. */

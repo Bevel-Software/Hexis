@@ -321,7 +321,9 @@ export interface IAccessControl {
 
   /**
    * Say that nodes on the main branch moved, went or arrived, so paths may
-   * lead to other rules now. The node projection calls it.
+   * lead to other rules now. The node projection calls it, and so does a
+   * change to a space's files that removes, moves or brings back a file or
+   * folder, as soon as it is saved.
    */
   nodesChanged(): void;
 
