@@ -76,7 +76,7 @@ import {
 } from '../../spaces';
 import { SpaceList } from '../../spaces/components/SpaceList';
 import { NewSpaceDialog } from '../../spaces/components/NewSpaceDialog';
-import { rawFileUrl } from '../services/workspace.api';
+import { isInObjectStorage, rawFileUrl } from '../services/workspace.api';
 import { downloadViaBlob } from './renderers/downloadFile';
 import { cn } from '../../../lib/utils';
 import { Banner, MenuPanel, MenuItem, TextField, IconButton, useDismissableMenu, usePointerMenuPosition } from '../../../shared/components';
@@ -505,6 +505,7 @@ function ContextMenu({
     createDirectory,
     refreshFileTree,
     workspaceBranch,
+    workspaceId,
   } = useWorkspace();
   const suggestions = useSuggestions();
   const nav = useTreeNav();
@@ -662,13 +663,15 @@ function ContextMenu({
       : null;
   const handleDelete = () => {
     onClose();
-    const deleteOnBranch = async (): Promise<boolean> => {
+    const deleteOnBranch = async (options: { permanently?: boolean } = {}): Promise<boolean> => {
       // A folder only proposed files put in the tree is not on this branch:
       // nothing to delete here, and asking the server would only queue a
       // commit for a path that does not exist.
       if (fileTree && !pathExistsInTree(fileTree, entry.relativePath)) return true;
       try {
-        const landed = await deleteEntry(entry.relativePath);
+        const landed = options.permanently
+          ? await deleteEntry(entry.relativePath, { permanently: true })
+          : await deleteEntry(entry.relativePath);
         if (landed === false) return false;
         if (landed) nav.leave?.(entry.relativePath, landed);
         return true;
@@ -679,9 +682,14 @@ function ContextMenu({
         return false;
       }
     };
-    confirm({
+    const ask = (inObjectStorage: boolean) => confirm({
       kind: 'delete',
       entry,
+      ...(inObjectStorage && {
+        runPermanently: async () => {
+          await deleteOnBranch({ permanently: true });
+        },
+      }),
       returnFocusTo: () => returnFocusTo?.current ?? null,
       // The folder it was in — the row itself is gone once the delete lands.
       focusAfterRun: () => rowForPath(entry.relativePath.split('/').slice(0, -1).join('/')),
@@ -724,6 +732,12 @@ function ContextMenu({
         },
       }),
     });
+    // A file kept in the object storage can also be deleted permanently: the server says
+    // whether this one is. Unanswered, the question is asked without that choice.
+    if (entry.type !== 'file' || !workspaceId) return ask(false);
+    void isInObjectStorage(workspaceId, entry.relativePath)
+      .catch(() => false)
+      .then(ask);
   };
 
   const handleUnzip = async () => {
@@ -2150,6 +2164,8 @@ export function TreeChrome({
     if (!andRun) return;
     if (mode === 'with-proposals' && confirmRequest.kind === 'delete' && confirmRequest.runWithProposals) {
       void confirmRequest.runWithProposals();
+    } else if (mode === 'permanently' && confirmRequest.kind === 'delete' && confirmRequest.runPermanently) {
+      void confirmRequest.runPermanently();
     } else {
       void confirmRequest.run();
     }

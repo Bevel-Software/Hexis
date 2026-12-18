@@ -44,6 +44,12 @@ export type TreeConfirmRequest =
        * Offered only for a folder that has proposed files.
        */
       runWithProposals?(): void | Promise<void>;
+      /**
+       * "Delete permanently": the delete above, and the file also goes from
+       * the object storage for good, with every earlier version. Offered only
+       * for a file that is kept there.
+       */
+      runPermanently?(): void | Promise<void>;
       /** Rows that are only proposed — not on this branch, so not counted. */
       isProposed?(path: string): boolean;
       /**
@@ -130,7 +136,7 @@ export type MoveAccessChange =
   | { status: 'failed' };
 
 /** Which delete a Confirm runs. */
-export type DeleteMode = 'folder-only' | 'with-proposals';
+export type DeleteMode = 'folder-only' | 'with-proposals' | 'permanently';
 
 /**
  * The dialog for one request. Escape and the scrim cancel (the shared
@@ -265,6 +271,11 @@ export function TreeActionConfirmDialog({
           >
             {isDelete ? 'Delete' : isWithdraw ? 'Withdraw' : 'Move'}
           </Button>
+          {request.kind === 'delete' && request.runPermanently && (
+            <Button size="sm" variant="danger" disabled={checking} onClick={() => onConfirm('permanently')}>
+              Delete permanently
+            </Button>
+          )}
         </>
       }
     >
@@ -287,6 +298,13 @@ export function TreeActionConfirmDialog({
       {isMove && accessChange.status === 'failed' && (
         <p role="note" className="mt-2 text-detail text-ink-muted">
           {ACCESS_CHANGE_UNKNOWN}
+        </p>
+      )}
+      {request.kind === 'delete' && request.runPermanently && (
+        <p role="note" className="mt-2 text-detail text-ink-muted">
+          This file is kept in the object storage. Delete keeps its earlier versions there. Delete
+          permanently also removes it from the object storage, with every earlier version, and
+          nothing brings it back.
         </p>
       )}
       {checking && <p className="mt-2 text-detail text-ink-muted">Checking open change requests…</p>}

@@ -12,7 +12,7 @@ import { isSkippedEntry } from '../../shared/fs.contract.js';
 import { comparePathComponents } from '../../shared/path-order.js';
 import type { GitInternalsLinks } from '../../shared/git-internals.js';
 import { BevelIgnoreStack, walkFiles, walkTree } from '../kb-fs/index.js';
-import { STORED_FILE_ADDRESS_MAX_BYTES, STORED_FILE_ADDRESS_MIN_BYTES, startsLikeStoredFile, storedFileOf } from '../file-storage/index.js';
+import { STORED_FILE_ADDRESS_MAX_BYTES, STORED_FILE_ADDRESS_MIN_BYTES, StoredFileError, startsLikeStoredFile, storedFileOf } from '../file-storage/index.js';
 import type { StoreTree } from './startup/store-tree.js';
 
 /**
@@ -113,7 +113,13 @@ export class StoreWorkspaceView implements IFsProbe, ITreeWalker, GitInternalsLi
     // No address is longer than this, so a file that is none is never read whole to find that out.
     const kept = await this.tree.readHead(p, STORED_FILE_ADDRESS_MAX_BYTES + 1);
     if (storedFileOf(kept) === null) return head;
-    const file = await this.stored(this.fromRoot(p), kept, n);
+    // A head is a look at a file, asked of many at once for a listing. A stored file that
+    // cannot be had (no object storage any more, or it is gone from it) shows what the
+    // repository holds; the read of the file itself says what is missing.
+    const file = await this.stored(this.fromRoot(p), kept, n).catch((err: unknown) => {
+      if (err instanceof StoredFileError) return kept;
+      throw err;
+    });
     return file === kept ? head : file;
   }
 

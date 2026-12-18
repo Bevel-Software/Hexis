@@ -23,6 +23,7 @@ import { ACCESS_FILE_REFUSAL, PathHeldError, isAccessFile } from '../kb-fs/index
 import { FOLDER_NODE_KIND } from '../node-projection/index.js';
 import { NODE_ADDRESS_ROOT, type NodeRecord } from '../nodes/index.js';
 import { needsFileStorage, type SpaceFiles } from '../space-files/index.js';
+import { notInObjectStorage } from '../file-storage/index.js';
 import type { ISpaceDirectory, SpaceView } from '../spaces/index.js';
 import { ToolError, type ToolContext } from '../tool-helpers/index.js';
 import { sliceContent } from './content-slice.js';
@@ -76,6 +77,8 @@ export interface DatabaseSpaceToolsDeps {
    * make, ran out. `path` starts with `kbDirName` and is the repository's.
    */
   documentText?(ctx: ToolContext, branch: string, path: string, budget: { left: number }): Promise<string | null | 'later'>;
+  /** The bytes of the file at `path` (it starts with `kbDirName` and is the repository's), as a reader of `branch` gets them, wherever they are kept. */
+  fileBytes?(ctx: ToolContext, branch: string, path: string): Promise<Buffer>;
   /** Whether a file of this name is a document (a Word, PDF or email file): read and searched as its extraction. */
   isDocument?(path: string): boolean;
 }
@@ -413,8 +416,12 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     await assertMayWrite(at, ctx);
     await fileAt(at, MISSING_LEAD.delete_file);
     await guardWrite(ctx, args.branch as string, at);
+    // Asked for before the delete (afterwards nothing is at the path), run after it.
+    const forGood = args.permanently === true ? await files.permanentRemovalOf(at.space.id, at.path) : null;
+    if (args.permanently === true && forGood === null) throw new ToolError(notInObjectStorage(at.value), 400, { kind: 'not-in-object-storage', path: at.value });
     await files.remove(at.space.id, at.path, changeBy(ctx));
-    return { path: at.value, deleted: true, ...noteOf(at) };
+    await forGood?.();
+    return { path: at.value, deleted: true, ...(forGood ? { permanently: true } : {}), ...noteOf(at) };
   };
 
   /** Every file of a folder must be the caller's to write, or none of it goes. */
@@ -650,21 +657,28 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
     if (notText && !inDatabase(to)) return IN_GIT;
     if (!folder) assertNotAccessFile(to);
     const found = { kind: folder ? 'folder' : 'file', descendants: sources.length };
-    if (notText) return refused(needsFileStorage(to.value), 400, { kind: 'space-needs-file-storage' }, found);
+    // A file that is not text is copied as its bytes, which a space kept in the database holds only in the object storage.
+    if (notText && !(deps.fileBytes && files.keepsFilesThatAreNotText(to.space.id))) {
+      return refused(needsFileStorage(to.value), 400, { kind: 'space-needs-file-storage' }, found);
+    }
     if ((await files.at(to.space.id, to.path)) !== null) {
       return refused(`"${to.value}" already exists. A copy never overwrites: choose another destination.`, 409, { code: 'exists', path: to.value }, found);
     }
     if (dryRun) return { ...(await preview()), ...found, allowed: true };
     await deps.beforeRead(ctx, args.branch as string, from.value);
     await guardWrite(ctx, args.branch as string, to);
+    const destOf = (node: NodeRecord): string => (folder ? `${to.path}${node.path!.slice(from.path.length)}` : to.path);
     const writes = sources
-      .map((node) => ({
-        path: folder ? `${to.path}${node.path!.slice(from.path.length)}` : to.path,
-        content: node.content!,
-      }))
+      .filter((node) => node.content !== null)
+      .map((node) => ({ path: destOf(node), content: node.content! }))
       // A folder's access.md is written by Hexis from the rules: it is not copied (git never takes one from a person).
       .filter((write) => !(folder && isAccessFile(write.path)));
     await files.writeMany(to.space.id, writes, ctx.user.id, changeBy(ctx));
+    // The files that are not text, one by one: each is read as any reader gets it, wherever its bytes are kept.
+    for (const node of sources.filter((source) => source.content === null)) {
+      const bytes = await deps.fileBytes!(ctx, branchForWorkspaceId(from.home.workspaceId), `${kbDirName}/${repoPathOf(from, node)}`);
+      await files.writeBytes(to.space.id, destOf(node), bytes, ctx.user.id, changeBy(ctx));
+    }
     return { src: from.value, dest: to.value, copied: true };
   };
 

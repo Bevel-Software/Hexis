@@ -4,6 +4,8 @@ import { StoredFileError, storedFileOf, type StoredFile } from './stored-file.js
 
 /** A file that is not text goes to the file storage from this size on, in a space kept in a repository. */
 export const DEFAULT_STORED_FILE_MIN_BYTES = 1024 * 1024;
+/** The most one file may be, in a deployment with a file storage that names no other limit. */
+export const DEFAULT_STORED_FILE_MAX_BYTES = 100 * 1024 * 1024;
 
 /**
  * The files a deployment keeps in its bucket and not in git or the database
@@ -31,6 +33,8 @@ export class FileStorage {
   constructor(
     private readonly store: ObjectStore,
     private readonly minBytes: number = DEFAULT_STORED_FILE_MIN_BYTES,
+    /** The most one file may be. */
+    readonly maxBytes: number = DEFAULT_STORED_FILE_MAX_BYTES,
   ) {}
 
   /** Whether a file of `size` bytes that is not text is kept here. */
@@ -47,7 +51,9 @@ export class FileStorage {
     if (replaces && replaces.sha256 === sha256 && replaces.size === bytes.byteLength && this.isOf(spaceId, replaces)) return replaces;
     // The same object only where its earlier state stays readable, and only from the branch whose file it is.
     const sameObject = onDefaultBranch && replaces !== null && replaces.version !== null && this.isOf(spaceId, replaces);
-    const key = sameObject ? replaces.key : `${spaceId}/${randomUUID()}`;
+    // Every state of one file, on any branch, is under the file's own id: what `purge` removes together.
+    const fileId = (replaces && this.isOf(spaceId, replaces) ? fileIdOf(replaces) : null) ?? randomUUID();
+    const key = sameObject ? replaces.key : `${spaceId}/${fileId}/${randomUUID()}`;
     const { version } = await this.store.put(key, bytes);
     return { key, version, sha256, size: bytes.byteLength };
   }
@@ -64,6 +70,17 @@ export class FileStorage {
     await this.store.remove(file.key);
   }
 
+  /**
+   * Remove the stored file for good: every state of it the bucket holds, on
+   * any branch and in any version. Its addresses in git's history and in
+   * drafts then name nothing, and a read of one says the file is gone.
+   */
+  async purge(spaceId: string, file: StoredFile): Promise<void> {
+    if (!this.isOf(spaceId, file)) return;
+    const fileId = fileIdOf(file);
+    await this.store.purge(fileId === null ? file.key : `${spaceId}/${fileId}/`);
+  }
+
   /** Whether the address is one of this space: an address is followed only where it stands in the space it was saved in. */
   isOf(spaceId: string, file: StoredFile): boolean {
     return file.key.startsWith(`${spaceId}/`);
@@ -77,12 +94,23 @@ export class FileStorage {
   }
 }
 
+/** The id every state of the file is kept under (`<space>/<file>/<state>`), or null for a key of another shape. */
+const fileIdOf = (file: StoredFile): string | null => {
+  const parts = file.key.split('/');
+  return parts.length === 3 ? parts[1]! : null;
+};
+
+/** Why a file cannot be deleted permanently: only one the object storage holds, on the default branch, can. */
+export const notInObjectStorage = (path: string): string =>
+  `"${path}" cannot be deleted permanently: only a file kept in the object storage can, and only on the default branch. ` +
+  'Nothing was deleted. Delete it without `permanently`; its earlier states stay in the history.';
+
 export const storedFileGone = (): StoredFileError =>
-  new StoredFileError('This version of the file is no longer kept in the file storage.', 410, 'stored-file-gone');
+  new StoredFileError('This file is no longer available: it is no longer kept in the object storage.', 410, 'stored-file-gone');
 
 export const fileStorageNotSetUp = (): StoredFileError =>
   new StoredFileError(
-    'This file is kept in a file storage (an S3 bucket), and this deployment has none set up. An administrator sets it with S3_BUCKET.',
+    'This file is not available: it is kept in an object storage, and this deployment has none set up any more. An admin sets one under Deployment, Object storage.',
     503,
     'file-storage-not-set-up',
   );

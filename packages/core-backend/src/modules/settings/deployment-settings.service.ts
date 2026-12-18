@@ -17,6 +17,7 @@ import { parseEmailDomainList } from '../../shared/email-domains.js';
 import type { Followed, ISignal, SignalTopic } from '../../contracts/state/index.js';
 import { assertKbDirNameFree, hasControlCharacter } from '../kb-fs/index.js';
 import { normalizeIssuerUrl } from './oidc-check.js';
+import { megabytesProblem } from '../file-storage/index.js';
 import { GIT_MODES, isGitMode } from './repository-source.js';
 
 /**
@@ -47,7 +48,7 @@ export interface SettingDef {
    */
   envVar?: string;
   /** Which block of the setup screen it belongs to. */
-  section: 'knowledge-base' | 'sign-in' | 'audit';
+  section: 'knowledge-base' | 'sign-in' | 'audit' | 'object-storage';
   secret?: boolean;
   /** Applied on save; the message is shown against the field. */
   validate?(value: string): string | null;
@@ -573,7 +574,73 @@ export const CORE_SETTINGS: SettingDef[] = [
     internal: true,
     validate: (v) => (v === 'manual' || v === 'directory' ? null : 'Groups come from "manual" or "directory".'),
   },
+
+  // The deployment's object storage (D15, D23): a bucket of any service that
+  // speaks S3, where files that are not text are kept. The bucket's name is
+  // what turns it on. Read each time a file is saved or read, so a save here
+  // applies without a restart, on every server-worker.
+  {
+    key: 'objectStorageBucket',
+    envVar: 'S3_BUCKET',
+    section: 'object-storage',
+    removable: true,
+    validate: (v) => (/^[A-Za-z0-9][A-Za-z0-9._-]{1,254}$/.test(v) ? null : 'Enter the name of the bucket, without a scheme or a path.'),
+  },
+  {
+    key: 'objectStorageEndpoint',
+    envVar: 'S3_ENDPOINT',
+    section: 'object-storage',
+    blankMeansDefault: true,
+    validate: (v) => {
+      try {
+        const url = new URL(v);
+        return url.protocol === 'https:' || url.protocol === 'http:' ? null : 'The address must start with https:// or http://';
+      } catch {
+        return 'Enter the address of the service, e.g. https://s3.example.com';
+      }
+    },
+  },
+  { key: 'objectStorageRegion', envVar: 'S3_REGION', section: 'object-storage', blankMeansDefault: true },
+  { key: 'objectStorageAccessKeyId', envVar: 'S3_ACCESS_KEY_ID', section: 'object-storage', removable: true },
+  { key: 'objectStorageSecretAccessKey', envVar: 'S3_SECRET_ACCESS_KEY', section: 'object-storage', secret: true, removable: true },
+  {
+    key: 'objectStoragePathStyle',
+    envVar: 'S3_FORCE_PATH_STYLE',
+    section: 'object-storage',
+    blankMeansDefault: true,
+    validate: (v) => (v === 'true' || v === 'false' ? null : 'Enter true or false, or leave it empty.'),
+  },
+  {
+    key: 'objectStoragePrefix',
+    envVar: 'S3_PREFIX',
+    section: 'object-storage',
+    blankMeansDefault: true,
+    validate: (v) => (/^[A-Za-z0-9._/-]+$/.test(v) ? null : 'Letters, digits, dots, hyphens, underscores and slashes only.'),
+  },
+  { key: 'objectStorageMinFileMb', envVar: 'S3_MIN_FILE_MB', section: 'object-storage', blankMeansDefault: true, validate: megabytesProblem },
+  {
+    key: 'objectStorageMaxFileMb',
+    envVar: 'S3_MAX_FILE_MB',
+    section: 'object-storage',
+    blankMeansDefault: true,
+    validate: (v) => megabytesProblem(v) ?? (Number(v) > 0 ? null : 'Enter a size above zero.'),
+  },
 ];
+
+/** The object storage's settings as the variables they are also read from, for `s3ConfigFromEnv` and `storedFileSizesFromEnv`. */
+export function objectStorageEnv(resolve: (key: string) => string): Record<string, string> {
+  return {
+    S3_BUCKET: resolve('objectStorageBucket'),
+    S3_ENDPOINT: resolve('objectStorageEndpoint'),
+    S3_REGION: resolve('objectStorageRegion'),
+    S3_ACCESS_KEY_ID: resolve('objectStorageAccessKeyId'),
+    S3_SECRET_ACCESS_KEY: resolve('objectStorageSecretAccessKey'),
+    S3_FORCE_PATH_STYLE: resolve('objectStoragePathStyle'),
+    S3_PREFIX: resolve('objectStoragePrefix'),
+    S3_MIN_FILE_MB: resolve('objectStorageMinFileMb'),
+    S3_MAX_FILE_MB: resolve('objectStorageMaxFileMb'),
+  };
+}
 
 /**
  * The environment variables the KB layout USED to be read from, and the

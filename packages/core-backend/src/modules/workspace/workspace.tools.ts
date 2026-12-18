@@ -20,6 +20,7 @@ import { parseNodeAddress, type AddressableKinds } from '../nodes/index.js';
 import { createNodeAddressTools } from './node-address-tools.js';
 import { IN_GIT, createDatabaseSpaceTools, type SearchOnDraft } from './database-space-tools.js';
 import type { SpaceFiles } from '../space-files/index.js';
+import { notInObjectStorage } from '../file-storage/index.js';
 import { BranchNotFoundError, GitInternalsError, PushNeedsAgentResolutionError, VersionControlValidationError } from '../../shared/domain-errors.js';
 import { landingObstacle } from './landing-obstacle.js';
 // Leaf-level shared primitive (same exception `workspace.service.ts` already
@@ -277,6 +278,11 @@ const str = (description: string): JsonSchema => ({ type: 'string', description 
  * not know the platform cannot answer that, and where their access allows the write the answer
  * changes nothing; where it does not, the refusal says how to propose it.
  */
+const PERMANENTLY_INPUT =
+  'Set true ONLY when the person asked for the file to be gone for good. For a file kept in the object storage (a large file that is not text): ' +
+  'besides the delete, every state and earlier version of it is removed from the storage, on every branch, and nothing brings it back. ' +
+  'Works on the default branch only. Refused, with nothing deleted, for a file that is not kept there: its earlier states stay in the history.';
+
 const DEFAULT_BRANCH_IS_LIVE =
   ' On the default branch a write is live for everyone at once: write only what the person asked for, without asking them where it should go.';
 
@@ -2169,6 +2175,7 @@ export function registerWorkspaceTools(
           // A document's text is its extraction, made once and remembered by
           // content (`searchableText`): the same one a draft's search reads.
           isDocument: (path) => readers.readerFor(path) instanceof DocumentReader,
+          fileBytes: async (ctx, branch, path) => (await (await ctx.getFilesystem(branch)).readFile(path)) as Buffer,
           documentText: async (ctx, branch, path, budget) => {
             const fs = await ctx.getFilesystem(branch);
             const docs: DocGrepState = { readers, origin: { workspaceId: workspaceIdForBranch(branch) }, uncachedBudget: budget.left, skippedUncached: 0 };
@@ -3597,6 +3604,10 @@ export function registerWorkspaceTools(
       properties: {
         branch: BRANCH_INPUT,
         path: wsPath(kbDirName, 'Path to the file'),
+        permanently: {
+          type: 'boolean',
+          description: PERMANENTLY_INPUT,
+        },
         sessionId: SESSION_ID_INPUT,
       },
       required: ['branch', 'path'],
@@ -3604,7 +3615,11 @@ export function registerWorkspaceTools(
     },
     outputs: {
       type: 'object',
-      properties: { path: str('The path deleted (echoes the input).'), deleted: { type: 'boolean', description: 'Always true on success.' } },
+      properties: {
+        path: str('The path deleted (echoes the input).'),
+        deleted: { type: 'boolean', description: 'Always true on success.' },
+        permanently: { type: 'boolean', description: 'Present and true when the file was also removed from the object storage for good.' },
+      },
       required: ['path', 'deleted'],
     },
     write: true,
@@ -3630,10 +3645,14 @@ export function registerWorkspaceTools(
       if (refused !== undefined) throw new ToolError(refused, 400);
       await assertNoSymlinkOnPath(root, path, true);
       if ((await writeBlocked(branch, ctx, [path])).length > 0) throw await writeRefusal(branch, ctx, path);
+      // Asked for before the delete (afterwards nothing is at the path), run after it.
+      const forGood = a.permanently === true ? await ctx.workspaceService.permanentRemovalOf(workspaceIdForBranch(branch), path) : null;
+      if (a.permanently === true && forGood === null) throw new ToolError(notInObjectStorage(path), 400, { kind: 'not-in-object-storage', path });
       await orNotFound(path, () => fs.deleteFile(path), 'Nothing to delete');
       // Deleting content is not deleting structure: an emptied folder stays.
       await keepFolderOf(fs, ctx, branch, path, kbDirName);
-      return { path, deleted: true };
+      await forGood?.();
+      return { path, deleted: true, ...(forGood ? { permanently: true } : {}) };
     },
   });
 

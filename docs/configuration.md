@@ -42,13 +42,14 @@ deployment that was set up with one repository before spaces.
 | `KB_DRAFT_MIRROR_INTERVAL_MS` | no | Push such drafts' commits to the git host in the background, on this interval in milliseconds (a whole number, `1000` or more). Unset (the default), each commit is pushed inside the request that made it. See [git-sync.md](git-sync.md#5-drafts-and-changes-hexis-has-not-pushed-yet) |
 | `KB_KNOWLEDGE_BASE_DIR` / `KB_SKILLS_DIR` / `KB_PLUGINS_DIR` | retired | The three top-level folders are entered on the Deployment page only. A deployment that still sets one has its value imported into the saved setting on the first start after upgrading (with a log line naming the variable to delete); a saved value that differs wins, and the variable is ignored |
 | `VERSION_RETENTION_DAYS` | no | How many days earlier versions and deleted files are kept in spaces that are kept in the database, such as personal spaces (default `365`). `0` keeps them for ever. A file that is not deleted always keeps what it holds now |
-| `S3_BUCKET` | no | Turns on the file storage — see [File storage](#file-storage). Unset (the default), Hexis keeps every file in git or the database, as before |
+| `S3_BUCKET` | Deployment page | Turns on the file storage — see [File storage](#file-storage). Unset (the default), Hexis keeps every file in git or the database, as before. This and the `S3_*` variables below can also be entered in the app, under Deployment, Object storage |
 | `S3_ENDPOINT` | no | The address of the service, for one that is not AWS (MinIO, Cloudflare R2, Hetzner, Backblaze, …). Unset: AWS |
 | `S3_REGION` | no | The bucket's region (default `us-east-1`, which most services that are not AWS accept) |
 | `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | no | The keys Hexis signs in to the bucket with. Set both, or neither: with neither, the AWS SDK's own search applies (an instance role, the shared credentials file) |
 | `S3_FORCE_PATH_STYLE` | no | `true` puts the bucket in the path (`https://host/bucket/key`), `false` in the host name. Default: `true` when `S3_ENDPOINT` is set, else `false` |
 | `S3_PREFIX` | no | Put before every object's key, so one bucket can serve several deployments |
-| `S3_MIN_FILE_BYTES` | no | From what size a file that is not text goes to the bucket in a space kept in a git repository (default `1048576`, 1 MiB). Smaller ones stay in git |
+| `S3_MIN_FILE_MB` | no | From what size, in megabytes, a file that is not text goes to the bucket in a space kept in a git repository (default `1`). Smaller ones stay in git. Decimals are allowed (`0.5`) |
+| `S3_MAX_FILE_MB` | no | The most one file may be with a file storage, in megabytes (default `100`, at most `2048`). It is also the most one upload may be. A file is held in memory while it is saved |
 | `TENANT_ID` | no | Slug branding credential prefixes (default `bevel`) |
 | `DB_SCHEMA` | no | The Postgres schema this deployment's tables live in (default `public`). Set it to keep several knowledge bases in one database, each on a schema of its own. Applied as a connection startup parameter, so a non-default schema needs a direct connection or session-mode pooling; the process refuses to start on a connection that lost it |
 | `TENANTS_FILE` / `TENANT_MASTER_KEY` / `TENANT_IDLE_MINUTES` | multi-tenant | Serve several knowledge bases from one process, one per host name — see [multi-tenant.md](multi-tenant.md) |
@@ -63,11 +64,13 @@ deployment that was set up with one repository before spaces.
 
 ## File storage
 
-Optional. Set `S3_BUCKET` and Hexis keeps large files in a bucket of any service that speaks S3, and not in git or the database.
+Optional. Name a bucket and Hexis keeps large files in a bucket of any service that speaks S3, and not in git or the database.
+
+**Where to set it.** In the app, an admin opens Deployment, Object storage and enters the bucket, the service address and the keys. A save checks that the bucket can be written, read and deleted from, and applies at once, without a restart. The secret key is stored encrypted (it needs `SECRETS_ENC_KEY`). The same settings can be given as the `S3_*` variables above; a variable that is set wins, and its field is then locked in the app.
 
 **What goes there.** Only a file that is not text (an image, a PDF, a video, an archive):
 
-- In a space kept in a git repository, from `S3_MIN_FILE_BYTES` on. Smaller ones stay in git.
+- In a space kept in a git repository, from `S3_MIN_FILE_MB` on. Smaller ones stay in git.
 - In a space kept in the database, such as a personal space, every one. Without a file storage such a space takes text only.
 
 **What git holds.** One line in place of the file, its address: `hexis-file://<key>?sha256=…&size=…`, with `&version=…` when the bucket keeps versions. It names no bucket and holds no secret. A clone made outside Hexis shows that line. Everybody who reads the file through Hexis (the app, an agent, a download, a page that shows the image) gets the file, under the access rules of its path.
@@ -88,12 +91,15 @@ S3_ACCESS_KEY_ID=…
 S3_SECRET_ACCESS_KEY=…
 ```
 
-The keys need to put, get and delete objects in that bucket, and nothing else. With versioning on, reading an earlier version also needs the permission to read object versions (on AWS, `s3:GetObjectVersion`). Hexis never deletes a version, and never lists the bucket.
+The keys need to put, get, list and delete objects in that bucket, and nothing else. With versioning on they also need to read, list and delete object versions (on AWS, `s3:GetObjectVersion`, `s3:ListBucketVersions` and `s3:DeleteObjectVersion`).
 
-Two things to know:
+**Deleting a file permanently.** A normal delete leaves the file's earlier states in the bucket, as git's history and open drafts still name them. Whoever may delete the file can also delete it permanently: in the app, Delete on a file kept in the bucket offers "Delete permanently"; an agent passes `permanently: true` to `delete_file`. Every state and version of that file then leaves the bucket, on every branch, and nothing brings it back. Its entries in the history stay and say the file is no longer available. This works on the default branch only. Listing and deleting versions is used for this and for nothing else.
 
-- One file is at most 50 MB, with or without a file storage.
-- Do not turn the file storage off again once files are in it: their addresses stay in git and in the database, and Hexis can no longer follow them.
+Three things to know:
+
+- One file is at most 100 MB with a file storage (`S3_MAX_FILE_MB`, or "Largest file" on the Object storage screen), and 50 MB without one.
+- A space's files are under its own id in the bucket, as `<space id>/<file id>/<state id>`.
+- Removing the bucket setting while files are kept there does not break the deployment. Folders still list, text still opens, and each file that was kept in the bucket says it is not available until the setting is back. A file deleted from the bucket by hand says it is no longer available.
 
 ## Generating the two secrets
 

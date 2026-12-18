@@ -159,6 +159,52 @@ const FIELDS: Record<
     help: 'How many days an agent’s recorded calls stay in the Audit log before they are removed. Leave it blank, or enter 0, to keep them forever. Applies without a restart.',
     placeholder: 'forever',
   },
+  objectStorageBucket: {
+    label: 'Bucket',
+    help: 'The name of the bucket the files are kept in. With no bucket there is no object storage. Do not remove it while files are kept there: they can no longer be opened until it is set again.',
+    placeholder: 'my-company-files',
+  },
+  objectStorageEndpoint: {
+    label: 'Service address',
+    help: 'The address of the storage service. Leave blank for Amazon S3.',
+    placeholder: 'https://s3.example.com',
+  },
+  objectStorageRegion: {
+    label: 'Region',
+    help: 'The region of the bucket. Many services other than Amazon S3 ignore it.',
+    placeholder: 'us-east-1',
+  },
+  objectStorageAccessKeyId: {
+    label: 'Access key ID',
+    help: 'The key this deployment signs in to the service with. It needs to read, write, list and delete objects and their versions in the bucket. Leave both keys blank when the server gets its access another way, such as a role.',
+  },
+  objectStorageSecretAccessKey: {
+    label: 'Secret access key',
+    help: 'Issued alongside the access key ID. Stored encrypted, and never shown again.',
+  },
+  objectStorageMaxFileMb: {
+    label: 'Largest file (MB)',
+    help: 'The most one file kept in the object storage may be, in megabytes. It is also the most one upload may be. A file is held in memory while it is saved, so keep this well below the server’s memory.',
+    placeholder: '100',
+  },
+  objectStorageMinFileMb: {
+    label: 'Smallest file kept there (MB)',
+    help: 'In a space kept in git, a file that is not text goes to the object storage from this size, in megabytes, and stays in git below it. A personal space keeps every such file there.',
+    placeholder: '1',
+    advanced: true,
+  },
+  objectStoragePathStyle: {
+    label: 'Path-style addresses',
+    help: 'Enter true or false. Blank means true when a service address is set and false for Amazon S3, which is right for nearly every service.',
+    placeholder: 'true or false',
+    advanced: true,
+  },
+  objectStoragePrefix: {
+    label: 'Folder in the bucket',
+    help: 'Keeps this deployment’s files under one folder of the bucket, for a bucket that holds other things too. Changing it later hides the files saved before.',
+    placeholder: 'hexis',
+    advanced: true,
+  },
 };
 
 /**
@@ -199,6 +245,12 @@ const SECTIONS: { id: SettingStatus['section']; title: string; blurb: string }[]
     title: 'Audit log',
     blurb:
       'The Audit log records which tools, skills and capabilities each connected agent uses. Choose how long those records are kept; unset, they are kept forever.',
+  },
+  {
+    id: 'object-storage',
+    title: 'Object storage',
+    blurb:
+      'Optional. A bucket of any service that speaks S3, where large files that are not text (images, PDFs, videos) are kept instead of in git or the database. People and agents open those files as any other. Saving checks that the bucket can be written, read and deleted from, and applies without a restart.',
   },
 ];
 
@@ -460,6 +512,12 @@ export function SetupScreen({ settings, onSaved, sync, oidcVerification, trailin
         return signOnStatus(verification, stored('oidcProviderLabel'));
       case 'audit':
         return auditStatus(stored('auditRetentionDays'));
+      case 'object-storage':
+        return {
+          text: settings.some((s) => s.key === 'objectStorageBucket' && s.configured)
+            ? `Files kept in the bucket ${stored('objectStorageBucket') ?? ''}`.trimEnd()
+            : 'Not set up',
+        };
     }
   };
 

@@ -257,11 +257,23 @@ export async function moveEntry(workspaceId: string, oldPath: string, newPath: s
   if (!res.ok) throw await toApiError(res);
 }
 
-export async function deleteFile(workspaceId: string, relativePath: string): Promise<void> {
-  const res = await authFetch(`/api/workspace/${workspaceId}/file?path=${encodeURIComponent(relativePath)}`, {
-    method: 'DELETE',
-  });
+/**
+ * `permanently`: a file kept in the object storage also goes from there for
+ * good, with every earlier version. Any other file is deleted as always.
+ */
+export async function deleteFile(workspaceId: string, relativePath: string, options: { permanently?: boolean } = {}): Promise<void> {
+  const res = await authFetch(
+    `/api/workspace/${workspaceId}/file?path=${encodeURIComponent(relativePath)}${options.permanently ? '&permanently=true' : ''}`,
+    { method: 'DELETE' },
+  );
   if (!res.ok) throw await toApiError(res);
+}
+
+/** Whether the file is kept in the object storage, so it can be deleted permanently. */
+export async function isInObjectStorage(workspaceId: string, relativePath: string): Promise<boolean> {
+  const res = await authFetch(`/api/workspace/${workspaceId}/file/in-object-storage?path=${encodeURIComponent(relativePath)}`);
+  if (!res.ok) throw await toApiError(res);
+  return ((await res.json()) as { inObjectStorage?: boolean }).inObjectStorage === true;
 }
 
 export interface UnzipResult {

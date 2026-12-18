@@ -19,11 +19,12 @@ const KB = 'knowledge-base';
 describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
   let p: PersonalPlatform;
   const bucket = new MemoryObjectStore(true);
-  const before = process.env.S3_MIN_FILE_BYTES;
+  const before = process.env.S3_MIN_FILE_MB;
   const main = `/workspace/${encodeURIComponent('~primary~main')}`;
 
   beforeAll(async () => {
-    process.env.S3_MIN_FILE_BYTES = '1000';
+    // A little over 1,000 bytes.
+    process.env.S3_MIN_FILE_MB = '0.001';
     p = await startPersonalPlatform({ objectStore: bucket });
   }, PG_TEST_TIMEOUT);
   afterAll(async () => {
@@ -31,8 +32,8 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
       await p?.stop();
       await dropScratchDatabases();
     } finally {
-      if (before === undefined) delete process.env.S3_MIN_FILE_BYTES;
-      else process.env.S3_MIN_FILE_BYTES = before;
+      if (before === undefined) delete process.env.S3_MIN_FILE_MB;
+      else process.env.S3_MIN_FILE_MB = before;
     }
   }, PG_TEST_TIMEOUT);
 
@@ -56,16 +57,19 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
   const VIDEO = 'KnowledgeBase/Files/video.bin';
   const first = large();
   const second = large();
+  /** The draft that saved a state of its own of the video. */
+  let draftWs = '';
 
   it('puts a large file that is not text in the bucket, and gives git its address', async () => {
     await upload(p.admin, main, VIDEO, first);
     expect(bucket.keys()).toHaveLength(1);
-    expect(bucket.keys()[0]).toMatch(/^[0-9a-f-]{36}\/[0-9a-f-]{36}$/);
+    // The space, the file, and this state of it.
+    expect(bucket.keys()[0]).toMatch(/^(?:[0-9a-f-]{36}\/){2}[0-9a-f-]{36}$/);
     // Read at once, before git has the change.
     expect((await fileOf(p.admin, main, VIDEO)).equals(first)).toBe(true);
     await eventually('the address in git', async () => {
       const held = await inGit(`main:${VIDEO}`, 'show').catch(() => '');
-      return /^hexis-file:\/\/[0-9a-f-]{36}\/[0-9a-f-]{36}\?sha256=[0-9a-f]{64}&size=3002&version=v1\n$/.test(held);
+      return /^hexis-file:\/\/(?:[0-9a-f-]{36}\/){2}[0-9a-f-]{36}\?sha256=[0-9a-f]{64}&size=3002&version=v1\n$/.test(held);
     });
     expect((await fileOf(p.admin, main, VIDEO)).equals(first)).toBe(true);
     expect(ok(await p.admin.tool('file_stat', { branch: 'main', path: `${KB}/${VIDEO}` }))).toMatchObject({ size: 3002 });
@@ -97,6 +101,7 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
   it("gives a draft's save an object of its own, and the default branch keeps its file", async () => {
     const draft = (ok(await p.admin.tool('create_branch', { branch: 'main', name: 'admin/video' })).branch as { name: string }).name;
     const ws = `/workspace/${encodeURIComponent(draft.startsWith('~') ? draft : `~primary~${draft}`)}`;
+    draftWs = ws;
     const third = large();
     await upload(p.admin, ws, VIDEO, third);
     expect(bucket.keys()).toHaveLength(2);
@@ -118,9 +123,44 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
     expect(JSON.stringify(res.body)).toContain('only Hexis writes');
   }, PG_TEST_TIMEOUT);
 
+  it('says which files can be deleted permanently, and refuses that for one that is not in the bucket', async () => {
+    const stored = async (path: string) => ok(await p.admin.call('GET', `${main}/file/in-object-storage?${at(path)}`)).inObjectStorage;
+    expect(await stored('KnowledgeBase/Files/copy.bin')).toBe(true);
+    expect(await stored('KnowledgeBase/Files/dot.bin')).toBe(false);
+    const refused = await p.admin.tool('delete_file', { branch: 'main', path: `${KB}/KnowledgeBase/Files/dot.bin`, permanently: true });
+    expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain('cannot be deleted permanently');
+    // Nothing was deleted.
+    expect((await fileOf(p.admin, main, 'KnowledgeBase/Files/dot.bin')).byteLength).toBe(8);
+  }, PG_TEST_TIMEOUT);
+
+  it('deletes a file permanently from the app: it leaves the bucket, and no other file does', async () => {
+    expect(bucket.keys()).toHaveLength(3);
+    const res = await p.admin.call('DELETE', `${main}/file?${at('KnowledgeBase/Files/copy.bin')}&permanently=true`);
+    expect(ok(res)).toMatchObject({ status: 'deleted', permanently: true });
+    expect(bucket.keys()).toHaveLength(2);
+    expect((await fileOf(p.admin, main, VIDEO)).equals(second)).toBe(true);
+  }, PG_TEST_TIMEOUT);
+
+  it('deletes a file permanently for an agent: every version and the draft’s state go, and a read of one says the file is gone', async () => {
+    const changes = ok(await p.admin.call('GET', `${main}/workflow/changes?${at(VIDEO)}`)).changes as Array<{ sha: string }>;
+    expect(ok(await p.admin.tool('delete_file', { branch: 'main', path: `${KB}/${VIDEO}`, permanently: true }))).toMatchObject({ permanently: true });
+    expect(bucket.keys()).toHaveLength(0);
+
+    // The draft still names the file, and so does the history: each read says what happened, and nothing else breaks.
+    for (const gone of [`${draftWs}/file/raw?${at(VIDEO)}`, `${main}/file/raw?${at(VIDEO)}&ref=${changes[0]!.sha}`]) {
+      const read = await p.admin.raw('GET', gone);
+      expect(read.status, gone).toBe(410);
+      expect(read.bytes.toString('utf-8')).toContain('no longer available');
+    }
+    expect(JSON.stringify(ok(await p.admin.call('GET', `${draftWs}/files`)))).toContain('video.bin');
+    expect(ok(await p.admin.tool('list_files', { branch: 'main', path: `${KB}/KnowledgeBase/Files` }))).toBeTruthy();
+    expect((await fileOf(p.admin, main, 'KnowledgeBase/Files/dot.bin')).byteLength).toBe(8);
+  }, PG_TEST_TIMEOUT);
+
   it('keeps a file that is not text in a personal space, whatever its size', async () => {
     const gus = await p.person('gus@example.com', 'Gus Files');
-    const space = ok(await gus.call('POST', '/spaces/personal', { app: 'knowledge' })).space as { id: string; defaultBranch: string };
+    const space = ok(await gus.call('POST', '/spaces/personal', { app: 'knowledge' })).space as { id: string; name: string; defaultBranch: string };
     const ws = `/workspace/${encodeURIComponent(space.defaultBranch)}`;
     const logo = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]);
     await upload(gus, ws, 'logo.png', logo);
@@ -137,6 +177,15 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
     expect(changes).toHaveLength(2);
     expect((await fileOf(gus, ws, 'logo.png', `&ref=${changes[1]!.sha}`)).equals(logo)).toBe(true);
     expect((await fileOf(gus, ws, 'logo.png', `&ref=${changes[0]!.sha}`)).equals(redrawn)).toBe(true);
+
+    // An agent copies it there: the copy is a file of its own in the bucket, and reads as the file.
+    const top = `${KB}/${space.name}`;
+    expect(ok(await gus.tool('copy_file', { branch: 'main', src: `${top}/logo.png`, dest: `${top}/logo-copy.png` }))).toMatchObject({ copied: true });
+    expect(bucket.keys().filter((key) => key.startsWith(`${space.id}/`))).toHaveLength(2);
+    expect((await fileOf(gus, ws, 'logo-copy.png')).equals(redrawn)).toBe(true);
+    // And deletes the copy for good.
+    expect(ok(await gus.tool('delete_file', { branch: 'main', path: `${top}/logo-copy.png`, permanently: true }))).toMatchObject({ deleted: true, permanently: true });
+    expect(bucket.keys().filter((key) => key.startsWith(`${space.id}/`))).toHaveLength(1);
 
     // Text saved over it: the file it replaced is still in the history.
     ok(await gus.call('PUT', `${ws}/file?${at('logo.png')}`, { content: 'a note now\n' }));

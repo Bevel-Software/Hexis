@@ -1309,7 +1309,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     resolveSuggestionRouting, authUser, clearProgressNotice,
   ]);
 
-  const deleteEntry = useCallback(async (relativePath: string) => {
+  const deleteEntry = useCallback(async (relativePath: string, options: { permanently?: boolean } = {}) => {
     if (!workspaceId) return;
     // Pin the workspace at delete time. A recursive folder delete is N
     // per-file commits + one push — multiple seconds. If the user
@@ -1352,7 +1352,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     setFileTree((prev) => pruneTreeAt(prev, relativePath));
     bumpFs();
     try {
-      await deleteFileApi(workspaceId, relativePath);
+      await deleteFileApi(workspaceId, relativePath, options);
     } catch (err) {
       if (!isCurrent()) throw err;
       pendingDeletePathsRef.current.delete(relativePath);

@@ -34,6 +34,14 @@ export class MemoryObjectStore implements ObjectStore {
     else this.objects.delete(key);
   }
 
+  async purge(prefix: string): Promise<void> {
+    for (const key of [...this.objects.keys()]) {
+      if (!key.startsWith(prefix)) continue;
+      this.objects.delete(key);
+      this.removed.delete(key);
+    }
+  }
+
   /** The keys of the objects that are there, in the order they were first put. */
   keys(): string[] {
     return [...this.objects.keys()];

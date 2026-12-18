@@ -327,11 +327,13 @@ export class SpaceFiles {
     const kept = this.keptIn(spaceId, as);
     const storage = this.deps.storage ?? null;
     if (kept === null && !storage) refuse(needsFileStorage(path), 'space-needs-file-storage');
-    // The limit of one file (D51), wherever its bytes are kept.
-    if (bytes.byteLength > SPACE_BINARY_MAX_BYTES) {
-      refuse(`"${path}" is larger than ${SPACE_BINARY_MAX_BYTES / (1024 * 1024)} MB, the most one file may be.`, 'space-file-too-large', 413);
+    // The limit of one file: the object storage's own for a file it takes, git's (D51) for one git keeps.
+    const stored = storage?.takes(bytes.byteLength, kept !== null) ?? false;
+    const most = stored ? storage!.maxBytes : SPACE_BINARY_MAX_BYTES;
+    if (bytes.byteLength > most) {
+      refuse(`"${path}" is larger than ${Number((most / (1024 * 1024)).toFixed(2))} MB, the most one file may be.`, 'space-file-too-large', 413);
     }
-    if (storage?.takes(bytes.byteLength, kept !== null)) return this.writeStored(storage, spaceId, path, bytes, by, kept);
+    if (stored) return this.writeStored(storage!, spaceId, path, bytes, by, kept);
     if (!this.deps.keepBytes) throw new Error(`a file that is not text is kept in the repository of the space ${spaceId}, and needs its objects`);
     // Before the transaction: the bytes are in the repository before anything names them.
     const blobId = await this.deps.keepBytes(kept!.at, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
@@ -573,6 +575,25 @@ export class SpaceFiles {
     const path = `${folder}/${FOLDER_PLACEHOLDER}`;
     const { node } = await this.deps.nodes.upsertFile({ ...fileNodeInput(spaceId, path, ''), sizeBytes: 0, updatedBy: by }, tx);
     return [{ operation: 'write', path, content: '', nodeId: node.id }];
+  }
+
+  /** Whether a file that is not text can be kept in this space: in its repository, or in the object storage. */
+  keepsFilesThatAreNotText(spaceId: string): boolean {
+    return (this.deps.repositoryOf?.(spaceId) ?? null) !== null || (this.deps.storage ?? null) !== null;
+  }
+
+  /**
+   * The permanent removal of the file at `path` from the object storage, to
+   * run once the file's own removal (`remove`) is saved: every state of it
+   * the bucket holds goes, on any branch and in any version, and nothing
+   * brings it back. Null when the file is not one the object storage holds.
+   * Asked BEFORE the file is removed: afterwards nothing is at the path.
+   */
+  async permanentRemovalOf(spaceId: string, path: string): Promise<(() => Promise<void>) | null> {
+    const storage = this.deps.storage ?? null;
+    const file = storedFileOf((await this.at(spaceId, path))?.storageUrl);
+    if (!storage || file === null || !storage.isOf(spaceId, file)) return null;
+    return () => storage.purge(spaceId, file);
   }
 
   /**

@@ -105,4 +105,29 @@ describe.skipIf(!ENDPOINT)('a bucket of a server that speaks S3', () => {
     await expect(replaced.bytesOf(a)).rejects.toMatchObject({ status: 410 });
     expect((await replaced.bytesOf(b)).toString()).toBe('b');
   });
+
+  it.each([
+    ['keeps versions', () => versioned],
+    ['keeps none', () => plain],
+  ])('removes a file for good from a bucket that %s: every state and version of it, and nothing else', async (_name, bucket) => {
+    const space = '33333333-3333-4333-8333-333333333333';
+    const storage = new FileStorage(new S3ObjectStore(configOf(bucket())));
+    const one = await storage.keep(space, Buffer.from('one'), null, true);
+    const two = await storage.keep(space, Buffer.from('two'), one, true);
+    const draft = await storage.keep(space, Buffer.from('in a draft'), two, false);
+    const other = await storage.keep(space, Buffer.from('another file'), null, true);
+
+    await storage.purge(space, two);
+    await expect(storage.bytesOf(two)).rejects.toMatchObject({ status: 410 });
+    await expect(storage.bytesOf(draft)).rejects.toMatchObject({ status: 410 });
+    // The earlier version too, where the bucket kept one.
+    await expect(storage.bytesOf(one)).rejects.toMatchObject({ status: 410 });
+    expect((await storage.bytesOf(other)).toString()).toBe('another file');
+  });
+
+  it('says whether a bucket can be used, and what is wrong with one that cannot', async () => {
+    expect(await new S3ObjectStore(configOf(plain)).problem()).toBeNull();
+    expect(await new S3ObjectStore(configOf(versioned)).problem()).toBeNull();
+    expect(await new S3ObjectStore(configOf(`hexis-never-made-${run}`)).problem()).toEqual(expect.any(String));
+  });
 });

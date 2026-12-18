@@ -19,6 +19,7 @@ import { BevelIgnoreStack, PathHeldError, WorkspaceMutex, assertRepoRootNameFree
 import type { IKeyedLock, ISignal, JobDeclaration } from '../../contracts/state/index.js';
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import { LOCKS } from '../../contracts/locks.js';
+import { MAX_UPLOAD_BYTES } from './upload-limits.js';
 import {
   DestinationTakenError,
   inspectDestination,
@@ -478,6 +479,8 @@ export interface DefaultBranchContent {
   ): Promise<'written' | 'exists' | 'stale'>;
   /** Remove the file, or the folder with what is in it. Git follows. */
   remove(place: DefaultBranchPlace, author: DraftAuthor): Promise<void>;
+  /** The permanent removal of the file there from the object storage, to run once the file is removed; null when the object storage does not hold it. */
+  permanentRemoval(place: DefaultBranchPlace): Promise<(() => Promise<void>) | null>;
   /**
    * The spaces of the repository whose default branch the workspace is, each
    * with the folder it shows and its nodes; none for a draft.
@@ -1298,6 +1301,18 @@ export class WorkspaceService implements IWorkspaceService {
     const rel = relativePath.split(path.sep).join('/');
     if (!this.storedFiles || !rel.startsWith(`${this.kbDirName}/`)) return bytes;
     return this.storedFiles.resolved(workspaceId, rel.slice(this.kbDirName.length + 1), bytes, first);
+  }
+
+  private uploadLimit: () => number = () => MAX_UPLOAD_BYTES;
+
+  /** Where the most one uploaded file may be is read from: the object storage's limit, when the deployment has one. */
+  limitUploadsBy(limit: () => number): void {
+    this.uploadLimit = limit;
+  }
+
+  /** The most one uploaded file may be, in bytes, as it is now. */
+  maxUploadBytes(): number {
+    return this.uploadLimit();
   }
 
   setWorkspaceClonedListener(listener: (workspaceId: string) => void): void {
@@ -3122,6 +3137,18 @@ export class WorkspaceService implements IWorkspaceService {
     if (relativePath.startsWith('-') || relativePath.includes('\0')) {
       throw new Error('Invalid repo-relative path');
     }
+  }
+
+  /**
+   * What removes the file at `wsPath` from the object storage for good,
+   * every state and version of it: asked before the file is deleted, run
+   * after. Null when there is nothing of the kind to do: the file is not
+   * kept in the object storage, or the branch is a draft. A draft's file is
+   * still the default branch's, and is deleted for good there.
+   */
+  async permanentRemovalOf(workspaceId: string, wsPath: string): Promise<(() => Promise<void>) | null> {
+    const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
+    return inNodes && inNodes.path !== '' ? this.defaultContent!.permanentRemoval(inNodes) : null;
   }
 
   async deleteFile(workspaceId: string, wsPath: string, author?: DraftAuthor): Promise<void> {

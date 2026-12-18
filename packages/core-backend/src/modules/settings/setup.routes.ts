@@ -4,7 +4,8 @@ import { logger } from '../../shared/logging.js';
 
 const log = logger('setup');
 import type { DeploymentSettingsService } from './deployment-settings.service.js';
-import { SettingsValidationError, type OidcCredentials, type SettingsBatch } from './deployment-settings.service.js';
+import { SettingsValidationError, objectStorageEnv, type OidcCredentials, type SettingsBatch } from './deployment-settings.service.js';
+import { S3ObjectStore, s3ConfigFromEnv, storedFileSizesFromEnv } from '../file-storage/index.js';
 import {
   checkOidcConfiguration,
   checkOidcIssuer,
@@ -41,6 +42,19 @@ export interface LastSyncStatus {
   results: Array<{ branch: string; outcome: string; error?: string }>;
 }
 
+/** What is wrong with the object storage `env` names, found by putting, reading and removing one object; null when it works or none is named. */
+async function objectStorageProblem(env: Record<string, string>): Promise<string | null> {
+  try {
+    const config = s3ConfigFromEnv(env);
+    storedFileSizesFromEnv(env);
+    if (config === null) return null;
+    const problem = await new S3ObjectStore(config).problem();
+    return problem === null ? null : `The bucket could not be used. ${problem}`;
+  } catch (err) {
+    return (err as Error).message;
+  }
+}
+
 export function createSetupRoutes(
   settings: DeploymentSettingsService,
   adminAccess: IAdminAccessService,
@@ -72,6 +86,8 @@ export function createSetupRoutes(
   checkIssuer: (issuerUrl: string) => Promise<IssuerCheck> = (url) => checkOidcIssuer(url),
   /** Run one save at a time across the server-workers. Absent: one at a time in this process only. */
   oneSaveAtATime?: <T>(work: () => Promise<T>) => Promise<T>,
+  /** Whether the object storage these settings name can be used: null, or what is wrong. */
+  checkObjectStorage: (env: Record<string, string>) => Promise<string | null> = objectStorageProblem,
 ): express.Router {
   const router = express.Router();
 
@@ -139,6 +155,16 @@ export function createSetupRoutes(
     try {
       const oidc = await signInHoldsFor(entries, res);
       if (!oidc) return;
+      // A SAVED OBJECT STORAGE IS ONE THAT TOOK A FILE. Checked on what the save would put in
+      // effect, when it changes one of those settings and a bucket is named: a wrong key or
+      // address is told here, against the bucket's field, and not by the first upload that fails.
+      if (Object.keys(entries).some((key) => key.startsWith('objectStorage'))) {
+        const problem = await checkObjectStorage(objectStorageEnv(settings.resolveAfter(entries)));
+        if (problem) {
+          res.status(400).json({ error: problem, problems: { objectStorageBucket: problem } });
+          return;
+        }
+      }
       if (oidc.record) await settings.recordOidcVerification(oidc.record.state, oidc.record.credentials);
       const saved = await settings.save(entries, req.userId ?? null);
       res.json({

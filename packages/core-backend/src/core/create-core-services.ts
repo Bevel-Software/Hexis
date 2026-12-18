@@ -68,13 +68,14 @@ import {
   S3ObjectStore,
   followed,
   s3ConfigFromEnv,
-  storedFileMinBytesFromEnv,
+  storedFileSizesFromEnv,
   storedFileOf,
   storedFileText,
   StoredFileError,
   type StoredFileReads,
 } from '../modules/file-storage/index.js';
 import { isTextBytes } from '../shared/utf8-text.js';
+import { MAX_UPLOAD_BYTES } from '../modules/workspace/upload-limits.js';
 import { users } from '../modules/database/index.js';
 import type { DraftAuthor } from '../modules/workspace/draft-writer.js';
 import { ChangeRunner, DbChangeQueue, mergeTexts } from '../modules/change-queue/index.js';
@@ -108,6 +109,7 @@ import { beforeFirstSpaces } from '../modules/workspace/startup/steps/before-fir
 import { isUuid } from '../modules/audit/audit.contract.js';
 import {
   DeploymentSettingsService,
+  objectStorageEnv,
   retireMergedBranchesOn,
   validateHttpsRemote,
 } from '../modules/settings/deployment-settings.service.js';
@@ -1301,6 +1303,8 @@ async function buildCoreServices(
     root: config.agentUploadsRoot,
     publicBaseUrl: config.publicBackendUrl,
     tokenPrefix: config.uploadTokenPrefix,
+    // Read at each upload: the object storage, and its limit, are built further down.
+    maxBytes: () => maxFileBytes(),
   });
   // The way OUT: bytes `request_file_download` captured, held beside the
   // upload root — outside every workspace, for the same reason — until their
@@ -1682,9 +1686,30 @@ async function buildCoreServices(
   });
   // The deployment's file storage, when it names a bucket (D15, D23): files
   // that are not text go there, and git and the node keep their address.
-  const s3 = s3ConfigFromEnv(process.env);
-  const objectStore = ports.objectStore ?? (s3 ? new S3ObjectStore(s3) : null);
-  const fileStorage = objectStore ? new FileStorage(objectStore, storedFileMinBytesFromEnv(process.env)) : null;
+  // Read from the settings in effect each time it is asked for (the environment first, then
+  // what an admin saved under Deployment), so a save there applies at once on every
+  // server-worker. It is built again only when one of those settings changed.
+  let fileStorageBuilt: { from: string; storage: FileStorage | null } | null = null;
+  const fileStorageNow = (): FileStorage | null => {
+    const env = objectStorageEnv((key) => settings.resolve(key));
+    const from = JSON.stringify(env);
+    if (fileStorageBuilt?.from === from) return fileStorageBuilt.storage;
+    let storage: FileStorage | null = null;
+    try {
+      const s3 = ports.objectStore ? null : s3ConfigFromEnv(env);
+      const objectStore = ports.objectStore ?? (s3 ? new S3ObjectStore(s3) : null);
+      const sizes = storedFileSizesFromEnv(env);
+      storage = objectStore ? new FileStorage(objectStore, sizes.minBytes, sizes.maxBytes) : null;
+    } catch (err) {
+      // Settings that name no usable storage: the deployment runs without one, and says why.
+      logger('file-storage').error('the object storage settings cannot be used; the deployment runs without an object storage:', { err });
+    }
+    fileStorageBuilt = { from, storage };
+    return storage;
+  };
+  /** The most one uploaded file may be: the object storage's limit, or the deployment's own without one. */
+  const maxFileBytes = (): number => fileStorageNow()?.maxBytes ?? MAX_UPLOAD_BYTES;
+  workspaceService.limitUploadsBy(maxFileBytes);
   /** The space a path of a branch's repository is in, or null. */
   const spaceIdAt = (workspaceId: string, repositoryPath: string): string | null => {
     const branch = branchForWorkspaceId(workspaceId);
@@ -1695,6 +1720,7 @@ async function buildCoreServices(
   const storedFileReads: StoredFileReads = {
     resolved: async (workspaceId, repositoryPath, bytes, first) => {
       if (storedFileOf(bytes) === null) return bytes;
+      const fileStorage = fileStorageNow();
       const file = followed(fileStorage, spaceIdAt(workspaceId, repositoryPath), bytes);
       return file ? fileStorage!.bytesOf(file, first) : bytes;
     },
@@ -1702,8 +1728,9 @@ async function buildCoreServices(
   workspaceService.readStoredFilesWith(storedFileReads);
   versionControlService.readStoredFilesWith(storedFileReads);
   /** What a save to a draft holds in the repository: the address of a file the file storage took, else the bytes. */
-  const storedForDraft = fileStorage
-    ? async (workspaceId: string, repositoryPath: string, bytes: Buffer, before: Buffer | null, movedFrom?: string): Promise<Buffer> => {
+  const storedForDraft = async (workspaceId: string, repositoryPath: string, bytes: Buffer, before: Buffer | null, movedFrom?: string): Promise<Buffer> => {
+        const fileStorage = fileStorageNow();
+        if (!fileStorage) return bytes;
         // An address moved here from another path of the draft.
         const moved = movedFrom === undefined ? null : storedFileOf(bytes);
         if (moved) {
@@ -1725,8 +1752,7 @@ async function buildCoreServices(
         const spaceId = spaceIdAt(workspaceId, repositoryPath);
         if (spaceId === null) return bytes;
         return Buffer.from(storedFileText(await fileStorage.keep(spaceId, bytes, storedFileOf(before), false)), 'utf-8');
-      }
-    : undefined;
+      };
   // As the setup screen asks of the first repository's address, and never a host inside the deployment's own network.
   const spaceAddressProblem = (url: string): string | null => {
     const problem = validateHttpsRemote(url);
@@ -2280,7 +2306,10 @@ async function buildCoreServices(
       queue: changeQueue,
       queued: (workspaceId) => changeRunner.wake(workspaceId),
       keepBytes: (at, bytes) => draftStoreOf(at.branch).putContent(bytes),
-      storage: fileStorage,
+      // Asked for at each write: the storage follows the settings in effect.
+      get storage() {
+        return fileStorageNow();
+      },
     }),
     versions: nodeVersions,
     mayManage: (email) => managesSpaces(email),
@@ -2395,6 +2424,7 @@ async function buildCoreServices(
   versionControlService.changesFollowTheQueue((workspaceId, wsPath) => placeOnDefaultBranch(workspaceId, wsPath) !== null);
   /** The bytes of a node's file when the file storage holds them (the node keeps their address); null for any other node. */
   const storedBytesOf = async (node: NodeRecord | null): Promise<Buffer | null> => {
+    const fileStorage = fileStorageNow();
     const file = node?.spaceId ? followed(fileStorage, node.spaceId, Buffer.from(node.storageUrl ?? '', 'utf-8')) : null;
     return file ? fileStorage!.bytesOf(file) : null;
   };
@@ -2479,6 +2509,7 @@ async function buildCoreServices(
     remove: async (place, author) => {
       await spaces.files.remove(place.spaceId, place.path, changeBy(author));
     },
+    permanentRemoval: (place) => spaces.files.permanentRemovalOf(place.spaceId, place.path),
   });
   // The history of a file of a space kept in the database is its versions.
   versionControlService.setDatabaseHistory(

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { RetryReadButton } from './RetryReadButton';
 import { useReadRetry } from './useReadRetry';
-import { useRendererRawRead } from './rendererRawRead';
+import { readFailure, useRendererRawRead } from './rendererRawRead';
 import { DownloadFileButton } from './DownloadFileButton';
 import { readBodyCapped } from './readBodyCapped';
 import type { FileRendererProps } from './types';
@@ -125,7 +125,8 @@ export function XlsxRenderer({ filePath }: FileRendererProps) {
         const res = await rawRead.fetch(filePath, { signal: controller.signal });
         if (cancelled) return;
         if (!res.ok) {
-          setError(`Failed to load spreadsheet (HTTP ${res.status})`);
+          const failure = await readFailure(res, `Failed to load spreadsheet (HTTP ${res.status})`);
+          if (!cancelled) setError(failure);
           return;
         }
         // SheetJS parses EVERY cell of every sheet before this component can

@@ -1,4 +1,12 @@
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { randomUUID } from 'node:crypto';
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  ListObjectVersionsCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import type { ObjectStore } from './object-store.contract.js';
 
 /** Where a deployment's bucket is, and how it is signed in to. */
@@ -43,12 +51,31 @@ export function s3ConfigFromEnv(env: Record<string, string | undefined>): S3Conf
   };
 }
 
-/** From what size on a file that is not text goes to the bucket (`S3_MIN_FILE_BYTES`); undefined for the default. */
-export function storedFileMinBytesFromEnv(env: Record<string, string | undefined>): number | undefined {
-  const raw = env.S3_MIN_FILE_BYTES?.trim();
+/** The most megabytes a size setting may name: a file is held in memory while it is saved and read. */
+export const STORED_FILE_SIZE_SETTING_MAX_MB = 2048;
+
+/** What is wrong with a size typed in megabytes (`0.5`, `100`), or null. */
+export function megabytesProblem(raw: string): string | null {
+  if (!/^\d+(\.\d+)?$/.test(raw.trim())) return 'Enter a size in megabytes, such as 100 or 0.5.';
+  return Number(raw) > STORED_FILE_SIZE_SETTING_MAX_MB ? `At most ${STORED_FILE_SIZE_SETTING_MAX_MB} MB.` : null;
+}
+
+const megabytes = (env: Record<string, string | undefined>, name: string): number | undefined => {
+  const raw = env[name]?.trim();
   if (!raw) return undefined;
-  if (!/^\d+$/.test(raw)) throw new Error(`S3_MIN_FILE_BYTES must be a whole number of bytes, not "${raw}".`);
-  return Number(raw);
+  const problem = megabytesProblem(raw);
+  if (problem) throw new Error(`${name} is "${raw}". ${problem}`);
+  return Math.floor(Number(raw) * 1024 * 1024);
+};
+
+/**
+ * The sizes the file storage goes by, in bytes; undefined for a default.
+ * `minBytes`: from what size on a file that is not text goes to the bucket
+ * in a space kept in a repository (`S3_MIN_FILE_MB`). `maxBytes`: the most
+ * one file may be (`S3_MAX_FILE_MB`).
+ */
+export function storedFileSizesFromEnv(env: Record<string, string | undefined>): { minBytes?: number; maxBytes?: number } {
+  return { minBytes: megabytes(env, 'S3_MIN_FILE_MB'), maxBytes: megabytes(env, 'S3_MAX_FILE_MB') };
 }
 
 const isAbsent = (err: unknown): boolean => {
@@ -58,11 +85,17 @@ const isAbsent = (err: unknown): boolean => {
   return name === 'NoSuchKey' || name === 'NoSuchVersion' || name === 'NotFound' || $metadata?.httpStatusCode === 404;
 };
 
+/** A service that does not list versions says so in one of these ways. */
+const isNotOffered = (err: unknown): boolean => {
+  const { name, $metadata } = err as { name?: string; $metadata?: { httpStatusCode?: number } };
+  return name === 'NotImplemented' || name === 'MethodNotAllowed' || $metadata?.httpStatusCode === 501 || $metadata?.httpStatusCode === 405;
+};
+
 /**
- * A bucket of any service that speaks S3. Only what every such service
- * answers is used: put, get and delete of one object. Whether the bucket
- * keeps versions is read from what a put answers, so nothing is asked that a
- * service may not have.
+ * A bucket of any service that speaks S3. A save and a read use only what
+ * every such service answers: put, get and delete of one object. Whether the
+ * bucket keeps versions is read from what a put answers, so nothing is asked
+ * that a service may not have. Only a permanent removal (`purge`) lists.
  */
 export class S3ObjectStore implements ObjectStore {
   private readonly client: S3Client;
@@ -116,5 +149,56 @@ export class S3ObjectStore implements ObjectStore {
 
   async remove(key: string): Promise<void> {
     await this.client.send(new DeleteObjectCommand(this.at(key)));
+  }
+
+  async purge(prefix: string): Promise<void> {
+    const Bucket = this.config.bucket;
+    const Prefix = `${this.config.prefix}${prefix}`;
+    // Every version first, where the service lists them: a plain delete in a bucket that keeps
+    // versions only hides the object. A version without an id is the object of a bucket that keeps none.
+    try {
+      let KeyMarker: string | undefined;
+      let VersionIdMarker: string | undefined;
+      do {
+        const page = await this.client.send(new ListObjectVersionsCommand({ Bucket, Prefix, KeyMarker, VersionIdMarker }));
+        for (const one of [...(page.Versions ?? []), ...(page.DeleteMarkers ?? [])]) {
+          if (one.Key === undefined) continue;
+          const VersionId = one.VersionId === undefined || one.VersionId === '' || one.VersionId === 'null' ? undefined : one.VersionId;
+          await this.client.send(new DeleteObjectCommand({ Bucket, Key: one.Key, ...(VersionId ? { VersionId } : {}) }));
+        }
+        KeyMarker = page.IsTruncated ? page.NextKeyMarker : undefined;
+        VersionIdMarker = page.IsTruncated ? page.NextVersionIdMarker : undefined;
+      } while (KeyMarker !== undefined);
+      return;
+    } catch (err) {
+      if (!isNotOffered(err)) throw err;
+    }
+    // A service with no versions to list: the objects themselves.
+    let ContinuationToken: string | undefined;
+    do {
+      const page = await this.client.send(new ListObjectsV2Command({ Bucket, Prefix, ContinuationToken }));
+      for (const one of page.Contents ?? []) {
+        if (one.Key !== undefined) await this.client.send(new DeleteObjectCommand({ Bucket, Key: one.Key }));
+      }
+      ContinuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+    } while (ContinuationToken !== undefined);
+  }
+
+  /**
+   * Whether the bucket can be used as it is set: an object is put, read back
+   * and removed. Null when it can, else what the service answered.
+   */
+  async problem(): Promise<string | null> {
+    const key = `hexis-check/${randomUUID()}`;
+    const bytes = Buffer.from('hexis', 'utf-8');
+    try {
+      await this.put(key, bytes);
+      const back = await this.get(key, null);
+      await this.purge(`${key}`);
+      return back?.equals(bytes) ? null : 'The bucket did not answer the object that was just put there.';
+    } catch (err) {
+      const { name, message } = err as { name?: string; message?: string };
+      return [name, message].filter(Boolean).join(': ') || 'The bucket could not be reached.';
+    }
   }
 }

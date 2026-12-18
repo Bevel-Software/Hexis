@@ -5,6 +5,18 @@ import { useRendererFileRef, useRendererWorkspaceId } from './rendererWorkspace'
 import { useRendererSurface, type RendererRawRead } from './rendererSurface';
 
 /**
+ * What to say of a read the server refused: its own sentence when the file
+ * is one it can no longer give (kept in an object storage that is no longer
+ * set up, or gone from it), which says more than a status number. `fallback`
+ * for every other failure.
+ */
+export async function readFailure(res: Response, fallback: string): Promise<string> {
+  if (res.status !== 410 && res.status !== 503) return fallback;
+  const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+  return typeof body?.error === 'string' && body.error !== '' ? body.error : fallback;
+}
+
+/**
  * Where THIS renderer reads a file's bytes from.
  *
  * In the app: the workspace raw file route under the session, for the

@@ -7,8 +7,8 @@ import {
   s3ConfigFromEnv,
   startsLikeStoredFile,
   storedFileAddress,
-  storedFileMinBytesFromEnv,
   storedFileOf,
+  storedFileSizesFromEnv,
   storedFileText,
 } from '../index.js';
 
@@ -142,7 +142,7 @@ describe('an address met by a reader', () => {
 
   it('says what is missing on a deployment with no file storage', () => {
     expect(() => followed(null, SPACE, address)).toThrow(StoredFileError);
-    expect(() => followed(null, SPACE, address)).toThrow(/S3_BUCKET/);
+    expect(() => followed(null, SPACE, address)).toThrow(/not available.*Object storage/);
     expect(followed(null, SPACE, bytes('plain'))).toBeNull();
   });
 });
@@ -181,8 +181,42 @@ describe('the file storage from the environment', () => {
 
   it('refuses half a pair of keys, and a size that is no number', () => {
     expect(() => s3ConfigFromEnv({ S3_BUCKET: 'files', S3_ACCESS_KEY_ID: 'id' })).toThrow(/set together/);
-    expect(() => storedFileMinBytesFromEnv({ S3_MIN_FILE_BYTES: '1MB' })).toThrow(/whole number/);
-    expect(storedFileMinBytesFromEnv({ S3_MIN_FILE_BYTES: '5000' })).toBe(5000);
-    expect(storedFileMinBytesFromEnv({})).toBeUndefined();
+    expect(() => storedFileSizesFromEnv({ S3_MIN_FILE_MB: '1MB' })).toThrow(/megabytes/);
+    expect(() => storedFileSizesFromEnv({ S3_MAX_FILE_MB: '5000' })).toThrow(/At most/);
+  });
+
+  it('reads the sizes in megabytes, and names none for a default', () => {
+    expect(storedFileSizesFromEnv({ S3_MIN_FILE_MB: '0.5', S3_MAX_FILE_MB: '200' })).toEqual({ minBytes: 512 * 1024, maxBytes: 200 * 1024 * 1024 });
+    expect(storedFileSizesFromEnv({})).toEqual({ minBytes: undefined, maxBytes: undefined });
+    // With none named, one file may be 100 MB.
+    expect(new FileStorage(new MemoryObjectStore(true)).maxBytes).toBe(100 * 1024 * 1024);
+  });
+});
+
+describe('a stored file deleted permanently', () => {
+  it('goes with every version and every draft’s state of it, and no other file does', async () => {
+    const bucket = new MemoryObjectStore(true);
+    const storage = new FileStorage(bucket);
+    const one = await storage.keep(SPACE, bytes('one'), null, true);
+    const two = await storage.keep(SPACE, bytes('two'), one, true);
+    const draft = await storage.keep(SPACE, bytes('in a draft'), two, false);
+    const other = await storage.keep(SPACE, bytes('another file'), null, true);
+    // Every state of the one file is under one id of its own.
+    expect(draft.key.split('/').slice(0, 2)).toEqual(two.key.split('/').slice(0, 2));
+    expect(other.key.split('/')[1]).not.toBe(two.key.split('/')[1]);
+
+    await storage.purge(SPACE, two);
+    for (const gone of [one, two, draft]) {
+      await expect(storage.bytesOf(gone)).rejects.toMatchObject({ status: 410, message: expect.stringContaining('no longer available') });
+    }
+    expect((await storage.bytesOf(other)).toString()).toBe('another file');
+  });
+
+  it('is not removed through an address of another space', async () => {
+    const bucket = new MemoryObjectStore(false);
+    const storage = new FileStorage(bucket);
+    const file = await storage.keep(SPACE, bytes('kept'), null, true);
+    await storage.purge(OTHER, file);
+    expect((await storage.bytesOf(file)).toString()).toBe('kept');
   });
 });

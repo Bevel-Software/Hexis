@@ -19,4 +19,9 @@ export interface ObjectStore {
    * that keeps versions keeps the earlier ones: they still answer by their id.
    */
   remove(key: string): Promise<void>;
+  /**
+   * Remove for good every object whose key starts with `prefix`, with every
+   * version of it: nothing of them answers afterwards, by any id.
+   */
+  purge(prefix: string): Promise<void>;
 }
