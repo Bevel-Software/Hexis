@@ -21,6 +21,5 @@ export type {
   SkillHistorySource,
   SkillScope,
 } from './skills.contract.js';
-export type { PersonalSkill } from './personal-skills.js';
 // Reached by other modules; exported here so they stop importing the files.
 export type { PluginMembership } from './skills.contract.js';

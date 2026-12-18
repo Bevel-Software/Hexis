@@ -93,11 +93,14 @@ plugin. Use:
   (`<Name>'s Skills and Tools`), created on first use. Only its owner can read
   it, admins included. It is no plugin: their own skills go straight in it,
   each in a folder with a `SKILL.md`, and their own tools as `.tool` files. It
-  has no drafts and no MCP servers. A note or any other document goes in a
-  Knowledge space instead (see `where-a-new-file-goes`).
-- `create_plugin`: a shared plugin, named, in a Skills & Tools space or a
-  folder of one (`in`). The caller runs it; others join through the app or are
-  granted access with `set_access`.
+  has no drafts. It holds plugins like any Skills & Tools space: make one with
+  `create_plugin`, and declare MCP servers in that plugin's `mcp.json`. A note
+  or any other document goes in a Knowledge space instead (see
+  `where-a-new-file-goes`).
+- `create_plugin`: a plugin, named, in a Skills & Tools space or a folder of
+  one (`in`). In a shared space the caller runs it, and others join through
+  the app or are granted access with `set_access`; in the caller's personal
+  space it is theirs alone.
 
 The app's **New plugin** button does the same. A skill leaves a personal
 space by being written into the shared plugin and deleted from the personal

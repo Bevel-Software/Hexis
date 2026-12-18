@@ -1,6 +1,6 @@
 import type { IFsProbe, ITreeWalker } from '../../shared/fs.contract.js';
 import type { KbContext } from '../../shared/kb-context.js';
-import { workspaceIdForBranch } from '../../shared/workspace-id.js';
+import { databaseSpaceRef, homeKeyOf, workspaceIdForBranch } from '../../shared/workspace-id.js';
 import type { ISpaceDirectory } from './space-directory.js';
 import { spacePathOf, type SpaceView } from './space-paths.js';
 
@@ -29,12 +29,18 @@ export interface ReleasedPlace {
 
 /** A space of the Skills & Tools app, with where its released content is read. */
 export interface SkillsSpace {
-  readonly space: SpaceView & { readonly repositoryKey: string };
-  /** The branch its released content is read on, as a branch reference. */
+  readonly space: SpaceView;
+  /**
+   * The key of where its files are (`homeKeyOf`): its repository's, or its
+   * own when it is kept in the database. Spaces with one home are read in
+   * one tree.
+   */
+  readonly homeKey: string;
+  /** The branch its released content is read on, as a branch reference: its repository's default branch, or its own one branch. */
   readonly branch: string;
   readonly wsId: string;
-  /** The catalogue path of a path from the repository's root. */
-  outward(repositoryPath: string): string;
+  /** The catalogue path of a path from the root of its home (the repository's, or the space's own). */
+  outward(homePath: string): string;
 }
 
 export class ReleasedPlaces {
@@ -98,26 +104,33 @@ export class ReleasedPlaces {
   }
 
   /**
-   * The Skills & Tools spaces, by name; of one repository when asked. A space
-   * with no repository, or whose repository has no default branch known yet,
-   * is left out.
+   * The Skills & Tools spaces, the shared ones by name and then the
+   * personal ones by name; of one home when asked (a
+   * repository's key, or a database space's own). Every space is here,
+   * wherever its files are kept: a space kept in the database is read on its
+   * one branch, as a space of a repository is read on the default branch.
+   * A space whose repository has no default branch known yet is left out.
    */
-  skillsSpaces(repositoryKey?: string): SkillsSpace[] {
+  skillsSpaces(homeKey?: string): SkillsSpace[] {
     const out: SkillsSpace[] = [];
     for (const space of this.directory.spaces('skills')) {
+      const home = homeKeyOf(space);
+      if (homeKey !== undefined && home !== homeKey) continue;
       const key = space.repositoryKey;
-      if (key === null) continue;
-      if (repositoryKey !== undefined && key !== repositoryKey) continue;
-      const branch = this.kb.defaultBranchOfRepository(key);
+      const branch = key === null ? databaseSpaceRef(space.id) : this.kb.defaultBranchOfRepository(key);
       if (!branch) continue;
       out.push({
-        space: { ...space, repositoryKey: key },
+        space,
+        homeKey: home,
         branch,
         wsId: workspaceIdForBranch(branch),
-        outward: (repositoryPath) => spacePathOf([space], key, repositoryPath) ?? repositoryPath,
+        outward: (homePath) => (key === null ? (homePath === '' ? space.name : `${space.name}/${homePath}`) : (spacePathOf([space], key, homePath) ?? homePath)),
       });
     }
-    return out.sort((a, b) => a.space.name.localeCompare(b.space.name));
+    // Shared spaces first: where one name is in a shared space and in a
+    // personal one, every reader that keeps the first keeps the shared one.
+    const rank = (s: SkillsSpace) => (s.space.kind === 'personal' ? 1 : 0);
+    return out.sort((a, b) => rank(a) - rank(b) || a.space.name.localeCompare(b.space.name));
   }
 
   /** Whether a catalogue path is in the space with this id. An id no live space has matches nothing. */

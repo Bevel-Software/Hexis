@@ -124,8 +124,8 @@ describe('what my_knowledge_folder tells an agent', () => {
 
 /**
  * What `my_plugin` TELLS an agent. It answers the person's personal space
- * for skills and tools: no plugin, no drafts, no MCP servers, readable only
- * by its owner. A note or any document goes elsewhere, and what the person
+ * for skills and tools: no plugin itself, no drafts, plugins inside it as in
+ * any Skills and Tools space, readable only by its owner. A note or any document goes elsewhere, and what the person
  * calls private goes in their personal space for knowledge.
  */
 describe('what my_plugin tells an agent about the personal space', () => {
@@ -134,7 +134,9 @@ describe('what my_plugin tells an agent about the personal space', () => {
     for (const phrase of RULE) expect(description, phrase).toContain(phrase);
     expect(description).toContain("Returns `path` (the space's name: the first part of every path into it) and `skillsDir` (the same)");
     expect(description).toContain('and a tool as a `.tool` file.');
-    expect(description).toContain('No drafts: a change applies at once. No MCP servers: those need a plugin.');
+    expect(description).toContain(
+      "No drafts: a change applies at once. Plugins go in it too (`create_plugin`, `in` = `path`), with MCP servers in a plugin's `mcp.json`.",
+    );
     expect(description).toContain('Readable only by its owner, not even admins, until the owner shares it.');
     // It is no plugin folder in a repository any more.
     expect(description).not.toContain('personal plugin');

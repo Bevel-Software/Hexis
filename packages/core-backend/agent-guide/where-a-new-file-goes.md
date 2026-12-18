@@ -31,7 +31,8 @@ to. Write access is not evidence that a file belongs somewhere.
 - **A personal space for skills and tools holds only its owner's skills and
   tools** (`<Name>'s Skills and Tools`, from `my_plugin`), with each skill's
   own files (references, scripts, assets) in that skill's folder, and never a
-  note or any other document.
+  note or any other document. A plugin made there with `create_plugin` holds
+  the same, and its `plugin.json` and `mcp.json`.
 - **Anything else: you choose the place.** Read the layout and put the file
   where it belongs. When you cannot tell, ask
   the person about the business, not the folders: who else should see this,

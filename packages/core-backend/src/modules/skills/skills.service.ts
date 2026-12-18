@@ -16,7 +16,6 @@ import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import type { ISignal } from '../../contracts/state/index.js';
 import { branchForWorkspaceId, gitBranchOf, repositoryKeyOfBranch, PRIMARY_REPOSITORY_KEY } from '../../shared/workspace-id.js';
 import { openTree, type ReleasedPlaces, type SkillsSpace } from '../spaces/index.js';
-import type { PersonalSkill, PersonalSkills } from './personal-skills.js';
 import type {
   GetSkillOptions,
   ISkillService,
@@ -70,6 +69,11 @@ interface SkillHome {
   folder: string;
   /** The name of the space it is in. */
   space: string;
+  /**
+   * Whose the skill is, when its space is a personal one: the space's id. Null
+   * for a skill of any other space. A name is unique per owner (`inCatalogOrder`).
+   */
+  owner: string | null;
 }
 
 /** One tree to scan: a workspace, and how its files are read. */
@@ -154,9 +158,6 @@ export class SkillService implements ISkillService {
   /** Tells the other server-workers when this one drops the catalog. */
   private readonly dropped: InvalidationRelay<null>;
 
-  /** Reads a person's own skills. Until told: nobody has any. */
-  private personal: Pick<PersonalSkills, 'of'> | null = null;
-
   /** Which spaces hold skills. Until told: none. */
   private places: Pick<ReleasedPlaces, 'skillsSpaces'> = { skillsSpaces: () => [] };
 
@@ -188,38 +189,19 @@ export class SkillService implements ISkillService {
     this.cache.invalidate();
   }
 
-  /** Attach the reader of a person's own skills, in their personal space. */
-  setPersonal(personal: Pick<PersonalSkills, 'of'>): void {
-    this.personal = personal;
-  }
-
-  /**
-   * The caller's own skills, from their personal Skills & Tools space,
-   * inside the connection's skills. They are on no branch, so a read of a
-   * draft has none. A reader that fails answers none: the shared catalogue
-   * is still served.
-   */
-  private async ownSkills(userEmail: string | undefined, options: { branch?: string; within?: (path: string) => boolean }): Promise<PersonalSkill[]> {
-    if (!this.personal || !userEmail || options.branch?.trim()) return [];
-    const mine = await this.personal.of(userEmail).catch((err: unknown) => {
-      log.warn('the personal skills could not be read and are left out:', { err });
-      return [];
-    });
-    const within = options.within;
-    return within ? mine.filter((skill) => within(skill.summary.path)) : mine;
-  }
-
   async listSkills(userEmail?: string, options: ListSkillsOptions = {}): Promise<SkillSummary[]> {
     const { catalog, branch } = await this.catalogFor(options.branch);
-    const readable = userEmail ? await this.readableSkills(catalog, userEmail) : catalog.skills;
+    // Inside the connection's skills first: a skill outside them takes no name from one inside.
     const within = options.within;
-    const visible = within ? readable.filter((s) => within(s.summary.path)) : readable;
-    if (branch === undefined) {
-      // A shared skill takes the name from a personal one, as it always has.
-      const shared = new Set(visible.map((s) => s.summary.name));
-      const own = (await this.ownSkills(userEmail, options)).filter((skill) => !shared.has(skill.summary.name));
-      return [...visible.map((s) => s.summary), ...own.map((skill) => skill.summary)];
-    }
+    const inside = within ? catalog.skills.filter((s) => within(s.summary.path)) : catalog.skills;
+    // No caller: the whole catalogue. A person's own skill named like a shared one is left out, as it is for a reader of both.
+    const isShared = (s: ParsedSkill) => (s.home.owner ?? personalPluginFolderOf(s.summary.path, this.kb.layout)) === null;
+    const whole = () => {
+      const shared = new Set(inside.filter(isShared).map((s) => s.summary.name));
+      return inside.filter((s) => isShared(s) || !shared.has(s.summary.name));
+    };
+    const visible = userEmail ? await this.readableSkills(catalog, userEmail, inside) : whole();
+    if (branch === undefined) return visible.map((s) => s.summary);
     // Marking reads both copies of a folder, so it happens only here, on a
     // branch read that asked for it — the released catalog every other surface
     // takes never pays for it. The released catalog is resolved ONCE for the
@@ -248,9 +230,8 @@ export class SkillService implements ISkillService {
       (s) => s.summary.name === name && (!options.within || options.within(s.summary.path)),
     );
     // A skill the branch deleted is not a skill as far as this answer goes:
-    // the same `not_found` a name nobody ever used gets. On the released
-    // catalogue the caller's own skill of that name answers.
-    if (named.length === 0) return (await this.serveOwn(userEmail, name, file, options)) ?? { ok: false, error: 'not_found' };
+    // the same `not_found` a name nobody ever used gets.
+    if (named.length === 0) return { ok: false, error: 'not_found' };
 
     // Through `readable`, not a bare `canRead`: the two gates must never
     // disagree. `canRead` reads a file's own frontmatter rules off disk on
@@ -280,8 +261,16 @@ export class SkillService implements ISkillService {
       // load that answered `forbidden` would confirm it by the back door.
       //
       // A shared skill the caller may not read does not take the name from
-      // their own: theirs answers.
-      return (await this.serveOwn(userEmail, name, file, options)) ?? { ok: false, error: branch === undefined ? 'forbidden' : 'not_found' };
+      // their own: `readableSkills` picked theirs above when they have one.
+      // `forbidden` is said only of a skill no personal space holds: that
+      // someone else keeps a skill of this name in their personal space is
+      // nobody's to learn.
+      //
+      // A skill in a personal plugin folder of a repository has no space of
+      // its own (`owner` is null), so it answers `forbidden` like a shared
+      // one: `skills.personal-clash.test.ts` holds it to that.
+      const sharedOne = named.some((s) => s.home.owner === null);
+      return { ok: false, error: branch === undefined && sharedOne ? 'forbidden' : 'not_found' };
     }
 
     const result = await this.serve(catalog, found, name, file, options.version);
@@ -292,28 +281,6 @@ export class SkillService implements ISkillService {
     // bytes — and claiming otherwise would teach agents to ignore the warning.
     if (!(await this.differs(await this.defaultCatalog(), catalog, found))) return result;
     return asUnmerged(result, branch);
-  }
-
-  /**
-   * The caller's own skill of this name, from their personal space: the
-   * skill, or one of its files. Null when they have none of that name. A
-   * personal space keeps versions of each file, not of a skill: a `version`
-   * other than the one the skill declares now is answered as not found.
-   */
-  private async serveOwn(userEmail: string, name: string, file: string | undefined, options: GetSkillOptions): Promise<GetSkillResult | null> {
-    const found = (await this.ownSkills(userEmail, options)).find((skill) => skill.summary.name === name);
-    if (!found) return null;
-    const wanted = options.version?.trim();
-    if (wanted !== undefined && wanted.length > 0 && wanted !== found.summary.version) {
-      return { ok: false, error: 'version_not_found', versions: found.summary.version ? [found.summary.version] : [] };
-    }
-    if (file === undefined) {
-      return { ok: true, kind: 'skill', skill: { ...found.summary, body: found.body, allowedTools: found.allowedTools, files: [...found.files] } };
-    }
-    if (!isSafeRelFile(file)) return { ok: false, error: 'invalid_file' };
-    const content = found.read(file);
-    if (content === null) return { ok: false, error: 'not_found' };
-    return { ok: true, kind: 'file', file: { name, file, path: `${found.summary.path}/${file}`, content } };
   }
 
   /**
@@ -677,8 +644,8 @@ export class SkillService implements ISkillService {
    * with a `SKILL.md`.
    */
   private scanSpace(tree: ScanTree, space: SkillsSpace): Promise<ParsedSkill[]> {
-    const { folder, name } = space.space;
-    return this.scanRoot(tree, { folder, listed: space.outward(folder), space: name });
+    const { folder, name, kind, id } = space.space;
+    return this.scanRoot(tree, { folder, listed: space.outward(folder), space: name, owner: kind === 'personal' ? id : null });
   }
 
   /**
@@ -687,7 +654,7 @@ export class SkillService implements ISkillService {
    */
   private async scanRoot(
     tree: ScanTree,
-    root: { folder: string; listed: string; space: string },
+    root: { folder: string; listed: string; space: string; owner: string | null },
   ): Promise<ParsedSkill[]> {
     const { kbRoot, files } = tree;
     // Skills may be grouped in category subfolders (each carrying its own
@@ -756,7 +723,7 @@ export class SkillService implements ISkillService {
               body: fm.body,
               allowedTools: fm.allowedTools,
               files: await listBundledFiles(disk, dir, relFolder, ignore),
-              home: { ...tree, folder, space: root.space },
+              home: { ...tree, folder, space: root.space, owner: root.owner },
             });
           },
         },
@@ -768,15 +735,16 @@ export class SkillService implements ISkillService {
   /** The skills of a catalog in the order its readers take them, one per id. */
   private inCatalogOrder(out: ParsedSkill[]): ParsedSkill[] {
     // A skill's id (frontmatter `id`/`name`, else folder name) is how getSkill()
-    // resolves it, so it must be unique — per OWNER: a personal folder is one
-    // person's, nobody else reads it, so a name there never takes a skill away
-    // from another person, nor theirs from them (`readableSkills` picks one per
-    // name for each reader). A shared skill still takes the name from every
-    // personal one. Sort by (name, shared before personal, space, path) for a
-    // deterministic winner, then REFUSE later duplicates via the shared dedup:
-    // the same rule tools use (no silent auto-suffix that would rebind an id
+    // resolves it, so it must be unique — per OWNER: a personal space (or a
+    // personal folder of a repository) is one person's, so a name there never
+    // takes a skill away from another person, nor theirs from them. A reader
+    // is answered one skill per name (`readableSkills`): the shared one when
+    // they may read it, else the first personal one they may read. Sort by
+    // (name, shared before personal, space, path) for a deterministic winner,
+    // then REFUSE later duplicates of one owner via the shared dedup: the
+    // same rule tools use (no silent auto-suffix that would rebind an id
     // under the caller).
-    const ownerOf = (s: ParsedSkill) => personalPluginFolderOf(s.summary.path, this.kb.layout);
+    const ownerOf = (s: ParsedSkill) => s.home.owner ?? personalPluginFolderOf(s.summary.path, this.kb.layout);
     out.sort(
       (a, b) =>
         a.summary.name.localeCompare(b.summary.name) ||
@@ -784,9 +752,7 @@ export class SkillService implements ISkillService {
         a.home.space.localeCompare(b.home.space) ||
         a.summary.path.localeCompare(b.summary.path),
     );
-    const shared = new Set(out.filter((s) => ownerOf(s) === null).map((s) => s.summary.name));
-    const idOf = (s: ParsedSkill) =>
-      shared.has(s.summary.name) ? s.summary.name : `${ownerOf(s)}\u0000${s.summary.name}`;
+    const idOf = (s: ParsedSkill) => `${ownerOf(s) ?? ''}\u0000${s.summary.name}`;
     return dedupeById(out, idOf, (s) =>
       log.warn(
         `skipping "${s.summary.path}": id "${s.summary.name}" is already used by another skill — ` +
