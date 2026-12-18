@@ -122,6 +122,19 @@ describe('PptxRenderer', () => {
       await screen.findByText(/Failed to load presentation \(HTTP 403\)/),
     ).toBeInTheDocument();
   });
+
+  it('says in the server’s words why a file kept in the object storage cannot be shown', async () => {
+    apiMock.authFetch.mockResolvedValue({
+      ok: false,
+      status: 410,
+      json: async () => ({ error: 'This file is no longer available: it is no longer kept in the object storage.' }),
+    });
+
+    renderPptx();
+
+    expect(await screen.findByText(/This file is no longer available/)).toBeInTheDocument();
+    expect(screen.queryByText(/HTTP 410/)).not.toBeInTheDocument();
+  });
 });
 
 /** The URL the viewer asks for is the raw file route, built by `rawFileUrl`. */

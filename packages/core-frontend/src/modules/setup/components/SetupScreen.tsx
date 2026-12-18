@@ -623,6 +623,42 @@ export function SetupScreen({ settings, onSaved, sync, oidcVerification, trailin
     }
   }
 
+  /**
+   * The saved settings that name the object storage. A blank field leaves a
+   * saved value alone, so taking the storage away is an action of its own.
+   * Not offered while the bucket comes from the environment: it is changed there.
+   */
+  const OBJECT_STORAGE_REMOVED = ['objectStorageBucket', 'objectStorageAccessKeyId', 'objectStorageSecretAccessKey'];
+  const removableObjectStorage =
+    sourceOf('objectStorageBucket') === 'stored'
+      ? settings.filter((s) => OBJECT_STORAGE_REMOVED.includes(s.key) && s.source === 'stored').map((s) => s.key)
+      : [];
+
+  async function removeObjectStorage() {
+    if (saving) return;
+    const { confirmed } = await confirm({
+      title: 'Remove object storage',
+      message:
+        'Remove the object storage? Nothing is deleted from the bucket. Files kept there can no longer be opened until it is set up again, and large files are saved to git again.',
+      confirmLabel: 'Remove',
+      destructive: true,
+    });
+    if (!confirmed) return;
+    setSaving(true);
+    setError(null, 'object-storage');
+    setProblems((current) => Object.fromEntries(Object.entries(current).filter(([key]) => sectionOf(key) !== 'object-storage')));
+    try {
+      await saveSettings(Object.fromEntries(removableObjectStorage.map((key) => [key, null])));
+      setDraft((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !OBJECT_STORAGE_REMOVED.includes(key))));
+      onSaved();
+    } catch (err) {
+      if (err instanceof SettingsProblems) showProblems(err.problems, 'object-storage');
+      else setError(err instanceof Error ? err.message : 'Could not remove the object storage.', 'object-storage');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   /** What a sign-in test came back with, in words. */
   function describeOidcTest(result: OidcTest): string {
     switch (result.outcome) {
@@ -1039,6 +1075,13 @@ export function SetupScreen({ settings, onSaved, sync, oidcVerification, trailin
 
                 {/* Directly under the three answers it proves. */}
                 {section.id === 'sign-in' && renderOidcPanel()}
+                {section.id === 'object-storage' && removableObjectStorage.length > 0 && (
+                  <div className="mt-3">
+                    <Button type="button" variant="outline" size="sm" onClick={() => void removeObjectStorage()} disabled={saving}>
+                      Remove object storage
+                    </Button>
+                  </div>
+                )}
                 {section.id === 'sign-in' &&
                   fields
                     .filter((f) => !FIELDS[f.key]?.advanced && !OIDC_KEYS.includes(f.key))

@@ -505,7 +505,6 @@ function ContextMenu({
     createDirectory,
     refreshFileTree,
     workspaceBranch,
-    workspaceId,
   } = useWorkspace();
   const suggestions = useSuggestions();
   const nav = useTreeNav();
@@ -682,10 +681,11 @@ function ContextMenu({
         return false;
       }
     };
-    const ask = (inObjectStorage: boolean) => confirm({
+    confirm({
       kind: 'delete',
       entry,
-      ...(inObjectStorage && {
+      // Offered by the dialog once the server says this file is kept in the object storage.
+      ...(entry.type === 'file' && {
         runPermanently: async () => {
           await deleteOnBranch({ permanently: true });
         },
@@ -732,12 +732,6 @@ function ContextMenu({
         },
       }),
     });
-    // A file kept in the object storage can also be deleted permanently: the server says
-    // whether this one is. Unanswered, the question is asked without that choice.
-    if (entry.type !== 'file' || !workspaceId) return ask(false);
-    void isInObjectStorage(workspaceId, entry.relativePath)
-      .catch(() => false)
-      .then(ask);
   };
 
   const handleUnzip = async () => {
@@ -2157,6 +2151,21 @@ export function TreeChrome({
       });
     return () => { cancelled = true; };
   }, [deleteFolder, kbDirName]);
+  // A file kept in the object storage can also be deleted permanently: the server says
+  // whether the one being asked about is. Unanswered, the dialog does not offer it.
+  const [storedAnswer, setStoredAnswer] = useState<TreeConfirmRequest | null>(null);
+  const deleteFile =
+    confirmRequest?.kind === 'delete' && confirmRequest.runPermanently ? confirmRequest : null;
+  useEffect(() => {
+    if (!deleteFile || !workspaceId) return;
+    let cancelled = false;
+    isInObjectStorage(workspaceId, deleteFile.entry.relativePath)
+      .then((stored) => {
+        if (!cancelled && stored) setStoredAnswer(deleteFile);
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [deleteFile, workspaceId]);
   const closeConfirm = (andRun: boolean, mode: DeleteMode = 'folder-only') => {
     if (!confirmRequest) return;
     focusAfterConfirm.current = andRun ? confirmRequest.focusAfterRun : confirmRequest.returnFocusTo;
@@ -2203,6 +2212,7 @@ export function TreeChrome({
           }
           accessChange={moveAccessChange}
           proposals={folderProposals}
+          inObjectStorage={storedAnswer !== null && storedAnswer === confirmRequest}
           onCancel={() => closeConfirm(false)}
           onConfirm={(mode) => closeConfirm(true, mode)}
         />

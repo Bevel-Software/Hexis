@@ -19,22 +19,15 @@ const KB = 'knowledge-base';
 describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
   let p: PersonalPlatform;
   const bucket = new MemoryObjectStore(true);
-  const before = process.env.S3_MIN_FILE_MB;
   const main = `/workspace/${encodeURIComponent('~primary~main')}`;
 
   beforeAll(async () => {
     // A little over 1,000 bytes.
-    process.env.S3_MIN_FILE_MB = '0.001';
-    p = await startPersonalPlatform({ objectStore: bucket });
+    p = await startPersonalPlatform({ objectStore: bucket, env: { S3_MIN_FILE_MB: '0.001' } });
   }, PG_TEST_TIMEOUT);
   afterAll(async () => {
-    try {
-      await p?.stop();
-      await dropScratchDatabases();
-    } finally {
-      if (before === undefined) delete process.env.S3_MIN_FILE_MB;
-      else process.env.S3_MIN_FILE_MB = before;
-    }
+    await p?.stop();
+    await dropScratchDatabases();
   }, PG_TEST_TIMEOUT);
 
   const ok = (res: Answer, status = 200): Record<string, unknown> => {
@@ -154,7 +147,10 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
       expect(read.bytes.toString('utf-8')).toContain('no longer available');
     }
     expect(JSON.stringify(ok(await p.admin.call('GET', `${draftWs}/files`)))).toContain('video.bin');
-    expect(ok(await p.admin.tool('list_files', { branch: 'main', path: `${KB}/KnowledgeBase/Files` }))).toBeTruthy();
+    // The default branch lists what is left, and no longer the deleted file.
+    const listed = JSON.stringify(ok(await p.admin.tool('list_files', { branch: 'main', path: `${KB}/KnowledgeBase/Files` })));
+    expect(listed).toContain('dot.bin');
+    expect(listed).not.toContain('video.bin');
     expect((await fileOf(p.admin, main, 'KnowledgeBase/Files/dot.bin')).byteLength).toBe(8);
   }, PG_TEST_TIMEOUT);
 

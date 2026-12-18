@@ -278,13 +278,14 @@ const str = (description: string): JsonSchema => ({ type: 'string', description 
  * not know the platform cannot answer that, and where their access allows the write the answer
  * changes nothing; where it does not, the refusal says how to propose it.
  */
+const DEFAULT_BRANCH_IS_LIVE =
+  ' On the default branch a write is live for everyone at once: write only what the person asked for, without asking them where it should go.';
+
+/** `delete_file`'s `permanently`: what it removes, and that it is only for a person who asked for it. */
 const PERMANENTLY_INPUT =
   'Set true ONLY when the person asked for the file to be gone for good. For a file kept in the object storage (a large file that is not text): ' +
   'besides the delete, every state and earlier version of it is removed from the storage, on every branch, and nothing brings it back. ' +
   'Works on the default branch only. Refused, with nothing deleted, for a file that is not kept there: its earlier states stay in the history.';
-
-const DEFAULT_BRANCH_IS_LIVE =
-  ' On the default branch a write is live for everyone at once: write only what the person asked for, without asking them where it should go.';
 
 /**
  * The upload route, named on every tool that takes content as a JSON string.
@@ -3649,9 +3650,10 @@ export function registerWorkspaceTools(
       const forGood = a.permanently === true ? await ctx.workspaceService.permanentRemovalOf(workspaceIdForBranch(branch), path) : null;
       if (a.permanently === true && forGood === null) throw new ToolError(notInObjectStorage(path), 400, { kind: 'not-in-object-storage', path });
       await orNotFound(path, () => fs.deleteFile(path), 'Nothing to delete');
+      // At once: once the file is deleted nothing else finds what to remove from the storage.
+      await forGood?.();
       // Deleting content is not deleting structure: an emptied folder stays.
       await keepFolderOf(fs, ctx, branch, path, kbDirName);
-      await forGood?.();
       return { path, deleted: true, ...(forGood ? { permanently: true } : {}) };
     },
   });

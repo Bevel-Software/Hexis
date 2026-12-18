@@ -20,8 +20,10 @@ export interface ObjectStore {
    */
   remove(key: string): Promise<void>;
   /**
-   * Remove for good every object whose key starts with `prefix`, with every
-   * version of it: nothing of them answers afterwards, by any id.
+   * Remove for good every object in the folder `prefix`, which ends with
+   * `/`, with every version of each: nothing of them answers afterwards, by
+   * any id. A prefix that names no folder is refused, so a key never takes
+   * the objects whose keys only start as it does.
    */
   purge(prefix: string): Promise<void>;
 }

@@ -1352,7 +1352,8 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     setFileTree((prev) => pruneTreeAt(prev, relativePath));
     bumpFs();
     try {
-      await deleteFileApi(workspaceId, relativePath, options);
+      if (options.permanently) await deleteFileApi(workspaceId, relativePath, { permanently: true });
+      else await deleteFileApi(workspaceId, relativePath);
     } catch (err) {
       if (!isCurrent()) throw err;
       pendingDeletePathsRef.current.delete(relativePath);

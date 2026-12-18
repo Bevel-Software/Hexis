@@ -43,13 +43,13 @@ deployment that was set up with one repository before spaces.
 | `KB_KNOWLEDGE_BASE_DIR` / `KB_SKILLS_DIR` / `KB_PLUGINS_DIR` | retired | The three top-level folders are entered on the Deployment page only. A deployment that still sets one has its value imported into the saved setting on the first start after upgrading (with a log line naming the variable to delete); a saved value that differs wins, and the variable is ignored |
 | `VERSION_RETENTION_DAYS` | no | How many days earlier versions and deleted files are kept in spaces that are kept in the database, such as personal spaces (default `365`). `0` keeps them for ever. A file that is not deleted always keeps what it holds now |
 | `S3_BUCKET` | Deployment page | Turns on the file storage — see [File storage](#file-storage). Unset (the default), Hexis keeps every file in git or the database, as before. This and the `S3_*` variables below can also be entered in the app, under Deployment, Object storage |
-| `S3_ENDPOINT` | no | The address of the service, for one that is not AWS (MinIO, Cloudflare R2, Hetzner, Backblaze, …). Unset: AWS |
-| `S3_REGION` | no | The bucket's region (default `us-east-1`, which most services that are not AWS accept) |
-| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | no | The keys Hexis signs in to the bucket with. Set both, or neither: with neither, the AWS SDK's own search applies (an instance role, the shared credentials file) |
-| `S3_FORCE_PATH_STYLE` | no | `true` puts the bucket in the path (`https://host/bucket/key`), `false` in the host name. Default: `true` when `S3_ENDPOINT` is set, else `false` |
-| `S3_PREFIX` | no | Put before every object's key, so one bucket can serve several deployments |
-| `S3_MIN_FILE_MB` | no | From what size, in megabytes, a file that is not text goes to the bucket in a space kept in a git repository (default `1`). Smaller ones stay in git. Decimals are allowed (`0.5`) |
-| `S3_MAX_FILE_MB` | no | The most one file may be with a file storage, in megabytes (default `100`, at most `2048`). It is also the most one upload may be. A file is held in memory while it is saved |
+| `S3_ENDPOINT` | Deployment page | The address of the service, for one that is not AWS (MinIO, Cloudflare R2, Hetzner, Backblaze, …). Unset: AWS |
+| `S3_REGION` | Deployment page | The bucket's region (default `us-east-1`, which most services that are not AWS accept) |
+| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | Deployment page | The keys Hexis signs in to the bucket with. Set both, or neither: with neither, the AWS SDK's own search applies (an instance role, the shared credentials file) |
+| `S3_FORCE_PATH_STYLE` | Deployment page | `true` puts the bucket in the path (`https://host/bucket/key`), `false` in the host name. Default: `true` when `S3_ENDPOINT` is set, else `false` |
+| `S3_PREFIX` | Deployment page | Put before every object's key, so one bucket can serve several deployments |
+| `S3_MIN_FILE_MB` | Deployment page | From what size, in megabytes, a file that is not text goes to the bucket in a space kept in a git repository (default `1`). Smaller ones stay in git. Decimals are allowed (`0.5`) |
+| `S3_MAX_FILE_MB` | Deployment page | The most one file may be with a file storage, in megabytes (default `100`, at most `2048`). It is also the most one upload may be. A file is held in memory while it is saved |
 | `TENANT_ID` | no | Slug branding credential prefixes (default `bevel`) |
 | `DB_SCHEMA` | no | The Postgres schema this deployment's tables live in (default `public`). Set it to keep several knowledge bases in one database, each on a schema of its own. Applied as a connection startup parameter, so a non-default schema needs a direct connection or session-mode pooling; the process refuses to start on a connection that lost it |
 | `TENANTS_FILE` / `TENANT_MASTER_KEY` / `TENANT_IDLE_MINUTES` | multi-tenant | Serve several knowledge bases from one process, one per host name — see [multi-tenant.md](multi-tenant.md) |
@@ -91,13 +91,13 @@ S3_ACCESS_KEY_ID=…
 S3_SECRET_ACCESS_KEY=…
 ```
 
-The keys need to put, get, list and delete objects in that bucket, and nothing else. With versioning on they also need to read, list and delete object versions (on AWS, `s3:GetObjectVersion`, `s3:ListBucketVersions` and `s3:DeleteObjectVersion`).
+The keys need to put, get, list and delete objects in that bucket and to list its object versions (on AWS, `s3:ListBucketVersions`; the check on save and a permanent delete ask for that list whether or not the bucket keeps versions). With versioning on they also need to read and delete object versions (on AWS, `s3:GetObjectVersion` and `s3:DeleteObjectVersion`). Nothing else.
 
 **Deleting a file permanently.** A normal delete leaves the file's earlier states in the bucket, as git's history and open drafts still name them. Whoever may delete the file can also delete it permanently: in the app, Delete on a file kept in the bucket offers "Delete permanently"; an agent passes `permanently: true` to `delete_file`. Every state and version of that file then leaves the bucket, on every branch, and nothing brings it back. Its entries in the history stay and say the file is no longer available. This works on the default branch only. Listing and deleting versions is used for this and for nothing else.
 
 Three things to know:
 
-- One file is at most 100 MB with a file storage (`S3_MAX_FILE_MB`, or "Largest file" on the Object storage screen), and 50 MB without one.
+- With a file storage one file is at most 100 MB by default. `S3_MAX_FILE_MB`, or "Largest file" on the Object storage screen, changes that, up to 2,048 MB. Without a file storage it is 50 MB.
 - A space's files are under its own id in the bucket, as `<space id>/<file id>/<state id>`.
 - Removing the bucket setting while files are kept there does not break the deployment. Folders still list, text still opens, and each file that was kept in the bucket says it is not available until the setting is back. A file deleted from the bucket by hand says it is no longer available.
 

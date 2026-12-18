@@ -76,9 +76,13 @@ export class FileStorage {
    * drafts then name nothing, and a read of one says the file is gone.
    */
   async purge(spaceId: string, file: StoredFile): Promise<void> {
-    if (!this.isOf(spaceId, file)) return;
-    const fileId = fileIdOf(file);
-    await this.store.purge(fileId === null ? file.key : `${spaceId}/${fileId}/`);
+    if (!this.canPurge(spaceId, file)) return;
+    await this.store.purge(`${spaceId}/${fileIdOf(file)}/`);
+  }
+
+  /** Whether `purge` removes this file: one of this space, kept under a file id of its own (`<space>/<file>/<state>`). */
+  canPurge(spaceId: string, file: StoredFile): boolean {
+    return this.isOf(spaceId, file) && fileIdOf(file) !== null;
   }
 
   /** Whether the address is one of this space: an address is followed only where it stands in the space it was saved in. */

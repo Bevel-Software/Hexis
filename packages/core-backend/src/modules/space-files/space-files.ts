@@ -592,7 +592,7 @@ export class SpaceFiles {
   async permanentRemovalOf(spaceId: string, path: string): Promise<(() => Promise<void>) | null> {
     const storage = this.deps.storage ?? null;
     const file = storedFileOf((await this.at(spaceId, path))?.storageUrl);
-    if (!storage || file === null || !storage.isOf(spaceId, file)) return null;
+    if (!storage || file === null || !storage.canPurge(spaceId, file)) return null;
     return () => storage.purge(spaceId, file);
   }
 

@@ -35,6 +35,7 @@ export class MemoryObjectStore implements ObjectStore {
   }
 
   async purge(prefix: string): Promise<void> {
+    if (!prefix.endsWith('/')) throw new Error(`a prefix to remove names a folder and ends with "/": ${prefix}`);
     for (const key of [...this.objects.keys()]) {
       if (!key.startsWith(prefix)) continue;
       this.objects.delete(key);

@@ -5,10 +5,11 @@ import { useRendererFileRef, useRendererWorkspaceId } from './rendererWorkspace'
 import { useRendererSurface, type RendererRawRead } from './rendererSurface';
 
 /**
- * What to say of a read the server refused: its own sentence when the file
- * is one it can no longer give (kept in an object storage that is no longer
- * set up, or gone from it), which says more than a status number. `fallback`
- * for every other failure.
+ * What to say of a read the server refused. A 410 or a 503 carries the
+ * server's own sentence, written to be read: a file kept in an object
+ * storage that is no longer set up, or gone from it, and likewise a branch
+ * that no longer exists. That sentence is shown. `fallback` for every other
+ * failure, and for one with no sentence.
  */
 export async function readFailure(res: Response, fallback: string): Promise<string> {
   if (res.status !== 410 && res.status !== 503) return fallback;

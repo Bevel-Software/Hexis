@@ -27,6 +27,7 @@ import type { ICreatorAccess, IChangeReadGate } from '../access-model/index.js';
 import type { VersionControlEventBus } from '../version-control/index.js';
 import { PathTraversalError, PushNeedsAgentResolutionError, VersionControlDomainError } from '../../shared/domain-errors.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
+import { StoredFileError } from '../file-storage/index.js';
 import { assertWithinDirectory } from '../../shared/path-containment.js';
 import { AccessFileNotEditedError, isAccessFile, normalizeWorkspacePath } from '../kb-fs/index.js';
 import { RuledMoveInDraftError, ruledMoveInDraft } from './ruled-move.js';
@@ -920,6 +921,11 @@ export function createWorkspaceRoutes(
         res.status(500).json({ error: 'Could not read this version of the file' });
         return;
       }
+      // A file the object storage held and can no longer give is there, and says why it cannot be shown.
+      if (error instanceof StoredFileError) {
+        sendError(res, error);
+        return;
+      }
       res.status(404).json({ error: 'File not found' });
     }
   });
@@ -1137,6 +1143,10 @@ export function createWorkspaceRoutes(
         }
       }
       if (stat?.isDirectory()) {
+        if (req.query.permanently === 'true') {
+          res.status(400).json({ error: 'Only a file can be deleted permanently, one at a time. Nothing was deleted.' });
+          return;
+        }
         // A platform folder — the repository root, or one of the reserved
         // top-level folders that hold a whole section of the knowledge base —
         // is refused here as `delete_folder` refuses it, by the same rule.
@@ -1233,9 +1243,10 @@ export function createWorkspaceRoutes(
       const permanently = req.query.permanently === 'true';
       const forGood = permanently ? await workspaceService.permanentRemovalOf(id, filePath) : null;
       await withLock(id, user, filePath, () => workspaceService.deleteFile(id, filePath, user));
+      // At once: once the file is deleted nothing else finds what to remove from the storage.
+      await forGood?.();
       // Deleting content is not deleting structure: an emptied folder stays.
       await keepFolderOf(id, user, filePath);
-      await forGood?.();
       res.json({ status: 'deleted', ...(permanently ? { permanently: forGood !== null } : {}) });
     } catch (err) {
       sendError(res, err);

@@ -46,8 +46,8 @@ export type TreeConfirmRequest =
       runWithProposals?(): void | Promise<void>;
       /**
        * "Delete permanently": the delete above, and the file also goes from
-       * the object storage for good, with every earlier version. Offered only
-       * for a file that is kept there.
+       * the object storage for good, with every earlier version. Set for a
+       * file; the dialog offers it once the file is known to be kept there.
        */
       runPermanently?(): void | Promise<void>;
       /** Rows that are only proposed — not on this branch, so not counted. */
@@ -149,9 +149,12 @@ export function TreeActionConfirmDialog({
   warnings,
   accessChange = { status: 'unavailable' },
   proposals = { status: 'none' },
+  inObjectStorage = false,
   onCancel,
   onConfirm,
 }: {
+  /** The file being deleted is kept in the object storage, looked up by the caller: it can also be deleted permanently. */
+  inObjectStorage?: boolean;
   request: TreeConfirmRequest;
   /** Move warnings, derived by the caller (the writable one arrives late). */
   warnings: string[];
@@ -271,7 +274,7 @@ export function TreeActionConfirmDialog({
           >
             {isDelete ? 'Delete' : isWithdraw ? 'Withdraw' : 'Move'}
           </Button>
-          {request.kind === 'delete' && request.runPermanently && (
+          {request.kind === 'delete' && request.runPermanently && inObjectStorage && (
             <Button size="sm" variant="danger" disabled={checking} onClick={() => onConfirm('permanently')}>
               Delete permanently
             </Button>
@@ -300,7 +303,7 @@ export function TreeActionConfirmDialog({
           {ACCESS_CHANGE_UNKNOWN}
         </p>
       )}
-      {request.kind === 'delete' && request.runPermanently && (
+      {request.kind === 'delete' && request.runPermanently && inObjectStorage && (
         <p role="note" className="mt-2 text-detail text-ink-muted">
           This file is kept in the object storage. Delete keeps its earlier versions there. Delete
           permanently also removes it from the object storage, with every earlier version, and

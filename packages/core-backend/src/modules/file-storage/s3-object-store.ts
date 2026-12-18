@@ -75,7 +75,9 @@ const megabytes = (env: Record<string, string | undefined>, name: string): numbe
  * one file may be (`S3_MAX_FILE_MB`).
  */
 export function storedFileSizesFromEnv(env: Record<string, string | undefined>): { minBytes?: number; maxBytes?: number } {
-  return { minBytes: megabytes(env, 'S3_MIN_FILE_MB'), maxBytes: megabytes(env, 'S3_MAX_FILE_MB') };
+  const maxBytes = megabytes(env, 'S3_MAX_FILE_MB');
+  if (maxBytes !== undefined && maxBytes < 1) throw new Error(`S3_MAX_FILE_MB is "${env.S3_MAX_FILE_MB}". Enter a size above zero.`);
+  return { minBytes: megabytes(env, 'S3_MIN_FILE_MB'), maxBytes };
 }
 
 const isAbsent = (err: unknown): boolean => {
@@ -152,27 +154,33 @@ export class S3ObjectStore implements ObjectStore {
   }
 
   async purge(prefix: string): Promise<void> {
+    if (!prefix.endsWith('/')) throw new Error(`a prefix to remove names a folder and ends with "/": ${prefix}`);
     const Bucket = this.config.bucket;
     const Prefix = `${this.config.prefix}${prefix}`;
     // Every version first, where the service lists them: a plain delete in a bucket that keeps
-    // versions only hides the object. A version without an id is the object of a bucket that keeps none.
-    try {
-      let KeyMarker: string | undefined;
-      let VersionIdMarker: string | undefined;
-      do {
-        const page = await this.client.send(new ListObjectVersionsCommand({ Bucket, Prefix, KeyMarker, VersionIdMarker }));
-        for (const one of [...(page.Versions ?? []), ...(page.DeleteMarkers ?? [])]) {
-          if (one.Key === undefined) continue;
-          const VersionId = one.VersionId === undefined || one.VersionId === '' || one.VersionId === 'null' ? undefined : one.VersionId;
-          await this.client.send(new DeleteObjectCommand({ Bucket, Key: one.Key, ...(VersionId ? { VersionId } : {}) }));
-        }
-        KeyMarker = page.IsTruncated ? page.NextKeyMarker : undefined;
-        VersionIdMarker = page.IsTruncated ? page.NextVersionIdMarker : undefined;
-      } while (KeyMarker !== undefined);
-      return;
-    } catch (err) {
-      if (!isNotOffered(err)) throw err;
-    }
+    // versions only hides the object. Each is deleted by the id it is listed with, `null` too:
+    // that is the state saved before the bucket kept versions, and naming it removes it itself.
+    let KeyMarker: string | undefined;
+    let VersionIdMarker: string | undefined;
+    let listsVersions = true;
+    do {
+      // Only the listing decides whether the service offers versions: a delete it refuses is a failure.
+      const page = await this.client.send(new ListObjectVersionsCommand({ Bucket, Prefix, KeyMarker, VersionIdMarker })).catch((err: unknown) => {
+        if (KeyMarker === undefined && isNotOffered(err)) return null;
+        throw err;
+      });
+      if (page === null) {
+        listsVersions = false;
+        break;
+      }
+      for (const one of [...(page.Versions ?? []), ...(page.DeleteMarkers ?? [])]) {
+        if (one.Key === undefined) continue;
+        await this.client.send(new DeleteObjectCommand({ Bucket, Key: one.Key, ...(one.VersionId ? { VersionId: one.VersionId } : {}) }));
+      }
+      KeyMarker = page.IsTruncated ? page.NextKeyMarker : undefined;
+      VersionIdMarker = page.IsTruncated ? page.NextVersionIdMarker : undefined;
+    } while (KeyMarker !== undefined);
+    if (listsVersions) return;
     // A service with no versions to list: the objects themselves.
     let ContinuationToken: string | undefined;
     do {
@@ -189,16 +197,31 @@ export class S3ObjectStore implements ObjectStore {
    * and removed. Null when it can, else what the service answered.
    */
   async problem(): Promise<string | null> {
-    const key = `hexis-check/${randomUUID()}`;
+    const folder = `hexis-check/${randomUUID()}/`;
+    const key = `${folder}object`;
     const bytes = Buffer.from('hexis', 'utf-8');
-    try {
-      await this.put(key, bytes);
-      const back = await this.get(key, null);
-      await this.purge(`${key}`);
-      return back?.equals(bytes) ? null : 'The bucket did not answer the object that was just put there.';
-    } catch (err) {
+    const said = (err: unknown): string => {
       const { name, message } = err as { name?: string; message?: string };
       return [name, message].filter(Boolean).join(': ') || 'The bucket could not be reached.';
+    };
+    let put = false;
+    let problem: string | null = null;
+    try {
+      await this.put(key, bytes);
+      put = true;
+      const back = await this.get(key, null);
+      if (!back?.equals(bytes)) problem = 'The bucket did not answer the object that was just put there.';
+    } catch (err) {
+      problem = said(err);
     }
+    // Whatever the read said, the object put for the check does not stay.
+    if (put) {
+      try {
+        await this.purge(folder);
+      } catch (err) {
+        problem ??= said(err);
+      }
+    }
+    return problem;
   }
 }

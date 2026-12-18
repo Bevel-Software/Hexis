@@ -673,12 +673,15 @@ export function createDatabaseSpaceTools(deps: DatabaseSpaceToolsDeps): Database
       .map((node) => ({ path: destOf(node), content: node.content! }))
       // A folder's access.md is written by Hexis from the rules: it is not copied (git never takes one from a person).
       .filter((write) => !(folder && isAccessFile(write.path)));
-    await files.writeMany(to.space.id, writes, ctx.user.id, changeBy(ctx));
-    // The files that are not text, one by one: each is read as any reader gets it, wherever its bytes are kept.
-    for (const node of sources.filter((source) => source.content === null)) {
+    // The files that are not text: each is read as any reader gets it, wherever its bytes are kept.
+    // All are read before anything is written, so a file that cannot be read leaves no part of the copy.
+    const notTextFiles: Array<{ path: string; bytes: Buffer }> = [];
+    for (const node of sources.filter((source) => source.content === null && !(folder && isAccessFile(destOf(source))))) {
       const bytes = await deps.fileBytes!(ctx, branchForWorkspaceId(from.home.workspaceId), `${kbDirName}/${repoPathOf(from, node)}`);
-      await files.writeBytes(to.space.id, destOf(node), bytes, ctx.user.id, changeBy(ctx));
+      notTextFiles.push({ path: destOf(node), bytes });
     }
+    await files.writeMany(to.space.id, writes, ctx.user.id, changeBy(ctx));
+    for (const file of notTextFiles) await files.writeBytes(to.space.id, file.path, file.bytes, ctx.user.id, changeBy(ctx));
     return { src: from.value, dest: to.value, copied: true };
   };
 
