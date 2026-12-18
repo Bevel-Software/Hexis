@@ -266,9 +266,8 @@ export function repositoryKeyFromName(name: string): string {
 export class SpacesService {
   constructor(private readonly deps: SpacesServiceDeps) {}
 
-  /** Every live space, with where its content is kept. */
   /**
-   * Every space, or those of one app. With `visible`, only the spaces it
+   * Every live space, or those of one app, with where its content is kept. With `visible`, only the spaces it
    * answers true for: it is asked before a personal space's owner is looked up
    * for the label, so a list for one person reads no other person's account.
    */
