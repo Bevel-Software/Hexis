@@ -1,4 +1,4 @@
-import { branchRefFor, databaseSpaceRef, homeKeyOf, partsOfBranchRef } from '../../shared/workspace-id.js';
+import { branchRefFor, databaseSpaceIdOf, databaseSpaceRef, homeKeyOf, partsOfBranchRef } from '../../shared/workspace-id.js';
 import { SpaceRefusedError } from './space-names.js';
 import type { SpaceApp, SpaceKind } from './spaces.contract.js';
 
@@ -83,10 +83,13 @@ export function branchInRepository(branch: string, repositoryKey: string, defaul
   const given = partsOfBranchRef(branch);
   if (given.repositoryKey === repositoryKey) return branch;
   // "The default branch" is one thing to a person, in every space: no branch
-  // named at all, its plain name, or the default branch of any repository.
+  // named at all, its plain name, the default branch of any repository, or
+  // the one branch of a space kept in the database. So a caller in a personal
+  // space names its own branch and still reads a file of a git space.
   const name = defaults.defaultBranchName ?? '';
   const meansDefault =
     branch === '' ||
+    databaseSpaceIdOf(branch) !== null ||
     (given.repositoryKey === '' ? name !== '' && branch === name : defaults.defaultBranchOfRepository(given.repositoryKey) === branch);
   if (meansDefault) {
     const own = defaults.defaultBranchOfRepository(repositoryKey);
