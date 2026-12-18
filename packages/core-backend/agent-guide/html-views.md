@@ -18,7 +18,11 @@ read.
   can still navigate its own frame to any address, with data in the URL.
 - **Inline scripts and styles only.** `<script src>`, `<link>`, `<iframe>`,
   `<object>`, `<embed>`, `<base>` and `<meta>` are removed. An image is a
-  `data:` URL. A script, `on…` attribute or `javascript:` URL added at runtime,
+  `data:` URL, or an image file named by its path in the markup:
+  `<img src="charts/q3.png">`, relative to the page's file, or
+  `/{{kbDirName}}/<path>`. The app puts it in the page for each viewer; one
+  they may not read, or over 10 MB, is left out. An `<img>` a script adds
+  shows a `data:` URL only. A script, `on…` attribute or `javascript:` URL added at runtime,
   even through `innerHTML`, runs only if its text is already in the page: use
   `addEventListener`.
 - **The body is the page.** The app shows the sanitised contents of `<body>`
