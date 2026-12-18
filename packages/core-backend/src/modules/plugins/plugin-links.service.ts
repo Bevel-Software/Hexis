@@ -166,8 +166,9 @@ export class PluginLinksService {
       // the card wears the amber dot, and Repair finishes the job. The other
       // order would leave shared-but-not-listed — an over-share nothing
       // surfaces.
-      if (entriesLinking(ids, id, root).length === 0) await this.writeManifest(user, manifestAt, withLinkedSkillIds(manifestAt.manifest, [...ids, id]));
-      await this.grantTokens(user, folder, root);
+      const linking = entriesLinking(ids, id, root);
+      if (linking.length === 0) await this.writeManifest(user, manifestAt, withLinkedSkillIds(manifestAt.manifest, [...ids, id]));
+      await this.grantTokens(user, folder, await this.grantPlace(user, linking, id, root));
       this.changed(manifestAt);
       return { root, skills: [root] };
     });
@@ -192,13 +193,19 @@ export class PluginLinksService {
       // silent one (unlisted, still shared). Revoke only where the actor may
       // edit the skill's rules; otherwise the grant stays for a skill editor
       // to remove — never a silent no-op that pretends it happened.
-      let revoked = false;
-      if (await this.mayChangeRules(user.email, root)) {
-        const at = this.places.of(root);
+      // A folder an entry from before 1.0 names carries the grant itself: it
+      // is revoked there too, since the entry goes.
+      const granted = [...new Set([root, ...linking.filter((entry) => entry !== id)])];
+      let revoked = true;
+      for (const place of granted) {
+        if (!(await this.mayChangeRules(user.email, place))) {
+          revoked = false;
+          continue;
+        }
+        const at = this.places.of(place);
         for (const principal of this.tokens(folder)) {
           await this.mutation.revoke(at.wsId, 'folder', at.path, principal, { userId: user.id });
         }
-        revoked = true;
       }
       await this.writeManifest(user, manifestAt, withLinkedSkillIds(manifestAt.manifest, ids.filter((other) => !linking.includes(other))));
       this.changed(manifestAt);
@@ -226,7 +233,8 @@ export class PluginLinksService {
     return this.locks.runAll(this.lockKeys(folder, root), async () => {
       const manifestAt = await this.readManifest(folder);
       const id = await this.skillIdAt(root);
-      if (id === null || entriesLinking(linkedSkillIds(manifestAt.manifest), id, root).length === 0) {
+      const linking = id === null ? [] : entriesLinking(linkedSkillIds(manifestAt.manifest), id, root);
+      if (id === null || linking.length === 0) {
         throw new PluginLinkError(`"${root}" is not linked into ${folder}.`, 404, { kind: 'not-linked', root });
       }
       if (!(await this.mayChangeRules(user.email, root))) {
@@ -235,7 +243,7 @@ export class PluginLinksService {
           root,
         });
       }
-      const written = await this.grantTokens(user, folder, root);
+      const written = await this.grantTokens(user, folder, await this.grantPlace(user, linking, id, root));
       this.changed(manifestAt);
       return { root, written };
     });
@@ -362,6 +370,23 @@ export class PluginLinksService {
     const a = await this.mutation.grant(at.wsId, 'folder', at.path, 'read', read!, { userId: user.id });
     const b = await this.mutation.grant(at.wsId, 'folder', at.path, 'write', write!, { userId: user.id });
     return a.changed || b.changed;
+  }
+
+  /**
+   * Where the grant of a link goes: the skill's folder, or, for a skill
+   * linked by an entry from before 1.0, the folder that entry names, which
+   * is where the link index looks for it. Refused when the person may not
+   * change the rules there.
+   */
+  private async grantPlace(user: AuthUser, linking: readonly string[], id: string, root: string): Promise<string> {
+    const place = linking.find((entry) => entry !== id) ?? root;
+    if (place !== root && !(await this.mayChangeRules(user.email, place))) {
+      throw new PluginLinkError(`You can't change who may read "${place}". Ask its editors for write access first.`, 409, {
+        kind: 'needs-skill-write',
+        root: place,
+      });
+    }
+    return place;
   }
 
   /** Whoever may change the rules of a skill: its writers, and an admin who may read it. Asked where it is kept. */

@@ -252,16 +252,23 @@ describe('PluginLinksService', () => {
     // A folder of skills, as a 0.46 manifest linked it.
     await write(
       'Plugins/GTM/plugin.json',
-      '{\n  "name": "gtm",\n  "version": "1.0.0",\n  "extensions": { "software.bevel.hexis": { "skills": ["Skills/Eng"] } }\n}\n',
+      '{\n  "name": "gtm",\n  "extensions": { "software.bevel.hexis": { "skills": ["Skills/Eng"] } }\n}\n',
     );
     access.invalidate(wsId);
     index.invalidate();
 
-    expect(await index.pluginsOf('Skills/Eng/deploy')).toMatchObject([{ name: 'gtm', linked: true }]);
+    expect(await index.pluginsOf('Skills/Eng/deploy')).toMatchObject([{ name: 'gtm', linked: true, granted: false }]);
     expect(await index.pluginsOf('Skills/Eng/rollback')).toMatchObject([{ name: 'gtm', linked: true }]);
 
+    // A repair grants on the folder the entry names, which is where the index looks.
+    await svc.repair(manager, 'gtm', 'Skills/Eng/deploy');
+    expect(await pluginRulesAt('Skills/Eng')).toEqual(['read plugin/gtm/read', 'write plugin/gtm/write']);
+    expect(await index.pluginsOf('Skills/Eng/deploy')).toMatchObject([{ name: 'gtm', linked: true, granted: true }]);
+
+    // The entry goes, and the grant on its folder with it.
     expect(await svc.unlink(manager, 'gtm', 'Skills/Eng/deploy')).toEqual({ root: 'Skills/Eng/deploy', revoked: true });
     expect(JSON.parse(await read('Plugins/GTM/plugin.json')).extensions).toBeUndefined();
+    expect(await pluginRulesAt('Skills/Eng')).toEqual([]);
     expect(await index.pluginsOf('Skills/Eng/rollback')).toEqual([]);
   });
 
