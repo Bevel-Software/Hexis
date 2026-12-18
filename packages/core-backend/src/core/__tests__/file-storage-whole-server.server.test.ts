@@ -247,7 +247,9 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
 
     // The person's account is erased: their personal space goes, and its files leave the bucket with it.
     expect(bucket.keys().filter((key) => key.startsWith(`${space.id}/`)).length).toBeGreaterThan(0);
+    await upload(p.admin, main, 'KnowledgeBase/Files/survivor.bin', large());
     const others = bucket.keys().filter((key) => !key.startsWith(`${space.id}/`));
+    expect(others.length).toBeGreaterThan(0);
     expect(await p.core.accountErasureService.eraseUser(gus.id)).toBe(true);
     expect(bucket.keys().filter((key) => key.startsWith(`${space.id}/`))).toEqual([]);
     expect(bucket.keys()).toEqual(others);
