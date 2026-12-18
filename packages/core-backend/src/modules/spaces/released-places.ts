@@ -104,7 +104,8 @@ export class ReleasedPlaces {
   }
 
   /**
-   * The Skills & Tools spaces, by name; of one home when asked (a
+   * The Skills & Tools spaces, the shared ones by name and then the
+   * personal ones by name; of one home when asked (a
    * repository's key, or a database space's own). Every space is here,
    * wherever its files are kept: a space kept in the database is read on its
    * one branch, as a space of a repository is read on the default branch.
@@ -126,7 +127,10 @@ export class ReleasedPlaces {
         outward: (homePath) => (key === null ? (homePath === '' ? space.name : `${space.name}/${homePath}`) : (spacePathOf([space], key, homePath) ?? homePath)),
       });
     }
-    return out.sort((a, b) => a.space.name.localeCompare(b.space.name));
+    // Shared spaces first: where one name is in a shared space and in a
+    // personal one, every reader that keeps the first keeps the shared one.
+    const rank = (s: SkillsSpace) => (s.space.kind === 'personal' ? 1 : 0);
+    return out.sort((a, b) => rank(a) - rank(b) || a.space.name.localeCompare(b.space.name));
   }
 
   /** Whether a catalogue path is in the space with this id. An id no live space has matches nothing. */

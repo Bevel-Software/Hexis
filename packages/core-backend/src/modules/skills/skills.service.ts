@@ -194,7 +194,13 @@ export class SkillService implements ISkillService {
     // Inside the connection's skills first: a skill outside them takes no name from one inside.
     const within = options.within;
     const inside = within ? catalog.skills.filter((s) => within(s.summary.path)) : catalog.skills;
-    const visible = userEmail ? await this.readableSkills(catalog, userEmail, inside) : inside;
+    // No caller: the whole catalogue. A person's own skill named like a shared one is left out, as it is for a reader of both.
+    const isShared = (s: ParsedSkill) => (s.home.owner ?? personalPluginFolderOf(s.summary.path, this.kb.layout)) === null;
+    const whole = () => {
+      const shared = new Set(inside.filter(isShared).map((s) => s.summary.name));
+      return inside.filter((s) => isShared(s) || !shared.has(s.summary.name));
+    };
+    const visible = userEmail ? await this.readableSkills(catalog, userEmail, inside) : whole();
     if (branch === undefined) return visible.map((s) => s.summary);
     // Marking reads both copies of a folder, so it happens only here, on a
     // branch read that asked for it — the released catalog every other surface

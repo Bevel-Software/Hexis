@@ -27,6 +27,8 @@ interface ScannedPlugin {
   warnings: string[];
   /** Where its access is judged: the workspace that holds it and its folder from that repository's root. */
   home: { wsId: string; folder: string };
+  /** Its space is a personal one: private as a whole, whatever the plugin folder's own rules say. */
+  inPersonalSpace: boolean;
 }
 
 /**
@@ -165,7 +167,8 @@ export class PluginIndexService implements IPluginIndexService {
           this.accessControl.eligibleOwners(home.wsId, home.folder),
           this.accessControl.eligibleWriters(home.wsId, home.folder),
           this.accessControl.eligibleReaders(home.wsId, home.folder),
-          this.accessControl.ownFolderRules(home.wsId, home.folder).then((rules) => rules.isPrivate),
+          // A plugin of a personal space is private with its space: nobody is offered to join it.
+          plugin.inPersonalSpace ? true : this.accessControl.ownFolderRules(home.wsId, home.folder).then((rules) => rules.isPrivate),
         ]);
         entries.push({
           name,
@@ -192,8 +195,9 @@ export class PluginIndexService implements IPluginIndexService {
 
   /**
    * The plugins of every Skills & Tools space, by name: a plugin is any
-   * folder with a manifest. A name already taken (spaces by name) keeps its
-   * first holder. Personal folders are not plugins: one exists per person,
+   * folder with a manifest, in a personal space as in a shared one. A name
+   * already taken (shared spaces first, then by name) keeps its first
+   * holder. The old personal folders of a repository are not plugins: one exists per person,
    * private by construction, and listing them would put a locked row per
    * employee in everyone's index. Answers whether every space could be read.
    */
@@ -218,6 +222,7 @@ export class PluginIndexService implements IPluginIndexService {
           displayName: plugin.displayName,
           warnings: warningsAbout(plugin.folder, discovery.warnings),
           home: { wsId: tree.wsId, folder: plugin.folder },
+          inPersonalSpace: space.space.kind === 'personal',
         });
       }
     }

@@ -82,7 +82,8 @@ export function myPluginDescription(): string {
     "Returns `path` (the space's name: the first part of every path into it) and `skillsDir` (the same); write a skill as " +
     '`<skillsDir>/<skill-name>/SKILL.md` with the file tools, opening with the Agent Skills frontmatter ' +
     '(`name`, `description`, and `metadata.version` such as `"1.0.0"`), and a tool as a `.tool` file. ' +
-    'No drafts: a change applies at once. No MCP servers: those need a plugin. ' +
+    'No drafts: a change applies at once. Plugins go in it too (`create_plugin`, `in` = `path`), ' +
+    "with MCP servers in a plugin's `mcp.json`. " +
     'Readable only by its owner, not even admins, until the owner shares it. Idempotent.'
   );
 }
@@ -150,8 +151,9 @@ export function myPluginDef(): UtcpTool {
 export const CREATE_PLUGIN: UtcpTool = toolDef({
   name: 'create_plugin',
   description:
-    "Create a shared plugin in a Skills & Tools space, exactly as the app's New plugin button does: the caller " +
-    'runs it (read, write and owner), and it is discoverable by everyone so people can ask to join. A plugin ' +
+    "Create a plugin in a Skills & Tools space, exactly as the app's New plugin button does: the caller " +
+    'runs it (read, write and owner), and it is discoverable by everyone so people can ask to join, ' +
+    "except in the caller's personal space. A plugin " +
     'cannot be made inside another plugin. Returns the folder and where its skills go. A refusal carries ' +
     '`error` in words. 4xx means the input will not do: 409 when a plugin of that name (or its identifier) ' +
     'exists anywhere, 422 for a name the knowledge base cannot carry or a folder that may not hold a plugin, ' +
