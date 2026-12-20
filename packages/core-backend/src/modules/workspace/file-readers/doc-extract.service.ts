@@ -195,7 +195,7 @@ export class DocExtractService {
       if (res.failure !== 'busy') {
         const until = res.failure === 'parser' ? undefined : this.now() + TIMEOUT_MEMORY_MS;
         await this.cache?.put(key, { failed: true, message: res.message, ...(until === undefined ? {} : { until }) });
-        if (origin) this.notifyUnreadable({ workspaceId: origin.workspaceId, path, reason: reasonOf(res.message) });
+        if (origin) this.notifyUnreadable({ workspaceId: origin.workspaceId, path: origin.path ?? path, reason: reasonOf(res.message) });
       }
       return { ok: false, message: res.message };
     })().finally(() => this.inFlight.delete(key));

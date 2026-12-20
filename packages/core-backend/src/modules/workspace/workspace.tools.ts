@@ -1134,11 +1134,15 @@ export function sessionIdInputOf(def: { inputs?: unknown }): { description?: str
  *
  * `offset`/`limit` are deliberately NOT here: they are `read_file`'s own
  * arguments, not part of what reading a file means.
+ *
+ * `shownAs` is what the answer calls the file: the path the caller passed,
+ * its space first. Left out, it is what the call's own space makes of `path`.
  */
 export type ReadForTool = (
   branch: string,
   path: string,
   ctx: ToolContext,
+  shownAs?: string,
 ) => Promise<ReadResult>;
 
 /**
@@ -2562,7 +2566,7 @@ export function registerWorkspaceTools(
    * hook, the extraction and the not-found message all have to match, and a
    * copy drifts on the first change to any of them.
    */
-  const readForTool: ReadForTool = async (branch, p, ctx) => {
+  const readForTool: ReadForTool = async (branch, p, ctx, shownAs = ctx.spacePaths?.outward(p) ?? p) => {
     await notifyAgentRead(agentAccessGate, ctx, branch, p);
     await assertCanRead(readGateFor(branch, ctx), p);
     const fs = await readFilesystem(ctx, branch);
@@ -2570,7 +2574,9 @@ export function registerWorkspaceTools(
     // the access gate and the read hook above — a document read is still a
     // KB read. ONE registry dispatch picks the reader by extension.
     const bytes = await orNotFound(p, async () => asBytes(await fs.readFile(p)));
-    return readers.readerFor(p).read(bytes, p, { workspaceId: workspaceIdForBranch(branch) });
+    // What a reader says about a file (a picture's note, a document's header)
+    // names it by the path the caller passed, not by the one in its repository.
+    return readers.readerFor(p).read(bytes, shownAs, { workspaceId: workspaceIdForBranch(branch), path: p });
   };
 
   /**

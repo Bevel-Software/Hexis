@@ -50,6 +50,8 @@ export type FileKind = 'text' | 'document' | 'image' | 'archive' | 'binary';
 /** Where a read came from: the workspace whose file it is. A document reader reports a failed extraction there. */
 export interface ReadOrigin {
   workspaceId: string;
+  /** The file's path in that workspace, when the reader is given another to name it by. */
+  path?: string;
 }
 
 /** A per-format file reader. Register implementations in `createFileReaderRegistry`. */

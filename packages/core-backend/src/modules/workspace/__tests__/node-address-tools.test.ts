@@ -148,7 +148,7 @@ describe('roles and groups through the file tools', () => {
 
   describe('writing', () => {
     const DESIGN = `${KB}/Nodes/group/design`;
-    const GROUPS_NOTE = 'Groups are not part of any draft: the change applies at once, for everyone, whatever branch you named.';
+    const GROUPS_NOTE = 'Groups are not part of any draft: the change applies at once, for everyone who may see it, whatever branch you named.';
 
     it('changes a group\'s members with write_file and edit_file, at once, and keeps who saved it', async () => {
       expect(await call('write_file', { path: DESIGN, content: 'name: Design\nmembers:\n  - Dee@X.io\n', mode: 'overwrite' })).toEqual({
@@ -216,7 +216,7 @@ describe('roles and groups through the file tools', () => {
     });
 
     it('applies a write named on a draft at once, for everyone, and says so (D117)', async () => {
-      const NOTE = 'Groups are not part of any draft: the change applies at once, for everyone, whatever branch you named.';
+      const NOTE = 'Groups are not part of any draft: the change applies at once, for everyone who may see it, whatever branch you named.';
       const written = await call('write_file', { path: DESIGN, content: 'name: Design\nmembers:\n  - dee@x.io\n', mode: 'overwrite', branch: 'ada/draft' });
       expect(written).toMatchObject({ path: DESIGN, outcome: 'replaced', note: NOTE });
       // Applied: the roster everyone reads has it, and so does a read on the default branch.
@@ -234,7 +234,7 @@ describe('roles and groups through the file tools', () => {
     it('says the same of a role written on the default branch', async () => {
       const ROLE = `${KB}/Nodes/role/usage-manager`;
       const answer = await call('edit_file', { path: ROLE, old_string: 'uma@x.io', new_string: 'una@x.io' });
-      expect(answer).toMatchObject({ replaced: 1, note: 'Roles are not part of any draft: the change applies at once, for everyone, whatever branch you named.' });
+      expect(answer).toMatchObject({ replaced: 1, note: 'Roles are not part of any draft: the change applies at once, for everyone who may see it, whatever branch you named.' });
     });
 
     it('still refuses someone who is not an Admin on a draft', async () => {
