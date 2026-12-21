@@ -258,8 +258,10 @@ export class AccessMutationService {
   }
 
   /**
-   * Grant `principal` `verb` on the target. Adds exactly this verb. A no-op
-   * when the principal already holds it.
+   * Grant `principal` `verb` on the target. Adds exactly this verb, and takes
+   * away a denial of it here: left beside the grant, a `deny read` would still
+   * stop the download that a folder above grants. A no-op when the principal
+   * already holds the verb here and is not denied it.
    */
   async grant(
     workspaceId: string,
@@ -271,9 +273,10 @@ export class AccessMutationService {
   ): Promise<AccessMutationResult> {
     const { target } = this.targetOf(workspaceId, repoRelTarget);
     const word: RuleWord = { verb, deny: false };
-    const done = await this.edit(by, target, await this.principalOf(principal), 'grant', verb, (now) =>
-      now.some((held) => sameWord(held, word)) ? now : [...now, word],
-    );
+    const done = await this.edit(by, target, await this.principalOf(principal), 'grant', verb, (now) => {
+      const kept = now.filter((held) => held.verb !== verb || !held.deny);
+      return kept.some((held) => sameWord(held, word)) ? kept : [...kept, word];
+    });
     return { changed: done.changed, nodeId: done.nodeId };
   }
 
