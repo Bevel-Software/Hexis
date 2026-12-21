@@ -2855,7 +2855,7 @@ export function registerWorkspaceTools(
             type: 'string',
             enum: ['grant', 'revoke', 'deny'],
             description:
-              '`grant` adds the verb (on a folder, for everything in it) and lifts a denial of that verb here; `revoke` takes a rule here away (one from a folder above is refused, naming the folder); `deny` refuses the verb here whatever a folder above grants.',
+              '`grant` adds the verb (on a folder, for everything in it) and lifts its denial here; `revoke` takes a rule here away (one from a folder above is refused); `deny` refuses the verb here whatever a folder above grants.',
           },
           verb: {
             type: 'string',

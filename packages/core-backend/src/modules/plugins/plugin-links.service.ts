@@ -367,8 +367,9 @@ export class PluginLinksService {
   private async grantTokens(user: AuthUser, folder: string, root: string): Promise<boolean> {
     const [read, write] = this.tokens(folder);
     const at = this.places.of(root);
-    const a = await this.mutation.grant(at.wsId, 'folder', at.path, 'read', read!, { userId: user.id });
-    const b = await this.mutation.grant(at.wsId, 'folder', at.path, 'write', write!, { userId: user.id });
+    // A denial at the root is its editors' decision: a link never lifts it.
+    const a = await this.mutation.grant(at.wsId, 'folder', at.path, 'read', read!, { userId: user.id }, { keepDenial: true });
+    const b = await this.mutation.grant(at.wsId, 'folder', at.path, 'write', write!, { userId: user.id }, { keepDenial: true });
     return a.changed || b.changed;
   }
 
