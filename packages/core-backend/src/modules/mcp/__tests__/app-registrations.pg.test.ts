@@ -271,6 +271,25 @@ describe.skipIf(!PG_ADMIN_URL)('app registrations, on a real Postgres', () => {
     ...extra,
   });
 
+  it('counts a token rotated exactly 60 s ago as still live: the grace boundary is inclusive here too', async () => {
+    // The listing judges its tokens at the injected `now`, so "exactly 60 s"
+    // is exact: the row and the read are judged at the same frozen instant.
+    const t0 = Date.now();
+    const service = new AppRegistrationsService({ db, crypto: null, clients: provider.clientsStore, now: () => t0 });
+    const counted = await registerHere('Boundary');
+    const holder = await person('boundary-a');
+    // Its access hour is over, and it was rotated exactly the grace ago: the
+    // refresh is still accepted at the inclusive boundary, so it counts.
+    await db.insert(oauthTokens).values(
+      tokenOf(counted.registration.clientId, holder, {
+        rotatedAt: new Date(t0 - 60_000),
+        expiresAt: new Date(t0 - 1000),
+      }),
+    );
+    const registrations = await service.list();
+    expect(registrations.find((r) => r.clientId === counted.registration.clientId)!.people).toBe(1);
+  });
+
   it('counts the people holding a live token of a client, read off its tokens, and their latest use', async () => {
     const counted = await registerHere('Counted');
     // A second registration with the same name: it shares the connections.

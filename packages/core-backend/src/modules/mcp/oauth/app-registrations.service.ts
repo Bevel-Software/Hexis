@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { and, desc, eq, gt, inArray, isNotNull, isNull, notExists, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, notExists, or, sql } from 'drizzle-orm';
 import type { OAuthRegisteredClientsStore } from '@modelcontextprotocol/sdk/server/auth/clients.js';
 import type { OAuthClientInformationFull } from '@modelcontextprotocol/sdk/shared/auth.js';
 import type { Database } from '../../database/index.js';
@@ -289,7 +289,9 @@ export class AppRegistrationsService implements IAppRegistrationsService {
 /**
  * A token not revoked that can still do something at `at`: its access token
  * authenticates, or its refresh token is accepted. A rotated refresh token is
- * accepted only within the reuse grace, as `exchangeRefreshToken` rules.
+ * accepted within the 60 s reuse grace, and past it while nothing issued to
+ * its client since the rotation is in use, as `exchangeRefreshToken` rules;
+ * the grace boundary is inclusive, as there.
  */
 function liveToken(at: Date) {
   return and(
@@ -298,7 +300,7 @@ function liveToken(at: Date) {
       gt(oauthTokens.expiresAt, at),
       and(
         gt(oauthTokens.refreshExpiresAt, at),
-        or(isNull(oauthTokens.rotatedAt), gt(oauthTokens.rotatedAt, new Date(at.getTime() - REFRESH_REUSE_GRACE_MS))),
+        or(isNull(oauthTokens.rotatedAt), gte(oauthTokens.rotatedAt, new Date(at.getTime() - REFRESH_REUSE_GRACE_MS))),
       ),
     ),
   )!;
