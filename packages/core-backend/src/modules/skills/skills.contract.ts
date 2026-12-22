@@ -26,6 +26,12 @@ export interface PluginMembership {
   name: string;
   linked: boolean;
   granted: boolean;
+  /**
+   * The manifest's declared root this link arrives through, set only when it
+   * is a folder ABOVE the skill. Repair and unlink take a declared root, so a
+   * caller sends this one, not the skill's own path.
+   */
+  root?: string;
 }
 
 export interface SkillSummary {

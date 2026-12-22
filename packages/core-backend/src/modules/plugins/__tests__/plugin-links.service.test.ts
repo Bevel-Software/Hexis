@@ -336,6 +336,36 @@ describe('PluginLinksService', () => {
     expect(await index.pluginsOf('Skills/Eng/rollback')).toEqual([{ name: 'deep', linked: true, granted: true }]);
   });
 
+  it('a link through a parent folder names that root, and repair and unlink take it', async () => {
+    await write('Skills/Eng/access.md', '---\n---\nwrite:\n  - Mia <mia@x.io>\n');
+    access.invalidate(wsId);
+    await svc.link(manager, 'gtm', 'Skills/Eng');
+    expect(await index.pluginsOf('Skills/Eng/deploy')).toEqual([
+      { name: 'gtm', linked: true, granted: true, root: 'Skills/Eng' },
+    ]);
+
+    // A hand edit takes the grant away. The skill page sends the root it was given.
+    await write('Skills/Eng/access.md', '---\n---\nwrite:\n  - Mia <mia@x.io>\n');
+    access.invalidate(wsId);
+    index.invalidate();
+    const [m] = await index.pluginsOf('Skills/Eng/deploy');
+    expect(m).toEqual({ name: 'gtm', linked: true, granted: false, root: 'Skills/Eng' });
+    // The service still matches a declared root exactly: the skill's own path is not one.
+    await expect(svc.repair(manager, 'gtm', 'Skills/Eng/deploy')).rejects.toMatchObject({
+      status: 404,
+      payload: { kind: 'not-linked' },
+    });
+    expect(await svc.repair(manager, 'gtm', m!.root!)).toMatchObject({ root: 'Skills/Eng', written: true });
+    index.invalidate();
+    expect(await index.pluginsOf('Skills/Eng/rollback')).toEqual([
+      { name: 'gtm', linked: true, granted: true, root: 'Skills/Eng' },
+    ]);
+
+    expect(await svc.unlink(manager, 'gtm', m!.root!)).toMatchObject({ root: 'Skills/Eng' });
+    index.invalidate();
+    expect(await index.pluginsOf('Skills/Eng/deploy')).toEqual([]);
+  });
+
   it('a skill inside a plugin folder is inline membership, never a link', async () => {
     await write('Plugins/GTM/skills/outreach/SKILL.md', '---\ndescription: Reach out.\n---\n');
     skills.invalidate();

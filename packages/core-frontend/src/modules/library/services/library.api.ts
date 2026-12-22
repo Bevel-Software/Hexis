@@ -38,6 +38,8 @@ export interface PluginMembership {
   name: string;
   linked: boolean;
   granted: boolean;
+  /** The declared root a link arrives through, when it is a folder above the skill. */
+  root?: string;
 }
 
 export interface LibrarySkillSummary {
