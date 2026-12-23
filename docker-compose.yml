@@ -148,9 +148,10 @@ services:
       # repository changed (docs/git-sync.md). A pass-through, so a value
       # pinned in .env reaches the app and wins over the Deployment page.
       - KB_SYNC_SECRET
-      # Push drafts' commits to the git host in the background, on this interval
-      # in milliseconds (docs/configuration.md), instead of inside the request
-      # that made them. A pass-through: unset, nothing changes.
+      # Push the commits of drafts held without a clone to the git host in the
+      # background, on this interval in milliseconds (docs/configuration.md),
+      # instead of inside the request that made them. A draft with a clone of
+      # its own still pushes in its request. A pass-through: unset, nothing changes.
       - KB_DRAFT_MIRROR_INTERVAL_MS
       # Retired: the folder names are entered on the Deployment page. Passed
       # through so the first start after an upgrade can copy a value that is
