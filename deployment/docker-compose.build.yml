@@ -89,6 +89,10 @@ services:
       - KB_DIR_NAME
       - DEFAULT_BRANCH
       - KB_SYNC_SECRET
+      # Push drafts' commits to the git host in the background, on this interval
+      # in milliseconds (docs/configuration.md), instead of inside the request
+      # that made them. A pass-through: unset, nothing changes.
+      - KB_DRAFT_MIRROR_INTERVAL_MS
       - KB_KNOWLEDGE_BASE_DIR
       - KB_SKILLS_DIR
       - KB_PLUGINS_DIR
