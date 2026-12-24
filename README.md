@@ -9,6 +9,8 @@
   <a href="https://github.com/Bevel-Software/Hexis/commits"><img src="https://img.shields.io/github/last-commit/Bevel-Software/Hexis?style=flat-square" alt="Last commit"></a>
 </p>
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-bevel-software-hexis-ab034c99/badge.svg)](https://www.tensorblock.co/mcp/servers/github-bevel-software-hexis-ab034c99)
+
 **Git-backed control plane for AI-agent skills, tools, context, permissions and
 identity. Self-hosted and MCP-native.**
 
