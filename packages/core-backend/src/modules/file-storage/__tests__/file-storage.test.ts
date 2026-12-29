@@ -2,8 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { MemoryObjectStore } from '../../../__tests__/memory-object-store.js';
 import {
   FileStorage,
+  STORED_FILE_READ_MAX_BYTES,
   StoredFileError,
+  UPLOAD_PART_BYTES,
+  contentFitsName,
   followed,
+  partBytesOf,
+  partCountOf,
+  placeFor,
   s3ConfigFromEnv,
   startsLikeStoredFile,
   storedFileAddress,
@@ -18,6 +24,12 @@ const bytes = (text: string) => Buffer.from(text, 'utf-8');
 
 describe('the address of a stored file', () => {
   const file = { key: `${SPACE}/abc`, version: "v/1+x=!'()*", sha256: 'a'.repeat(64), size: 12 };
+
+  it('names no hash for a file Hexis did not hash, and is read back so', () => {
+    const unhashed = { ...file, sha256: null };
+    expect(storedFileAddress(unhashed)).toBe(`hexis-file://${SPACE}/abc?size=12&version=v%2F1%2Bx%3D!'()*`);
+    expect(storedFileOf(storedFileText(unhashed))).toEqual(unhashed);
+  });
 
   it('is one line that names the object, its version, and the hash and size of the file', () => {
     expect(storedFileAddress(file)).toBe(`hexis-file://${SPACE}/abc?sha256=${'a'.repeat(64)}&size=12&version=v%2F1%2Bx%3D!'()*`);
@@ -53,11 +65,70 @@ describe('the address of a stored file', () => {
 });
 
 describe('the file storage', () => {
-  it('takes every file that is not text of a space kept in the database, and only a large one of a space in a repository', () => {
+  it('places text below the limit in the space and everything else in the bucket', () => {
     const storage = new FileStorage(new MemoryObjectStore(true), 1000);
-    expect(storage.takes(1, false)).toBe(true);
-    expect(storage.takes(999, true)).toBe(false);
-    expect(storage.takes(1000, true)).toBe(true);
+    expect(placeFor(storage, 'Notes/a.md', 999)).toBe('space');
+    expect(placeFor(storage, 'Notes/a.md', 1000)).toBe('bucket');
+    expect(placeFor(storage, 'Data/big.json', 2 * 1024 ** 3)).toBe('bucket');
+    expect(placeFor(storage, 'Images/tiny.png', 1)).toBe('bucket');
+    expect(placeFor(storage, 'Masters/cover.PSD', 1)).toBe('bucket');
+    // Decided by the extension: a name without one is text.
+    expect(placeFor(storage, 'Dockerfile', 10)).toBe('space');
+  });
+
+  it('places everything in the space without a bucket', () => {
+    for (const path of ['Notes/a.md', 'Images/tiny.png', 'Data/big.json']) expect(placeFor(null, path, 2 * 1024 ** 3)).toBe('space');
+  });
+
+  it('keeps a text file below 10 MB in the space by default', () => {
+    const storage = new FileStorage(new MemoryObjectStore(true));
+    expect(placeFor(storage, 'a.md', 10 * 1024 * 1024 - 1)).toBe('space');
+    expect(placeFor(storage, 'a.md', 10 * 1024 * 1024)).toBe('bucket');
+  });
+
+  it('refuses to read a file larger than is read at once, and names how it is had', async () => {
+    const storage = new FileStorage(new MemoryObjectStore(true));
+    const large = { key: `${SPACE}/f/s`, version: null, sha256: null, size: STORED_FILE_READ_MAX_BYTES + 1 };
+    await expect(storage.bytesOf(large)).rejects.toMatchObject({
+      status: 413,
+      payload: { kind: 'stored-file-too-large-to-read' },
+      message: expect.stringContaining('request_file_download'),
+    });
+  });
+
+  it('cuts an upload into parts of 16 MB, the last one smaller', () => {
+    expect(UPLOAD_PART_BYTES).toBe(16 * 1024 * 1024);
+    expect(partCountOf(3_221_225_472)).toBe(192);
+    expect(partCountOf(1)).toBe(1);
+    expect(partBytesOf(UPLOAD_PART_BYTES + 5, 1)).toBe(UPLOAD_PART_BYTES);
+    expect(partBytesOf(UPLOAD_PART_BYTES + 5, 2)).toBe(5);
+  });
+
+  it('finishes an upload from the parts the bucket holds, and drops one that is incomplete', async () => {
+    const bucket = new MemoryObjectStore(true);
+    const storage = new FileStorage(bucket);
+    const size = UPLOAD_PART_BYTES + 3;
+    const file = Buffer.alloc(size, 7);
+    const one = await storage.startUpload(SPACE, null);
+    expect(bucket.sendPart(await storage.partLink(one.key, one.uploadId, size, 2, 60), file.subarray(UPLOAD_PART_BYTES))).toBe(200);
+    expect(bucket.sendPart(await storage.partLink(one.key, one.uploadId, size, 1, 60), file.subarray(0, UPLOAD_PART_BYTES))).toBe(200);
+    const kept = await storage.finishUpload(one.key, one.uploadId, size);
+    expect(kept).toMatchObject({ key: one.key, size, sha256: null });
+    expect((await storage.bytesOf(kept)).equals(file)).toBe(true);
+
+    const two = await storage.startUpload(SPACE, null);
+    expect(bucket.sendPart(await storage.partLink(two.key, two.uploadId, size, 1, 60), file.subarray(0, UPLOAD_PART_BYTES))).toBe(200);
+    await expect(storage.finishUpload(two.key, two.uploadId, size)).rejects.toMatchObject({ status: 400, payload: { kind: 'stored-file-incomplete' } });
+    expect(bucket.uploads.size).toBe(0);
+    expect(bucket.objects.has(two.key)).toBe(false);
+  });
+
+  it('keeps every state of one file under its id, an upload too', async () => {
+    const storage = new FileStorage(new MemoryObjectStore(true));
+    const before = await storage.keep(SPACE, bytes('before'), null, true);
+    const { key } = await storage.startUpload(SPACE, before);
+    expect(key.split('/')[1]).toBe(before.key.split('/')[1]);
+    expect(key).not.toBe(before.key);
   });
 
   it('keeps a file under the id of its space, and reads it back whole or from its start', async () => {
@@ -107,12 +178,9 @@ describe('the file storage', () => {
     await expect(storage.bytesOf(one)).rejects.toMatchObject({ status: 410, payload: { kind: 'stored-file-gone' } });
   });
 
-  it('puts the same bytes once', async () => {
-    const bucket = new MemoryObjectStore(true);
-    const storage = new FileStorage(bucket);
-    const one = await storage.keep(SPACE, bytes('same'), null, true);
-    expect(await storage.keep(SPACE, bytes('same'), one, true)).toEqual(one);
-    expect(bucket.objects.get(one.key)).toHaveLength(1);
+  it('computes no hash of a file it keeps', async () => {
+    const storage = new FileStorage(new MemoryObjectStore(true));
+    expect((await storage.keep(SPACE, bytes('same'), null, true)).sha256).toBeNull();
   });
 
   it('never writes to, or removes, the object of another space', async () => {
@@ -184,7 +252,8 @@ describe('the file storage from the environment', () => {
   it('refuses half a pair of keys, and a size that is no number', () => {
     expect(() => s3ConfigFromEnv({ S3_BUCKET: 'files', S3_ACCESS_KEY_ID: 'id' }, 'acme')).toThrow(/set together/);
     expect(() => storedFileSizesFromEnv({ S3_MIN_FILE_MB: '1MB' })).toThrow(/megabytes/);
-    expect(() => storedFileSizesFromEnv({ S3_MAX_FILE_MB: '5000' })).toThrow(/At most/);
+    expect(storedFileSizesFromEnv({ S3_MAX_FILE_MB: '20480' }).maxBytes).toBe(20_480 * 1024 * 1024);
+    expect(() => storedFileSizesFromEnv({ S3_MAX_FILE_MB: '20481' })).toThrow(/At most 20480 MB/);
   });
 
   it('reads the sizes in megabytes, and names none for a default', () => {
@@ -231,5 +300,25 @@ describe('a stored file deleted permanently', () => {
     const file = await storage.keep(SPACE, bytes('kept'), null, true);
     await storage.purge(OTHER, file);
     expect((await storage.bytesOf(file)).toString()).toBe('kept');
+  });
+});
+
+describe('the first bytes of a file, against its name', () => {
+  const PNG_HEAD = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
+  const HTML = Buffer.from('<!DOCTYPE html><script>alert(1)</script>');
+
+  it('takes a file that starts as its kind does, and refuses one that does not', () => {
+    expect(contentFitsName('a.png', PNG_HEAD)).toBe(true);
+    expect(contentFitsName('a.png', HTML)).toBe(false);
+    expect(contentFitsName('cover.psd', Buffer.from('8BPS\u0000\u0001'))).toBe(true);
+    expect(contentFitsName('cover.psd', PNG_HEAD)).toBe(false);
+  });
+
+  it('takes anything named as text, and refuses only a page under any other name', () => {
+    expect(contentFitsName('page.md', HTML)).toBe(true);
+    expect(contentFitsName('data.bin', Buffer.from([1, 2, 3]))).toBe(true);
+    expect(contentFitsName('data.bin', HTML)).toBe(false);
+    // A name that is no key of the table answers as any other.
+    expect(contentFitsName('x.constructor', Buffer.from([1]))).toBe(true);
   });
 });
