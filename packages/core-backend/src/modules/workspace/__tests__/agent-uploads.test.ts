@@ -578,6 +578,14 @@ describe('request_file_upload', () => {
     expect(bucket!.uploads.size).toBe(0);
   });
 
+  it('refuses a path that is a folder, before any address', async () => {
+    const base = await start();
+    await mkdir(join(tempDir, KB_DIR, 'Pages/Box'), { recursive: true });
+    const res = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/Pages/Box`, size: 1, mode: 'overwrite' });
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ code: 'is_a_folder' });
+  });
+
   it('refuses a size that is not a whole number of bytes from 1', async () => {
     const base = await start();
     for (const size of [0, -1, 1.5, '10']) {

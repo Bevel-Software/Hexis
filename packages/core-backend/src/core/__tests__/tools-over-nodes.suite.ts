@@ -1159,7 +1159,7 @@ export const fileToolsOverNodes = (kind: SpaceUnderTest, setup: Setup = SPACES[k
 
     /** `request_file_upload` for `destination/filename`, every part, then `apply_file_upload`. */
     async function upload(filename: string, bytes: Buffer, destination: string): Promise<Answer> {
-      return p.admin.upload('main', `${destination}/${filename}`, bytes);
+      return p.admin.upload('main', `${destination}/${filename}`, bytes, 'overwrite', true);
     }
   });
 
@@ -1606,7 +1606,7 @@ export const fileToolsOverNodes = (kind: SpaceUnderTest, setup: Setup = SPACES[k
       ok(await wes.call('PUT', `${ws()}/file?${q('Uploads/Box/in.txt')}`, { content: 'in\n' }));
       const onFolder = await upload('Uploads/Box', BIN1);
       expect(onFolder.status, onFolder.bytes.toString()).toBe(409);
-      expect(JSON.parse(onFolder.bytes.toString())).toMatchObject({ kind: 'space-path-is-folder' });
+      expect(JSON.parse(onFolder.bytes.toString())).toMatchObject({ code: 'is_a_folder' });
       const big = await upload('Uploads/big.bin', Buffer.alloc(50 * 1024 * 1024 + 1, 1));
       expect(big.status).toBe(413);
       expect(await nodeAt('Uploads/big.bin')).toBeNull();

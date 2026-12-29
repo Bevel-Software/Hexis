@@ -4311,6 +4311,9 @@ export function registerWorkspaceTools(
     return { most: MAX_UPLOAD_BYTES, where: 'one file on this deployment, which has no object storage' };
   };
 
+  /** A file cannot land where a folder is. */
+  const isAFolder = (path: string): ToolError => new ToolError(`"${path}" is a folder; an upload lands a file.`, 409, { code: 'is_a_folder' });
+
   const megabytes = (bytes: number): string => Number((bytes / (1024 * 1024)).toFixed(2)).toLocaleString('en-US');
 
   /**
@@ -4340,7 +4343,9 @@ export function registerWorkspaceTools(
       // The path rules, the platform's rule files and the write hook, as the apply asks them again.
       await agentArchiveJudge(ctx, branch).entry(path, 'file');
       const fs = await ctx.getFilesystem(branch);
-      decideWrite(mode, path, (await kindOf(fs, path)) !== null);
+      const there = await kindOf(fs, path);
+      if (there === 'folder') throw isAFolder(ctx.spacePaths?.outward(path) ?? path);
+      decideWrite(mode, path, there !== null);
     }
     const bucket = zip ? null : await ctx.workspaceService.bucketPlaceAt(workspaceIdForBranch(branch), path, size);
     const { most, where } = uploadLimitAt(ctx, zip, bucket !== null);
@@ -4517,7 +4522,9 @@ export function registerWorkspaceTools(
             }
             if (obstacle?.kind === 'git-internals') throw new GitInternalsError();
             // An earlier entry of this same upload counts as existing, as it does in `write_files`.
-            const exists = kept.some((k) => k.path === write.path) || (await kindOf(fs, write.path)) !== null;
+            const there = await kindOf(fs, write.path);
+            if (there === 'folder') throw isAFolder(said(write.path));
+            const exists = kept.some((k) => k.path === write.path) || there !== null;
             entry.outcome = decideWrite(mode, write.path, exists);
             kept.push(write);
           } catch (err) {

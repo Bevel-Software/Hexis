@@ -243,9 +243,9 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       // An exclusive create over a file there is refused.
       expect((await p.call('PUT', file('KnowledgeBase/New.md'), { content: 'again', ifAbsent: true })).status).toBe(409);
 
-      // A folder, an upload into it, a rename, a delete.
+      // A folder, a file in it, a rename, a delete. (An upload takes the agent's three steps: `agent-uploads.test.ts`.)
       await p.ok('POST', `/workspace/${ws}/directory`, { path: `${KB}/KnowledgeBase/Folder` });
-      await p.upload(draft, `${KB}/KnowledgeBase/Folder/pic.bin`, Buffer.from([0, 1, 2, 255]));
+      await p.ok('PUT', file('KnowledgeBase/Folder/pic.bin'), { content: 'pic' });
       await p.ok('PATCH', `/workspace/${ws}/file`, { oldPath: `${KB}/KnowledgeBase/Old.md`, newPath: `${KB}/KnowledgeBase/Renamed.md` });
       expect(await read('KnowledgeBase/Old.md')).toBeNull();
       expect(await read('KnowledgeBase/Renamed.md')).toBe('# Old\n');
@@ -876,7 +876,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
   it(
     'branches a new draft from one with no checkout and unzips into it, all with no checkout made',
     async () => {
-      const p = await startPlatform();
+      const p = await startPlatform({ spaces: true });
       const draft = 'admin/more-writers';
       await p.tool('create_branch', { branch: 'main', name: draft });
       const ws = primaryWorkspaceId(draft);

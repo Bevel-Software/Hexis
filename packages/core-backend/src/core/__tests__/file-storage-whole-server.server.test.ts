@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { promisify } from 'node:util';
 import AdmZip from 'adm-zip';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -71,24 +71,24 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
     expect((await fileOf(p.admin, main, VIDEO)).equals(first)).toBe(true);
     await eventually('the address in git', async () => {
       const held = await inGit(`main:${VIDEO}`, 'show').catch(() => '');
-      return /^hexis-file:\/\/(?:[0-9a-f-]{36}\/){2}[0-9a-f-]{36}\?sha256=[0-9a-f]{64}&size=3002&version=v1\n$/.test(held);
+      return /^hexis-file:\/\/(?:[0-9a-f-]{36}\/){2}[0-9a-f-]{36}\?size=3002&version=v\d+\n$/.test(held);
     });
     expect((await fileOf(p.admin, main, VIDEO)).equals(first)).toBe(true);
     expect(ok(await p.admin.tool('file_stat', { branch: 'main', path: `${KB}/${VIDEO}` }))).toMatchObject({ size: 3002 });
   }, PG_TEST_TIMEOUT);
 
-  it('leaves a small one in git', async () => {
+  it('leaves a small text file in git, whatever its bytes', async () => {
     const small = Buffer.from([0, 1, 2, 3, 4, 5, 6, 7]);
-    await upload(p.admin, main, 'KnowledgeBase/Files/dot.bin', small);
+    await upload(p.admin, main, 'KnowledgeBase/Files/dot.txt', small);
     expect(bucket.keys()).toHaveLength(1);
-    await eventually('the file in git', async () => (await inGit('main:KnowledgeBase/Files/dot.bin', 'cat-file', '-s').catch(() => '')).trim() === '8');
-    expect((await fileOf(p.admin, main, 'KnowledgeBase/Files/dot.bin')).equals(small)).toBe(true);
+    await eventually('the file in git', async () => (await inGit('main:KnowledgeBase/Files/dot.txt', 'cat-file', '-s').catch(() => '')).trim() === '8');
+    expect((await fileOf(p.admin, main, 'KnowledgeBase/Files/dot.txt')).equals(small)).toBe(true);
   }, PG_TEST_TIMEOUT);
 
-  it('keeps a new save as a new version of the same object, and still reads the one before', async () => {
+  it('keeps an upload as an object of its own, under the file’s id, and still reads the one before', async () => {
     await upload(p.admin, main, VIDEO, second);
-    expect(bucket.keys()).toHaveLength(1);
-    expect(bucket.objects.get(bucket.keys()[0]!)).toHaveLength(2);
+    expect(bucket.keys()).toHaveLength(2);
+    expect(bucket.keys()[1]!.split('/')[1]).toBe(bucket.keys()[0]!.split('/')[1]);
     expect((await fileOf(p.admin, main, VIDEO)).equals(second)).toBe(true);
     let changes: Array<{ sha: string }> = [];
     await eventually('both saves in the history', async () => {
@@ -101,14 +101,16 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
   }, PG_TEST_TIMEOUT);
 
   it("answers a download of the file with the bucket's own link, and of a file in git with the server's", async () => {
-    const small = 'KnowledgeBase/Files/dot.bin';
+    const small = 'KnowledgeBase/Files/dot.txt';
     const answer = ok(await p.admin.tool('request_file_download', { branch: 'main', paths: [`${KB}/${VIDEO}`, `${KB}/${small}`] }));
     expect(answer.refused).toEqual([]);
     const [video, dot] = answer.files as Array<{ path: string; bytes: number; sha256: string; downloadUrl: string }>;
     // The file in the bucket: the bucket's link to the state the default branch has, with the file's own size and hash.
-    const key = bucket.keys()[0]!;
+    const key = bucket.keys()[1]!;
     const latest = bucket.objects.get(key)!.at(-1)!.version;
-    expect(video).toMatchObject({ path: `${KB}/${VIDEO}`, bytes: second.byteLength, sha256: createHash('sha256').update(second).digest('hex') });
+    // Hexis computes no hash of a file it keeps in the bucket.
+    expect(video).toMatchObject({ path: `${KB}/${VIDEO}`, bytes: second.byteLength });
+    expect(video).not.toHaveProperty('sha256');
     expect(video!.downloadUrl.startsWith(`${BUCKET_LINKS}${key}?version=${latest}&type=`)).toBe(true);
     // Answered as a download named as the file is.
     expect(video!.downloadUrl).toContain(`&as=${encodeURIComponent('attachment; filename="video.bin"')}`);
@@ -139,20 +141,20 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
     draftWs = ws;
     const third = large();
     await upload(p.admin, ws, VIDEO, third);
-    expect(bucket.keys()).toHaveLength(2);
+    expect(bucket.keys()).toHaveLength(3);
     expect((await fileOf(p.admin, ws, VIDEO)).equals(third)).toBe(true);
     // A download on the draft is linked to the draft's own object.
     const onDraft = ok(await p.admin.tool('request_file_download', { branch: draft, paths: [`${KB}/${VIDEO}`] }));
     const [linked] = onDraft.files as Array<{ bytes: number; downloadUrl: string }>;
     expect(linked!.bytes).toBe(third.byteLength);
-    expect(linked!.downloadUrl.startsWith(`${BUCKET_LINKS}${bucket.keys()[1]!}?`)).toBe(true);
+    expect(linked!.downloadUrl.startsWith(`${BUCKET_LINKS}${bucket.keys()[2]!}?`)).toBe(true);
     expect((await fileOf(p.admin, main, VIDEO)).equals(second)).toBe(true);
   }, PG_TEST_TIMEOUT);
 
   it('copies the file, not its address', async () => {
     const copy = 'KnowledgeBase/Files/copy.bin';
     ok(await p.admin.tool('copy_file', { branch: 'main', src: `${KB}/${VIDEO}`, dest: `${KB}/${copy}` }));
-    expect(bucket.keys()).toHaveLength(3);
+    expect(bucket.keys()).toHaveLength(4);
     expect((await fileOf(p.admin, main, copy)).equals(second)).toBe(true);
   }, PG_TEST_TIMEOUT);
 
@@ -166,19 +168,19 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
   it('says which files can be deleted permanently, and refuses that for one that is not in the bucket', async () => {
     const stored = async (path: string) => ok(await p.admin.call('GET', `${main}/file/in-object-storage?${at(path)}`)).inObjectStorage;
     expect(await stored('KnowledgeBase/Files/copy.bin')).toBe(true);
-    expect(await stored('KnowledgeBase/Files/dot.bin')).toBe(false);
-    const refused = await p.admin.tool('delete_file', { branch: 'main', path: `${KB}/KnowledgeBase/Files/dot.bin`, permanently: true });
+    expect(await stored('KnowledgeBase/Files/dot.txt')).toBe(false);
+    const refused = await p.admin.tool('delete_file', { branch: 'main', path: `${KB}/KnowledgeBase/Files/dot.txt`, permanently: true });
     expect(refused.status, JSON.stringify(refused.body)).toBe(400);
     expect(JSON.stringify(refused.body)).toContain('cannot be deleted permanently');
     // Nothing was deleted.
-    expect((await fileOf(p.admin, main, 'KnowledgeBase/Files/dot.bin')).byteLength).toBe(8);
+    expect((await fileOf(p.admin, main, 'KnowledgeBase/Files/dot.txt')).byteLength).toBe(8);
   }, PG_TEST_TIMEOUT);
 
   it('deletes a file permanently from the app: it leaves the bucket, and no other file does', async () => {
-    expect(bucket.keys()).toHaveLength(3);
+    expect(bucket.keys()).toHaveLength(4);
     const res = await p.admin.call('DELETE', `${main}/file?${at('KnowledgeBase/Files/copy.bin')}&permanently=true`);
     expect(ok(res)).toMatchObject({ status: 'deleted', permanently: true });
-    expect(bucket.keys()).toHaveLength(2);
+    expect(bucket.keys()).toHaveLength(3);
     expect((await fileOf(p.admin, main, VIDEO)).equals(second)).toBe(true);
   }, PG_TEST_TIMEOUT);
 
@@ -198,13 +200,13 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
     const zipped = await p.admin.raw('GET', `${draftWs}/folder/zip?download=1&${at('KnowledgeBase/Files')}`);
     expect(zipped.status, zipped.bytes.toString('utf-8').slice(0, 300)).toBe(200);
     const names = new AdmZip(zipped.bytes).getEntries().map((entry) => entry.entryName);
-    expect(names).toContain('Files/dot.bin');
+    expect(names).toContain('Files/dot.txt');
     expect(names).not.toContain('Files/video.bin');
     // The default branch lists what is left, and no longer the deleted file.
     const listed = JSON.stringify(ok(await p.admin.tool('list_files', { branch: 'main', path: `${KB}/KnowledgeBase/Files` })));
-    expect(listed).toContain('dot.bin');
+    expect(listed).toContain('dot.txt');
     expect(listed).not.toContain('video.bin');
-    expect((await fileOf(p.admin, main, 'KnowledgeBase/Files/dot.bin')).byteLength).toBe(8);
+    expect((await fileOf(p.admin, main, 'KnowledgeBase/Files/dot.txt')).byteLength).toBe(8);
   }, PG_TEST_TIMEOUT);
 
   it('keeps a file that is not text in a personal space, whatever its size', async () => {
@@ -236,11 +238,11 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
     expect(linked!.downloadUrl).toContain('&type=image%2Fpng&');
     // An agent copies it there: the copy is a file of its own in the bucket, and reads as the file.
     expect(ok(await gus.tool('copy_file', { branch: 'main', src: `${top}/logo.png`, dest: `${top}/logo-copy.png` }))).toMatchObject({ copied: true });
-    expect(bucket.keys().filter((key) => key.startsWith(`${space.id}/`))).toHaveLength(2);
+    expect(bucket.keys().filter((key) => key.startsWith(`${space.id}/`))).toHaveLength(3);
     expect((await fileOf(gus, ws, 'logo-copy.png')).equals(redrawn)).toBe(true);
     // And deletes the copy for good.
     expect(ok(await gus.tool('delete_file', { branch: 'main', path: `${top}/logo-copy.png`, permanently: true }))).toMatchObject({ deleted: true, permanently: true });
-    expect(bucket.keys().filter((key) => key.startsWith(`${space.id}/`))).toHaveLength(1);
+    expect(bucket.keys().filter((key) => key.startsWith(`${space.id}/`))).toHaveLength(2);
 
     // Text saved over it: the file it replaced is still in the history.
     ok(await gus.call('PUT', `${ws}/file?${at('logo.png')}`, { content: 'a note now\n' }));

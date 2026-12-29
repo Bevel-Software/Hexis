@@ -52,11 +52,11 @@ export interface Person {
   /** An app route under `/api` with this person's session, sending and answering raw bytes. */
   raw(method: string, url: string, body?: Buffer): Promise<{ status: number; bytes: Buffer }>;
   /**
-   * Upload `bytes` to `path` on `branch` as the app does (`mode`: `overwrite` unless given; a `.zip` kept as a file):
+   * Upload `bytes` to `path` on `branch` as the app does (`mode`: `overwrite` unless given; a `.zip` kept as a file unless `unzip`):
    * `request_file_upload`, every part to its address, `apply_file_upload`. Answers the apply, or the
    * refusal of the step that refused.
    */
-  upload(branch: string, path: string, bytes: Buffer, mode?: string): Promise<Answer>;
+  upload(branch: string, path: string, bytes: Buffer, mode?: string, unzip?: boolean): Promise<Answer>;
 }
 
 const answerOf = async (res: Response): Promise<Answer> => {
@@ -192,8 +192,8 @@ export async function startPersonalPlatform(opts: {
           }),
         ),
       tool: async (name, body) => tool(name, body),
-      upload: async (branch, path, bytes, mode = 'overwrite') => {
-        const requested = await tool('request_file_upload', { branch, path, size: bytes.byteLength, mode, unzip: false });
+      upload: async (branch, path, bytes, mode = 'overwrite', unzip = false) => {
+        const requested = await tool('request_file_upload', { branch, path, size: bytes.byteLength, mode, unzip });
         if (requested.status !== 200) return requested;
         const issued = requested.body as { token: string; partBytes: number; uploadUrl: string };
         const page = await fetch(`${baseUrl}${new URL(issued.uploadUrl).pathname}?from=1&count=1000`);
