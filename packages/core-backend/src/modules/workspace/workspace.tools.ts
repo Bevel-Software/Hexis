@@ -20,7 +20,7 @@ import { parseNodeAddress, type AddressableKinds } from '../nodes/index.js';
 import { createNodeAddressTools } from './node-address-tools.js';
 import { IN_GIT, createDatabaseSpaceTools, type SearchOnDraft } from './database-space-tools.js';
 import type { SpaceFiles } from '../space-files/index.js';
-import { notInObjectStorage } from '../file-storage/index.js';
+import { STORED_FILE_IN_MEMORY_MAX_BYTES, notInObjectStorage, type FileOnDisk } from '../file-storage/index.js';
 import { BranchNotFoundError, GitInternalsError, PushNeedsAgentResolutionError, VersionControlValidationError } from '../../shared/domain-errors.js';
 import { landingObstacle } from './landing-obstacle.js';
 // Leaf-level shared primitive (same exception `workspace.service.ts` already
@@ -586,6 +586,12 @@ const APPLY_ANSWER_CAP = 25;
 interface PlannedUploadPath {
   path: string;
   content?: Buffer;
+  /**
+   * The upload itself, still on disk, when it is too large to pass through
+   * memory: `content` is then empty until the path's lock is held, where the
+   * file goes from the disk to the object storage and its address is written.
+   */
+  from?: FileOnDisk;
   error?: string;
   message?: string;
   /**
@@ -634,6 +640,16 @@ function applySkipRefusal(step: ZipPlanSkip): { error: string; message: string }
   }
 }
 
+/** The refusal of a file too large for memory at a path where the object storage takes no file. */
+function tooLargeWithoutStorage(wsPath: string, bytes: number): ToolError {
+  return new ToolError(
+    `"${displayPath(wsPath)}" holds ${bytes} bytes. A file this large is kept in the object storage, which takes no file at this path: ` +
+      'the deployment has none set up, or the path is in no space.',
+    413,
+    { code: 'too_large' },
+  );
+}
+
 /**
  * Turn a stored upload into one planned path per file.
  *
@@ -644,6 +660,9 @@ function applySkipRefusal(step: ZipPlanSkip): { error: string; message: string }
  * reason a file can be skipped for too (see `applySkipRefusal`).
  */
 async function planUpload(upload: ClaimedUpload, destination: string): Promise<PlannedUploadPath[]> {
+  if (upload.kind !== 'zip' && upload.bytes > STORED_FILE_IN_MEMORY_MAX_BYTES) {
+    return [{ path: `${destination}/${upload.filename}`, content: Buffer.alloc(0), from: { path: upload.absolutePath, size: upload.bytes } }];
+  }
   const bytes = await nodeFs.readFile(upload.absolutePath);
   if (upload.kind !== 'zip') {
     return [{ path: `${destination}/${upload.filename}`, content: bytes }];
@@ -3071,15 +3090,20 @@ export function registerWorkspaceTools(
       // `kind` and `mime` come from that same reader too, so stat never calls
       // a file binary that read_file returns as text.
       const reader = readers.readerFor(p);
-      const bytes = needsContent(reader)
-        ? await orNotFound(p, async () => asBytes(await fs.readFile(p)))
-        : undefined;
+      // A file too large to hold in memory is not read to be judged: it is no
+      // text a write tool could take, which one byte that is not text says.
+      const tooLargeToRead = typeof stat.size === 'number' && stat.size > STORED_FILE_IN_MEMORY_MAX_BYTES;
+      const bytes = !needsContent(reader)
+        ? undefined
+        : tooLargeToRead
+          ? Buffer.from([0])
+          : await orNotFound(p, async () => asBytes(await fs.readFile(p)));
       // A document whose extraction failed answers that failure's notice here
       // too, from what the cache remembers — never by extracting, so stat
       // stays as cheap as it was. The notice quotes the parser, so only a
       // caller who may read the file hears it.
       const type = fileTypeOf(reader, p, bytes);
-      if (reader instanceof DocumentReader && verdicts.read) {
+      if (reader instanceof DocumentReader && verdicts.read && !tooLargeToRead) {
         const remembered = await reader.cachedRead(await orNotFound(p, async () => asBytes(await fs.readFile(p))), p);
         if (remembered?.kind === 'refusal') return { ...out, ...type, unreadable: remembered.message };
       }
@@ -4390,6 +4414,10 @@ export function registerWorkspaceTools(
       const judge = agentArchiveJudge(ctx, branch);
 
       const writes: { path: string; content: Buffer }[] = [];
+      /** The write of a file that is still on disk (`PlannedUploadPath.from`). */
+      const fromDisk = new Map<{ path: string; content: Buffer }, FileOnDisk>();
+      /** For each file the object storage kept from disk: what ends its hand-off, said whether the write landed. */
+      const settles: Array<(landed: boolean) => Promise<void>> = [];
       const outcomes: Record<string, unknown>[] = [];
       /** The `files` entry of each write handed to the batch, so a verdict under the lock can revise it. */
       const entryOf = new Map<{ path: string; content: Buffer }, Record<string, unknown>>();
@@ -4424,6 +4452,7 @@ export function registerWorkspaceTools(
           const write = { path: wsPathOf, content: item.content };
           writes.push(write);
           entryOf.set(write, entry);
+          if (item.from) fromDisk.set(write, item.from);
         } catch (err) {
           if (err instanceof ArchiveRefusedError) throw err;
           refuse(entry, wsPathOf, err);
@@ -4464,8 +4493,18 @@ export function registerWorkspaceTools(
             // mistake the commit would otherwise hide.
             const exists =
               kept.some((k) => k.path === write.path) || (await kindOf(fs, write.path)) !== null;
-            entry.outcome = decideWrite(mode, write.path, exists);
-            kept.push(write);
+            const outcome = decideWrite(mode, write.path, exists);
+            // Only now, with the lock held and every gate passed, does a file
+            // too large for memory leave the disk: the object storage keeps
+            // it, and what is written at the path is its address.
+            const from = fromDisk.get(write);
+            const held = from ? await ctx.workspaceService.keepFileFor(workspaceIdForBranch(branch), write.path, from) : null;
+            if (from && !held) throw tooLargeWithoutStorage(write.path, from.size);
+            if (held) settles.push(held.settle);
+            const landing = held ? { path: write.path, content: held.content } : write;
+            if (held) entryOf.set(landing, entry);
+            entry.outcome = outcome;
+            kept.push(landing);
           } catch (err) {
             refuse(entry, write.path, err);
           }
@@ -4496,19 +4535,27 @@ export function registerWorkspaceTools(
         // recheck and the commit both, and in the same order the delete takes
         // its own (the folder's turn first, then each path's lock), which is
         // what keeps two callers from waiting on each other's half.
+        let landed = false;
         try {
           await ctx.workspaceService.withFolderTurn(workspaceIdForBranch(branch), destination, async () => {
             await batching.writeFiles(writes, `Apply upload of ${writes.length} file(s)`, [], recheck, refusedAtLock);
           });
+          landed = true;
         } catch (err) {
           // The commit landed and only its push needs resolution, as
           // `unzipFile` treats it: the upload is landed, so its token is spent
           // as a landed apply's is, and the caller is told why sharing waits.
           if (err instanceof PushNeedsAgentResolutionError) {
+            landed = true;
             spent = true;
             await uploads.consume(token);
           }
           throw err;
+        } finally {
+          // A file kept from disk whose write did not land is named by nothing: its object goes.
+          for (const settle of settles) {
+            await settle(landed).catch((err: unknown) => log.warn('a file kept for an upload could not be settled:', { err }));
+          }
         }
       }
       // The token is spent once an ANSWER exists, even an answer in which

@@ -63,6 +63,12 @@ export interface DraftWriteDeps {
    * address, moved here from that path by the same change.
    */
   readonly stored?: (workspaceId: string, repositoryPath: string, bytes: Buffer, before: Buffer | null, movedFrom?: string) => Promise<Buffer>;
+  /**
+   * Whether `bytes` are the address of a file the file storage kept from disk
+   * for a write at this path that is not over yet (`FileStorage.keepFile`):
+   * then the address is the file, and is saved as it is.
+   */
+  readonly placing?: (workspaceId: string, repositoryPath: string, bytes: Buffer) => boolean;
 }
 
 /** The one draft a writer writes to. */
@@ -278,6 +284,7 @@ export class DraftWriter {
       // A move: `stored` says what the file is at its new place (one of that space, when it changes space).
       const from = changes.find((other) => other.bytes === null && other.before?.equals(bytes));
       if (from) return this.deps.stored ? this.deps.stored(this.place.workspaceId, key, bytes, before, this.keyOf(from.abs, from.abs)) : bytes;
+      if (this.deps.placing?.(this.place.workspaceId, key, bytes)) return bytes;
       throw new StoredFileError(`"${key}" would hold the address of a stored file, which only Hexis writes. Copy the file itself.`, 400, 'stored-file-address');
     }
     return this.deps.stored ? this.deps.stored(this.place.workspaceId, key, bytes, before) : bytes;

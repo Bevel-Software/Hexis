@@ -72,7 +72,7 @@ export class StoreLockingFilesystem extends LockingFilesystem {
     super({ basePath: workspaceDir, contained: true }, lock);
     this.writer = new DraftWriter(
       { workspaceId: lock.workspaceId, branch: lock.branch, repoDir: opts.repoDir, read: opts.read },
-      { store: opts.store, saves: opts.saves, review: opts.review, stored: opts.stored },
+      { store: opts.store, saves: opts.saves, review: opts.review, stored: opts.stored, placing: opts.placing },
       // An agent's filesystem, unless its maker says a person writes through it (the app's archive landing).
       opts.by ?? 'agent',
     );

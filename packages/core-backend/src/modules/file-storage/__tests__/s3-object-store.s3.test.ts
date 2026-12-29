@@ -1,8 +1,11 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { CreateBucketCommand, ListBucketsCommand, PutBucketVersioningCommand, S3Client } from '@aws-sdk/client-s3';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { eventually } from '../../../__tests__/eventually.js';
-import { FileStorage, S3ObjectStore, s3ConfigFromEnv, type S3Config } from '../index.js';
+import { FileStorage, OBJECT_PART_MIN_BYTES, S3ObjectStore, s3ConfigFromEnv, type S3Config } from '../index.js';
 
 /**
  * The file storage against a real server that speaks S3 and is not AWS, as
@@ -52,6 +55,62 @@ describe.skipIf(!ENDPOINT)('a bucket of a server that speaks S3', () => {
     expect((await store.get('space/a', null))!.equals(bytes)).toBe(true);
     expect((await store.get('space/a', null, 16))!.equals(bytes.subarray(0, 16))).toBe(true);
     expect((await store.get('space/a', null, 50_000))!.equals(bytes)).toBe(true);
+  });
+
+  it('puts a file from disk in parts, and the object is the file', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'hexis-parts-'));
+    try {
+      // Two whole parts and a short last one, at the smallest part S3 takes.
+      const content = randomBytes(2 * OBJECT_PART_MIN_BYTES + 1234);
+      const path = join(dir, 'file');
+      await writeFile(path, content);
+      const store = new S3ObjectStore(configOf(plain), OBJECT_PART_MIN_BYTES);
+      expect(await store.putFile('space/parts', path, content.byteLength)).toEqual({ version: null });
+      expect((await store.get('space/parts', null))!.equals(content)).toBe(true);
+      // One that fits a single part is put as any object is.
+      await writeFile(path, content.subarray(0, 100));
+      await store.putFile('space/one-part', path, 100);
+      expect((await store.get('space/one-part', null))!.equals(content.subarray(0, 100))).toBe(true);
+      // In a bucket that keeps versions the finished file is one version.
+      const versions = new S3ObjectStore(configOf(versioned), OBJECT_PART_MIN_BYTES);
+      await writeFile(path, content);
+      const { version } = await versions.putFile('space/parts', path, content.byteLength);
+      expect(version).toEqual(expect.any(String));
+      expect((await versions.get('space/parts', version))!.equals(content)).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('puts nothing when a file sent in parts is not the size it was measured at', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'hexis-parts-'));
+    try {
+      const content = randomBytes(OBJECT_PART_MIN_BYTES + 10);
+      const path = join(dir, 'file');
+      await writeFile(path, content);
+      const store = new S3ObjectStore(configOf(plain), OBJECT_PART_MIN_BYTES);
+      await expect(store.putFile('space/short', path, content.byteLength + 5)).rejects.toThrow(/no longer holds/);
+      await expect(store.putFile('space/long', path, content.byteLength - 5)).rejects.toThrow(/no longer holds/);
+      expect(await store.get('space/short', null)).toBeNull();
+      expect(await store.get('space/long', null)).toBeNull();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('the file storage keeps a file from disk with the hash and size of its bytes', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'hexis-parts-'));
+    try {
+      const content = randomBytes(OBJECT_PART_MIN_BYTES + 77);
+      const path = join(dir, 'file');
+      await writeFile(path, content);
+      const storage = new FileStorage(new S3ObjectStore(configOf(plain), OBJECT_PART_MIN_BYTES));
+      const kept = await storage.keepFile('space-from-disk', { path, size: content.byteLength }, null, true);
+      expect(kept).toMatchObject({ sha256: createHash('sha256').update(content).digest('hex'), size: content.byteLength, version: null });
+      expect((await storage.bytesOf(kept)).equals(content)).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('answers null for an object that is not there, and removes one', async () => {

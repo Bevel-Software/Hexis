@@ -1772,6 +1772,29 @@ async function buildCoreServices(
         if (spaceId === null) return bytes;
         return Buffer.from(storedFileText(await fileStorage.keep(spaceId, bytes, storedFileOf(before), false)), 'utf-8');
       };
+  /** Whether `bytes` are the address of a file kept from disk for a write at this path that is not over yet. */
+  const placingStoredFile = (workspaceId: string, repositoryPath: string, bytes: Buffer): boolean => {
+    const fileStorage = fileStorageNow();
+    const file = fileStorage?.placing(bytes) ?? null;
+    const spaceId = spaceIdAt(workspaceId, repositoryPath);
+    return file !== null && spaceId !== null && fileStorage!.isOf(spaceId, file);
+  };
+  workspaceService.keepStoredFilesWith({
+    keepFile: async (workspaceId, repositoryPath, from, replaces) => {
+      const fileStorage = fileStorageNow();
+      const spaceId = spaceIdAt(workspaceId, repositoryPath);
+      if (!fileStorage || spaceId === null) return null;
+      return fileStorage.keepFile(spaceId, from, replaces, kb.isDefaultBranch(branchForWorkspaceId(workspaceId)));
+    },
+    settle: (file) => fileStorageNow()?.settle(file),
+    forget: async (workspaceId, repositoryPath, file, replaced) => {
+      const fileStorage = fileStorageNow();
+      const spaceId = spaceIdAt(workspaceId, repositoryPath);
+      if (!fileStorage || spaceId === null) return;
+      if (replaced === null) await fileStorage.purge(spaceId, file);
+      else await fileStorage.forget(spaceId, file);
+    },
+  });
   // As the setup screen asks of the first repository's address, and never a host inside the deployment's own network.
   const spaceAddressProblem = (url: string): string | null => {
     const problem = validateHttpsRemote(url);
@@ -3177,6 +3200,7 @@ async function buildCoreServices(
           read: place.read,
           review: draftReview,
           stored: storedForDraft,
+          placing: placingStoredFile,
           by,
         });
       }
@@ -3428,7 +3452,7 @@ async function buildCoreServices(
   // And searched there: the default branch's folder, with the files the draft reads differently kept beside the repository, outside the workspaces root.
   workspaceService.searchDraftsIn(new DraftSearchFolders(path.join(config.backupsRoot, '.draft-search')));
   // A person's writes to a draft with no checkout (the app's routes) are saves too, as the agent's are.
-  workspaceService.writeDraftsToStoreWith({ store: draftStoreOf, saves: draftSaves, review: draftReview, stored: storedForDraft });
+  workspaceService.writeDraftsToStoreWith({ store: draftStoreOf, saves: draftSaves, review: draftReview, stored: storedForDraft, placing: placingStoredFile });
   workspaceService.bundleSavesBeforeCheckoutWith(async (workspaceId, branch) => {
     // A checkout reads no save: every one becomes a commit now (`settle`).
     await draftBundler.bundle(workspaceId, branch, { settle: true });

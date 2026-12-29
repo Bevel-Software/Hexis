@@ -6,6 +6,7 @@ import { logger } from '../../shared/logging.js';
 import type { IKeyedLock, ISharedState, ISharedStore, JobDeclaration, StoreDeclaration } from '../../contracts/state/index.js';
 import { LOCKS } from '../../contracts/locks.js';
 import { WorkspaceMutex } from '../kb-fs/index.js';
+import { STORED_FILE_IN_MEMORY_MAX_BYTES } from '../file-storage/index.js';
 import { MAX_UPLOAD_BYTES } from './upload-limits.js';
 import { accountsGone } from './gone-accounts.js';
 
@@ -113,7 +114,7 @@ export interface ReceivedUpload {
   /** The name the sender gave the file. For a single file, the name it lands under. */
   filename: string;
   bytes: number;
-  /** `zip` when the name ends in `.zip` and the bytes parse as an archive. */
+  /** `zip` when the name ends in `.zip` and the bytes parse as an archive. An archive too large to open in memory is a `file`. */
   kind: 'file' | 'zip';
   /** Present for a zip: how many members the archive holds. */
   entries?: number;
@@ -438,7 +439,8 @@ export class AgentUploadStore {
       }
       if (bytes === 0) throw new UploadTokenError(EMPTY_UPLOAD, 400);
       received.bytes = bytes;
-      if (filename.toLowerCase().endsWith('.zip')) {
+      // An archive is opened in memory. One too large for that lands as the one file it is.
+      if (filename.toLowerCase().endsWith('.zip') && bytes <= STORED_FILE_IN_MEMORY_MAX_BYTES) {
         try {
           received.entries = new AdmZip(stored).getEntries().length;
         } catch (err) {

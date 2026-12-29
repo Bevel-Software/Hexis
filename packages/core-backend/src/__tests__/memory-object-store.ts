@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import type { ObjectStore } from '../modules/file-storage/index.js';
 
 /**
@@ -33,6 +34,12 @@ export class MemoryObjectStore implements ObjectStore {
     this.objects.set(key, this.keepsVersions ? [...(this.objects.get(key) ?? []), kept] : [kept]);
     this.removed.delete(key);
     return { version };
+  }
+
+  async putFile(key: string, path: string, size: number): Promise<{ version: string | null }> {
+    const bytes = await readFile(path);
+    if (bytes.byteLength !== size) throw new Error(`The file at ${path} no longer holds the ${size} bytes it was measured at.`);
+    return this.put(key, bytes);
   }
 
   async get(key: string, version: string | null, first?: number): Promise<Buffer | null> {

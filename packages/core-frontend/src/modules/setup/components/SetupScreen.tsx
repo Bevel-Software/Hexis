@@ -184,7 +184,7 @@ const FIELDS: Record<
   },
   objectStorageMaxFileMb: {
     label: 'Largest file (MB)',
-    help: 'The most one file kept in the object storage may be, in megabytes. It is also the most one upload may be. A file is held in memory while it is saved, so keep this well below the server’s memory.',
+    help: 'The most one file kept in the object storage may be, in megabytes. It is also the most one upload may be. A file up to 2,048 MB is held in memory while it is saved. A larger one is written to the server’s disk first, so the server needs that much free disk.',
     placeholder: '100',
   },
   objectStorageMinFileMb: {

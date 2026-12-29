@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import type { ObjectLinkAnswer, ObjectStore } from './object-store.contract.js';
-import { StoredFileError, storedFileOf, type StoredFile } from './stored-file.js';
+import { STORED_FILE_ADDRESS_MAX_BYTES, StoredFileError, storedFileOf, storedFileText, type StoredFile } from './stored-file.js';
 
 /** A file that is not text goes to the file storage from this size on, in a space kept in a repository. */
 export const DEFAULT_STORED_FILE_MIN_BYTES = 1024 * 1024;
@@ -29,7 +30,24 @@ export const DEFAULT_STORED_FILE_MAX_BYTES = 100 * 1024 * 1024;
  * object of the default branch would make that one the bucket's latest
  * version while the default branch still shows the one before it.
  */
+/**
+ * The largest stored file that is read whole into memory. A larger one is
+ * kept from a file on disk (`keepFile`) and read through a link of the bucket
+ * or from its start, never whole.
+ */
+export const STORED_FILE_IN_MEMORY_MAX_BYTES = 2048 * 1024 * 1024;
+
+/** A file on this server's disk, and the bytes it holds. */
+export interface FileOnDisk {
+  readonly path: string;
+  readonly size: number;
+}
+
 export class FileStorage {
+  /** The addresses of the files `keepFile` kept that no write has placed yet. */
+  // eslint-disable-next-line bevel/no-worker-local-state -- from a keep from disk to the write of its address, which one tool call makes on this worker
+  private readonly unplaced = new Set<string>();
+
   constructor(
     private readonly store: ObjectStore,
     private readonly minBytes: number = DEFAULT_STORED_FILE_MIN_BYTES,
@@ -56,6 +74,43 @@ export class FileStorage {
     const key = sameObject ? replaces.key : `${spaceId}/${fileId}/${randomUUID()}`;
     const { version } = await this.store.put(key, bytes);
     return { key, version, sha256, size: bytes.byteLength };
+  }
+
+  /**
+   * `keep`, of a file on this server's disk: it is hashed and sent a piece at
+   * a time, so it may be larger than memory. What is answered is not in any
+   * file yet. Until `settle`, a write of its address is a write of the file
+   * itself (`placing`): the one case in which an address is written from
+   * outside, since nobody else has seen it.
+   */
+  async keepFile(spaceId: string, from: FileOnDisk, replaces: StoredFile | null, onDefaultBranch: boolean): Promise<StoredFile> {
+    const hash = createHash('sha256');
+    for await (const piece of createReadStream(from.path)) hash.update(piece as Buffer);
+    const sha256 = hash.digest('hex');
+    let file: StoredFile;
+    if (replaces && replaces.sha256 === sha256 && replaces.size === from.size && this.isOf(spaceId, replaces)) file = replaces;
+    else {
+      const sameObject = onDefaultBranch && replaces !== null && replaces.version !== null && this.isOf(spaceId, replaces);
+      const fileId = (replaces && this.isOf(spaceId, replaces) ? fileIdOf(replaces) : null) ?? randomUUID();
+      const key = sameObject ? replaces.key : `${spaceId}/${fileId}/${randomUUID()}`;
+      const { version } = await this.store.putFile(key, from.path, from.size);
+      file = { key, version, sha256, size: from.size };
+    }
+    this.unplaced.add(storedFileText(file));
+    return file;
+  }
+
+  /** The file `bytes` are the address of, when `keepFile` kept it and it is not settled; else null. */
+  placing(bytes: Uint8Array): StoredFile | null {
+    // No address is long: bytes that are a whole file are never turned into text to find that out.
+    if (this.unplaced.size === 0 || bytes.byteLength > STORED_FILE_ADDRESS_MAX_BYTES) return null;
+    const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf-8');
+    return this.unplaced.has(text) ? storedFileOf(text) : null;
+  }
+
+  /** The write `keepFile` kept `file` for is over, landed or not: its address is no longer written from outside. */
+  settle(file: StoredFile): void {
+    this.unplaced.delete(storedFileText(file));
   }
 
   /**
@@ -100,6 +155,7 @@ export class FileStorage {
 
   /** The file's bytes; `first`: at most that many from its start. */
   async bytesOf(file: StoredFile, first?: number): Promise<Buffer> {
+    if (first === undefined && file.size > STORED_FILE_IN_MEMORY_MAX_BYTES) throw storedFileTooLarge(file.size);
     const bytes = await this.store.get(file.key, file.version, first);
     if (bytes === null) throw storedFileGone();
     return bytes;
@@ -139,6 +195,13 @@ export const notInObjectStorage = (path: string): string =>
 export const storedFileGone = (): StoredFileError =>
   new StoredFileError('This file is no longer available: it is no longer kept in the object storage.', 410, 'stored-file-gone');
 
+export const storedFileTooLarge = (size: number): StoredFileError =>
+  new StoredFileError(
+    `This file holds ${Number((size / (1024 * 1024 * 1024)).toFixed(2))} GB, more than is read in one piece. Download it: a download comes from the object storage itself.`,
+    413,
+    'stored-file-too-large',
+  );
+
 export const fileStorageNotSetUp = (): StoredFileError =>
   new StoredFileError(
     'This file is not available: it is kept in an object storage, and this deployment has none set up any more. An admin sets one under Deployment, Object storage.',
@@ -162,6 +225,26 @@ export interface StoredFileReads {
   linkTo(file: StoredFile, as: (head: Buffer) => ObjectLinkAnswer, seconds: number): Promise<string | null>;
   /** `FileStorage.linkBase`, of the deployment's file storage as it is set now; null with none. */
   linkBase(): Promise<string | null>;
+}
+
+/** What keeps a file on this server's disk as the file a path of a branch is about to hold. */
+export interface StoredFileKeeps {
+  /**
+   * `FileStorage.keepFile`, in the space `repositoryPath` is in and in place
+   * of `replaces`. Null when the deployment has no file storage, or the path
+   * is in no space: then nothing is kept.
+   */
+  keepFile(workspaceId: string, repositoryPath: string, from: FileOnDisk, replaces: StoredFile | null): Promise<StoredFile | null>;
+  /** `FileStorage.settle`: the write `file` was kept for is over. */
+  settle(file: StoredFile): void;
+  /**
+   * No write placed `file`, so nothing names it: it leaves the bucket.
+   * `replaced` is what `keepFile` was given. With none the file has an id of
+   * its own and goes for good (`FileStorage.purge`), also from a bucket that
+   * keeps versions. With one it is a state of an existing file, and goes as
+   * `FileStorage.forget` removes a state.
+   */
+  forget(workspaceId: string, repositoryPath: string, file: StoredFile, replaced: StoredFile | null): Promise<void>;
 }
 
 /** The stored file an address stands for, when `bytes` are one a reader in `spaceId` follows. */

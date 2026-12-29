@@ -4,7 +4,7 @@ import { FOLDER_PLACEHOLDER, isFolderPlaceholder, setFrontmatterField } from '@b
 import type { ChangeAuthor, ChangeQueueItem, IChangeQueue } from '../change-queue/index.js';
 import { gitBlobIdOf } from '../../shared/git-blob-id.js';
 import type { DbExecutor } from '../database/index.js';
-import { storedFileAddress, storedFileOf, storedFileText, type FileStorage } from '../file-storage/index.js';
+import { storedFileAddress, storedFileOf, storedFileText, type FileStorage, type StoredFile } from '../file-storage/index.js';
 import { FOLDER_NODE_KIND, fileNodeInput, withItsId } from '../node-projection/index.js';
 import {
   NodeRefusedError,
@@ -325,6 +325,14 @@ export class SpaceFiles {
    * the database (D52), and above the size limit (D51).
    */
   async writeBytes(spaceId: string, path: string, bytes: Uint8Array, by: string | null, as?: ChangeBy): Promise<SpaceFileWrite> {
+    // A file the file storage kept from disk for this write (`FileStorage.keepFile`): its address is the file.
+    const placed = this.deps.storage?.placing(bytes) ?? null;
+    if (placed && this.deps.storage!.isOf(spaceId, placed)) {
+      assertNodePath(path);
+      const now = await this.at(spaceId, path);
+      if (now?.kind === FOLDER_NODE_KIND) refuse(`"${path}" is a folder.`, 'space-path-is-folder', 409);
+      return this.placeStored(this.deps.storage!, spaceId, path, placed, now, by, this.keptIn(spaceId, as));
+    }
     const text = asText(bytes);
     if (text !== null) return this.write(spaceId, path, text, by, as);
     assertNodePath(path);
@@ -378,6 +386,19 @@ export class SpaceFiles {
     if (now?.kind === FOLDER_NODE_KIND) refuse(`"${path}" is a folder.`, 'space-path-is-folder', 409);
     // Before the transaction: the bytes are in the bucket before anything names them.
     const file = await storage.keep(spaceId, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), storedFileOf(now?.storageUrl), true);
+    return this.placeStored(storage, spaceId, path, file, now, by, kept);
+  }
+
+  /** The node at `path` names `file`, which the bucket holds already. `now`: the node as it was when the file was kept. */
+  private async placeStored(
+    storage: FileStorage,
+    spaceId: string,
+    path: string,
+    file: StoredFile,
+    now: NodeRecord | null,
+    by: string | null,
+    kept: { at: SpaceRepository; as: ChangeBy } | null,
+  ): Promise<SpaceFileWrite> {
     const address = storedFileAddress(file);
     const line = storedFileText(file);
     // Whether the bytes were put now. Not put: they are the ones the file held when this write began.

@@ -59,9 +59,13 @@ import { StoreTree, type StoreObjects } from './startup/store-tree.js';
 import { StoreWorkspaceView } from './store-workspace-view.js';
 import {
   STORED_FILE_ADDRESS_MAX_BYTES,
+  STORED_FILE_IN_MEMORY_MAX_BYTES,
   StoredFileError,
+  storedFileText,
+  type FileOnDisk,
   type ObjectLinkAnswer,
   type StoredFile,
+  type StoredFileKeeps,
   type StoredFileReads,
 } from '../file-storage/index.js';
 import { DefaultBranchTree, type WalkedSpace } from './default-branch-tree.js';
@@ -1318,6 +1322,66 @@ export class WorkspaceService implements IWorkspaceService {
     this.storedFiles = reads;
   }
 
+  private storedFileKeeps: StoredFileKeeps | null = null;
+
+  /** With this set, a file on this server's disk can be kept in the file storage as what a path holds (`keepFileFor`). */
+  keepStoredFilesWith(keeps: StoredFileKeeps): void {
+    this.storedFileKeeps = keeps;
+  }
+
+  /**
+   * Keep the file on this server's disk in the file storage, as what `wsPath`
+   * is about to hold: a file too large to pass through memory lands this way.
+   * Asked with the path's lock held. Answers the bytes to write at the path
+   * (the file's address, which a write accepts until `settle`) and `settle`,
+   * to call once that write is over, landed or not. Null when the file
+   * storage takes no file at that path: none is set up, or the path is in no
+   * space.
+   */
+  async keepFileFor(
+    workspaceId: string,
+    wsPath: string,
+    from: FileOnDisk,
+  ): Promise<{ content: Buffer; settle(landed: boolean): Promise<void> } | null> {
+    const keeps = this.storedFileKeeps;
+    const rel = wsPath.replace(/^\/+/, '');
+    if (!keeps || !rel.startsWith(`${this.kbDirName}/`)) return null;
+    const repositoryPath = rel.slice(this.kbDirName.length + 1);
+    // The file the path holds now keeps its id, so every state of one file is removed together.
+    const replaces = await this.storedFileNow(workspaceId, wsPath).catch((err: unknown) => {
+      if (isAbsence(err) || err instanceof PathNotFoundError) return null;
+      throw err;
+    });
+    const file = await keeps.keepFile(workspaceId, repositoryPath, from, replaces);
+    if (file === null) return null;
+    return {
+      content: Buffer.from(storedFileText(file), 'utf-8'),
+      settle: async (landed) => {
+        keeps.settle(file);
+        // Nothing names it, unless it is the object the path held before.
+        if (!landed && file.key !== replaces?.key) await keeps.forget(workspaceId, repositoryPath, file, replaces);
+      },
+    };
+  }
+
+  /** The stored file `wsPath` holds now, when the object storage keeps the file there; null for any other file. */
+  private async storedFileNow(workspaceId: string, wsPath: string): Promise<StoredFile | null> {
+    const stored = this.storedFiles;
+    if (!stored) return null;
+    // A space's default branch: the node says whether the file is a stored one. Git's working copy
+    // is not asked: a file just written is in its node before the working copy has it.
+    const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
+    if (inNodes) return this.defaultContent!.stored(inNodes);
+    const at = await this.readLocated(workspaceId, wsPath);
+    await this.guardRead(at);
+    const rel = at.relativePath.split(path.sep).join('/');
+    if (!rel.startsWith(`${this.kbDirName}/`)) return null;
+    // No address is longer than this, so a file that is none is never read whole to find that out.
+    const n = STORED_FILE_ADDRESS_MAX_BYTES + 1;
+    const kept = at.view ? await at.view.keptHead(at.absolutePath, n) : await headOnDisk(at.absolutePath, n);
+    return stored.fileAt(workspaceId, rel.slice(this.kbDirName.length + 1), kept);
+  }
+
   /** What bytes read from a checkout at `relativePath` (from the workspace folder) stand for. */
   private async fromCheckout(workspaceId: string, relativePath: string, bytes: Buffer, first?: number): Promise<Buffer> {
     const rel = relativePath.split(path.sep).join('/');
@@ -1332,9 +1396,14 @@ export class WorkspaceService implements IWorkspaceService {
     this.uploadLimit = limit;
   }
 
-  /** The most one uploaded file may be, in bytes, as it is now. */
+  /**
+   * The most one file uploaded through the app's own upload may be, in bytes,
+   * as it is now. That upload holds the file in memory, so it takes none
+   * above what is read into memory, whatever the object storage's limit is:
+   * a larger file comes through an upload token, which keeps it on disk.
+   */
   maxUploadBytes(): number {
-    return this.uploadLimit();
+    return Math.min(this.uploadLimit(), STORED_FILE_IN_MEMORY_MAX_BYTES);
   }
 
   setWorkspaceClonedListener(listener: (workspaceId: string) => void): void {
@@ -2763,21 +2832,7 @@ export class WorkspaceService implements IWorkspaceService {
   ): Promise<{ url: string; bytes: number; sha256: string } | null> {
     const stored = this.storedFiles;
     if (!stored) return null;
-    let file: StoredFile | null = null;
-    // A space's default branch: the node says whether the file is a stored one. Git's working copy
-    // is not asked: a file just written is in its node before the working copy has it.
-    const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
-    if (inNodes) file = await this.defaultContent!.stored(inNodes);
-    else {
-      const at = await this.readLocated(workspaceId, wsPath);
-      await this.guardRead(at);
-      const rel = at.relativePath.split(path.sep).join('/');
-      if (!rel.startsWith(`${this.kbDirName}/`)) return null;
-      // No address is longer than this, so a file that is none is never read whole to find that out.
-      const n = STORED_FILE_ADDRESS_MAX_BYTES + 1;
-      const kept = at.view ? await at.view.keptHead(at.absolutePath, n) : await headOnDisk(at.absolutePath, n);
-      file = stored.fileAt(workspaceId, rel.slice(this.kbDirName.length + 1), kept);
-    }
+    const file = await this.storedFileNow(workspaceId, wsPath);
     if (file === null) return null;
     const url = await stored.linkTo(file, as, seconds);
     return url === null ? null : { url, bytes: file.size, sha256: file.sha256 };

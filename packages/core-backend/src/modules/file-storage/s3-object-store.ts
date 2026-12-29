@@ -1,11 +1,16 @@
 import { randomUUID } from 'node:crypto';
+import { open } from 'node:fs/promises';
 import {
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
+  CreateMultipartUploadCommand,
   DeleteObjectCommand,
   GetObjectCommand,
   ListObjectVersionsCommand,
   ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
+  UploadPartCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type { ObjectLinkAnswer, ObjectStore } from './object-store.contract.js';
@@ -55,8 +60,12 @@ export function s3ConfigFromEnv(env: Record<string, string | undefined>, folder:
   };
 }
 
-/** The most megabytes a size setting may name: a file is held in memory while it is saved and read. */
-export const STORED_FILE_SIZE_SETTING_MAX_MB = 2048;
+/**
+ * The most megabytes a size setting may name: 50 GB. A file above 2048 MB is
+ * never held in memory: it is uploaded to this server's disk and sent to the
+ * bucket from there a piece at a time (`FileStorage.keepFile`).
+ */
+export const STORED_FILE_SIZE_SETTING_MAX_MB = 51_200;
 
 /** What is wrong with a size typed in megabytes (`0.5`, `100`), or null. */
 export function megabytesProblem(raw: string): string | null {
@@ -103,10 +112,29 @@ const isNotOffered = (err: unknown): boolean => {
  * bucket keeps versions is read from what a put answers, so nothing is asked
  * that a service may not have. Only a permanent removal (`purge`) lists.
  */
+/** The version a put answered: a bucket whose versions were switched off again answers the word `null`. */
+const versionOf = (version: string | undefined): string | null => (version === undefined || version === '' || version === 'null' ? null : version);
+
+/** The size of one piece of a file sent in parts: S3 takes no piece but the last under 5 MiB. */
+export const OBJECT_PART_MIN_BYTES = 5 * 1024 * 1024;
+const OBJECT_PART_BYTES = 32 * 1024 * 1024;
+/** S3 takes at most this many parts of one object. */
+const OBJECT_PARTS_MOST = 10_000;
+
+/** The piece size a file of `size` bytes is sent in: `wanted`, or larger when the file would need too many pieces. */
+const partBytesFor = (size: number, wanted: number): number => Math.max(wanted, Math.ceil(size / OBJECT_PARTS_MOST));
+
+const sizeChanged = (path: string, size: number): Error => new Error(`The file at ${path} no longer holds the ${size} bytes it was measured at.`);
+
 export class S3ObjectStore implements ObjectStore {
   private readonly client: S3Client;
 
-  constructor(private readonly config: S3Config) {
+  /** `partBytes`: the size of one piece of a file sent in parts, at least `OBJECT_PART_MIN_BYTES`. */
+  constructor(
+    private readonly config: S3Config,
+    private readonly partBytes: number = OBJECT_PART_BYTES,
+  ) {
+    if (partBytes < OBJECT_PART_MIN_BYTES) throw new Error(`a part of an object is at least ${OBJECT_PART_MIN_BYTES} bytes`);
     this.client = new S3Client({
       region: config.region,
       ...(config.endpoint ? { endpoint: config.endpoint } : {}),
@@ -126,9 +154,57 @@ export class S3ObjectStore implements ObjectStore {
 
   async put(key: string, bytes: Buffer): Promise<{ version: string | null }> {
     const put = await this.client.send(new PutObjectCommand({ ...this.at(key), Body: bytes, ContentLength: bytes.byteLength }));
-    // A bucket whose versions were switched off again answers the word `null`.
-    const version = put.VersionId;
-    return { version: version === undefined || version === '' || version === 'null' ? null : version };
+    return { version: versionOf(put.VersionId) };
+  }
+
+  async putFile(key: string, path: string, size: number): Promise<{ version: string | null }> {
+    const partBytes = partBytesFor(size, this.partBytes);
+    const file = await open(path, 'r');
+    try {
+      /** The next `most` bytes of the file, or fewer at its end. */
+      const next = async (most: number): Promise<Buffer> => {
+        const piece = Buffer.allocUnsafe(most);
+        let filled = 0;
+        while (filled < most) {
+          const { bytesRead } = await file.read(piece, filled, most - filled, null);
+          if (bytesRead === 0) break;
+          filled += bytesRead;
+        }
+        return piece.subarray(0, filled);
+      };
+      // A file of one piece is put as any object is.
+      if (size <= partBytes) {
+        const whole = await next(size + 1);
+        if (whole.byteLength !== size) throw sizeChanged(path, size);
+        return await this.put(key, whole);
+      }
+      const { UploadId } = await this.client.send(new CreateMultipartUploadCommand(this.at(key)));
+      if (!UploadId) throw new Error(`The bucket started no upload in parts for ${key}.`);
+      try {
+        const Parts: { ETag: string; PartNumber: number }[] = [];
+        for (let sent = 0; sent < size; ) {
+          const piece = await next(Math.min(partBytes, size - sent));
+          if (piece.byteLength === 0) throw sizeChanged(path, size);
+          const PartNumber = Parts.length + 1;
+          const part = await this.client.send(
+            new UploadPartCommand({ ...this.at(key), UploadId, PartNumber, Body: piece, ContentLength: piece.byteLength }),
+          );
+          if (!part.ETag) throw new Error(`The bucket answered part ${PartNumber} of ${key} with no tag.`);
+          Parts.push({ ETag: part.ETag, PartNumber });
+          sent += piece.byteLength;
+        }
+        // The file grew while it was sent: what the bucket holds would not be what was measured.
+        if ((await next(1)).byteLength !== 0) throw sizeChanged(path, size);
+        const done = await this.client.send(new CompleteMultipartUploadCommand({ ...this.at(key), UploadId, MultipartUpload: { Parts } }));
+        return { version: versionOf(done.VersionId) };
+      } catch (err) {
+        // The parts sent so far are given up, so the bucket does not keep (and bill) half a file.
+        await this.client.send(new AbortMultipartUploadCommand({ ...this.at(key), UploadId })).catch(() => undefined);
+        throw err;
+      }
+    } finally {
+      await file.close();
+    }
   }
 
   async get(key: string, version: string | null, first?: number): Promise<Buffer | null> {

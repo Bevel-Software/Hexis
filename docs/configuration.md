@@ -48,7 +48,7 @@ deployment that was set up with one repository before spaces.
 | `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | Deployment page | The keys Hexis signs in to the bucket with. Set both, or neither: with neither, the AWS SDK's own search applies (an instance role, the shared credentials file) |
 | `S3_FORCE_PATH_STYLE` | Deployment page | `true` puts the bucket in the path (`https://host/bucket/key`), `false` in the host name. Default: `true` when `S3_ENDPOINT` is set, else `false` |
 | `S3_MIN_FILE_MB` | Deployment page | From what size, in megabytes, a file that is not text goes to the bucket in a space kept in a git repository (default `1`). Smaller ones stay in git. Decimals are allowed (`0.5`) |
-| `S3_MAX_FILE_MB` | Deployment page | The most one file may be with a file storage, in megabytes (default `100`, at most `2048`). It is also the most one upload may be. A file is held in memory while it is saved |
+| `S3_MAX_FILE_MB` | Deployment page | The most one file may be with a file storage, in megabytes (default `100`, at most `51200`, which is 50 GB). It is also the most one upload may be. A file up to 2,048 MB is held in memory while it is saved. A larger one is not: see [File storage](#file-storage) |
 | `TENANT_ID` | no | Slug branding credential prefixes (default `bevel`). Also the folder of the bucket a file storage keeps this deployment's files under |
 | `DB_SCHEMA` | no | The Postgres schema this deployment's tables live in (default `public`). Set it to keep several knowledge bases in one database, each on a schema of its own. Applied as a connection startup parameter, so a non-default schema needs a direct connection or session-mode pooling; the process refuses to start on a connection that lost it |
 | `TENANTS_FILE` / `TENANT_MASTER_KEY` / `TENANT_IDLE_MINUTES` | multi-tenant | Serve several knowledge bases from one process, one per host name — see [multi-tenant.md](multi-tenant.md) |
@@ -96,9 +96,16 @@ The keys need to put, get, list and delete objects in that bucket and to list it
 
 **Downloads come from the bucket.** When an agent or an HTML page asks to download a file kept in the bucket (`request_file_download`), it gets a link the bucket itself answers, signed for 15 minutes, so the file is not downloaded through the Hexis server (the server reads only its first bytes, to say what kind of file it is). The address in `S3_ENDPOINT` must therefore be one that people's browsers and agents can reach, not one only the server sees. The bucket stays private: without the bucket's keys, only a signed link opens a file. The bucket needs no CORS rule.
 
-Three things to know:
+**Files larger than 2,048 MB.** A file that large is never held in memory. It arrives the way an agent or an HTML page uploads a file (`request_file_upload`, the bytes sent to the upload address, `apply_file_upload`): the server writes it to its disk as it arrives, then sends it from there to the bucket in parts of 32 MB, and removes its own copy. Four things follow:
 
-- With a file storage one file is at most 100 MB by default. `S3_MAX_FILE_MB`, or "Largest file" on the Object storage screen, changes that, up to 2,048 MB. Without a file storage it is 50 MB.
+- The server needs free disk for the whole file while it is uploaded, where it keeps its workspaces.
+- The upload is one request that lasts as long as the file takes to arrive. Hexis gives a request six hours. A reverse proxy in front of it has a limit of its own, often a short one: Traefik gives a request 60 seconds to arrive unless its entry point's `transport.respondingTimeouts.readTimeout` says otherwise, and nginx limits the size with `client_max_body_size`. Raise them for the files you expect, or the upload is cut off partway.
+- An upload that is cut off starts again from the beginning.
+- The app's own upload (drag a file into the file tree) holds the file in memory, so it takes a file up to 2,048 MB whatever the limit is. A `.zip` larger than that lands as the one file it is, not as its entries. Such a file is not read, copied or moved through Hexis: download it, which comes from the bucket.
+
+Three more things to know:
+
+- With a file storage one file is at most 100 MB by default. `S3_MAX_FILE_MB`, or "Largest file" on the Object storage screen, changes that, up to 51,200 MB (50 GB). Without a file storage it is 50 MB.
 - A deployment keeps its files under a folder of the bucket named after its `TENANT_ID` (`bevel` unless set), so several deployments can share one bucket. Give each its own `TENANT_ID` to tell their files apart. Do not change it once files are kept there: the files saved before would no longer be found. Below that folder a space's files are under its own id, as `<space id>/<file id>/<state id>`.
 - Removing the bucket setting while files are kept there does not break the deployment. Folders still list, text still opens, and each file that was kept in the bucket says it is not available until the setting is back. A file deleted from the bucket by hand says it is no longer available. A zip of a folder leaves such files out and holds the rest.
 

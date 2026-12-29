@@ -1,7 +1,11 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { MemoryObjectStore } from '../../../__tests__/memory-object-store.js';
 import {
   FileStorage,
+  STORED_FILE_IN_MEMORY_MAX_BYTES,
   StoredFileError,
   followed,
   s3ConfigFromEnv,
@@ -126,6 +130,78 @@ describe('the file storage', () => {
   });
 });
 
+describe('a file kept from this server’s disk', () => {
+  /** `content` in a file of its own, for as long as `use` runs. */
+  const onDisk = async <T>(content: Buffer, use: (file: { path: string; size: number }) => Promise<T>): Promise<T> => {
+    const dir = await mkdtemp(join(tmpdir(), 'hexis-kept-'));
+    try {
+      const path = join(dir, 'file');
+      await writeFile(path, content);
+      return await use({ path, size: content.byteLength });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  };
+
+  it('is the same stored file as its bytes kept from memory would be', async () => {
+    const store = new MemoryObjectStore(false);
+    const storage = new FileStorage(store, 1);
+    const content = Buffer.from('a master, far larger in life');
+    const fromDisk = await onDisk(content, (file) => storage.keepFile(SPACE, file, null, true));
+    const fromMemory = await new FileStorage(new MemoryObjectStore(false), 1).keep(SPACE, content, null, true);
+    expect({ sha256: fromDisk.sha256, size: fromDisk.size, version: fromDisk.version }).toEqual({ sha256: fromMemory.sha256, size: fromMemory.size, version: fromMemory.version });
+    expect(fromDisk.key.startsWith(`${SPACE}/`)).toBe(true);
+    expect((await storage.bytesOf(fromDisk)).equals(content)).toBe(true);
+  });
+
+  it('keeps the id of the file it replaces, and puts the same bytes once', async () => {
+    const store = new MemoryObjectStore(false);
+    const storage = new FileStorage(store, 1);
+    const first = await onDisk(bytes('one'), (file) => storage.keepFile(SPACE, file, null, true));
+    const second = await onDisk(bytes('two'), (file) => storage.keepFile(SPACE, file, first, true));
+    expect(second.key.split('/')[1]).toBe(first.key.split('/')[1]);
+    expect(second.key).not.toBe(first.key);
+    const again = await onDisk(bytes('two'), (file) => storage.keepFile(SPACE, file, second, true));
+    expect(again).toEqual(second);
+    expect(store.keys()).toHaveLength(2);
+  });
+
+  it('lets its address be written until the write is settled, and no other address', async () => {
+    const storage = new FileStorage(new MemoryObjectStore(false), 1);
+    const kept = await onDisk(bytes('one'), (file) => storage.keepFile(SPACE, file, null, true));
+    const fromMemory = await storage.keep(SPACE, bytes('another'), null, true);
+    expect(storage.placing(bytes(storedFileText(kept)))).toEqual(kept);
+    expect(storage.placing(bytes(storedFileText(fromMemory)))).toBeNull();
+    expect(storage.placing(bytes('# A page\n'))).toBeNull();
+    expect(storage.placing(Buffer.alloc(100_000, 'h'))).toBeNull();
+    storage.settle(kept);
+    expect(storage.placing(bytes(storedFileText(kept)))).toBeNull();
+  });
+
+  it('is not put when the file no longer holds what it was measured at', async () => {
+    const store = new MemoryObjectStore(false);
+    const storage = new FileStorage(store, 1);
+    await expect(onDisk(bytes('four'), (file) => storage.keepFile(SPACE, { ...file, size: 400 }, null, true))).rejects.toThrow(/no longer holds/);
+    expect(store.keys()).toEqual([]);
+  });
+});
+
+describe('a stored file larger than is read into memory', () => {
+  const large = { key: `${SPACE}/file/state`, version: null, sha256: 'a'.repeat(64), size: STORED_FILE_IN_MEMORY_MAX_BYTES + 1 };
+
+  it('is refused whole, in words that say how to get it, and read from its start', async () => {
+    const store = new MemoryObjectStore(false);
+    await store.put(large.key, bytes('the first bytes'));
+    const storage = new FileStorage(store, 1);
+    await expect(storage.bytesOf(large)).rejects.toMatchObject({ status: 413, payload: { kind: 'stored-file-too-large' } });
+    await expect(storage.bytesOf(large)).rejects.toThrow(/Download it/);
+    expect((await storage.bytesOf(large, 9)).toString()).toBe('the first');
+    // One at the limit is read as before.
+    await store.put(`${SPACE}/file/other`, bytes('whole'));
+    expect((await storage.bytesOf({ ...large, key: `${SPACE}/file/other`, size: STORED_FILE_IN_MEMORY_MAX_BYTES })).toString()).toBe('whole');
+  });
+});
+
 describe('an address met by a reader', () => {
   const storage = new FileStorage(new MemoryObjectStore(true));
   const address = bytes(storedFileText({ key: `${SPACE}/abc`, version: null, sha256: 'b'.repeat(64), size: 3 }));
@@ -184,7 +260,8 @@ describe('the file storage from the environment', () => {
   it('refuses half a pair of keys, and a size that is no number', () => {
     expect(() => s3ConfigFromEnv({ S3_BUCKET: 'files', S3_ACCESS_KEY_ID: 'id' }, 'acme')).toThrow(/set together/);
     expect(() => storedFileSizesFromEnv({ S3_MIN_FILE_MB: '1MB' })).toThrow(/megabytes/);
-    expect(() => storedFileSizesFromEnv({ S3_MAX_FILE_MB: '5000' })).toThrow(/At most/);
+    expect(storedFileSizesFromEnv({ S3_MAX_FILE_MB: '51200' }).maxBytes).toBe(51_200 * 1024 * 1024);
+    expect(() => storedFileSizesFromEnv({ S3_MAX_FILE_MB: '51201' })).toThrow(/At most 51200 MB/);
   });
 
   it('reads the sizes in megabytes, and names none for a default', () => {

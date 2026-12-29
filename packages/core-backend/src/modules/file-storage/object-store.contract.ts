@@ -9,6 +9,12 @@ export interface ObjectStore {
    */
   put(key: string, bytes: Buffer): Promise<{ version: string | null }>;
   /**
+   * `put`, of the file at `path` on this server's disk, which holds `size`
+   * bytes: read and sent a piece at a time, so a file larger than memory can
+   * be put. Nothing is at `key` unless the whole file arrived.
+   */
+  putFile(key: string, path: string, size: number): Promise<{ version: string | null }>;
+  /**
    * The bytes at `key`: of that `version`, or of what is there now when
    * `version` is null. `first`: at most that many bytes from the start.
    * Null when the bucket holds no such object or version.
