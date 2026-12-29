@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import AdmZip from 'adm-zip';
 import express from 'express';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { LocalFilesystem } from '@mastra/core/workspace';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { ToolRegistry } from '../../tool-registry/index.js';
@@ -28,13 +28,11 @@ import {
   UPLOAD_TOKEN_REFUSAL,
 } from '../agent-upload.store.js';
 import { createAgentUploadRoutes, isAgentUploadRawBodyPath } from '../agent-upload.routes.js';
-import { MAX_UPLOAD_BYTES } from '../upload-limits.js';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { sharedFileRules } from '../../agent-instructions/index.js';
 import { JobRunner, MemorySharedState } from '../../../state-memory/index.js';
 import { InProcessKeyedLock as MemoryKeyedLock } from '../../../shared/in-process-keyed-lock.js';
 import { AlwaysHeldLease } from '../../../__tests__/always-held-lease.js';
-import { interruptingSharedState } from '../../../__tests__/interrupting-shared-state.js';
 import { agentTransferErasure } from '../agent-transfer-erasure.js';
 import { MemoryObjectStore } from '../../../__tests__/memory-object-store.js';
 import { FileStorage, UPLOAD_PART_BYTES, placeFor, storedFileOf } from '../../file-storage/index.js';
