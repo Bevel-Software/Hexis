@@ -286,6 +286,20 @@ describe('ShellRoutes: a link by id from before spaces', () => {
     expect(asked).toEqual([`${DEFAULT_BRANCH} resolve-id service-terms`]);
   });
 
+  // The links sent to people who read one page and nothing else of the app.
+  it.each([
+    ['covers the window while the id of a full-screen link is asked', '?fullscreen=1', true],
+    ['draws nothing over the page for any other link', '', false],
+  ])('%s', async (_what, query, covered) => {
+    // The server never says which page the id is.
+    apiMock.authFetch.mockImplementation(() => new Promise(() => {}));
+    renderConnect(`/workspace/main/never-answered${covered ? '-full' : ''}${query}`);
+    await waitFor(() => expect(apiMock.authFetch).toHaveBeenCalled());
+    const cover = document.querySelector('[data-full-screen-loading]');
+    if (covered) expect(cover).toHaveTextContent(/^Loading…$/);
+    else expect(cover).toBeNull();
+  });
+
   it('goes to the space the page is in, in Skills & Tools too', async () => {
     serve({ [DEFAULT_BRANCH]: { 'crm-notes': 'knowledge-base/Plugins/sales/notes.md' } });
     renderConnect('/workspace/main/crm-notes');

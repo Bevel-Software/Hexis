@@ -25,6 +25,8 @@ import { DemoBanner } from '../modules/layout/components/DemoBanner';
 import { ReadOnlyBanner } from '../modules/layout/components/ReadOnlyBanner';
 import { OpenChangeRequestsProvider } from '../modules/workspace/state/open-change-requests';
 import { KNOWLEDGE_HOME, findNode, kbNodeUrlOfFile } from '../modules/workspace/routing/kb-routes';
+import { FullScreenLoading } from '../modules/workspace/components/FullScreenView';
+import { isFullScreenAddress } from '../modules/workspace/hooks/useFullScreenView';
 import { CONNECT_TOOLS_PATH } from '../modules/library';
 import {
   LayoutContext,
@@ -446,7 +448,8 @@ function OldFileLinkRedirect() {
     };
   }, [id, search, hash]);
   if (id === null) return <Navigate to={addressOfOldLink(rest, search, hash) ?? KNOWLEDGE_HOME} replace />;
-  if (found?.id !== id) return null;
+  // A link that fills the window waits covered, as it does once it has its address (`FileRoute`).
+  if (found?.id !== id) return isFullScreenAddress(search) ? <FullScreenLoading /> : null;
   return <Navigate to={found.to} replace />;
 }
 

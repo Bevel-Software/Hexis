@@ -1087,6 +1087,76 @@ describe('FileRoute: nothing waits silently', () => {
 });
 
 /**
+ * A link that opens a file filling the window (`?fullscreen=1`) is sent to
+ * people who read that one page and nothing else of the app. The wait used to
+ * show them the app first: its toolbar, its file tree, and this route naming
+ * the file and its branch. The wait now fills the window too.
+ */
+describe('FileRoute: the wait on a full-screen link', () => {
+  const never = () => vi.fn<WorkspaceContextValue['hydrateTabs']>(() => new Promise(() => {}));
+
+  it('covers the window with one word while the file is read, and names neither the file nor its branch', async () => {
+    renderAt(at('alice/draft', 'Dashboards/Roadmap.html', 'fullscreen=1'), {
+      git: makeGit({ status: makeStatus('alice/draft') }),
+      workspace: makeWorkspace({ hydrateTabs: never() }),
+    });
+
+    const cover = await screen.findByRole('status');
+    expect(cover).toHaveTextContent(/^Loading…$/);
+    // Over the app's chrome and under its dialogs: the view's own surface.
+    expect(cover).toHaveClass('fixed', 'inset-0', 'z-40', 'bg-canvas');
+    expect(screen.queryByText(/Opening/)).not.toBeInTheDocument();
+    expect(screen.queryByText('alice/draft')).not.toBeInTheDocument();
+  });
+
+  it('covers the window from the first paint, before there is a workspace or a branch', () => {
+    renderAt(at('main', 'Dashboards/Roadmap.html', 'fullscreen=1'), {
+      git: makeGit({ status: null, availability: 'loading' }),
+      workspace: makeWorkspace({ workspaceId: null }),
+    });
+
+    // Synchronously: no frame of the app before the cover.
+    expect(screen.getByRole('status')).toHaveTextContent(/^Loading…$/);
+    expect(screen.queryByText(/Opening/)).not.toBeInTheDocument();
+  });
+
+  it('covers the window while an id is still being matched to its file', async () => {
+    // The server never says which file the id is.
+    apiMock.authFetch.mockImplementation(() => new Promise(() => {}));
+    renderAt(at('main', 'roadmap-page', 'fullscreen=1'), {
+      git: makeGit({ status: makeStatus('main') }),
+      workspace: makeWorkspace({ hydrateTabs: never() }),
+    });
+
+    expect(await screen.findByRole('status')).toHaveTextContent(/^Loading…$/);
+    expect(screen.queryByText(/Opening/)).not.toBeInTheDocument();
+  });
+
+  it('gives way to what went wrong: a file that is not there is said in the app, not hidden', async () => {
+    const hydrateTabs = vi.fn<WorkspaceContextValue['hydrateTabs']>(
+      async () => makeHydrateResult({ dropped: ['knowledge-base/KnowledgeBase/Gone.html'] }),
+    );
+    renderAt(at('alice/draft', 'Gone.html', 'fullscreen=1'), {
+      git: makeGit({ status: makeStatus('alice/draft') }),
+      workspace: makeWorkspace({ hydrateTabs }),
+    });
+
+    expect(await screen.findByText(/File not found/i)).toBeInTheDocument();
+    expect(document.querySelector('[data-full-screen-loading]')).toBeNull();
+  });
+
+  it('leaves the wait on any other link as it was: in the pane, naming the file', async () => {
+    renderAt(at('alice/draft', 'Dashboards/Roadmap.html'), {
+      git: makeGit({ status: makeStatus('alice/draft') }),
+      workspace: makeWorkspace({ hydrateTabs: never() }),
+    });
+
+    expect(await screen.findByText(/Opening Roadmap\.html/)).toBeInTheDocument();
+    expect(document.querySelector('[data-full-screen-loading]')).toBeNull();
+  });
+});
+
+/**
  * `?trace=files` — the reproduction diagnostics for a click that changes the
  * URL but leaves the page blank. They log which gate held the page and change
  * nothing about what it does.

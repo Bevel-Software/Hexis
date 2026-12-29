@@ -91,3 +91,30 @@ export function ExitFullScreenButton({
  * on top.
  */
 export const FULL_SCREEN_SURFACE = 'fixed inset-0 z-40 overflow-auto bg-canvas';
+
+/**
+ * What a link that opens a file filling the window (`?fullscreen=1`) shows
+ * until the file is there: the window, covered, and one quiet word.
+ *
+ * The app is drawn around a file on every address: the toolbar, the file
+ * tree, the pane that names the file and its branch. The view covers all of
+ * that once the file is in, but it used to be on show for the whole wait. A
+ * person sent the link to read one page saw a product they were never meant
+ * to use, and then the page.
+ *
+ * The same surface as the view itself, so nothing moves when the file takes
+ * its place. The same word, in the same place, as the waits before it (the
+ * sign-in check, the list of spaces), so the way in reads as one screen.
+ */
+export function FullScreenLoading() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-full-screen-loading=""
+      className={`${FULL_SCREEN_SURFACE} flex items-center justify-center text-sm text-ink-muted`}
+    >
+      Loading…
+    </div>
+  );
+}
