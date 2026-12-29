@@ -1,14 +1,25 @@
 import { randomUUID } from 'node:crypto';
 import {
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
+  CreateMultipartUploadCommand,
   DeleteObjectCommand,
+  GetBucketCorsCommand,
+  GetBucketLifecycleConfigurationCommand,
   GetObjectCommand,
   ListObjectVersionsCommand,
   ListObjectsV2Command,
+  ListPartsCommand,
+  PutBucketCorsCommand,
+  PutBucketLifecycleConfigurationCommand,
   PutObjectCommand,
   S3Client,
+  UploadPartCommand,
+  type CORSRule,
+  type LifecycleRule,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import type { ObjectLinkAnswer, ObjectStore } from './object-store.contract.js';
+import type { ObjectLinkAnswer, ObjectStore, UploadedPart } from './object-store.contract.js';
 
 /** Where a deployment's bucket is, and how it is signed in to. */
 export interface S3Config {
@@ -55,19 +66,26 @@ export function s3ConfigFromEnv(env: Record<string, string | undefined>, folder:
   };
 }
 
-/** The most megabytes a size setting may name: a file is held in memory while it is saved and read. */
+/** The most megabytes `S3_MIN_FILE_MB` may name: a file below it may be text kept in the space, and read whole. */
 export const STORED_FILE_SIZE_SETTING_MAX_MB = 2048;
 
-/** What is wrong with a size typed in megabytes (`0.5`, `100`), or null. */
-export function megabytesProblem(raw: string): string | null {
+/**
+ * The most megabytes `S3_MAX_FILE_MB` may name: 20 GB. A file of the bucket
+ * is sent there in parts by the client and never passes through this server,
+ * so this is no limit of its memory.
+ */
+export const STORED_FILE_MAX_SETTING_MAX_MB = 20_480;
+
+/** What is wrong with a size typed in megabytes (`0.5`, `100`), or null. `most`: the most it may be. */
+export function megabytesProblem(raw: string, most: number = STORED_FILE_SIZE_SETTING_MAX_MB): string | null {
   if (!/^\d+(\.\d+)?$/.test(raw.trim())) return 'Enter a size in megabytes, such as 100 or 0.5.';
-  return Number(raw) > STORED_FILE_SIZE_SETTING_MAX_MB ? `At most ${STORED_FILE_SIZE_SETTING_MAX_MB} MB.` : null;
+  return Number(raw) > most ? `At most ${most} MB.` : null;
 }
 
-const megabytes = (env: Record<string, string | undefined>, name: string): number | undefined => {
+const megabytes = (env: Record<string, string | undefined>, name: string, most?: number): number | undefined => {
   const raw = env[name]?.trim();
   if (!raw) return undefined;
-  const problem = megabytesProblem(raw);
+  const problem = megabytesProblem(raw, most);
   if (problem) throw new Error(`${name} is "${raw}". ${problem}`);
   return Math.floor(Number(raw) * 1024 * 1024);
 };
@@ -79,7 +97,7 @@ const megabytes = (env: Record<string, string | undefined>, name: string): numbe
  * one file may be (`S3_MAX_FILE_MB`).
  */
 export function storedFileSizesFromEnv(env: Record<string, string | undefined>): { minBytes?: number; maxBytes?: number } {
-  const maxBytes = megabytes(env, 'S3_MAX_FILE_MB');
+  const maxBytes = megabytes(env, 'S3_MAX_FILE_MB', STORED_FILE_MAX_SETTING_MAX_MB);
   if (maxBytes !== undefined && maxBytes < 1) throw new Error(`S3_MAX_FILE_MB is "${env.S3_MAX_FILE_MB}". Enter a size above zero.`);
   return { minBytes: megabytes(env, 'S3_MIN_FILE_MB'), maxBytes };
 }
@@ -95,6 +113,15 @@ const isAbsent = (err: unknown): boolean => {
 const isNotOffered = (err: unknown): boolean => {
   const { name, $metadata } = err as { name?: string; $metadata?: { httpStatusCode?: number } };
   return name === 'NotImplemented' || name === 'MethodNotAllowed' || $metadata?.httpStatusCode === 501 || $metadata?.httpStatusCode === 405;
+};
+
+/** The version a write answered, or null: a bucket whose versions were switched off again answers the word `null`. */
+const versionOf = (version: string | undefined): string | null => (version === undefined || version === '' || version === 'null' ? null : version);
+
+/** A bucket that has no rules of that kind yet answers so with an error of its own name. */
+const isNoRules = (err: unknown): boolean => {
+  const name = (err as { name?: string }).name;
+  return name === 'NoSuchCORSConfiguration' || name === 'NoSuchLifecycleConfiguration';
 };
 
 /**
@@ -126,9 +153,7 @@ export class S3ObjectStore implements ObjectStore {
 
   async put(key: string, bytes: Buffer): Promise<{ version: string | null }> {
     const put = await this.client.send(new PutObjectCommand({ ...this.at(key), Body: bytes, ContentLength: bytes.byteLength }));
-    // A bucket whose versions were switched off again answers the word `null`.
-    const version = put.VersionId;
-    return { version: version === undefined || version === '' || version === 'null' ? null : version };
+    return { version: versionOf(put.VersionId) };
   }
 
   async get(key: string, version: string | null, first?: number): Promise<Buffer | null> {
@@ -178,8 +203,98 @@ export class S3ObjectStore implements ObjectStore {
     return this.base;
   }
 
-  async remove(key: string): Promise<void> {
-    await this.client.send(new DeleteObjectCommand(this.at(key)));
+  async remove(key: string, version?: string): Promise<void> {
+    await this.client.send(new DeleteObjectCommand({ ...this.at(key), ...(version === undefined ? {} : { VersionId: version }) }));
+  }
+
+  async startUpload(key: string): Promise<string> {
+    const { UploadId } = await this.client.send(new CreateMultipartUploadCommand(this.at(key)));
+    if (!UploadId) throw new Error(`The bucket did not open an upload in parts for the object at ${key}.`);
+    return UploadId;
+  }
+
+  /**
+   * Signed by this server alone. The length is a signed header, so the
+   * bucket refuses a part of any other length (403), and the part number is
+   * in the signed address.
+   */
+  partLink(key: string, uploadId: string, part: number, bytes: number, seconds: number): Promise<string> {
+    return getSignedUrl(this.client, new UploadPartCommand({ ...this.at(key), UploadId: uploadId, PartNumber: part, ContentLength: bytes }), {
+      expiresIn: seconds,
+      signableHeaders: new Set(['content-length']),
+    });
+  }
+
+  async listParts(key: string, uploadId: string): Promise<UploadedPart[]> {
+    const parts: UploadedPart[] = [];
+    let PartNumberMarker: string | undefined;
+    for (;;) {
+      const page = await this.client.send(new ListPartsCommand({ ...this.at(key), UploadId: uploadId, PartNumberMarker }));
+      for (const one of page.Parts ?? []) {
+        if (one.PartNumber === undefined || one.ETag === undefined) continue;
+        parts.push({ part: one.PartNumber, bytes: one.Size ?? 0, etag: one.ETag });
+      }
+      if (!page.IsTruncated) return parts;
+      const next = page.NextPartNumberMarker;
+      // A page that says there is more and names no next place would be asked for again and again.
+      if (next === undefined || String(next) === PartNumberMarker) throw new Error(`The bucket listed the parts of ${key} without saying where the next page starts.`);
+      PartNumberMarker = String(next);
+    }
+  }
+
+  async completeUpload(key: string, uploadId: string, parts: readonly UploadedPart[]): Promise<{ version: string | null }> {
+    const joined = await this.client.send(
+      new CompleteMultipartUploadCommand({
+        ...this.at(key),
+        UploadId: uploadId,
+        MultipartUpload: { Parts: parts.map((one) => ({ PartNumber: one.part, ETag: one.etag })) },
+      }),
+    );
+    return { version: versionOf(joined.VersionId) };
+  }
+
+  async abortUpload(key: string, uploadId: string): Promise<void> {
+    try {
+      await this.client.send(new AbortMultipartUploadCommand({ ...this.at(key), UploadId: uploadId }));
+    } catch (err) {
+      if (!isAbsent(err)) throw err;
+    }
+  }
+
+  /**
+   * Each rule under an id of this deployment's folder, put in place of the
+   * one with that id: the bucket's other rules, of the admin or of another
+   * deployment sharing the bucket, stay as they are.
+   */
+  async setUploadRules(origin: string): Promise<void> {
+    const Bucket = this.config.bucket;
+    const id = `hexis-uploads${this.config.prefix ? `-${this.config.prefix.replace(/\/+$/, '')}` : ''}`;
+    const cors = await this.client.send(new GetBucketCorsCommand({ Bucket })).then(
+      (got) => got.CORSRules ?? [],
+      (err: unknown) => (isNoRules(err) ? [] : Promise.reject(err)),
+    );
+    const corsRule: CORSRule = {
+      ID: id,
+      AllowedOrigins: [origin],
+      AllowedMethods: ['PUT', 'GET', 'HEAD'],
+      AllowedHeaders: ['*'],
+      ExposeHeaders: ['ETag'],
+      MaxAgeSeconds: 3600,
+    };
+    await this.client.send(new PutBucketCorsCommand({ Bucket, CORSConfiguration: { CORSRules: [...cors.filter((rule) => rule.ID !== id), corsRule] } }));
+    const lifecycle = await this.client.send(new GetBucketLifecycleConfigurationCommand({ Bucket })).then(
+      (got) => got.Rules ?? [],
+      (err: unknown) => (isNoRules(err) ? [] : Promise.reject(err)),
+    );
+    const cleanup: LifecycleRule = {
+      ID: id,
+      Status: 'Enabled',
+      Filter: { Prefix: this.config.prefix },
+      AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 },
+    };
+    await this.client.send(
+      new PutBucketLifecycleConfigurationCommand({ Bucket, LifecycleConfiguration: { Rules: [...lifecycle.filter((rule) => rule.ID !== id), cleanup] } }),
+    );
   }
 
   async purge(prefix: string): Promise<void> {

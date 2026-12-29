@@ -20,7 +20,16 @@ import { parseNodeAddress, type AddressableKinds } from '../nodes/index.js';
 import { createNodeAddressTools } from './node-address-tools.js';
 import { IN_GIT, createDatabaseSpaceTools, type SearchOnDraft } from './database-space-tools.js';
 import type { SpaceFiles } from '../space-files/index.js';
-import { notInObjectStorage } from '../file-storage/index.js';
+import {
+  CONTENT_HEAD_BYTES,
+  STORED_FILE_READ_MAX_BYTES,
+  contentFitsName,
+  fileStorageNotSetUp,
+  isZipPath,
+  namingContent,
+  notInObjectStorage,
+  type StoredFile,
+} from '../file-storage/index.js';
 import { BranchNotFoundError, GitInternalsError, PushNeedsAgentResolutionError, VersionControlValidationError } from '../../shared/domain-errors.js';
 import { landingObstacle } from './landing-obstacle.js';
 // Leaf-level shared primitive (same exception `workspace.service.ts` already
@@ -82,8 +91,8 @@ import { sliceContent } from './content-slice.js';
 import { logger } from '../../shared/logging.js';
 import { printable } from '../../shared/printable.js';
 import { DestinationTakenError, inspectDestination } from '../../shared/rename-no-replace.js';
-import type { AgentUploadStore} from './agent-upload.store.js';
-import { type ClaimedUpload } from './agent-upload.store.js';
+import type { AgentUploadStore, UploadPlan } from './agent-upload.store.js';
+import { MAX_UPLOAD_BYTES, ZIP_UPLOAD_MAX_BYTES } from './upload-limits.js';
 import { DOWNLOAD_TOKEN_TTL_MS, type IAgentDownloadStore } from './agent-download.store.js';
 import { attachmentDisposition } from './agent-download.routes.js';
 import { buildDownload } from './agent-download.builder.js';
@@ -632,43 +641,6 @@ function applySkipRefusal(step: ZipPlanSkip): { error: string; message: string }
     case 'unreadable':
       return { error: 'unreadable_entry', message: `"${step.name}" could not be read: ${step.detail}.` };
   }
-}
-
-/**
- * Turn a stored upload into one planned path per file.
- *
- * A single file is one path: the destination plus the name it was sent with.
- * A zip is one path per entry of the archive plan `unzip` lands too
- * (`planZipEntries`), with the entry's folder structure kept under the
- * destination. A directory entry is ignored, unless the plan skips it for a
- * reason a file can be skipped for too (see `applySkipRefusal`).
- */
-async function planUpload(upload: ClaimedUpload, destination: string): Promise<PlannedUploadPath[]> {
-  const bytes = await nodeFs.readFile(upload.absolutePath);
-  if (upload.kind !== 'zip') {
-    return [{ path: `${destination}/${upload.filename}`, content: bytes }];
-  }
-  let zip: AdmZip;
-  try {
-    zip = new AdmZip(bytes);
-  } catch (err) {
-    throw new ToolError(
-      `"${upload.filename}" could not be opened as a .zip archive: ${err instanceof Error ? err.message : String(err)}`,
-      422,
-      { code: 'unreadable_archive' },
-    );
-  }
-  const planned: PlannedUploadPath[] = [];
-  for (const step of planZipEntries(zip, destination, ONE_COMMIT_LIMITS)) {
-    if (step.kind === 'file') {
-      planned.push({ path: step.target, content: step.data });
-      continue;
-    }
-    // A directory entry the plan keeps is nothing the apply lands (see `applySkipRefusal`).
-    const refusal = step.kind === 'skip' ? applySkipRefusal(step) : null;
-    if (refusal !== null) planned.push({ path: step.name, ...refusal, at: step.target ?? undefined });
-  }
-  return planned;
 }
 
 /**
@@ -4321,83 +4293,186 @@ export function registerWorkspaceTools(
 
   // ── uploads (bytes that never pass through the model) ───────────────────
   //
-  // The pair exists because MCP tool arguments are JSON. Every byte an agent
-  // sends through `write_file` is first typed out by the model, which
-  // truncates long files, mangles backslash and `\u` escapes, and cannot carry
-  // a PNG at all. `request_file_upload` answers an address; the agent POSTs
-  // the file (or one zip holding many) there with any HTTP client;
-  // `apply_file_upload` lands it on a branch in one commit. The bytes go from
-  // the agent's disk to the server's and never enter a prompt.
-  //
+  // Every client uploads the same way, whatever the file's size: the app, an
+  // HTML page's `uploadFile` and an agent. `request_file_upload` checks the
+  // write and decides where the file is kept; the client reads its parts'
+  // addresses from the upload address and sends each part with `PUT`, to the
+  // bucket itself or to this server; `apply_file_upload` lands the file in
+  // one change. The bytes never enter a prompt, and a file kept in the bucket
+  // never passes through this server.
+
+  /** The most a file uploaded to `path` may be where it is kept, and the words a refusal names it with. */
+  const uploadLimitAt = (ctx: ToolContext, zip: boolean, inBucket: boolean): { most: number; where: string } => {
+    const storage = ctx.workspaceService.fileStorage();
+    if (zip) return { most: Math.min(ZIP_UPLOAD_MAX_BYTES, storage?.maxBytes ?? MAX_UPLOAD_BYTES), where: 'a `.zip`, which is opened in memory to land its entries' };
+    if (inBucket) return { most: storage!.maxBytes, where: 'one file kept in the object storage ("Largest file")' };
+    // In the space, a file is held whole as it lands: at most what is read into Hexis at once.
+    if (storage) return { most: Math.min(storage.maxBytes, STORED_FILE_READ_MAX_BYTES), where: 'one file kept in the space' };
+    return { most: MAX_UPLOAD_BYTES, where: 'one file on this deployment, which has no object storage' };
+  };
+
+  const megabytes = (bytes: number): string => Number((bytes / (1024 * 1024)).toFixed(2)).toLocaleString('en-US');
+
   /**
-   * `apply_file_upload`'s handler: resolve the stored bytes into one path per
-   * file, judge each path, and land the survivors as ONE commit.
-   *
-   * Each path is put to the archive judge `unzip` uses too (`archiveEntryJudge`:
-   * the path rules, the platform's rule files, the run's write policy and the
-   * deployment's write hook, and — through each path's lock — the write rule
-   * and read-before-write). The link rule and the `mode` are asked only under
-   * the lock, after the lock's gates (unlike `write_files`, which also asks
-   * the mode before), so a path those gates refuse is never answered
-   * `symlink`, `exists` or `missing`. A path that fails one
-   * is that path's outcome and no more, with one exception the judge decides:
-   * when a `.bevelignore` of the upload will not land, nothing lands. An
-   * `access.md` never lands: it is that path's own refusal. What is judged ONCE for the whole call is the destination —
-   * a caller who may not write the folder at all gets one refusal naming the
-   * change-request route, rather than the same refusal repeated per entry.
+   * `request_file_upload`'s handler. Everything a write would refuse is
+   * refused here, before any address is given: the caller's write access, the
+   * path rules, the mode against what is at the path, and the size against
+   * the limit of the place the file will be kept in.
    */
-  const applyFileUpload = async (
-    a: Record<string, unknown>,
-    ctx: ToolContext,
-    uploads: AgentUploadStore,
-  ): Promise<unknown> => {
+  const requestFileUpload = async (a: Record<string, unknown>, ctx: ToolContext, uploads: AgentUploadStore): Promise<unknown> => {
     const branch = a.branch as string;
-    const token = a.token;
-    if (typeof token !== 'string' || token === '') {
-      throw new ToolError(
-        'Name the `token` `request_file_upload` answered with, after POSTing the file to its `uploadUrl`.',
-        400,
-        { code: 'token-required' },
-      );
+    const path = (a.path as string).replace(/\/+$/, '');
+    assertInsideRepo(path, kbDirName);
+    const size = a.size;
+    if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 1) {
+      throw new ToolError('`size` is the size of the file in bytes: a whole number from 1.', 400, { code: 'bad_size' });
     }
     const mode = modeOf(a);
-    const destination = (a.destination as string).replace(/\/+$/, '');
-    assertInsideRepo(destination, kbDirName);
-    // CLAIMED, not consumed: an apply refused whole (a protected destination,
-    // an archive that will not open) leaves the token alive so the caller can
-    // retry somewhere else rather than send the bytes again. The claim is what
-    // keeps it single-use meanwhile — a second apply finds the token in use.
+    const zip = isZipPath(path);
+    // A `.zip` lands as its entries, in the folder that holds it: that folder is the target.
+    const target = zip ? posix.dirname(path) : path;
+    writePolicy.assertPathWritable(ctx.sessionId, path);
+    await assertAgentWriteAllowed(agentAccessGate, ctx, branch, path);
+    const blocked = await writeBlocked(branch, ctx, [target]);
+    if (blocked.length > 0) throw await writeRefusal(branch, ctx, blocked[0]!, zip ? 'dir' : 'file');
+    if (!zip) {
+      // The path rules, the platform's rule files and the write hook, as the apply asks them again.
+      await agentArchiveJudge(ctx, branch).entry(path, 'file');
+      const fs = await ctx.getFilesystem(branch);
+      decideWrite(mode, path, (await kindOf(fs, path)) !== null);
+    }
+    const bucket = zip ? null : await ctx.workspaceService.bucketPlaceAt(workspaceIdForBranch(branch), path, size);
+    const { most, where } = uploadLimitAt(ctx, zip, bucket !== null);
+    if (size > most) {
+      throw new ToolError(
+        `The file is ${megabytes(size)} MB, more than ${megabytes(most)} MB, the most ${where} may be. Nothing was started.`,
+        413,
+        { code: 'too_large' },
+      );
+    }
+    const outward = ctx.spacePaths?.outward ?? ((p: string) => p);
+    const plan: UploadPlan = { branch, path, mode, size, place: bucket ? 'bucket' : 'space', said: outward(path) };
+    return uploads.issue(
+      ctx.user,
+      plan,
+      bucket ? async () => ({ spaceId: bucket.spaceId, ...(await bucket.storage.startUpload(bucket.spaceId, bucket.replaces)) }) : undefined,
+    );
+  };
+
+  /**
+   * Turn an upload kept in the space into one planned path per file: the path
+   * it was asked for, or for a `.zip` one path per entry of the archive plan
+   * `unzip` lands too, under the folder that holds the zip's path.
+   */
+  const planUpload = async (absolutePath: string, plan: UploadPlan): Promise<PlannedUploadPath[]> => {
+    const bytes = await nodeFs.readFile(absolutePath);
+    if (!isZipPath(plan.path)) return [{ path: plan.path, content: bytes }];
+    let zip: AdmZip;
+    try {
+      zip = new AdmZip(bytes);
+    } catch (err) {
+      throw new ToolError(
+        `"${plan.said}" could not be opened as a .zip archive: ${err instanceof Error ? err.message : String(err)}`,
+        422,
+        { code: 'unreadable_archive' },
+      );
+    }
+    const planned: PlannedUploadPath[] = [];
+    for (const step of planZipEntries(zip, posix.dirname(plan.path), ONE_COMMIT_LIMITS)) {
+      if (step.kind === 'file') {
+        planned.push({ path: step.target, content: step.data });
+        continue;
+      }
+      // A directory entry the plan keeps is nothing the apply lands (see `applySkipRefusal`).
+      const refusal = step.kind === 'skip' ? applySkipRefusal(step) : null;
+      if (refusal !== null) planned.push({ path: step.name, ...refusal, at: step.target ?? undefined });
+    }
+    return planned;
+  };
+
+  /**
+   * Finish an upload kept in the bucket and check its first bytes against
+   * the kind its path names. Answers the one path the apply lands: the
+   * content that names the finished file (`namingContent`). Any refusal here
+   * leaves nothing in the bucket.
+   */
+  const finishedInBucket = async (ctx: ToolContext, plan: UploadPlan): Promise<{ file: StoredFile; planned: PlannedUploadPath[] }> => {
+    const storage = ctx.workspaceService.fileStorage();
+    const bucket = plan.bucket!;
+    if (!storage) throw fileStorageNotSetUp();
+    const file = await storage.finishUpload(bucket.key, bucket.uploadId, plan.size);
+    const head = await storage.bytesOf(file, CONTENT_HEAD_BYTES).catch(async (err: unknown) => {
+      await storage.discard(bucket.spaceId, file);
+      throw err;
+    });
+    if (!contentFitsName(plan.path, head)) {
+      await storage.discard(bucket.spaceId, file);
+      throw new ToolError(
+        `"${plan.said}" does not hold what its name says: its first bytes are not those of a ${posix.extname(plan.path) || 'file of that kind'}. ` +
+          'Nothing was saved, and the file was removed from the storage. Upload it under a name of its own kind.',
+        422,
+        { code: 'not_its_kind' },
+      );
+    }
+    return { file, planned: [{ path: plan.path, content: namingContent(file) }] };
+  };
+
+  /**
+   * `apply_file_upload`'s handler: land what the token's upload holds at the
+   * path `request_file_upload` was asked for, as ONE commit, under every rule
+   * of a write.
+   *
+   * Each path is put to the archive judge `unzip` uses too (the path rules,
+   * the platform's rule files, the run's write policy and the deployment's
+   * write hook, and, through each path's lock, the write rule and
+   * read-before-write). The link rule and the mode are asked under the lock.
+   * A path that fails one is that path's outcome and no more, except that a
+   * `.bevelignore` of the upload that will not land refuses all of it.
+   *
+   * An upload kept in the bucket is finished first; its token is spent by the
+   * apply whatever it answers, and a file that did not land is removed from
+   * the bucket. An upload kept in the space keeps its token on a refusal
+   * that landed nothing, so the caller can send a missing part and apply again.
+   */
+  const applyFileUpload = async (a: Record<string, unknown>, ctx: ToolContext, uploads: AgentUploadStore): Promise<unknown> => {
+    const token = a.token;
+    if (typeof token !== 'string' || token === '') {
+      throw new ToolError('Name the `token` `request_file_upload` answered with, after sending every part.', 400, { code: 'token-required' });
+    }
     const upload = await uploads.claim(token, ctx.user.id);
+    const { plan } = upload;
+    const { branch, mode } = plan;
+    const destination = posix.dirname(plan.path);
+    /** The paths of the answer, as the caller named the path it asked for. */
+    const said = (p: string): string => (p === plan.path ? plan.said : p.startsWith(`${destination}/`) ? `${posix.dirname(plan.said)}${p.slice(destination.length)}` : p);
     let spent = false;
+    /** The file the bucket finished for this apply, until a path names it. */
+    let finished: StoredFile | null = null;
+    let landed = false;
     try {
       const fs = await ctx.getFilesystem(branch);
       const root = await workspaceRoot(branch, ctx);
-      // The destination, once, for the whole call. On a protected branch a
-      // caller who may not write the folder gets the lock gate's own refusal —
-      // which `rethrowAsWriteDenial` turns into `write-denied` with the
-      // change-request steps — and nothing lands.
-      const blockedDest = await writeBlocked(branch, ctx, [destination]);
-      if (blockedDest.length > 0) throw await writeRefusal(branch, ctx, blockedDest[0], 'dir');
+      // The write access, again: it may have changed since the request.
+      const blockedDest = await writeBlocked(branch, ctx, [isZipPath(plan.path) ? destination : plan.path]);
+      if (blockedDest.length > 0) throw await writeRefusal(branch, ctx, blockedDest[0]!, isZipPath(plan.path) ? 'dir' : 'file');
       if ((await kindOf(fs, destination)) === 'file') {
-        throw new ToolError(
-          `"${displayPath(destination)}" is a file, not a folder — \`destination\` names the folder the upload lands in.`,
-          409,
-          { code: 'not_a_folder' },
-        );
+        throw new ToolError(`"${posix.dirname(plan.said)}" is a file, not a folder.`, 409, { code: 'not_a_folder' });
       }
-
-      const planned = await planUpload(upload, destination);
+      let planned: PlannedUploadPath[];
+      if (plan.bucket) {
+        // From here the bucket's upload is finished or dropped: the token cannot be applied again.
+        spent = true;
+        await uploads.consume(token);
+        ({ file: finished, planned } = await finishedInBucket(ctx, plan));
+      } else {
+        planned = await planUpload(upload.absolutePath!, plan);
+      }
       const judge = agentArchiveJudge(ctx, branch);
 
       const writes: { path: string; content: Buffer }[] = [];
       const outcomes: Record<string, unknown>[] = [];
       /** The `files` entry of each write handed to the batch, so a verdict under the lock can revise it. */
       const entryOf = new Map<{ path: string; content: Buffer }, Record<string, unknown>>();
-      /**
-       * Record on `entry` that its path will not land, as `refuseEntry` says it
-       * — an error that is no verdict about the path goes on, failing the whole
-       * apply — and then let the judge say whether that refuses the upload.
-       */
       const refuse = (entry: Record<string, unknown>, wsPath: string | null, err: unknown): void => {
         refuseEntry(entry, err);
         const whole = judge.skipped(wsPath, entry.path as string, err);
@@ -4414,56 +4489,34 @@ export function registerWorkspaceTools(
           entry.message = item.message;
           continue;
         }
-        const wsPathOf = item.path;
         try {
-          // The path rules (the git folder in any spelling, which a SINGLE
-          // uploaded file's name has not met yet — `.git` is a name the upload
-          // route's `validateFilename` accepts), the platform's rule files,
-          // the write policy and the write hook.
-          await judge.entry(wsPathOf, 'file');
-          const write = { path: wsPathOf, content: item.content };
+          await judge.entry(item.path, 'file');
+          const write = { path: item.path, content: item.content };
           writes.push(write);
           entryOf.set(write, entry);
         } catch (err) {
           if (err instanceof ArchiveRefusedError) throw err;
-          refuse(entry, wsPathOf, err);
+          refuse(entry, item.path, err);
         }
       }
 
-      // The link rule and the mode gate, asked only here: with every path's
-      // lock held (for the mode, the reason `write_file` states at length),
-      // and after the lock's own gates. A path the lock's gates refuse (the
-      // write rule, read-before-write) is refused there (`refusedAtLock`) and
-      // never reaches this, so a `symlink` or an `exists` answers only for a
-      // path those gates let the caller change.
-      // A path either refuses is dropped from the
-      // batch and reported refused, leaving the rest to land — unless the
-      // judge says it refuses the upload, which then refuses the batch
-      // untouched.
-      const recheck = async (
-        pending: readonly { path: string; content: Buffer }[],
-      ): Promise<{ path: string; content: Buffer }[]> => {
+      // The link rule and the mode, asked with every path's lock held and
+      // after the lock's own gates. A path either refuses is dropped from the
+      // batch and reported refused, leaving the rest to land.
+      const recheck = async (pending: readonly { path: string; content: Buffer }[]): Promise<{ path: string; content: Buffer }[]> => {
         const kept: { path: string; content: Buffer }[] = [];
         for (const write of pending) {
           const entry = entryOf.get(write) as Record<string, unknown>;
           try {
-            // What is on disk at and above the target: a link already there
-            // must not redirect these bytes, and the git folder is no target.
-            // The one landing check `unzip` asks of each file under its lock.
             const obstacle = await landingObstacle(root.root, kbDirName, write.path, root.files ?? undefined);
             if (obstacle?.kind === 'link') {
-              throw new ToolError(
-                `"${write.path}" goes through the symbolic link "${obstacle.link}"; an upload never follows links.`,
-                400,
-                { code: 'symlink' },
-              );
+              throw new ToolError(`"${write.path}" goes through the symbolic link "${obstacle.link}"; an upload never follows links.`, 400, {
+                code: 'symlink',
+              });
             }
             if (obstacle?.kind === 'git-internals') throw new GitInternalsError();
-            // An earlier entry of this same upload counts as existing, as it
-            // does in `write_files`: two `create` entries for one path are a
-            // mistake the commit would otherwise hide.
-            const exists =
-              kept.some((k) => k.path === write.path) || (await kindOf(fs, write.path)) !== null;
+            // An earlier entry of this same upload counts as existing, as it does in `write_files`.
+            const exists = kept.some((k) => k.path === write.path) || (await kindOf(fs, write.path)) !== null;
             entry.outcome = decideWrite(mode, write.path, exists);
             kept.push(write);
           } catch (err) {
@@ -4472,66 +4525,50 @@ export function registerWorkspaceTools(
         }
         return kept;
       };
-      // A path whose lock the lock's own gates refuse (the write rule, or
-      // read-before-write) is that path's outcome, or the upload's when the
-      // judge says so.
       const refusedAtLock = (wsPath: string, err: unknown): void => {
         judge.refusedAtLock(wsPath, err);
         for (const [write, entry] of entryOf) if (write.path === wsPath) refuse(entry, wsPath, err);
       };
       if (writes.length > 0) {
-        // `writeFiles` lands the whole set as ONE commit and takes a Buffer as
-        // content, so bytes reach disk exactly as they were sent — no text
-        // decode anywhere on the way, which is what makes a PNG and a
-        // backslash-heavy page land with the checksum they were uploaded with.
         const batching = await batchLandingOf(ctx, branch);
-        // In the DESTINATION folder's TURN, which `delete_folder` takes over the
-        // same subtree (and `keepFolderOf` with it). `writeFiles` creates the
-        // destination, and any folder above a zip entry on the way to it, as
-        // part of landing the batch — and a folder delete running between that
-        // creation and the commit enumerates the folder's files BEFORE these
-        // exist and then removes the folder they are landing in, which is an
-        // answer saying `created` for bytes that are already gone. The turn is
-        // taken OUTSIDE `writeFiles`, so it is held across the under-lock
-        // recheck and the commit both, and in the same order the delete takes
-        // its own (the folder's turn first, then each path's lock), which is
-        // what keeps two callers from waiting on each other's half.
+        // In the destination folder's turn, which `delete_folder` takes over the same subtree: held across the
+        // under-lock recheck and the commit both, in the order the delete takes its own.
         try {
           await ctx.workspaceService.withFolderTurn(workspaceIdForBranch(branch), destination, async () => {
             await batching.writeFiles(writes, `Apply upload of ${writes.length} file(s)`, [], recheck, refusedAtLock);
           });
         } catch (err) {
-          // The commit landed and only its push needs resolution, as
-          // `unzipFile` treats it: the upload is landed, so its token is spent
-          // as a landed apply's is, and the caller is told why sharing waits.
+          // The commit landed and only its push needs resolution: the upload is landed.
           if (err instanceof PushNeedsAgentResolutionError) {
+            landed = true;
             spent = true;
             await uploads.consume(token);
           }
           throw err;
         }
       }
-      // The token is spent once an ANSWER exists, even an answer in which
-      // every path was refused: the apply ran and said what happened at each
-      // path, and re-running it would say the same. Only a refusal that landed
-      // nothing AND answered nothing (thrown above) gives the token back; a
-      // commit that landed with its push pending spends it (above).
+      landed = outcomes.some((o) => o.outcome !== 'refused');
+      // Spent once an ANSWER exists, even one in which every path was refused.
       spent = true;
       await uploads.consume(token);
-      const listed = a.all === true ? outcomes : outcomes.slice(0, APPLY_ANSWER_CAP);
+      const shown = outcomes.map((o) => ({ ...o, path: said(o.path as string) }));
+      const listed = a.all === true ? shown : shown.slice(0, APPLY_ANSWER_CAP);
       return {
-        destination,
+        path: plan.said,
         count: outcomes.filter((o) => o.outcome !== 'refused').length,
         total: outcomes.length,
         files: listed,
         ...(listed.length < outcomes.length ? { truncated: true } : {}),
       };
     } finally {
-      // A release that cannot be stored must not replace the apply's own
-      // answer or refusal. The token then stays claimed: another apply of it
-      // is refused until the token itself expires (up to fifteen minutes),
-      // and the caller asks for a new one. Said in the log, so a token stuck
-      // that way can be traced to this.
+      // A file the bucket finished that no path came to name goes: an object nothing names costs room.
+      if (finished && !landed) {
+        await ctx.workspaceService
+          .fileStorage()
+          ?.discard(plan.bucket!.spaceId, finished)
+          .catch((err: unknown) => log.warn('could not remove a stored file no path names:', { err }));
+      }
+      // A release that cannot be stored must not replace the apply's own answer or refusal.
       if (!spent) {
         await uploads.release(token).catch((err: unknown) => {
           log.warn('could not release an upload after an apply that did not use it; it stays claimed until it expires:', { err });
@@ -4540,90 +4577,89 @@ export function registerWorkspaceTools(
     }
   };
 
-  // Mounted only when the composition supplied a store — see the `uploads`
-  // parameter. Core always does.
+  // Mounted only when the composition supplied a store. Core always does.
   if (uploads) {
     mount({
       name: 'request_file_upload',
-      fileTool: false,
-      description:
-        // Within the description cap (`tool-registry/description-length.ts`):
-        // why a file goes this way is one of the shared rules, and the header
-        // spelling of the token is on the `uploadUrl` output, where the
-        // address it changes is.
-        'Ask for a one-time address to send FILE BYTES to, so their content never passes through this conversation. ' +
-        'Use it for anything `write_file` cannot carry faithfully: a large file, a file full of backslashes or `\\u` ' +
-        'escapes, a binary file (a PNG, a PDF, a zip), or many files at once (zip them). ' +
-        'Returns `{ uploadUrl, token, expiresAt, expiresInSeconds, maxBytes }`. THEN: ' +
-        '(1) POST the file as the raw request body to `uploadUrl` with `?filename=<name>` — ' +
-        '`curl -X POST --data-binary @skill.zip "<uploadUrl>?filename=skill.zip"` — which answers what it received; ' +
-        '(2) call `apply_file_upload` with the same `token`, a `branch` and a destination folder. ' +
-        'One token carries one file or one zip, is bound to you and expires at `expiresAt`: an upload nobody applies ' +
-        'by then is deleted, and one over `maxBytes` is refused when you send it, naming the limit.',
-      inputs: { type: 'object', properties: {}, additionalProperties: false },
-      outputs: {
-        type: 'object',
-        properties: {
-          uploadUrl: str(
-            'The absolute URL to POST the bytes to. Carries the token; add `?filename=<name>`. To keep the token out ' +
-              'of a URL — when the command line you send from is logged or shared — POST to this address without its ' +
-              'last (token) segment and send the token in an `x-upload-token` header instead.',
-          ),
-          token: str(
-            'The token itself — what `apply_file_upload` takes, and what an `x-upload-token` header carries when you ' +
-              'would rather it not sit in a URL. Treat it as a credential.',
-          ),
-          expiresAt: str('ISO-8601 instant after which the token, and any bytes sent with it, are gone.'),
-          expiresInSeconds: int('Seconds from now until `expiresAt`.'),
-          maxBytes: int('The largest upload this deployment accepts, in bytes.'),
-        },
-        required: ['uploadUrl', 'token', 'expiresAt', 'expiresInSeconds', 'maxBytes'],
-      },
-      // A read-scoped caller has nothing to do with an upload token: the only
-      // thing it unlocks is a write. Refused at the handler factory, by scope,
-      // before the token is minted.
-      write: true,
-      handler: async (_a, ctx: ToolContext) => uploads.issue(ctx.user),
-    });
-
-    mount({
-      name: 'apply_file_upload',
-      // A mode that is not one of the three answers `bad_mode`, which lists them.
       refusesItself: ['mode'],
       gated: true,
+      proposable: true,
+      fileTool: false,
       description:
-        'Land a file you have already uploaded (see `request_file_upload`) in a folder on a branch, in ONE commit, as you. ' +
-        'A single file lands under the name it was sent with; a zip lands as its entries, keeping their folder structure. ' +
-        'Returns `{ destination, count, total, files }`: one entry per path, each `{ path, outcome }` — `created` / ' +
-        '`replaced` / `updated`, or `refused` with `error` (the code) and `message` (why). `count` is how many of the ' +
-        '`total` paths landed; `files` is cut to the first 25 unless you pass `all: true`. ' +
-        'A refused path does not stop the others, except: a `.bevelignore` lands with its files or nothing lands, an `access.md` is never landed and is listed as skipped; ' +
-        'and if someone is editing any of the paths, nothing lands. ' +
-        'The token is single-use, spent by an apply that answers `files` (even with every path refused) or lands a commit, ' +
-        'and refused if used twice, expired, or issued to somebody else. `mode` means what it means on `write_file`.',
+        // Within the description cap: the detail is on the inputs and outputs.
+        'Start an upload of a file of any size, so its bytes never pass through this conversation: a large file, a binary ' +
+        'file (an image, a PDF), a file full of escapes, or many files as one `.zip` (landed as its entries in the folder of ' +
+        '`path`). Give `branch`, `path`, `mode` and the file\'s `size` in bytes. Everything a write would refuse is refused ' +
+        'here, before any address. Returns `{ token, place, partBytes, parts, uploadUrl, expiresAt, expiresInSeconds }`. ' +
+        'THEN: (1) `GET <uploadUrl>?from=1&count=100` gives the parts\' addresses, a page at a time; (2) send part n, ' +
+        'bytes `(n-1)*partBytes` up to `partBytes` long, with `PUT` to its address (`curl -T`), in any order, again on a ' +
+        'failure; (3) call `apply_file_upload` with the `token`. An upload not applied by `expiresAt` is removed.',
       inputs: {
         type: 'object',
         properties: {
           branch: BRANCH_INPUT,
-          token: str('The `token` from `request_file_upload`, after you have POSTed the file to its `uploadUrl`.'),
-          destination: wsPath(kbDirName, 'Folder the upload lands in (created if it is not there yet)'),
+          path: wsPath(kbDirName, 'Path the file lands at. A `.zip` lands as its entries, in the folder that holds this path'),
+          size: int('The size of the file in bytes. Every part together must be exactly this.'),
           mode: WRITE_MODE_INPUT,
-          all: {
-            type: 'boolean',
-            description:
-              'List EVERY path in `files` instead of the first 25. `total` always says how many there were, so ask for ' +
-              'all only when you need to read each outcome.',
-          },
           sessionId: SESSION_ID_INPUT,
         },
-        required: ['branch', 'token', 'destination'],
+        required: ['branch', 'path', 'size'],
         additionalProperties: false,
       },
       outputs: {
         type: 'object',
         properties: {
-          destination: str('The folder the upload was applied to (echoes the input).'),
-          count: int('How many paths landed — the entries in `files` whose `outcome` is not `refused`.'),
+          token: str('What `apply_file_upload` takes. Treat it as a credential.'),
+          place: {
+            type: 'string',
+            enum: ['bucket', 'space'],
+            description: 'Where the file is kept: `bucket`, the object storage (the parts go to it straight), or `space`, the space itself.',
+          },
+          partBytes: int('How many bytes each part is; the last part is what is left.'),
+          parts: int('How many parts the file is sent in.'),
+          uploadUrl: str(
+            'Where the parts\' addresses are read: `GET` it with `?from=<n>&count=<m>` (at most 1000) for `{ parts: [{ part, bytes, url }], next? }`. ' +
+              'To keep the token out of a URL, `GET` this address without its last segment and send the token in an `x-upload-token` header.',
+          ),
+          expiresAt: str('ISO-8601 instant after which the token and its part addresses are gone, and the upload removed.'),
+          expiresInSeconds: int('Seconds from now until `expiresAt`.'),
+        },
+        required: ['token', 'place', 'partBytes', 'parts', 'uploadUrl', 'expiresAt', 'expiresInSeconds'],
+      },
+      write: true,
+      handler: async (a, ctx: ToolContext) => requestFileUpload(a, ctx, uploads),
+    });
+
+    mount({
+      name: 'apply_file_upload',
+      gated: true,
+      fileTool: false,
+      description:
+        'Land a file you uploaded (see `request_file_upload`) at the path you asked for, in ONE commit, as you: a `.zip` lands ' +
+        'as its entries, keeping their folder structure. Checks that every part arrived and that the file\'s first bytes are ' +
+        'of the kind its name says. Returns `{ path, count, total, files }`: one entry per path, each `{ path, outcome }`: ' +
+        '`created` / `replaced` / `updated`, or `refused` with `error` (the code) and `message` (why). `files` is cut to the ' +
+        'first 25 unless you pass `all: true`. A refused entry does not stop the others, except: a `.bevelignore` lands with ' +
+        'its files or nothing lands; and if someone is editing any of the paths, nothing lands. The token is single-use and ' +
+        'bound to you. A part still missing is refused, and you may send it and apply again.',
+      inputs: {
+        type: 'object',
+        properties: {
+          token: str('The `token` from `request_file_upload`, after every part was sent.'),
+          all: {
+            type: 'boolean',
+            description: 'List EVERY path in `files` instead of the first 25. `total` always says how many there were.',
+          },
+          sessionId: SESSION_ID_INPUT,
+        },
+        required: ['token'],
+        additionalProperties: false,
+      },
+      outputs: {
+        type: 'object',
+        properties: {
+          path: str('The path the upload was asked for.'),
+          count: int('How many paths landed: the entries in `files` whose `outcome` is not `refused`.'),
           total: int('How many paths the upload held, whether or not `files` lists them all.'),
           files: {
             type: 'array',
@@ -4637,7 +4673,7 @@ export function registerWorkspaceTools(
                   enum: ['created', 'replaced', 'updated', 'refused'],
                   description: 'What happened at this path. `refused` means nothing was written there.',
                 },
-                error: str('Present when `outcome` is `refused`: the refusal code — e.g. `exists`, `missing`, `invalid_entry`, `write-denied`.'),
+                error: str('Present when `outcome` is `refused`: the refusal code, e.g. `exists`, `missing`, `invalid_entry`, `write-denied`.'),
                 message: str('Present when `outcome` is `refused`: the full refusal, the same one `write_file` would have given.'),
               },
               required: ['path', 'outcome'],
@@ -4645,12 +4681,9 @@ export function registerWorkspaceTools(
           },
           truncated: { type: 'boolean', description: 'True when `files` was cut: `total` is larger than what it lists. Pass `all: true` for the rest.' },
         },
-        required: ['destination', 'count', 'total', 'files'],
+        required: ['path', 'count', 'total', 'files'],
       },
       write: true,
-      // So a protected-branch refusal arrives as `write-denied`, with the
-      // change-request steps, exactly as it does from write_file.
-      proposable: true,
       handler: async (a, ctx: ToolContext) => applyFileUpload(a, ctx, uploads),
     });
   }
@@ -4719,10 +4752,10 @@ export function registerWorkspaceTools(
               properties: {
                 path: str('The workspace path.'),
                 bytes: int('Size in bytes.'),
-                sha256: str('SHA-256 of the bytes the link serves, hex.'),
+                sha256: str('SHA-256 of the bytes the link serves, hex. Absent for a file kept in the object storage, which Hexis does not hash.'),
                 downloadUrl: str('Link to the file itself.'),
               },
-              required: ['path', 'bytes', 'sha256', 'downloadUrl'],
+              required: ['path', 'bytes', 'downloadUrl'],
             },
           },
           folders: {
@@ -4824,7 +4857,7 @@ export function registerWorkspaceTools(
       const refused = [...refusedSpelling];
       // The object storage's own links are signed for as long as the others last, from here on.
       const linkedUntil = Date.now() + DOWNLOAD_TOKEN_TTL_MS;
-      const files: { path: string; bytes: number; sha256: string; downloadUrl?: string }[] = [];
+      const files: { path: string; bytes: number; sha256?: string; downloadUrl?: string }[] = [];
       const folders: { path: string; bytes: number; files: string[] }[] = [];
       const fileArtifacts: Awaited<ReturnType<typeof buildDownload>>['artifacts'] = [];
       const folderArtifacts: typeof fileArtifacts = [];

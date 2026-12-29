@@ -77,7 +77,6 @@ import {
   type StoredFileReads,
 } from '../modules/file-storage/index.js';
 import { isTextBytes } from '../shared/utf8-text.js';
-import { MAX_UPLOAD_BYTES } from '../modules/workspace/upload-limits.js';
 import { users } from '../modules/database/index.js';
 import type { DraftAuthor } from '../modules/workspace/draft-writer.js';
 import { ChangeRunner, DbChangeQueue, mergeTexts } from '../modules/change-queue/index.js';
@@ -1304,8 +1303,8 @@ async function buildCoreServices(
     root: config.agentUploadsRoot,
     publicBaseUrl: config.publicBackendUrl,
     tokenPrefix: config.uploadTokenPrefix,
-    // Read at each upload: the object storage, and its limit, are built further down.
-    maxBytes: () => maxFileBytes(),
+    // Read at each upload: the object storage is built further down, and an admin may change it.
+    storage: () => fileStorageNow(),
   });
   // The way OUT: bytes `request_file_download` captured, held beside the
   // upload root — outside every workspace, for the same reason — until their
@@ -1723,9 +1722,6 @@ async function buildCoreServices(
     fileStorageBuilt = { from, storage };
     return storage;
   };
-  /** The most one uploaded file may be: the object storage's limit, or the deployment's own without one. */
-  const maxFileBytes = (): number => fileStorageNow()?.maxBytes ?? MAX_UPLOAD_BYTES;
-  workspaceService.limitUploadsBy(maxFileBytes);
   /** The space a path of a branch's repository is in, or null. */
   const spaceIdAt = (workspaceId: string, repositoryPath: string): string | null => {
     const branch = branchForWorkspaceId(workspaceId);
@@ -1745,6 +1741,7 @@ async function buildCoreServices(
     linkBase: async () => (await fileStorageNow()?.linkBase()) ?? null,
   };
   workspaceService.readStoredFilesWith(storedFileReads);
+  workspaceService.keepUploadsWith({ storage: fileStorageNow, spaceIdAt });
   versionControlService.readStoredFilesWith(storedFileReads);
   /** What a save to a draft holds in the repository: the address of a file the file storage took, else the bytes. */
   const storedForDraft = async (workspaceId: string, repositoryPath: string, bytes: Buffer, before: Buffer | null, movedFrom?: string): Promise<Buffer> => {
@@ -1765,7 +1762,7 @@ async function buildCoreServices(
           if (into === null || into === from) return bytes;
           return Buffer.from(storedFileText(await fileStorage.keep(into, await fileStorage.bytesOf(moved), null, false)), 'utf-8');
         }
-        if (!fileStorage.takes(bytes.byteLength, true)) return bytes;
+        if (!fileStorage.takes(repositoryPath, bytes.byteLength)) return bytes;
         // Text a node can keep stays text, as on the default branch.
         if (bytes.byteLength <= SPACE_FILE_MAX_BYTES && isTextBytes(bytes)) return bytes;
         const spaceId = spaceIdAt(workspaceId, repositoryPath);

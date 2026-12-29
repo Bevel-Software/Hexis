@@ -330,6 +330,8 @@ export class StoreLockingFilesystem extends LockingFilesystem {
   }
 }
 
+/** The bytes of `content`. A Buffer is the one given, not a copy: it may carry a stored file it names (`namingContent`). */
 function toBuffer(content: FileContent): Buffer {
+  if (Buffer.isBuffer(content)) return content;
   return typeof content === 'string' ? Buffer.from(content, 'utf-8') : Buffer.from(content as Uint8Array);
 }
