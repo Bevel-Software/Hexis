@@ -51,6 +51,12 @@ export interface Person {
   withKey(method: string, url: string, body?: unknown): Promise<Answer>;
   /** An app route under `/api` with this person's session, sending and answering raw bytes. */
   raw(method: string, url: string, body?: Buffer): Promise<{ status: number; bytes: Buffer }>;
+  /**
+   * Upload `bytes` to `path` on `branch` as the app does (`mode`: `overwrite` unless given; a `.zip` kept as a file):
+   * `request_file_upload`, every part to its address, `apply_file_upload`. Answers the apply, or the
+   * refusal of the step that refused.
+   */
+  upload(branch: string, path: string, bytes: Buffer, mode?: string): Promise<Answer>;
 }
 
 const answerOf = async (res: Response): Promise<Answer> => {
@@ -142,6 +148,14 @@ export async function startPersonalPlatform(opts: {
     if (login.status !== 200) throw new Error(`${email} could not sign in: ${login.status} ${await login.text()}`);
     const { token, user } = (await login.json()) as { token: string; user: { id: string } };
     const { plaintext: key } = await core.externalApiKeyService.mint(user.id, 'personal-spaces-test');
+    const tool = async (name: string, body: unknown): Promise<Answer> =>
+      answerOf(
+        await fetch(`${baseUrl}/api/agent/tools/${name}`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+      );
     return {
       id: user.id,
       email,
@@ -177,14 +191,22 @@ export async function startPersonalPlatform(opts: {
             body: JSON.stringify(body),
           }),
         ),
-      tool: async (name, body) =>
-        answerOf(
-          await fetch(`${baseUrl}/api/agent/tools/${name}`, {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
-          }),
-        ),
+      tool: async (name, body) => tool(name, body),
+      upload: async (branch, path, bytes, mode = 'overwrite') => {
+        const requested = await tool('request_file_upload', { branch, path, size: bytes.byteLength, mode, unzip: false });
+        if (requested.status !== 200) return requested;
+        const issued = requested.body as { token: string; partBytes: number; uploadUrl: string };
+        const page = await fetch(`${baseUrl}${new URL(issued.uploadUrl).pathname}?from=1&count=1000`);
+        const { parts } = (await page.json()) as { parts: Array<{ part: number; bytes: number; url: string }> };
+        for (const part of parts) {
+          const chunk = bytes.subarray((part.part - 1) * issued.partBytes, (part.part - 1) * issued.partBytes + part.bytes);
+          const status = part.url.startsWith('memory://')
+            ? (opts.objectStore as unknown as { sendPart(url: string, bytes: Buffer): number }).sendPart(part.url, chunk)
+            : (await fetch(`${baseUrl}${new URL(part.url).pathname}`, { method: 'PUT', body: new Uint8Array(chunk) })).status;
+          if (status !== 200) return { status, body: { error: `part ${part.part} was refused` } };
+        }
+        return tool('apply_file_upload', { token: issued.token, all: true });
+      },
     };
   };
 

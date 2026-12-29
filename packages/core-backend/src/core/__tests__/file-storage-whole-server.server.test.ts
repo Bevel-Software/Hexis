@@ -44,9 +44,11 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
   const at = (path: string) => `path=${encodeURIComponent(`${KB}/${path}`)}`;
   /** Bytes that are not text, of a size the file storage takes. */
   const large = () => Buffer.concat([Buffer.from([0, 255]), randomBytes(3000)]);
-  const upload = async (who: Person, ws: string, path: string, bytes: Buffer) => {
-    const res = await who.raw('POST', `${ws}/upload?${at(path)}`, bytes);
-    expect(res.status, res.bytes.toString('utf-8')).toBe(200);
+  /** Upload as the app does, to `path` in the workspace `ws` (`space`: the name of the space the workspace is, when it is not the first repository). */
+  const upload = async (who: Person, ws: string, path: string, bytes: Buffer, space?: string) => {
+    const branch = decodeURIComponent(ws.slice('/workspace/'.length));
+    const res = await who.upload(branch, space ? `${KB}/${space}/${path}` : `${KB}/${path}`, bytes);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
   };
   const fileOf = async (who: Person, ws: string, path: string, more = '') => {
     const res = await who.raw('GET', `${ws}/file/raw?${at(path)}${more}`);
@@ -210,15 +212,16 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
     const space = ok(await gus.call('POST', '/spaces/personal', { app: 'knowledge' })).space as { id: string; name: string; defaultBranch: string };
     const ws = `/workspace/${encodeURIComponent(space.defaultBranch)}`;
     const logo = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]);
-    await upload(gus, ws, 'logo.png', logo);
+    await upload(gus, ws, 'logo.png', logo, space.name);
     expect(bucket.keys().filter((key) => key.startsWith(`${space.id}/`))).toHaveLength(1);
     expect((await fileOf(gus, ws, 'logo.png')).equals(logo)).toBe(true);
     expect(JSON.stringify(ok(await gus.call('GET', `${ws}/files`)))).toContain('logo.png');
 
-    // No git there: the bucket's versions are the file's history.
+    // No git there: the node's versions are the file's history.
     const redrawn = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 9, 9, 9]);
-    await upload(gus, ws, 'logo.png', redrawn);
-    expect(bucket.keys().filter((key) => key.startsWith(`${space.id}/`))).toHaveLength(1);
+    await upload(gus, ws, 'logo.png', redrawn, space.name);
+    // An upload is an object of its own, under the file's id; the node keeps the address of the one before.
+    expect(bucket.keys().filter((key) => key.startsWith(`${space.id}/`))).toHaveLength(2);
     expect((await fileOf(gus, ws, 'logo.png')).equals(redrawn)).toBe(true);
     const changes = ok(await gus.call('GET', `${ws}/workflow/changes?${at('logo.png')}`)).changes as Array<{ sha: string }>;
     expect(changes).toHaveLength(2);

@@ -22,6 +22,8 @@ export interface PartsUpload {
   /** The workspace path the file lands at. */
   path: string;
   mode?: 'create' | 'overwrite' | 'update';
+  /** For a `.zip`: `false` keeps it as a file; by default it lands as its entries. */
+  unzip?: boolean;
   file: Blob;
   /** Told how many bytes have arrived, of how many, as parts arrive. */
   onProgress?: (sent: number, total: number) => void;
@@ -80,7 +82,13 @@ export async function uploadInParts(
   const { file } = upload;
   // A tool's arguments go in `body`, as every tool of the server takes them.
   const issued = (await callTool('request_file_upload', {
-    body: { branch: upload.branch, path: upload.path, size: file.size, ...(upload.mode ? { mode: upload.mode } : {}) },
+    body: {
+      branch: upload.branch,
+      path: upload.path,
+      size: file.size,
+      ...(upload.mode ? { mode: upload.mode } : {}),
+      ...(upload.unzip === false ? { unzip: false } : {}),
+    },
   })) as Partial<Issued> | null;
   if (typeof issued?.token !== 'string' || typeof issued.uploadUrl !== 'string' || typeof issued.partBytes !== 'number') {
     throw new UploadRefusedError('The upload could not start: the server answered no upload address.');

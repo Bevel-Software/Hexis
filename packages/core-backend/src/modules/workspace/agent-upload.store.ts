@@ -83,6 +83,8 @@ export interface UploadPlan {
   readonly path: string;
   readonly mode: 'create' | 'overwrite' | 'update';
   readonly size: number;
+  /** Whether the file is a `.zip` that lands as its entries, in the folder that holds `path`. */
+  readonly unzip: boolean;
   /** `path` as the caller named it, for the answers: a space's path where the caller named one. */
   readonly said: string;
   readonly place: FilePlace;

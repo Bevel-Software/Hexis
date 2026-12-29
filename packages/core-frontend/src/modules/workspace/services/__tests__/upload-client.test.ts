@@ -82,7 +82,7 @@ describe('uploadInParts', () => {
 
   it('sends a part of Hexis to the app\'s own origin', async () => {
     const s = storage(5);
-    s.fetchImpl.mockImplementation(async (url: string, init?: RequestInit) => {
+    s.fetchImpl.mockImplementation(async (_url: string, init?: RequestInit) => {
       if (init?.method === 'DELETE') return new Response(null, { status: 204 });
       return Response.json({ parts: [{ part: 1, bytes: 5, url: `https://kb.example.com/api/agent/uploads/${TOKEN}/parts/1` }] });
     });

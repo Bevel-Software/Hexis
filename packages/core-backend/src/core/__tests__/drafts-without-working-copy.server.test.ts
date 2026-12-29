@@ -163,8 +163,8 @@ describe.skipIf(!PG_ADMIN_URL)('a draft never has a working copy, on a whole ser
       ['locks', async () => ok(await p.admin.call('GET', `/workspace/${ws}/workflow/locks?branch=${encodeURIComponent(draft)}&path=${q('r.md')}`), 'locks')],
       ['release', async () => ok(await p.admin.call('DELETE', `/workspace/${ws}/workflow/locks?branch=${encodeURIComponent(draft)}&path=${q('r.md')}`), 'release')],
       ['upload', async () => {
-        const res = await p.admin.raw('POST', `/workspace/${ws}/upload?path=${q('bundle.zip')}`, zip.toBuffer());
-        expect(res.status, res.bytes.toString().slice(0, 400)).toBe(200);
+        const res = await p.admin.upload(draft, `${KB}/KnowledgeBase/Routes/bundle.zip`, zip.toBuffer());
+        expect(res.status, JSON.stringify(res.body).slice(0, 400)).toBe(200);
       }],
       ['unzip', async () => ok(await p.admin.call('POST', `/workspace/${ws}/unzip`, { path: `${KB}/KnowledgeBase/Routes/bundle.zip`, destination: `${KB}/KnowledgeBase/Routes/Unzipped` }), 'unzip')],
       ['read unzipped', async () => expect(JSON.stringify(ok(await p.admin.call('GET', `/workspace/${ws}/file?path=${q('Unzipped/inner/one.md')}`), 'read unzipped'))).toContain('one')],

@@ -454,7 +454,8 @@
       "body.mode: create | overwrite | update",
       "body.path (required)",
       "body.sessionId",
-      "body.size (required)"
+      "body.size (required)",
+      "body.unzip"
     ]
   },
   "save_file": {

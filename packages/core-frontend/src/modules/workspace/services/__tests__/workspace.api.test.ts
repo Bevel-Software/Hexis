@@ -55,7 +55,7 @@ describe('workspace.api write surface error handling', () => {
     expect(url).toBe('/api/mcp');
     expect(JSON.parse(String(init!.body)).params).toEqual({
       name: 'request_file_upload',
-      arguments: { body: { branch: 'target-company-state', path: 'GTM/foo.pdf', size: 2, mode: 'overwrite' } },
+      arguments: { body: { branch: 'target-company-state', path: 'GTM/foo.pdf', size: 2, mode: 'overwrite', unzip: false } },
     });
   });
 

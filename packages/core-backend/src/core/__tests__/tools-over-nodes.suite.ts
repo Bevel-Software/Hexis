@@ -1157,12 +1157,9 @@ export const fileToolsOverNodes = (kind: SpaceUnderTest, setup: Setup = SPACES[k
       expect(result.node).toBe(result.git);
     }, PG_TEST_TIMEOUT);
 
-    /** `request_file_upload`, the bytes POSTed to its address, then `apply_file_upload` into `destination`. */
+    /** `request_file_upload` for `destination/filename`, every part, then `apply_file_upload`. */
     async function upload(filename: string, bytes: Buffer, destination: string): Promise<Answer> {
-      const issued = ok(await p.admin.tool('request_file_upload', {}));
-      const sent = await fetch(`${String(issued.uploadUrl)}?filename=${encodeURIComponent(filename)}`, { method: 'POST', body: new Uint8Array(bytes) });
-      expect(sent.status, await sent.clone().text()).toBeLessThan(300);
-      return p.admin.tool('apply_file_upload', { branch: 'main', token: issued.token, destination, mode: 'overwrite' });
+      return p.admin.upload('main', `${destination}/${filename}`, bytes);
     }
   });
 
@@ -1522,7 +1519,11 @@ export const fileToolsOverNodes = (kind: SpaceUnderTest, setup: Setup = SPACES[k
   describe('an upload to a default branch, through nodes (3cbd4729c)', () => {
     const q = (path: string) => `path=${encodeURIComponent(`${KB}/${s.prefix}${path}`)}`;
     const ws = (id = s.workspaceId) => `/workspace/${encodeURIComponent(id)}`;
-    const upload = (path: string, bytes: Buffer, id?: string) => wes.raw('POST', `${ws(id)}/upload?${q(path)}`, bytes);
+    /** Upload as the app does: the three steps, answered as the route the app had answered (status, body bytes). */
+    const upload = async (path: string, bytes: Buffer, branch = 'main', as: Person = wes) => {
+      const res = await as.upload(branch, `${top}/${path}`, bytes);
+      return { status: res.status, bytes: Buffer.from(JSON.stringify(res.body)) };
+    };
     const rawOf = async (path: string, id?: string) => wes.raw('GET', `${ws(id)}/file/raw?${q(path)}`);
     const inGit = (path: string) =>
       run('git', ['show', `main:${s.prefix}${path}`], { cwd: s.remote, encoding: 'buffer', maxBuffer: 1 << 26 }).then(
@@ -1616,7 +1617,7 @@ export const fileToolsOverNodes = (kind: SpaceUnderTest, setup: Setup = SPACES[k
       const draftName = (made.branch as { name: string }).name;
       const draftWs = `${s.workspaceId.slice(0, s.workspaceId.lastIndexOf('~') + 1)}${encodeURIComponent(draftName)}`;
       const entries = await queueEntries();
-      const res = await p.admin.raw('POST', `${ws(draftWs)}/upload?${q('Uploads/draft.png')}`, BIN1);
+      const res = await upload('Uploads/draft.png', BIN1, draftName, p.admin);
       expect(res.status, res.bytes.toString()).toBe(200);
       expect(await nodeAt('Uploads/draft.png')).toBeNull();
       expect(await queueEntries()).toBe(entries);
@@ -1639,8 +1640,8 @@ export const fileToolsOverNodes = (kind: SpaceUnderTest, setup: Setup = SPACES[k
       await eventually('a clean checkout', async () => (await git(checkout!, 'status', '--porcelain')).trim() === '', 20_000);
     };
     const upload = async (path: string, bytes: Buffer) => {
-      const res = await p.admin.raw('POST', `${route()}/upload?${q(path)}`, bytes);
-      expect(res.status, res.bytes.toString()).toBe(200);
+      const res = await p.admin.upload('main', `${top}/${path}`, bytes);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
     };
 
     it('unzip: the files are listed, grepped and read at once, then committed as the caller, and the checkout is clean', async () => {

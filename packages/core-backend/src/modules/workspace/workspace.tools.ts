@@ -4328,7 +4328,8 @@ export function registerWorkspaceTools(
       throw new ToolError('`size` is the size of the file in bytes: a whole number from 1.', 400, { code: 'bad_size' });
     }
     const mode = modeOf(a);
-    const zip = isZipPath(path);
+    // A `.zip` lands as its entries unless the caller keeps it as a file (the app does, and offers Unzip).
+    const zip = isZipPath(path) && a.unzip !== false;
     // A `.zip` lands as its entries, in the folder that holds it: that folder is the target.
     const target = zip ? posix.dirname(path) : path;
     writePolicy.assertPathWritable(ctx.sessionId, path);
@@ -4351,7 +4352,7 @@ export function registerWorkspaceTools(
       );
     }
     const outward = ctx.spacePaths?.outward ?? ((p: string) => p);
-    const plan: UploadPlan = { branch, path, mode, size, place: bucket ? 'bucket' : 'space', said: outward(path) };
+    const plan: UploadPlan = { branch, path, mode, size, unzip: zip, place: bucket ? 'bucket' : 'space', said: outward(path) };
     return uploads.issue(
       ctx.user,
       plan,
@@ -4366,7 +4367,7 @@ export function registerWorkspaceTools(
    */
   const planUpload = async (absolutePath: string, plan: UploadPlan): Promise<PlannedUploadPath[]> => {
     const bytes = await nodeFs.readFile(absolutePath);
-    if (!isZipPath(plan.path)) return [{ path: plan.path, content: bytes }];
+    if (!plan.unzip) return [{ path: plan.path, content: bytes }];
     let zip: AdmZip;
     try {
       zip = new AdmZip(bytes);
@@ -4453,8 +4454,8 @@ export function registerWorkspaceTools(
       const fs = await ctx.getFilesystem(branch);
       const root = await workspaceRoot(branch, ctx);
       // The write access, again: it may have changed since the request.
-      const blockedDest = await writeBlocked(branch, ctx, [isZipPath(plan.path) ? destination : plan.path]);
-      if (blockedDest.length > 0) throw await writeRefusal(branch, ctx, blockedDest[0]!, isZipPath(plan.path) ? 'dir' : 'file');
+      const blockedDest = await writeBlocked(branch, ctx, [plan.unzip ? destination : plan.path]);
+      if (blockedDest.length > 0) throw await writeRefusal(branch, ctx, blockedDest[0]!, plan.unzip ? 'dir' : 'file');
       if ((await kindOf(fs, destination)) === 'file') {
         throw new ToolError(`"${posix.dirname(plan.said)}" is a file, not a folder.`, 409, { code: 'not_a_folder' });
       }
@@ -4599,6 +4600,7 @@ export function registerWorkspaceTools(
           branch: BRANCH_INPUT,
           path: wsPath(kbDirName, 'Path the file lands at. A `.zip` lands as its entries, in the folder that holds this path'),
           size: int('The size of the file in bytes. Every part together must be exactly this.'),
+          unzip: { type: 'boolean', description: 'For a `.zip`: `false` keeps it as a file. By default it lands as its entries.' },
           mode: WRITE_MODE_INPUT,
           sessionId: SESSION_ID_INPUT,
         },

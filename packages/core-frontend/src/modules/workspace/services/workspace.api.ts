@@ -1,5 +1,6 @@
 import type { WorkspaceInfo, FileTreeEntry } from '@bevel-software/platform-shared';
 import { authFetch } from '../../../lib/api';
+import { spacePathOf } from '../../spaces';
 import { ToolCallError, callToolAsMe } from './tool-call';
 import { UploadRefusedError, uploadInParts } from './upload-client';
 
@@ -224,9 +225,19 @@ export async function uploadFile(
   file: File,
   options?: { onProgress?: (sent: number, total: number) => void },
 ): Promise<void> {
+  const branch = branchOfWorkspace(workspaceId);
   try {
     await uploadInParts(
-      { branch: branchOfWorkspace(workspaceId), path: relativePath, mode: 'overwrite', file, onProgress: options?.onProgress },
+      {
+        branch,
+        // The tools name a file by its space, as people do; a path in no space is the repository's own.
+        path: spacePathOf(branch, relativePath) ?? relativePath,
+        mode: 'overwrite',
+        // A `.zip` stays a file, as the app has always kept one: Unzip here lands its entries.
+        unzip: false,
+        file,
+        onProgress: options?.onProgress,
+      },
       callToolAsMe,
       authFetch,
     );

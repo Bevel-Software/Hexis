@@ -756,6 +756,17 @@ describe('an upload kept in the space', () => {
     expect(await readdir(uploadsDir)).toEqual([]);
   });
 
+  it('keeps a .zip as a file with `unzip: false`, and lands its entries without it', async () => {
+    const base = await start();
+    const zip = zipOf({ 'a.md': 'a' });
+    const { body: kept } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/Drop/bundle.zip`, size: zip.byteLength, unzip: false });
+    await sendParts(base, kept, zip);
+    expect((await apply(base, { token: kept.token })).files).toEqual([{ path: `${KB_DIR}/Drop/bundle.zip`, outcome: 'created' }]);
+    expect((await readFile(join(tempDir, KB_DIR, 'Drop/bundle.zip'))).equals(zip)).toBe(true);
+    const unpacked = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Drop`, filename: 'bundle.zip', data: zip });
+    expect(unpacked.files).toEqual([{ path: `${KB_DIR}/Drop/a.md`, outcome: 'created' }]);
+  });
+
   it('refuses an apply while a part is missing, and lands once it is sent', async () => {
     const base = await start();
     const data = Buffer.alloc(UPLOAD_PART_BYTES + 5, 2);
@@ -1430,7 +1441,7 @@ describe('the sweep', () => {
 
   it('deletes nothing once it is told to stop', async () => {
     await start({ ttlMs: 50 });
-    const issued = await uploads.issue({ id: 'u' }, { branch: DRAFT, path: `${KB_DIR}/a.md`, said: `${KB_DIR}/a.md`, mode: 'create', size: 1, place: 'space' });
+    const issued = await uploads.issue({ id: 'u' }, { branch: DRAFT, path: `${KB_DIR}/a.md`, said: `${KB_DIR}/a.md`, mode: 'create', size: 1, unzip: false, place: 'space' });
     await uploads.receivePart(issued.token, 1, (async function* () { yield Buffer.from('a'); })());
     await new Promise((r) => setTimeout(r, 100));
     const stop = new AbortController();
@@ -1446,7 +1457,7 @@ describe('the sweep', () => {
 });
 
 describe('with several server-workers', () => {
-  const plan = { branch: DRAFT, path: `${KB_DIR}/a.md`, said: `${KB_DIR}/a.md`, mode: 'create' as const, size: 5, place: 'space' as const };
+  const plan = { branch: DRAFT, path: `${KB_DIR}/a.md`, said: `${KB_DIR}/a.md`, mode: 'create' as const, size: 5, unzip: false, place: 'space' as const };
   async function* bytes(text: string): AsyncIterable<Buffer> {
     yield Buffer.from(text);
   }
