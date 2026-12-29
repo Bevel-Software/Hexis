@@ -4600,7 +4600,7 @@ export function registerWorkspaceTools(
       fileTool: false,
       description:
         // Within the description cap: the detail is on the inputs and outputs.
-        'Start an upload of a file of any size, so its bytes never pass through this conversation: a large or binary ' +
+        'Start an upload of a file, so its bytes never pass through this conversation: a large or binary ' +
         'file, a file full of escapes, or many files as one `.zip` (landed as its entries in the folder of `path`). ' +
         'A write it would refuse is refused here. Returns `{ token, place, partBytes, parts, uploadUrl, expiresAt }`. ' +
         'THEN: (1) `GET <uploadUrl>?from=1&count=100` lists the parts\' addresses; (2) `PUT` part n, bytes from ' +

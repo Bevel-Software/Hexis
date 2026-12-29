@@ -68,8 +68,12 @@ const SIGNATURES: Record<string, Array<Array<number | null>>> = {
   gz: [[0x1f, 0x8b]],
 };
 
-/** Markup a browser would run as a page: never the content of a file whose name promises something else. */
-const PAGE_START = /^(?:\xef\xbb\xbf)?\s*(?:<!--[\s\S]*?-->\s*)*<(?:!doctype\s+html|html|head|body|script|iframe|svg|\?xml)/i;
+/**
+ * Markup a browser would run as a page: never the content of a file whose name
+ * promises something else. A leading comment is markup too, so no page can
+ * hide behind one, however long it is.
+ */
+const PAGE_START = /^(?:\xef\xbb\xbf)?\s*<(?:!--|!doctype\s+html|html|head|body|script|iframe|svg|\?xml)/i;
 
 /**
  * Whether `head`, a file's first bytes, is of the kind `path`'s extension

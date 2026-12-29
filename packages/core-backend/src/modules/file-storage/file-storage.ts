@@ -45,7 +45,7 @@ export function placeFor(storage: FileStorage | null, path: string, size: number
  * back. Optional: a deployment with no bucket has none of this, and keeps
  * what it kept before.
  *
- * Which files: every file that is not text, of any size, and a text file
+ * Which files: every file that is not text, however small, and a text file
  * from `minBytes` on (`placeFor`). A smaller text file stays in the space,
  * where it is searched.
  *

@@ -207,7 +207,7 @@ describe.skipIf(!ENDPOINT)('a bucket of a server that speaks S3', () => {
     const { key, uploadId } = await storage.startUpload(space, null);
     const link = await storage.partLink(key, uploadId, 1024, 1, 600);
     // Refused, whether with its 403 or by cutting the connection (`sendPart` answers 0).
-    expect(await sendPart(link, randomBytes(2048))).not.toBe(200);
+    expect([403, 0]).toContain(await sendPart(link, randomBytes(2048)));
     expect(await sendPart(link, randomBytes(1024))).toBe(200);
     await storage.abortUpload(key, uploadId);
   });
@@ -236,7 +236,7 @@ describe.skipIf(!ENDPOINT)('a bucket of a server that speaks S3', () => {
     const size = UPLOAD_PART_BYTES + 10;
     const { key, uploadId } = await storage.startUpload(space, null);
     // Part 2 never arrives; a part 1 longer than signed for was refused by the bucket itself.
-    expect(await sendPart(await storage.partLink(key, uploadId, size, 1, 600), randomBytes(UPLOAD_PART_BYTES + 1))).not.toBe(200);
+    expect([403, 0]).toContain(await sendPart(await storage.partLink(key, uploadId, size, 1, 600), randomBytes(UPLOAD_PART_BYTES + 1)));
     expect(await unfinishedUploads(bucket)).toBe(1);
     await expect(storage.finishUpload(key, uploadId, size)).rejects.toMatchObject({ status: 400, payload: { kind: 'stored-file-incomplete' } });
     expect(await unfinishedUploads(bucket)).toBe(0);

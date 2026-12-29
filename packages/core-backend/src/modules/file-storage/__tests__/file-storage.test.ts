@@ -353,6 +353,8 @@ describe('the first bytes of a file, against its name', () => {
     // A byte-order mark or a comment before the page does not hide it.
     expect(contentFitsName('data.bin', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), HTML]))).toBe(false);
     expect(contentFitsName('data.bin', Buffer.from('<!-- built --> <html><script>alert(1)</script>'))).toBe(false);
+    // Nor does a comment that runs past the first bytes read, with the page after it.
+    expect(contentFitsName('data.bin', Buffer.from(`<!-- ${'x'.repeat(600)}`))).toBe(false);
     // A name that is no key of the table answers as any other.
     expect(contentFitsName('x.constructor', Buffer.from([1]))).toBe(true);
   });

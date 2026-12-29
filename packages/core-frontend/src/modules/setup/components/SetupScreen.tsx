@@ -189,7 +189,7 @@ const FIELDS: Record<
   },
   objectStorageMinFileMb: {
     label: 'Smallest file kept there (MB)',
-    help: 'A text file goes to the object storage from this size, in megabytes, and stays in the space below it, where it is searched. Every file that is not text goes there, whatever its size.',
+    help: 'A text file goes to the object storage from this size, in megabytes, and stays in the space below it, where it is searched. Every file that is not text goes there, however small.',
     placeholder: '10',
     advanced: true,
   },

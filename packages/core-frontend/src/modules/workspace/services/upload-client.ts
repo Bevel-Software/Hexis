@@ -1,5 +1,5 @@
 /**
- * The one upload client of the app and of HTML pages: a file of any size
+ * The one upload client of the app and of HTML pages: a file
  * lands in three steps, as an agent's does.
  *
  *  1. `request_file_upload` with the branch, the path, the mode and the size:
