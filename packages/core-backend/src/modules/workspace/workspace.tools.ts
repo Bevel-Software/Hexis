@@ -3042,16 +3042,20 @@ export function registerWorkspaceTools(
       // bytes or it would report `text` for a file the write then refuses.
       // `kind` and `mime` come from that same reader too, so stat never calls
       // a file binary that read_file returns as text.
+      // A file larger than Hexis reads at once (one kept in the object
+      // storage) is never read to be judged: no tool reads its content, so
+      // it is judged by its extension alone, as content no text tool takes.
       const reader = readers.readerFor(p);
-      const bytes = needsContent(reader)
+      const readable = stat.size <= STORED_FILE_READ_MAX_BYTES;
+      const bytes = readable && needsContent(reader)
         ? await orNotFound(p, async () => asBytes(await fs.readFile(p)))
         : undefined;
       // A document whose extraction failed answers that failure's notice here
       // too, from what the cache remembers — never by extracting, so stat
       // stays as cheap as it was. The notice quotes the parser, so only a
       // caller who may read the file hears it.
-      const type = fileTypeOf(reader, p, bytes);
-      if (reader instanceof DocumentReader && verdicts.read) {
+      const type = fileTypeOf(reader, p, bytes, readable);
+      if (reader instanceof DocumentReader && readable && verdicts.read) {
         const remembered = await reader.cachedRead(await orNotFound(p, async () => asBytes(await fs.readFile(p))), p);
         if (remembered?.kind === 'refusal') return { ...out, ...type, unreadable: remembered.message };
       }
