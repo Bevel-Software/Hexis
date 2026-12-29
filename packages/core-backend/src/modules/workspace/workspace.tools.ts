@@ -4587,13 +4587,12 @@ export function registerWorkspaceTools(
       fileTool: false,
       description:
         // Within the description cap: the detail is on the inputs and outputs.
-        'Start an upload of a file of any size, so its bytes never pass through this conversation: a large file, a binary ' +
-        'file (an image, a PDF), a file full of escapes, or many files as one `.zip` (landed as its entries in the folder of ' +
-        '`path`). Give `branch`, `path`, `mode` and the file\'s `size` in bytes. Everything a write would refuse is refused ' +
-        'here, before any address. Returns `{ token, place, partBytes, parts, uploadUrl, expiresAt, expiresInSeconds }`. ' +
-        'THEN: (1) `GET <uploadUrl>?from=1&count=100` gives the parts\' addresses, a page at a time; (2) send part n, ' +
-        'bytes `(n-1)*partBytes` up to `partBytes` long, with `PUT` to its address (`curl -T`), in any order, again on a ' +
-        'failure; (3) call `apply_file_upload` with the `token`. An upload not applied by `expiresAt` is removed.',
+        'Start an upload of a file of any size, so its bytes never pass through this conversation: a large or binary ' +
+        'file, a file full of escapes, or many files as one `.zip` (landed as its entries in the folder of `path`). ' +
+        'A write it would refuse is refused here. Returns `{ token, place, partBytes, parts, uploadUrl, expiresAt }`. ' +
+        'THEN: (1) `GET <uploadUrl>?from=1&count=100` lists the parts\' addresses; (2) `PUT` part n, bytes from ' +
+        '`(n-1)*partBytes`, to its address (`curl -T`), in any order, again on a failure; (3) `apply_file_upload` with ' +
+        'the `token`. An upload not applied by `expiresAt` is removed.',
       inputs: {
         type: 'object',
         properties: {
@@ -4635,13 +4634,12 @@ export function registerWorkspaceTools(
       gated: true,
       fileTool: false,
       description:
-        'Land a file you uploaded (see `request_file_upload`) at the path you asked for, in ONE commit, as you: a `.zip` lands ' +
-        'as its entries, keeping their folder structure. Checks that every part arrived and that the file\'s first bytes are ' +
-        'of the kind its name says. Returns `{ path, count, total, files }`: one entry per path, each `{ path, outcome }`: ' +
-        '`created` / `replaced` / `updated`, or `refused` with `error` (the code) and `message` (why). `files` is cut to the ' +
-        'first 25 unless you pass `all: true`. A refused entry does not stop the others, except: a `.bevelignore` lands with ' +
-        'its files or nothing lands; and if someone is editing any of the paths, nothing lands. The token is single-use and ' +
-        'bound to you. A part still missing is refused, and you may send it and apply again.',
+        'Land a file you uploaded (see `request_file_upload`) at its path, in ONE commit, as you; a `.zip` lands as its ' +
+        'entries. Checks every part arrived and the first bytes are of the kind the name says. Returns `{ path, count, ' +
+        'total, files }`, each file `{ path, outcome }`: `created` / `replaced` / `updated`, or `refused` with `error` ' +
+        'and `message`. `files` is cut to 25 unless `all: true`. A refused entry does not stop the others, except a ' +
+        '`.bevelignore` lands with its files or nothing does, and nothing lands while someone edits a path. The token is ' +
+        'single-use and yours; a missing part is refused, and you may send it and apply again.',
       inputs: {
         type: 'object',
         properties: {
