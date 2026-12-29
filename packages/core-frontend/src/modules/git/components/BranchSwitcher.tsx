@@ -366,12 +366,13 @@ export function BranchSwitcher() {
             setOpen(false);
           } else {
             // Fire-and-forget a refresh on open so branches created/deleted in
-            // other workspaces surface without the user waiting for a poll.
+            // other workspaces surface. Nothing polls the list, so opening the
+            // picker is one of the moments that ask (with the status beside it).
             // `fresh: true` forces a server-side `git fetch --prune`, bypassing
             // the implicit-fetch TTL, so a draft another workspace just deleted
             // is pruned now rather than lingering until the TTL lapses. The
             // cached list renders immediately; the refreshed list lands async.
-            void git.refreshBranches({ fresh: true });
+            void git.refreshRemote({ fresh: true });
             // Measure the trigger now — in an event handler the button is on
             // screen, and this setState batches with setOpen so the portal's
             // first paint is already correctly positioned.

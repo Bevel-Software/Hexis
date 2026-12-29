@@ -41,7 +41,7 @@ describe('useGitState: optimistic deleteBranch', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     // Status fetch isn't what these tests care about; resolve it so the
-    // hook's initial poll doesn't reject and pollute `lastError`.
+    // hook's initial load doesn't reject and pollute `lastError`.
     mockFetchStatus.mockResolvedValue({
       branch: 'alice/elsewhere',
       hasUpstream: true,

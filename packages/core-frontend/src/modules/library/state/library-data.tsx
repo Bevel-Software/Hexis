@@ -1,3 +1,4 @@
+import { useVisibleRefetch } from '../../../lib/useVisibleRefetch';
 import { subscribePrStale, TOOL_CREDENTIALS_STALE_EVENT } from '../../../core/events';
 import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode,  } from 'react';
 import { LibraryContext } from './library-context';
@@ -342,7 +343,9 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   // event; so does the whole Library, or the two would disagree after a
   // proposal lands or is resolved — and a merged change can move plugin
   // links and access, so the summaries refresh with the catalog here too.
-  useEffect(() => subscribePrStale(reloadAll), [reloadAll]);
+  // A hidden tab waits until it is visible before it reloads.
+  const scheduleReload = useVisibleRefetch(reloadAll, 250);
+  useEffect(() => subscribePrStale(() => scheduleReload(0)), [scheduleReload]);
 
   // A credential landing anywhere in the app is a catalog change here: every
   // "needs setup" in the Library — the cards, the plugin page's banner, the
