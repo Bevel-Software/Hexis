@@ -121,8 +121,8 @@ describe('LibraryProvider', () => {
       await act(async () => {
         window.dispatchEvent(new Event(TOOL_CREDENTIALS_STALE_EVENT));
       });
-      expect(reload).toHaveBeenCalledTimes(1);
-      expect(listPlugins).toHaveBeenCalledTimes(2);
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(listPlugins).toHaveBeenCalledTimes(2));
 
       // The listener dies with the provider: a save on /secrets, which is a
       // shell route of its own with no Library mounted under it, must not
@@ -177,7 +177,41 @@ describe('LibraryProvider', () => {
       await act(async () => {
         window.dispatchEvent(new Event(TOOL_CREDENTIALS_STALE_EVENT));
       });
-      expect(status).toBe('Key saved');
+      await vi.waitFor(() => expect(status).toBe('Key saved'));
     });
+
+    it('waits for the tab to be visible before a credential event reloads', async () => {
+      const reload = vi.fn();
+      dataMock.useLibraryData.mockReturnValue(emptyData(reload));
+      const visibility = vi.spyOn(document, 'visibilityState', 'get');
+      visibility.mockReturnValue('hidden');
+      const view = render(<LibraryProvider>x</LibraryProvider>);
+      await act(async () => undefined);
+      act(() => { window.dispatchEvent(new Event(TOOL_CREDENTIALS_STALE_EVENT)); });
+      await act(async () => { await settled(); });
+      expect(reload).not.toHaveBeenCalled();
+      visibility.mockReturnValue('visible');
+      act(() => document.dispatchEvent(new Event('visibilitychange')));
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+      view.unmount();
+      visibility.mockRestore();
+    });
+  });
+
+  it('waits for the tab to be visible before a stale event reloads', async () => {
+    const reload = vi.fn();
+    dataMock.useLibraryData.mockReturnValue(emptyData(reload));
+    const visibility = vi.spyOn(document, 'visibilityState', 'get');
+    visibility.mockReturnValue('hidden');
+    const view = render(<LibraryProvider>x</LibraryProvider>);
+    await act(async () => undefined);
+    act(() => { window.dispatchEvent(new Event(PR_STALE_EVENT)); });
+    await act(async () => { await settled(); });
+    expect(reload).not.toHaveBeenCalled();
+    visibility.mockReturnValue('visible');
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    view.unmount();
+    visibility.mockRestore();
   });
 });
