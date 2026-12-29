@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { NotDirectoryError, PermissionError } from '@mastra/core/workspace';
 import type { DraftStore } from './draft-store.js';
-import { StoredFileError, namedNow, storedFileOf } from '../file-storage/index.js';
+import { StoredFileError, storedFileOf } from '../file-storage/index.js';
 import { gitBlobSha, objectFormatOf } from '../../shared/git-blob-sha.js';
 import type { StoreReadFiles } from './workspace.service.js';
 import type { StoreReadFilesystem } from './store-read-filesystem.js';
@@ -268,14 +268,13 @@ export class DraftWriter {
   /**
    * What the repository holds for a save of `bytes` at `key`: the bytes, or
    * the address of the file when the file storage took it. An address is
-   * saved only where it is there already, unchanged, where the same
-   * change takes it away elsewhere (a move), or where it is of a file the
-   * file storage kept for this very write as it arrived (`namingStored`):
-   * one written by hand could name a file its writer may not read.
+   * saved only where it is there already, unchanged, or where the same
+   * change takes it away elsewhere (a move): one written by hand could name
+   * a file its writer may not read.
    */
   private async kept(key: string, bytes: Buffer, before: Buffer | null, changes: ReadonlyArray<DraftChange>): Promise<Buffer> {
     if (storedFileOf(bytes)) {
-      if (before?.equals(bytes) || namedNow(bytes)) return bytes;
+      if (before?.equals(bytes)) return bytes;
       // A move: `stored` says what the file is at its new place (one of that space, when it changes space).
       const from = changes.find((other) => other.bytes === null && other.before?.equals(bytes));
       if (from) return this.deps.stored ? this.deps.stored(this.place.workspaceId, key, bytes, before, this.keyOf(from.abs, from.abs)) : bytes;

@@ -1,29 +1,11 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ObjectLinkAnswer, ObjectStore } from './object-store.contract.js';
-import { StoredFileError, storedFileAddress, storedFileOf, type StoredFile } from './stored-file.js';
+import { StoredFileError, storedFileOf, type StoredFile } from './stored-file.js';
 
 /** A file that is not text goes to the file storage from this size on, in a space kept in a repository. */
 export const DEFAULT_STORED_FILE_MIN_BYTES = 1024 * 1024;
 /** The most one file may be, in a deployment with a file storage that names no other limit. */
 export const DEFAULT_STORED_FILE_MAX_BYTES = 100 * 1024 * 1024;
-/**
- * The most of one stored file that is read into memory: 2,048 MB, what the
- * largest file could be before a file was kept as it arrives (`keepFrom`). A
- * larger one is read by a link the bucket itself answers (`linkTo`).
- */
-export const STORED_FILE_READ_MAX_BYTES = 2048 * 1024 * 1024;
-
-/**
- * A file whose bytes are read as they come and never held whole: a request
- * that is still arriving, or a file on a disk.
- */
-export interface IncomingFile {
-  /** How many bytes it is, as its sender says. A file that turns out another size is not kept. */
-  readonly size: number;
-  /** The bytes, in order. Asked for once. */
-  bytes(): AsyncIterable<Uint8Array>;
-}
 
 /**
  * The files a deployment keeps in its bucket and not in git or the database
@@ -77,49 +59,6 @@ export class FileStorage {
   }
 
   /**
-   * Keep `file` as a file of the space, sent to the bucket as its bytes come
-   * (D15): what is held of it is one part, whatever its size. `replaces`:
-   * the stored file that is at the path now, if one is, so every state of
-   * one file stays under one id.
-   *
-   * Always an object of its own, on the default branch too. The bytes are
-   * kept BEFORE the write that names them is let through (its lock, its
-   * access rules), so that write holds no lock while a large file arrives;
-   * put into the object the path has now, they would be the bucket's latest
-   * version of a file whose path may never come to name them. Whoever asked
-   * for this names the file (`namingStored`) or gives it up (`discard`).
-   */
-  async keepFrom(spaceId: string, file: IncomingFile, replaces: StoredFile | null): Promise<StoredFile> {
-    if (file.size > this.maxBytes) throw storedFileTooLarge(file.size, this.maxBytes);
-    const fileId = (replaces && this.isOf(spaceId, replaces) ? fileIdOf(replaces) : null) ?? randomUUID();
-    const key = `${spaceId}/${fileId}/${randomUUID()}`;
-    const hash = createHash('sha256');
-    let came = 0;
-    // Counted and hashed as they pass. A sender's size is its claim: one byte more or fewer, and nothing is kept.
-    const counted = async function* (): AsyncGenerator<Uint8Array> {
-      for await (const chunk of file.bytes()) {
-        came += chunk.byteLength;
-        if (came > file.size) throw storedFileIncomplete(came, file.size);
-        hash.update(chunk);
-        yield chunk;
-      }
-      if (came !== file.size) throw storedFileIncomplete(came, file.size);
-    };
-    const { version } = await this.store.putFrom(key, counted(), file.size);
-    return { key, version, sha256: hash.digest('hex'), size: came };
-  }
-
-  /**
-   * Give up a file `keepFrom` kept that no path came to name: its write was
-   * refused, or failed. Its object goes from any bucket, one that keeps
-   * versions too: no history and no draft ever named it.
-   */
-  async discard(spaceId: string, file: StoredFile): Promise<void> {
-    if (!this.isOf(spaceId, file)) return;
-    await this.store.remove(file.key, file.version ?? undefined);
-  }
-
-  /**
    * Nothing names the stored file: it was replaced in a space kept in the
    * database and the change is saved, or the write it was put for was
    * refused. In a bucket that keeps no versions its object goes. One with a
@@ -159,12 +98,8 @@ export class FileStorage {
     return file.key.startsWith(`${spaceId}/`);
   }
 
-  /**
-   * The file's bytes; `first`: at most that many from its start. A file
-   * larger than is read into memory is refused whole, and says how it is had.
-   */
+  /** The file's bytes; `first`: at most that many from its start. */
   async bytesOf(file: StoredFile, first?: number): Promise<Buffer> {
-    if (first === undefined && file.size > STORED_FILE_READ_MAX_BYTES) throw storedFileTooLargeToRead(file.size);
     const bytes = await this.store.get(file.key, file.version, first);
     if (bytes === null) throw storedFileGone();
     return bytes;
@@ -203,76 +138,6 @@ export const notInObjectStorage = (path: string): string =>
 
 export const storedFileGone = (): StoredFileError =>
   new StoredFileError('This file is no longer available: it is no longer kept in the object storage.', 410, 'stored-file-gone');
-
-const megabytesOf = (bytes: number): string => Math.ceil(bytes / (1024 * 1024)).toLocaleString('en-US');
-
-/** A file larger than is read into memory was asked for whole. */
-export const storedFileTooLargeToRead = (size: number): StoredFileError =>
-  new StoredFileError(
-    `This file is ${megabytesOf(size)} MB, more than the ${megabytesOf(STORED_FILE_READ_MAX_BYTES)} MB that are read through Hexis at once. ` +
-      'It is downloaded from the object storage itself: `request_file_download` gives a link to it.',
-    413,
-    'stored-file-too-large-to-read',
-  );
-
-const storedFileTooLarge = (size: number, most: number): StoredFileError =>
-  new StoredFileError(
-    `The file is ${megabytesOf(size)} MB, larger than ${Number((most / (1024 * 1024)).toFixed(2))} MB, the most one file may be. Nothing was saved.`,
-    413,
-    'stored-file-too-large',
-  );
-
-const storedFileIncomplete = (came: number, announced: number): StoredFileError =>
-  new StoredFileError(
-    `The file was announced as ${announced} bytes and ${came > announced ? 'more' : `only ${came}`} arrived. Nothing was saved. Send it again.`,
-    400,
-    'stored-file-incomplete',
-  );
-
-/**
- * The addresses being named by the write that is running: of files this
- * server kept a moment ago (`FileStorage.keepFrom`), for that write.
- */
-const naming = new AsyncLocalStorage<ReadonlySet<string>>();
-
-/**
- * Run `write` as the write that names `file`, which this server kept for it
- * a moment ago. Inside it, and nowhere else, a write whose content is the
- * file's address is taken as given, so a file that arrived as a stream goes
- * through the same write as any other: its lock, its access rules, its
- * commit. Everywhere else an address a caller sends is refused
- * (`stored-file-address`), since one written by hand could name a file its
- * writer may not read.
- */
-export function namingStored<T>(file: StoredFile, write: () => Promise<T>): Promise<T> {
-  return naming.run(new Set([...(naming.getStore() ?? []), storedFileAddress(file)]), write);
-}
-
-/** The stored file `content` is the address of, when the write that is running names it (`namingStored`); else null. */
-export function namedNow(content: string | Uint8Array | null | undefined): StoredFile | null {
-  const names = naming.getStore();
-  if (!names) return null;
-  const file = storedFileOf(content);
-  return file !== null && names.has(storedFileAddress(file)) ? file : null;
-}
-
-/**
- * How a file that is still arriving is kept, for a writer of a branch: asked
- * with the path it will stand at.
- */
-export interface StoredFileKeeps {
-  /**
-   * Keep `file` for the path (from the repository's root) as a file of the
-   * space that path is in. Null when the file storage does not take it
-   * there: the deployment has none, the path is in no space, or the storage
-   * leaves a file of that size to git.
-   */
-  keepFrom(workspaceId: string, repositoryPath: string, file: IncomingFile, replaces: StoredFile | null): Promise<StoredFile | null>;
-  /** Whether `keepFrom` would keep a file of `size` bytes for the path, and not answer null. */
-  takes(workspaceId: string, repositoryPath: string, size: number): boolean;
-  /** `FileStorage.discard`, of a file `keepFrom` answered for the path. */
-  discard(workspaceId: string, repositoryPath: string, file: StoredFile): Promise<void>;
-}
 
 export const fileStorageNotSetUp = (): StoredFileError =>
   new StoredFileError(

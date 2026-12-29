@@ -211,6 +211,13 @@
       "when": 1797618568383,
       "tag": "0029_personal_space_names",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798559207332,
+      "tag": "0030_nodes_size_bigint",
+      "breakpoints": true
     }
   ]
 }

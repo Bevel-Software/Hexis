@@ -1746,26 +1746,6 @@ async function buildCoreServices(
   };
   workspaceService.readStoredFilesWith(storedFileReads);
   versionControlService.readStoredFilesWith(storedFileReads);
-  // A file too large to hold is kept as it arrives, for the path it will stand at (`incomingFileAt`).
-  const takingStorageAt = (workspaceId: string, repositoryPath: string, size: number): { fileStorage: FileStorage; spaceId: string } | null => {
-    const fileStorage = fileStorageNow();
-    const spaceId = fileStorage ? spaceIdAt(workspaceId, repositoryPath) : null;
-    if (!fileStorage || spaceId === null) return null;
-    // A space kept in the database has no git to leave a small file to.
-    const inRepository = databaseSpaceIdOf(branchForWorkspaceId(workspaceId)) === null;
-    return fileStorage.takes(size, inRepository) ? { fileStorage, spaceId } : null;
-  };
-  workspaceService.keepIncomingFilesWith({
-    takes: (workspaceId, repositoryPath, size) => takingStorageAt(workspaceId, repositoryPath, size) !== null,
-    keepFrom: async (workspaceId, repositoryPath, file, replaces) => {
-      const at = takingStorageAt(workspaceId, repositoryPath, file.size);
-      return at ? at.fileStorage.keepFrom(at.spaceId, file, replaces) : null;
-    },
-    discard: async (workspaceId, repositoryPath, file) => {
-      const spaceId = spaceIdAt(workspaceId, repositoryPath);
-      if (spaceId !== null) await fileStorageNow()?.discard(spaceId, file);
-    },
-  });
   /** What a save to a draft holds in the repository: the address of a file the file storage took, else the bytes. */
   const storedForDraft = async (workspaceId: string, repositoryPath: string, bytes: Buffer, before: Buffer | null, movedFrom?: string): Promise<Buffer> => {
         const fileStorage = fileStorageNow();

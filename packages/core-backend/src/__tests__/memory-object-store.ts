@@ -35,20 +35,6 @@ export class MemoryObjectStore implements ObjectStore {
     return { version };
   }
 
-  /** How many bytes of a `putFrom` were held at once, at the most: a test's proof that a file was not gathered whole. */
-  mostHeld = 0;
-
-  async putFrom(key: string, body: AsyncIterable<Uint8Array>, size: number): Promise<{ version: string | null }> {
-    const chunks: Buffer[] = [];
-    for await (const chunk of body) {
-      this.mostHeld = Math.max(this.mostHeld, chunk.byteLength);
-      chunks.push(Buffer.from(chunk));
-    }
-    const bytes = Buffer.concat(chunks);
-    if (bytes.byteLength !== size) throw new Error(`${bytes.byteLength} bytes came for ${key}, and ${size} were announced`);
-    return this.put(key, bytes);
-  }
-
   async get(key: string, version: string | null, first?: number): Promise<Buffer | null> {
     const versions = this.objects.get(key) ?? [];
     const found = version === null ? (this.removed.has(key) ? undefined : versions[versions.length - 1]) : versions.find((one) => one.version === version);
@@ -56,13 +42,7 @@ export class MemoryObjectStore implements ObjectStore {
     return first === undefined ? found.bytes : found.bytes.subarray(0, Math.max(0, first));
   }
 
-  async remove(key: string, version?: string): Promise<void> {
-    if (version !== undefined) {
-      const left = (this.objects.get(key) ?? []).filter((one) => one.version !== version);
-      if (left.length > 0) this.objects.set(key, left);
-      else this.objects.delete(key);
-      return;
-    }
+  async remove(key: string): Promise<void> {
     if (this.keepsVersions) this.removed.add(key);
     else this.objects.delete(key);
   }

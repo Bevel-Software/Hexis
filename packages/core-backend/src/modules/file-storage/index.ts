@@ -8,23 +8,15 @@ export {
   DEFAULT_STORED_FILE_MAX_BYTES,
   DEFAULT_STORED_FILE_MIN_BYTES,
   FileStorage,
-  STORED_FILE_READ_MAX_BYTES,
   fileStorageNotSetUp,
   followed,
-  namedNow,
-  namingStored,
   notInObjectStorage,
   storedFileGone,
-  storedFileTooLargeToRead,
-  type IncomingFile,
-  type StoredFileKeeps,
   type StoredFileReads,
 } from './file-storage.js';
 export type { ObjectLinkAnswer, ObjectStore } from './object-store.contract.js';
 export {
-  PART_BYTES,
   S3ObjectStore,
-  STORED_FILE_MAX_SETTING_MAX_MB,
   STORED_FILE_SIZE_SETTING_MAX_MB,
   megabytesProblem,
   s3ConfigFromEnv,

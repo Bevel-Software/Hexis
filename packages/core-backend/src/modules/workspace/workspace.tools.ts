@@ -1,5 +1,4 @@
 import nodeFs from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
 import { dirname as pathDirname, isAbsolute, join, posix, relative, sep } from 'node:path';
 import AdmZip from 'adm-zip';
 import type { Router, RequestHandler } from 'express';
@@ -21,8 +20,7 @@ import { parseNodeAddress, type AddressableKinds } from '../nodes/index.js';
 import { createNodeAddressTools } from './node-address-tools.js';
 import { IN_GIT, createDatabaseSpaceTools, type SearchOnDraft } from './database-space-tools.js';
 import type { SpaceFiles } from '../space-files/index.js';
-import { STORED_FILE_READ_MAX_BYTES, notInObjectStorage } from '../file-storage/index.js';
-import { MAX_UPLOAD_BYTES } from './upload-limits.js';
+import { notInObjectStorage } from '../file-storage/index.js';
 import { BranchNotFoundError, GitInternalsError, PushNeedsAgentResolutionError, VersionControlValidationError } from '../../shared/domain-errors.js';
 import { landingObstacle } from './landing-obstacle.js';
 // Leaf-level shared primitive (same exception `workspace.service.ts` already
@@ -95,7 +93,6 @@ import {
   ONE_COMMIT_LIMITS,
   ZIP_DOWNLOAD_MAX_BYTES,
   type ArchiveEntryJudge,
-  type KeptIncomingFile,
   type StoreReadFiles,
 } from './workspace.service.js';
 
@@ -646,9 +643,7 @@ function applySkipRefusal(step: ZipPlanSkip): { error: string; message: string }
  * destination. A directory entry is ignored, unless the plan skips it for a
  * reason a file can be skipped for too (see `applySkipRefusal`).
  */
-async function planUpload(upload: ClaimedUpload, destination: string, keptElsewhere = false): Promise<PlannedUploadPath[]> {
-  // A file the file storage keeps as it is read: its content is its address, written once the storage has it.
-  if (keptElsewhere) return [{ path: `${destination}/${upload.filename}`, content: Buffer.alloc(0) }];
+async function planUpload(upload: ClaimedUpload, destination: string): Promise<PlannedUploadPath[]> {
   const bytes = await nodeFs.readFile(upload.absolutePath);
   if (upload.kind !== 'zip') {
     return [{ path: `${destination}/${upload.filename}`, content: bytes }];
@@ -4391,26 +4386,7 @@ export function registerWorkspaceTools(
         );
       }
 
-      // A single file larger than is held in memory is not read here: where
-      // its path's files are kept in the file storage, the storage is sent it
-      // from where it arrived, a part at a time, and the batch below lands
-      // its address. Anywhere else such a file is held whole, as before, up
-      // to what is ever read into memory.
-      const largePath = `${destination}/${upload.filename}`;
-      const incoming =
-        upload.kind !== 'zip' && upload.bytes > MAX_UPLOAD_BYTES
-          ? await ctx.workspaceService.incomingFileAt(workspaceIdForBranch(branch), largePath, upload.bytes, ctx.user)
-          : null;
-      if (!incoming && upload.kind !== 'zip' && upload.bytes > STORED_FILE_READ_MAX_BYTES) {
-        throw new ToolError(
-          `"${displayPath(largePath)}" cannot take a file larger than ${STORED_FILE_READ_MAX_BYTES / (1024 * 1024)} MB: ` +
-            "only a file kept in the object storage may be larger, and this path's files are not kept there.",
-          413,
-          { code: 'too_large_for_path' },
-        );
-      }
-      let kept: KeptIncomingFile | null = null;
-      const planned = await planUpload(upload, destination, incoming !== null);
+      const planned = await planUpload(upload, destination);
       const judge = agentArchiveJudge(ctx, branch);
 
       const writes: { path: string; content: Buffer }[] = [];
@@ -4503,33 +4479,6 @@ export function registerWorkspaceTools(
         judge.refusedAtLock(wsPath, err);
         for (const [write, entry] of entryOf) if (write.path === wsPath) refuse(entry, wsPath, err);
       };
-      if (incoming && writes.length > 0) {
-        const write = writes[0]!;
-        const entry = entryOf.get(write) as Record<string, unknown>;
-        try {
-          // The mode, asked once ahead of the lock too: a file refused as `exists` or `missing` is not sent to the storage first.
-          decideWrite(mode, write.path, (await kindOf(fs, write.path)) !== null);
-          // BEFORE the path's lock is taken: a file of this size takes longer to send on than a lock is held for.
-          kept = await incoming.keep({
-            size: upload.bytes,
-            bytes: async function* () {
-              for await (const chunk of createReadStream(upload.absolutePath)) {
-                // The claim on the token is not left to look abandoned while its bytes are still being read.
-                await uploads.stillApplying(token);
-                yield chunk as Buffer;
-              }
-            },
-          });
-          write.content = kept.line;
-        } catch (err) {
-          writes.length = 0;
-          refuse(entry, write.path, err);
-        }
-      }
-      /** Take the kept file out of the storage again, when nothing came to name it. */
-      const discardKept = async (): Promise<void> => {
-        await kept?.discard().catch((err: unknown) => log.warn(`could not discard the file kept for "${largePath}":`, { err }));
-      };
       if (writes.length > 0) {
         // `writeFiles` lands the whole set as ONE commit and takes a Buffer as
         // content, so bytes reach disk exactly as they were sent — no text
@@ -4548,16 +4497,10 @@ export function registerWorkspaceTools(
         // its own (the folder's turn first, then each path's lock), which is
         // what keeps two callers from waiting on each other's half.
         try {
-          const land = (): Promise<void> =>
-            ctx.workspaceService.withFolderTurn(workspaceIdForBranch(branch), destination, async () => {
-              await batching.writeFiles(writes, `Apply upload of ${writes.length} file(s)`, [], recheck, refusedAtLock);
-            });
-          // Only inside `naming` is the address taken as the file kept above, and not refused as one a caller wrote.
-          await (kept ? kept.naming(land) : land());
-          // Dropped under the lock (the mode, a link, the lock's own gates): nothing names what was kept.
-          if (outcomes[0]?.outcome === 'refused') await discardKept();
+          await ctx.workspaceService.withFolderTurn(workspaceIdForBranch(branch), destination, async () => {
+            await batching.writeFiles(writes, `Apply upload of ${writes.length} file(s)`, [], recheck, refusedAtLock);
+          });
         } catch (err) {
-          if (!(err instanceof PushNeedsAgentResolutionError)) await discardKept();
           // The commit landed and only its push needs resolution, as
           // `unzipFile` treats it: the upload is landed, so its token is spent
           // as a landed apply's is, and the caller is told why sharing waits.
@@ -4630,10 +4573,7 @@ export function registerWorkspaceTools(
             'The token itself — what `apply_file_upload` takes, and what an `x-upload-token` header carries when you ' +
               'would rather it not sit in a URL. Treat it as a credential.',
           ),
-          expiresAt: str(
-            'ISO-8601 instant after which the token, and any bytes sent with it, are gone. A file still arriving then ' +
-              'is kept, and can be applied for five minutes after it arrived.',
-          ),
+          expiresAt: str('ISO-8601 instant after which the token, and any bytes sent with it, are gone.'),
           expiresInSeconds: int('Seconds from now until `expiresAt`.'),
           maxBytes: int('The largest upload this deployment accepts, in bytes.'),
         },

@@ -184,7 +184,7 @@ const FIELDS: Record<
   },
   objectStorageMaxFileMb: {
     label: 'Largest file (MB)',
-    help: 'The most one file kept in the object storage may be, in megabytes, up to 20480 (20 GB). It is also the most one upload may be. A file above 50 MB goes to the object storage in parts and is not held in memory.',
+    help: 'The most one file kept in the object storage may be, in megabytes. It is also the most one upload may be. A file is held in memory while it is saved, so keep this well below the server’s memory.',
     placeholder: '100',
   },
   objectStorageMinFileMb: {

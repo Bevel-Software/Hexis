@@ -79,17 +79,7 @@ export function startsLikeStoredFile(head: Uint8Array): boolean {
 
 /** A stored file could not be kept or read. `payload.kind` says why. */
 export class StoredFileError extends VersionControlDomainError {
-  constructor(
-    message: string,
-    status: number,
-    kind:
-      | 'file-storage-not-set-up'
-      | 'stored-file-gone'
-      | 'stored-file-address'
-      | 'stored-file-too-large'
-      | 'stored-file-too-large-to-read'
-      | 'stored-file-incomplete',
-  ) {
+  constructor(message: string, status: number, kind: 'file-storage-not-set-up' | 'stored-file-gone' | 'stored-file-address') {
     super(message, status, { kind });
     this.name = 'StoredFileError';
   }

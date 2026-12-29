@@ -17,7 +17,7 @@ import { parseEmailDomainList } from '../../shared/email-domains.js';
 import type { Followed, ISignal, SignalTopic } from '../../contracts/state/index.js';
 import { assertKbDirNameFree, hasControlCharacter } from '../kb-fs/index.js';
 import { normalizeIssuerUrl } from './oidc-check.js';
-import { STORED_FILE_MAX_SETTING_MAX_MB, megabytesProblem } from '../file-storage/index.js';
+import { megabytesProblem } from '../file-storage/index.js';
 import { GIT_MODES, isGitMode } from './repository-source.js';
 
 /**
@@ -616,7 +616,7 @@ export const CORE_SETTINGS: SettingDef[] = [
     envVar: 'S3_MAX_FILE_MB',
     section: 'object-storage',
     blankMeansDefault: true,
-    validate: (v) => megabytesProblem(v, STORED_FILE_MAX_SETTING_MAX_MB) ?? (Number(v) > 0 ? null : 'Enter a size above zero.'),
+    validate: (v) => megabytesProblem(v) ?? (Number(v) > 0 ? null : 'Enter a size above zero.'),
   },
 ];
 
