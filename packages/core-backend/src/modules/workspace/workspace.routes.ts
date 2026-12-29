@@ -26,7 +26,7 @@ import { canReadWorkspacePath, resolveReadableMap, toKbRelative, decidesListing 
 import type { ICreatorAccess, IChangeReadGate } from '../access-model/index.js';
 import type { VersionControlEventBus } from '../version-control/index.js';
 import { PathTraversalError, PushNeedsAgentResolutionError, VersionControlDomainError } from '../../shared/domain-errors.js';
-import { domainErrorBody } from '../../shared/http-errors.js';
+import { answerUnexpectedError, domainErrorBody } from '../../shared/http-errors.js';
 import { StoredFileError } from '../file-storage/index.js';
 import { assertWithinDirectory } from '../../shared/path-containment.js';
 import { AccessFileNotEditedError, isAccessFile, normalizeWorkspacePath } from '../kb-fs/index.js';
@@ -130,7 +130,7 @@ export function createWorkspaceRoutes(
     try {
       return normalizeWorkspacePath(wsPath, kbDirName);
     } catch (err) {
-      sendError(res, err);
+      sendError(res, err, 'Could not read the path');
       return null;
     }
   }
@@ -471,21 +471,22 @@ export function createWorkspaceRoutes(
    *   - `VersionControlDomainError` → its `.status` + `.payload` (a traversal is a
    *     403, an invalid path a 400, an unreadable archive a 422 — each by
    *     its TYPE; this surface used to recognise all three by their message)
-   *   - Anything else with a `.status` → that status
-   *   - Default → 500
+   *   - Anything else with a `.status` → that status and its message, which
+   *     was written for the caller
+   *   - Default → a logged 500 answering `failed`, a fixed sentence naming
+   *     what could not be done, never the error's own message
    */
-  function sendError(res: express.Response, err: unknown): void {
+  function sendError(res: express.Response, err: unknown, failed: string): void {
     if (err instanceof VersionControlDomainError) {
       res.status(err.status).json(domainErrorBody(err));
       return;
     }
-    const msg = err instanceof Error ? err.message : 'Unknown error';
     const status = (err as { status?: number } | null)?.status;
     if (typeof status === 'number') {
-      res.status(status).json({ error: msg });
+      res.status(status).json({ error: err instanceof Error ? err.message : 'Unknown error' });
       return;
     }
-    res.status(500).json({ error: msg });
+    answerUnexpectedError(res, log, err, failed);
   }
 
   // GET /api/workspace[?branch=<branch>][&tree=0]
@@ -536,17 +537,9 @@ export function createWorkspaceRoutes(
     } catch (error) {
       // A typed domain answer — a branch origin no longer has (410), a name
       // git refuses (400) — is the client's to act on, not a failure of ours;
-      // it keeps its status so the browser can say what happened.
-      if (error instanceof VersionControlDomainError) {
-        sendError(res, error);
-        return;
-      }
-      // Log the full stack so the next 500 isn't a guessing game — the
-      // bare `error.message` we returned before lost most diagnostic
-      // signal (cause chain, stack frames, error class).
-      log.error(`GET /workspace failed branch=${req.query.branch ?? '(default)'}:`, { err: error });
-      const msg = error instanceof Error ? error.message : 'Unknown error';
-      res.status(500).json({ error: msg });
+      // it keeps its status so the browser can say what happened. Anything
+      // else goes through the same rule as every route here.
+      sendError(res, error, 'Could not open the workspace');
     }
   });
 
@@ -557,8 +550,7 @@ export function createWorkspaceRoutes(
       await workspaceService.deleteWorkspace(id);
       res.json({ status: 'deleted' });
     } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Unknown error';
-      res.status(500).json({ error: msg });
+      sendError(res, error, 'Could not delete the workspace');
     }
   });
 
@@ -572,7 +564,7 @@ export function createWorkspaceRoutes(
       res.json(fileTree);
     } catch (error) {
       // A branch the deployment does not have is the caller's to act on (404), not a failure of ours.
-      sendError(res, error);
+      sendError(res, error, 'Could not list the files');
     }
   });
 
@@ -599,8 +591,7 @@ export function createWorkspaceRoutes(
       }
       res.json({ files: filtered });
     } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Unknown error';
-      res.status(500).json({ error: msg });
+      sendError(res, error, 'Could not read the knowledge base files');
     }
   });
 
@@ -643,7 +634,7 @@ export function createWorkspaceRoutes(
       const repoRelative = toKbRelative(relativePath, kbDirName) ?? relativePath;
       allowed = await accessControl.canDownload(workspaceId, user.email, repoRelative);
     } catch (err) {
-      sendError(res, err);
+      sendError(res, err, 'Could not check the download permission');
       return false;
     }
     if (!allowed) {
@@ -682,7 +673,7 @@ export function createWorkspaceRoutes(
         relativePath,
       );
     } catch (err) {
-      sendError(res, err);
+      sendError(res, err, 'Could not check the read permission');
       return false;
     }
     if (!allowed) {
@@ -893,7 +884,7 @@ export function createWorkspaceRoutes(
       // A traversal is the caller's 403; every other read failure here is the
       // route's honest 404 (the image either is not there or cannot be shown).
       if (error instanceof PathTraversalError) {
-        sendError(res, error);
+        sendError(res, error, 'Could not read the file');
         return;
       }
       // A refusal the ref branch raised has to reach the caller AS ITSELF: a
@@ -903,7 +894,7 @@ export function createWorkspaceRoutes(
       // the ref branch can raise one. A working-tree read answers a blanket
       // 404, except for a file the object storage can no longer give (below).
       if (ref !== null && error instanceof VersionControlDomainError) {
-        sendError(res, error);
+        sendError(res, error, 'Could not read the file');
         return;
       }
       // Anything else out of the ref branch is OUR failure, not a missing
@@ -923,7 +914,7 @@ export function createWorkspaceRoutes(
       }
       // A file the object storage held and can no longer give is there, and says why it cannot be shown.
       if (error instanceof StoredFileError) {
-        sendError(res, error);
+        sendError(res, error, 'Could not read the file');
         return;
       }
       res.status(404).json({ error: 'File not found' });
@@ -1018,7 +1009,7 @@ export function createWorkspaceRoutes(
       // raised while the entries were judged: each carries its own status
       // and payload, the same ones the single-file gate answers with.
       if (error instanceof VersionControlDomainError) {
-        sendError(res, error);
+        sendError(res, error, 'Could not download the folder');
         return;
       }
       const msg = error instanceof Error ? error.message : 'Unknown error';
@@ -1066,7 +1057,7 @@ export function createWorkspaceRoutes(
       // both carry messages written to be read by the caller. (A traversal IS
       // a domain error now, so the one check covers both.)
       if (error instanceof VersionControlDomainError) {
-        sendError(res, error);
+        sendError(res, error, 'Could not read the file');
         return;
       }
       // Anything else is a real failure, and it says so WITHOUT quoting
@@ -1096,7 +1087,7 @@ export function createWorkspaceRoutes(
     try {
       res.json({ inObjectStorage: (await workspaceService.permanentRemovalOf(id, filePath)) !== null });
     } catch (err) {
-      sendError(res, err);
+      sendError(res, err, 'Could not read the file');
     }
   });
 
@@ -1249,7 +1240,7 @@ export function createWorkspaceRoutes(
       await keepFolderOf(id, user, filePath);
       res.json({ status: 'deleted', ...(permanently ? { permanently: forGood !== null } : {}) });
     } catch (err) {
-      sendError(res, err);
+      sendError(res, err, 'Could not delete the file');
     }
   });
 
@@ -1334,7 +1325,7 @@ export function createWorkspaceRoutes(
       await keepFolderOf(id, user, oldPath);
       res.json({ status: 'moved' });
     } catch (err) {
-      sendError(res, err);
+      sendError(res, err, 'Could not move the file');
     }
   });
 
@@ -1409,7 +1400,7 @@ export function createWorkspaceRoutes(
       const warnings = skillSaveCheck ? await skillSaveCheck.checkSave(user.email, filePath, content) : [];
       res.json({ status: 'written', ...(warnings.length > 0 ? { warnings } : {}) });
     } catch (err) {
-      sendError(res, err);
+      sendError(res, err, 'Could not save the file');
     }
   });
 
@@ -1457,7 +1448,7 @@ export function createWorkspaceRoutes(
       );
       res.json({ status: 'created' });
     } catch (err) {
-      sendError(res, err);
+      sendError(res, err, 'Could not create the folder');
     }
   });
 
@@ -1521,7 +1512,7 @@ export function createWorkspaceRoutes(
         throw err;
       }
     } catch (err) {
-      sendError(res, err);
+      sendError(res, err, 'Could not unzip the archive');
     }
   });
 
@@ -1581,7 +1572,7 @@ export function createWorkspaceRoutes(
       );
       res.json({ status: 'uploaded' });
     } catch (err) {
-      sendError(res, err);
+      sendError(res, err, 'Could not upload the file');
     }
   });
 
@@ -1603,7 +1594,7 @@ export function createWorkspaceRoutes(
       eventBus.emit({ kind: 'fs-tree-changed', workspaceId: id, branch });
       res.json({ status: 'flushed' });
     } catch (err) {
-      sendError(res, err);
+      sendError(res, err, 'Could not refresh the file tree');
     }
   });
 

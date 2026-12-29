@@ -1,5 +1,6 @@
 import express, { type Request, type Response, type RequestHandler } from 'express';
 import { logger } from '../../shared/logging.js';
+import { answerUnexpectedError } from '../../shared/http-errors.js';
 
 const log = logger('mcp');
 import { InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
@@ -191,10 +192,10 @@ export function createMcpRoutes(
       await server.connect(transport);
       await transport.handleRequest(req, res, req.body);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unknown error';
-      log.error('POST /mcp failed:', { detail: msg });
+      // Logged whole; the caller gets a fixed sentence, never the error's message.
+      log.error('POST /mcp failed:', { err });
       if (!res.headersSent) {
-        jsonRpcError(res, 500, INTERNAL_ERROR, msg);
+        jsonRpcError(res, 500, INTERNAL_ERROR, 'Could not handle the MCP request');
       } else {
         res.end();
       }
@@ -293,8 +294,7 @@ export function createMcpRoutes(
     } catch (err) {
       // A failed read here is a database error, whose message names tables
       // and SQL: logged for the operator, never sent to the browser.
-      log.error('listing external API keys failed:', { err });
-      res.status(500).json({ error: "Couldn't load external API keys." });
+      answerUnexpectedError(res, log, err, "Couldn't load external API keys.");
     }
   });
 
@@ -341,8 +341,7 @@ export function createMcpRoutes(
         res.status(400).json({ error: err.message });
         return;
       }
-      const msg = err instanceof Error ? err.message : 'Unknown error';
-      res.status(500).json({ error: msg });
+      answerUnexpectedError(res, log, err, 'Could not create the external API key');
     }
   });
 
@@ -355,8 +354,7 @@ export function createMcpRoutes(
         res.status(404).json({ error: err.message });
         return;
       }
-      const msg = err instanceof Error ? err.message : 'Unknown error';
-      res.status(500).json({ error: msg });
+      answerUnexpectedError(res, log, err, 'Could not revoke the external API key');
     }
   });
 
@@ -376,8 +374,7 @@ export function createMcpRoutes(
         res.status(409).json({ error: err.message });
         return;
       }
-      const msg = err instanceof Error ? err.message : 'Unknown error';
-      res.status(500).json({ error: msg });
+      answerUnexpectedError(res, log, err, 'Could not delete the external API key');
     }
   });
 

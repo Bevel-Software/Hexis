@@ -10,7 +10,7 @@ import {
   VersionControlDomainError,
 } from '../../shared/domain-errors.js';
 import { branchHandlingFor, type BranchHandling } from './tool-def.js';
-import { domainErrorBody } from '../../shared/http-errors.js';
+import { answerUnexpectedError, domainErrorBody } from '../../shared/http-errors.js';
 import { gitBranchOf, withPlainBranchNames } from '../../shared/workspace-id.js';
 import type { ResolveToolContext } from './tool-context.js';
 import { argumentsRefusal } from './route-argument-check.js';
@@ -412,9 +412,9 @@ export function createToolHandlerFactory(
       const sessionId = typeof given.sessionId === 'string' && given.sessionId.length > 0
         ? given.sessionId
         : undefined;
+      const toolName = routeToolSchemasForRequest(req.originalUrl)?.name ?? routeToolName(req.originalUrl);
       try {
         // Branches come in by their plain names and go to the tools as references.
-        const toolName = routeToolSchemasForRequest(req.originalUrl)?.name ?? routeToolName(req.originalUrl);
         const args = await inwardBranches(given, branches, toolName);
         // The branch is resolved HERE, once, before the tool runs: refused,
         // defaulted or checked to exist, by what the tool declared — so no
@@ -508,9 +508,10 @@ export function createToolHandlerFactory(
           res.status(err.status).json(outwardBranches({ ...details, error: withPlainBranchNames(err.message) }));
           return;
         }
-        const msg = err instanceof Error ? err.message : 'Unknown error';
-        log.error('handler failed:', { detail: msg });
-        res.status(500).json({ error: withPlainBranchNames(msg) });
+        // Anything else is ours, not the caller's: logged whole, answered as a
+        // fixed sentence, never with the error's message (a driver's quotes
+        // its SQL and parameters).
+        answerUnexpectedError(res, log, err, toolName ? `Could not run ${toolName}` : 'Could not run the tool');
       }
     };
   };

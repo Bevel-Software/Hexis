@@ -1,4 +1,5 @@
 import type { VersionControlDomainError } from './domain-errors.js';
+import type { ILogger } from './logger.contract.js';
 
 /**
  * THE response body for a domain refusal: the error's own message, plus
@@ -32,4 +33,26 @@ import type { VersionControlDomainError } from './domain-errors.js';
 export function domainErrorBody(err: VersionControlDomainError): Record<string, unknown> {
   // Payload FIRST, `error` LAST: the message always wins.
   return { ...(err.payload ?? {}), error: err.message };
+}
+
+/** The part of a response an unexpected-failure answer needs. */
+interface Answerable {
+  status(code: number): { json(body: unknown): unknown };
+}
+
+/**
+ * THE answer for a failure the caller did not cause and cannot act on: a 500
+ * whose body is `failed` — a fixed sentence naming what could not be done
+ * ("Could not upload the file") — and nothing of the error itself. The error,
+ * its stack and its cause go to the server log only.
+ *
+ * The error's own message never reaches the caller: a database driver's
+ * quotes the failed statement and its parameters, which can hold file names,
+ * addresses and other personal data of the deployment. An error written FOR
+ * the caller carries its own status and is answered by the surface before it
+ * gets here.
+ */
+export function answerUnexpectedError(res: Answerable, log: ILogger, err: unknown, failed: string): void {
+  log.error(failed, { err });
+  res.status(500).json({ error: failed });
 }
