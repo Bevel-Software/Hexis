@@ -1101,7 +1101,8 @@ describe('FileRoute: the wait on a full-screen link', () => {
       workspace: makeWorkspace({ hydrateTabs: never() }),
     });
 
-    const cover = await screen.findByRole('status');
+    expect(await screen.findByRole('status')).toHaveTextContent(/^Loading…$/);
+    const cover = document.querySelector('[data-full-screen-loading]');
     expect(cover).toHaveTextContent(/^Loading…$/);
     // Over the app's chrome and under its dialogs: the view's own surface.
     expect(cover).toHaveClass('fixed', 'inset-0', 'z-40', 'bg-canvas');
@@ -1142,6 +1143,23 @@ describe('FileRoute: the wait on a full-screen link', () => {
     });
 
     expect(await screen.findByText(/File not found/i)).toBeInTheDocument();
+    expect(document.querySelector('[data-full-screen-loading]')).toBeNull();
+  });
+
+  // The cover hides the toolbar, so a read that never answers needs a way out of its own.
+  it.each([
+    ['Escape', () => fireEvent.keyDown(document, { key: 'Escape' })],
+    ['its Exit button', () => fireEvent.click(screen.getByRole('button', { name: 'Exit full screen' }))],
+  ])('has the way out the view has: %s leaves the cover, and the wait goes on in the app', async (_how, leave) => {
+    renderAt(at('alice/draft', 'Dashboards/Roadmap.html', 'fullscreen=1'), {
+      git: makeGit({ status: makeStatus('alice/draft') }),
+      workspace: makeWorkspace({ hydrateTabs: never() }),
+    });
+    await screen.findByRole('status');
+
+    leave();
+
+    expect(await screen.findByText(/Opening Roadmap\.html/)).toBeInTheDocument();
     expect(document.querySelector('[data-full-screen-loading]')).toBeNull();
   });
 

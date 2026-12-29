@@ -447,17 +447,17 @@ function OldFileLinkRedirect() {
       cancelled = true;
     };
   }, [id, search, hash]);
-  if (id === null) return <Navigate to={addressOfOldLink(rest, search, hash) ?? KNOWLEDGE_HOME} replace />;
   // A link that fills the window waits covered, as it does once it has its
   // address (`FileRoute`). The cover stays while the redirect leaves, too:
   // `Navigate` draws nothing and goes after the paint, so without it the
-  // toolbar showed alone for a frame between this cover and the file's.
+  // toolbar showed alone for a frame between this cover and the file's. A
+  // link by path has no id to ask and leaves at once, through the same frame.
   const cover = isFullScreenAddress(search) ? <FullScreenLoading /> : null;
-  if (found?.id !== id) return cover;
+  const to = id === null ? (addressOfOldLink(rest, search, hash) ?? KNOWLEDGE_HOME) : found?.id === id ? found.to : null;
   return (
     <>
       {cover}
-      <Navigate to={found.to} replace />
+      {to !== null && <Navigate to={to} replace />}
     </>
   );
 }

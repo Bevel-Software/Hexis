@@ -45,6 +45,13 @@ describe('a full-screen link by id from before spaces, at the moment it leaves',
     expect(document.querySelector('[data-full-screen-loading]')).toHaveTextContent(/^Loading…$/);
   });
 
+  // A link by path has no id to ask: it leaves at once, through the same frame.
+  it('is still covered when the link names its file by path', async () => {
+    open('/workspace/main/knowledge-base/KnowledgeBase/Dashboards/Roadmap.html?fullscreen=1');
+    expect(await screen.findByTestId('leaving')).toHaveTextContent(/\?fullscreen=1$/);
+    expect(document.querySelector('[data-full-screen-loading]')).toHaveTextContent(/^Loading…$/);
+  });
+
   it('draws no cover for a link that does not ask for the view', async () => {
     open('/workspace/main/old-dashboard');
     expect(await screen.findByTestId('leaving')).toHaveTextContent('/knowledge/KnowledgeBase/old-dashboard');

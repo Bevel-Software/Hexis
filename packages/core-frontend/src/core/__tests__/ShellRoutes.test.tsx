@@ -291,10 +291,15 @@ describe('ShellRoutes: a link by id from before spaces', () => {
     ['covers the window while the id of a full-screen link is asked', '?fullscreen=1', true],
     ['draws nothing over the page for any other link', '', false],
   ])('%s', async (_what, query, covered) => {
-    // The server never says which page the id is.
+    // The server never says which page the id is. Counted from here, so an
+    // earlier test's question cannot stand in for this one's.
+    apiMock.authFetch.mockReset();
     apiMock.authFetch.mockImplementation(() => new Promise(() => {}));
-    renderConnect(`/workspace/main/never-answered${covered ? '-full' : ''}${query}`);
-    await waitFor(() => expect(apiMock.authFetch).toHaveBeenCalled());
+    const id = `never-answered${covered ? '-full' : ''}`;
+    renderConnect(`/workspace/main/${id}${query}`);
+    await waitFor(() =>
+      expect(apiMock.authFetch.mock.calls.some(([url]) => String(url).includes(`resolve-id/${id}`))).toBe(true),
+    );
     const cover = document.querySelector('[data-full-screen-loading]');
     if (covered) expect(cover).toHaveTextContent(/^Loading…$/);
     else expect(cover).toBeNull();
