@@ -55,9 +55,11 @@ export interface ObjectStorageProblem {
  * What is wrong with the object storage `env` names, found by putting, reading and removing one
  * object; null when it works or no bucket is named. A wrong file size is told whether or not a
  * bucket is named. `folder` is the deployment's folder in the bucket (its tenant id): the check
- * writes there, where its files go.
+ * writes there, where its files go. With `appOrigin`, a bucket that works is then given the rules
+ * a browser's upload from that address needs (`S3ObjectStore.setUploadRules`): a bucket that
+ * refuses them is a problem too, since the app could not upload to it.
  */
-export const objectStorageCheck = (folder: string) => async (env: Record<string, string>): Promise<ObjectStorageProblem | null> => {
+export const objectStorageCheck = (folder: string, appOrigin?: string) => async (env: Record<string, string>): Promise<ObjectStorageProblem | null> => {
   try {
     // A size entered on the screen was checked against its own field already; one set in the
     // environment is checked here, as a wrong one keeps the storage off.
@@ -78,7 +80,17 @@ export const objectStorageCheck = (folder: string) => async (env: Record<string,
     const late = new Promise<string>((resolve) => {
       timer = setTimeout(() => resolve('The service did not answer in time.'), OBJECT_STORAGE_CHECK_TIMEOUT_MS);
     });
-    const problem = await Promise.race([new S3ObjectStore(config).problem(), late]).finally(() => clearTimeout(timer));
+    const store = new S3ObjectStore(config);
+    const problem = await Promise.race([
+      store.problem().then(async (found) => {
+        if (found !== null || appOrigin === undefined) return found;
+        return store.setUploadRules(appOrigin).then(
+          () => null,
+          (err: unknown) => `Its upload rules could not be set (the CORS rule and the removal of unfinished uploads): ${(err as Error).message}`,
+        );
+      }),
+      late,
+    ]).finally(() => clearTimeout(timer));
     return problem === null ? null : { key: 'objectStorageBucket', message: `The bucket could not be used. ${problem}` };
   } catch (err) {
     return { key: 'objectStorageBucket', message: (err as Error).message };

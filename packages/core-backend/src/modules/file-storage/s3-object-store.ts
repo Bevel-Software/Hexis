@@ -264,7 +264,9 @@ export class S3ObjectStore implements ObjectStore {
   /**
    * Each rule under an id of this deployment's folder, put in place of the
    * one with that id: the bucket's other rules, of the admin or of another
-   * deployment sharing the bucket, stay as they are.
+   * deployment sharing the bucket, stay as they are. A service that offers
+   * no lifecycle rules (versitygw) gets none: an upload nobody applies is
+   * still dropped when its token expires.
    */
   async setUploadRules(origin: string): Promise<void> {
     const Bucket = this.config.bucket;
@@ -284,8 +286,9 @@ export class S3ObjectStore implements ObjectStore {
     await this.client.send(new PutBucketCorsCommand({ Bucket, CORSConfiguration: { CORSRules: [...cors.filter((rule) => rule.ID !== id), corsRule] } }));
     const lifecycle = await this.client.send(new GetBucketLifecycleConfigurationCommand({ Bucket })).then(
       (got) => got.Rules ?? [],
-      (err: unknown) => (isNoRules(err) ? [] : Promise.reject(err)),
+      (err: unknown) => (isNoRules(err) ? [] : isNotOffered(err) ? null : Promise.reject(err)),
     );
+    if (lifecycle === null) return;
     const cleanup: LifecycleRule = {
       ID: id,
       Status: 'Enabled',
