@@ -54,6 +54,10 @@ export default defineConfig({
     },
   },
   test: {
+    ...(process.env.HEXIS_TEST_REPORT_DIR ? {
+      reporters: ['default', 'json'],
+      outputFile: { json: process.env.HEXIS_TEST_REPORT_DIR + '/backend.json' },
+    } : {}),
     setupFiles: ['./src/test-setup.ts'],
     // Three groups, told apart by the file's name, so that a red run says at
     // once what kind of thing broke. `test-groups.test.ts` holds a file to its

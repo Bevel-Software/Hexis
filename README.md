@@ -320,6 +320,28 @@ pnpm dev                       # backend on :3001, Vite dev server on :5173
 Open **http://localhost:5173** (the dev server proxies to the backend). Useful
 commands: `pnpm test`, `pnpm typecheck`, `pnpm lint`.
 
+Backend tests can also run as parallel shards. Run the backend suite twice with
+`--shard=1/2` and `--shard=2/2` (for example `pnpm --filter
+@bevel-software/platform-core-backend exec vitest run --shard=1/2`), in two
+terminals or two CI jobs. Give each shard its own report directory under one
+manifest root, for example `HEXIS_TEST_REPORT_DIR=$PWD/reports/first` and
+`$PWD/reports/second`. The variable must be absolute: vitest resolves it
+against the package directory, while the `collect` commands below run from the
+repository root. A shard writes
+a fixed `backend.json` into its `HEXIS_TEST_REPORT_DIR`, so shards that share
+one directory overwrite each other. Collect each report with
+`node scripts/test-manifest.mjs <revision> collect reports/first first` and
+`collect reports/second second`. Then run the server suite once, write the
+backend file list with `pnpm --filter @bevel-software/platform-core-backend
+exec vitest list --filesOnly --json > reports/checks/inventory.json`, and
+collect that directory as `checks`. Now
+`node scripts/test-manifest.mjs <revision> verify reports` checks that the
+shards together ran every backend test file and that no case failed or
+skipped. It cannot see a test case that no shard ran. To also check the full
+case list, put an unsharded backend report, a server report and the file list
+in one directory, collect it as `reference`, and run
+`node scripts/test-manifest.mjs <revision> compare reports`.
+
 Migrations run automatically on boot; there is no separate migrate step, in
 dev or in production.
 
