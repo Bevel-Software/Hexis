@@ -22,6 +22,12 @@ const MAX_RENDERED_LINES = 5000;
 interface MarkdownDiffViewerProps {
   payload: FileDiffPayload;
   /**
+   * Show the frontmatter also when it did not change. A reviewer of a change
+   * request reads the whole document: a moved skill changes no line, but its
+   * name and description are what the reviewer approves.
+   */
+  alwaysShowFrontmatter?: boolean;
+  /**
    * Resolver for an internal `.md` link inside the diff. Omitted → such links
    * render as inert anchors, which is the right default for a view of a PAST
    * state: the file history panel shows a commit, and there is no meaningful
@@ -88,6 +94,7 @@ interface MarkdownDiffViewerProps {
  */
 export function MarkdownDiffViewer({
   payload,
+  alwaysShowFrontmatter = false,
   onOpenFile,
   onOpenNodeId,
   fileLinkTarget,
@@ -111,6 +118,7 @@ export function MarkdownDiffViewer({
         bodyBlocks: [] as DisplayBlock[],
         frontmatterChanged: false,
         frontmatterComments: [] as DiffLine[],
+        bodyBlank: false,
         oldFrontmatter: {} as FrontmatterData,
         newFrontmatter: {} as FrontmatterData,
       };
@@ -130,6 +138,7 @@ export function MarkdownDiffViewer({
       bodyBlocks: groupDiffBlocks(split.body),
       frontmatterChanged: split.frontmatter.some((l) => l.type !== 'same'),
       frontmatterComments: split.changedComments,
+      bodyBlank: current.split('\n').slice(newFmEnd).every((l) => l.trim() === ''),
       oldFrontmatter: parseFrontmatter(baseline).data,
       newFrontmatter: parseFrontmatter(current).data,
     };
@@ -147,11 +156,14 @@ export function MarkdownDiffViewer({
 
   return (
     <div className={scroll ? 'h-full overflow-auto bg-white px-4 py-3' : 'min-w-0'}>
-      {data.frontmatterChanged && (
+      {(data.frontmatterChanged || alwaysShowFrontmatter) && (
         <FrontmatterDiffPanel
           oldData={data.oldFrontmatter}
           newData={data.newFrontmatter}
         />
+      )}
+      {alwaysShowFrontmatter && data.bodyBlank && (
+        <p className="text-detail text-ink-faint">This file has no text below its header.</p>
       )}
       <FrontmatterCommentLines lines={data.frontmatterComments} />
       <DiffPreview
