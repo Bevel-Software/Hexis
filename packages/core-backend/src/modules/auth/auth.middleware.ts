@@ -86,7 +86,17 @@ export function readAuthCookie(req: Request): string | null {
   return null;
 }
 
-export function createAuthMiddleware(authService: Pick<AuthService, 'resolveSession'>) {
+type SessionVerifier = Pick<AuthService, 'resolveSession'>;
+type SessionResolution = ReturnType<SessionVerifier['resolveSession']>;
+
+// eslint-disable-next-line bevel/no-worker-local-state -- Only the same live HTTP request can read its session.
+const sessionByRequest = new WeakMap<Request, {
+  verifier: SessionVerifier;
+  token: string;
+  resolution: SessionResolution;
+}>();
+
+export function createAuthMiddleware(authService: SessionVerifier) {
   return async (req: Request, res: Response, next: NextFunction) => {
     // Bearer is the primary path — every JSON API call in the frontend
     // attaches it via `authFetch`. Cookie is the fallback for transports
@@ -106,9 +116,19 @@ export function createAuthMiddleware(authService: Pick<AuthService, 'resolveSess
       return;
     }
 
-    let session: { userId: string; email: string };
+    let session: Awaited<SessionResolution>;
     try {
-      session = await authService.resolveSession(token);
+      // The middleware is mounted once per route group, so one request passes
+      // it several times. Resolve once for all of them — but only while the
+      // credential and the verifier stay the same, so a later mount that
+      // sees a different token or a different AuthService still asks for
+      // itself, and the next request reads the account row fresh again.
+      let entry = sessionByRequest.get(req);
+      if (entry?.verifier !== authService || entry.token !== token) {
+        entry = { verifier: authService, token, resolution: authService.resolveSession(token) };
+        sessionByRequest.set(req, entry);
+      }
+      session = await entry.resolution;
     } catch (err) {
       // The account could not be looked up: not the caller's doing, and a
       // 401 here would sign every valid session out during an outage.
