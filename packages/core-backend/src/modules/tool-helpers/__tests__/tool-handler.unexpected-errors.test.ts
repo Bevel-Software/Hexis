@@ -9,7 +9,7 @@ import type { ILogger, LogFields } from '../../../shared/logger.contract.js';
 
 /**
  * A tool that fails on something the caller did not cause answers a fixed
- * sentence naming the tool, never the error's message: a database driver's
+ * sentence, never the error's message: a database driver's
  * quotes the failed query and its parameters. The error goes to the log.
  */
 
@@ -63,7 +63,7 @@ const call = (base: string, tool: string) =>
   });
 
 describe('a tool route: an unexpected failure', () => {
-  it('answers a fixed sentence naming the tool, and logs the error whole', async () => {
+  it('answers a fixed sentence, and logs the error whole', async () => {
     const failure = new Error('Failed query: select * from "nodes" where "path" = $1\nparams: jane.doe@example.com/notes.md');
     const { base, logged } = await mount('fails_on_the_database', () => failure);
 
@@ -71,10 +71,10 @@ describe('a tool route: an unexpected failure', () => {
     const text = await res.text();
 
     expect(res.status).toBe(500);
-    expect(JSON.parse(text)).toEqual({ error: 'Could not run fails_on_the_database' });
+    expect(JSON.parse(text)).toEqual({ error: 'Could not run the tool' });
     expect(text).not.toContain('select');
     expect(text).not.toContain('jane.doe');
-    expect(logged).toEqual([{ message: 'Could not run fails_on_the_database', fields: { err: failure } }]);
+    expect(logged).toEqual([{ message: 'Could not run the tool', fields: { err: failure } }]);
   });
 
   it('keeps the status and message of a refusal written for the caller', async () => {

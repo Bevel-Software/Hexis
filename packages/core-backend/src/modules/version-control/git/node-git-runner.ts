@@ -489,12 +489,14 @@ export class NodeGitRunner implements IGitRunner {
       const exitCode = typeof original.code === 'number' ? original.code : undefined;
       if (INDEX_LOCK_EXISTS.test(`${stderr ?? ''}\n${message}`)) {
         // The whole text, path included, stays in the server's log; the
-        // caller is told what happened and that it may try again.
+        // caller is told what happened and that it may try again. Its 500
+        // says these words are written for the caller, so a surface answers
+        // them rather than its fixed sentence for a failure of ours.
         log.warn(`git ${subcommand} found an index.lock in ${cwd}`, { detail: scrub(stderr ?? message) });
         const busy =
           `git ${subcommand} failed: another git operation was using this working copy, ` +
           'so the change could not be made. It may be tried again.';
-        throw new GitRunError(busy, { exitCode, stderr: busy });
+        throw Object.assign(new GitRunError(busy, { exitCode, stderr: busy }), { status: 500 });
       }
       throw new GitRunError(`git ${subcommand} failed: ${scrub(message)}`, {
         exitCode,

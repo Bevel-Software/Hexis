@@ -412,9 +412,9 @@ export function createToolHandlerFactory(
       const sessionId = typeof given.sessionId === 'string' && given.sessionId.length > 0
         ? given.sessionId
         : undefined;
-      const toolName = routeToolSchemasForRequest(req.originalUrl)?.name ?? routeToolName(req.originalUrl);
       try {
         // Branches come in by their plain names and go to the tools as references.
+        const toolName = routeToolSchemasForRequest(req.originalUrl)?.name ?? routeToolName(req.originalUrl);
         const args = await inwardBranches(given, branches, toolName);
         // The branch is resolved HERE, once, before the tool runs: refused,
         // defaulted or checked to exist, by what the tool declared — so no
@@ -510,8 +510,9 @@ export function createToolHandlerFactory(
         }
         // Anything else is ours, not the caller's: logged whole, answered as a
         // fixed sentence, never with the error's message (a driver's quotes
-        // its SQL and parameters).
-        answerUnexpectedError(res, log, err, toolName ? `Could not run ${toolName}` : 'Could not run the tool');
+        // its SQL and parameters). The same sentence from every tool, so two
+        // tools that meet the same failure answer it alike.
+        answerUnexpectedError(res, log, err, 'Could not run the tool');
       }
     };
   };
