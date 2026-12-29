@@ -87,6 +87,55 @@ function wasAborted(input: RequestInfo | URL, init: RequestInit | undefined, err
   return typeof err === 'object' && err !== null && (err as { name?: unknown }).name === 'AbortError';
 }
 
+/** One `GET` in flight, and how many callers are waiting on it. */
+interface SharedGet {
+  response: Promise<Response>;
+  callers: number;
+}
+
+const inFlightGets = new Map<string, SharedGet>();
+
+/**
+ * The key two concurrent requests share an answer by, or null when this one
+ * must go out on its own: only a plain `GET` (a URL, no signal, because one
+ * caller's abort must not cancel another's, and nothing in `init` beyond the
+ * method and headers) with the same URL and the same headers.
+ */
+function sharedGetKey(input: RequestInfo | URL, init: RequestInit | undefined, headers: Headers): string | null {
+  if (methodOf(input, init) !== 'GET') return null;
+  if (typeof input !== 'string' && !(input instanceof URL)) return null;
+  if (init && Object.keys(init).some((k) => k !== 'method' && k !== 'headers')) return null;
+  const headerList = [...headers.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return JSON.stringify([String(input), headerList]);
+}
+
+/**
+ * `fetch`, except that identical concurrent `GET`s share one request. Each
+ * sharing caller gets its own clone of the response, so each can read the
+ * body; a lone caller gets the response itself. Nothing is kept once the
+ * answer arrives: a `GET` sent after it goes out again.
+ */
+function fetchSharingGets(input: RequestInfo | URL, init: RequestInit | undefined, headers: Headers): Promise<Response> {
+  const key = sharedGetKey(input, init, headers);
+  if (key === null) return fetch(input, { ...init, headers });
+  let shared = inFlightGets.get(key);
+  if (!shared) {
+    const response = fetch(input, { ...init, headers });
+    const entry: SharedGet = { response, callers: 0 };
+    shared = entry;
+    inFlightGets.set(key, entry);
+    // Registered before any caller's await, so the entry is gone before a
+    // caller resumes: the caller count is final when it is read below.
+    const forget = () => {
+      if (inFlightGets.get(key) === entry) inFlightGets.delete(key);
+    };
+    response.then(forget, forget);
+  }
+  const joined = shared;
+  joined.callers += 1;
+  return joined.response.then((r) => (joined.callers > 1 ? r.clone() : r));
+}
+
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
 }
@@ -135,7 +184,7 @@ export async function authFetch(
 
   let response: Response;
   try {
-    response = await fetch(input, { ...init, headers });
+    response = await fetchSharingGets(input, init, headers);
   } catch (err) {
     // An abort is the caller's own doing, not the backend going away: the
     // binary viewers abort in flight on unmount and on every file switch.
