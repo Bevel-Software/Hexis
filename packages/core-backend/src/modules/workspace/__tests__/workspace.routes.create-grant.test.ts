@@ -197,16 +197,6 @@ describe('creator read-grant hooks on the creation routes', () => {
     expect(h.writes).toEqual([]);
     expect(h.lockedPaths).toEqual([`${KB}/KnowledgeBase/Projects/.gitkeep`]);
   });
-
-  it('POST /upload lands an uploaded .md as given, with no grant folded in', async () => {
-    h = await makeHarness();
-    const res = await fetch(
-      `${h.baseUrl}/api/workspace/${WS}/upload?path=${encodeURIComponent(`${KB}/KnowledgeBase/up.md`)}`,
-      { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: '# Uploaded\n' },
-    );
-    expect(res.status).toBe(200);
-    expect(h.writes).toEqual([{ path: `${KB}/KnowledgeBase/up.md`, content: '# Uploaded\n' }]);
-  });
 });
 
 /**
@@ -282,35 +272,22 @@ describe('POST /unzip hands the extraction the archive judge, which asks the rea
   });
 });
 
-describe('POST /upload is where new bytes of any kind arrive', () => {
+describe('the app has no upload route of its own', () => {
   let h: Harness | null = null;
   afterEach(async () => {
     if (h) await close(h.server);
     h = null;
   });
 
-  it('lands a text file, a document, an image and a zip byte-for-byte', async () => {
+  it('answers 404 to POST /upload, and writes nothing: every upload takes the three steps of request_file_upload', async () => {
     h = await makeHarness();
-    const files = [
-      { name: 'notes.md', bytes: Buffer.from('# Notes\n') },
-      // A zip container with a NUL and a high byte: what a .pptx looks like on the wire.
-      { name: 'deck.pptx', bytes: Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff, 0x10]) },
-      { name: 'logo.png', bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xfe]) },
-      { name: 'bundle.zip', bytes: Buffer.from([0x50, 0x4b, 0x05, 0x06, 0x00, 0x00, 0xc3, 0x28]) },
-    ];
-    for (const f of files) {
-      const path = `${KB}/KnowledgeBase/${f.name}`;
-      const res = await fetch(`${h.baseUrl}/api/workspace/${WS}/upload?path=${encodeURIComponent(path)}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/octet-stream' },
-        body: f.bytes,
-      });
-      expect(res.status, f.name).toBe(200);
-    }
-    expect(h.binaryWrites.map((w) => w.path)).toEqual(files.map((f) => `${KB}/KnowledgeBase/${f.name}`));
-    for (const [i, f] of files.entries()) {
-      // Never decoded as text on the way: invalid UTF-8 would not survive a round trip.
-      expect(h.binaryWrites[i].bytes.equals(f.bytes), f.name).toBe(true);
-    }
+    const res = await fetch(`${h.baseUrl}/api/workspace/${WS}/upload?path=${encodeURIComponent(`${KB}/KnowledgeBase/notes.md`)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: Buffer.from('# Notes\n'),
+    });
+    expect(res.status).toBe(404);
+    expect(h.binaryWrites).toEqual([]);
+    expect(h.writes).toEqual([]);
   });
 });

@@ -139,11 +139,14 @@ export class PageToolsClient {
   private readonly pagePath: string;
   private readonly fetchImpl: Fetch;
   private readonly now: () => number;
+  private readonly sendPart: Fetch;
 
-  constructor(pagePath: string, fetchImpl: Fetch = authFetch, now: () => number = Date.now) {
+  /** `sendPart`: how an upload's part is sent to its address, with no credential of the app (an address carries its own). */
+  constructor(pagePath: string, fetchImpl: Fetch = authFetch, now: () => number = Date.now, sendPart: Fetch = (input, init) => fetch(input, init)) {
     this.pagePath = pagePath;
     this.fetchImpl = fetchImpl;
     this.now = now;
+    this.sendPart = sendPart;
   }
 
   /** `list_tools`' names, narrowed to those containing every word of `query`. */
@@ -199,6 +202,7 @@ export class PageToolsClient {
         },
         (tool, args) => this.callTool(tool, args),
         this.fetchImpl,
+        this.sendPart,
       );
     } catch (err) {
       if (err instanceof UploadRefusedError) throw new PageToolError(err.message, err.code);

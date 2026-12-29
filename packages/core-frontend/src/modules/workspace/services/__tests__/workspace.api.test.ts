@@ -40,38 +40,22 @@ describe('workspace.api write surface error handling', () => {
     vi.clearAllMocks();
   });
 
-  it('uploadFile surfaces the backend error body on 403, not a bare HTTP code', async () => {
+  it('uploadFile asks request_file_upload as the person, and throws its refusal as a WorkspaceApiError with the server’s sentence', async () => {
+    const refusal = 'You don\'t have permission to write to "GTM/foo.pdf". Eligible: Admin.';
     mockedFetch.mockResolvedValueOnce(
-      notOk(403, { error: 'You don\'t have permission to write to "GTM/foo.pdf". Eligible: Admin.' }),
+      new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { isError: true, content: [{ type: 'text', text: refusal }] } }), {
+        headers: { 'content-type': 'application/json' },
+      }),
     );
     const file = new File(['hi'], 'foo.pdf');
-    await expect(uploadFile('target-company-state', 'foo.pdf', file)).rejects.toMatchObject({
-      status: 403,
-      message: 'You don\'t have permission to write to "GTM/foo.pdf". Eligible: Admin.',
-    });
-  });
-
-  it('uploadFile throws a WorkspaceApiError instance carrying the status', async () => {
-    mockedFetch.mockResolvedValueOnce(notOk(413, { error: 'File exceeds 52428800 byte limit' }));
-    const file = new File(['hi'], 'big.bin');
-    const err = await uploadFile('ws-1', 'big.bin', file).catch((e) => e);
+    const err = await uploadFile('target-company-state', 'GTM/foo.pdf', file).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(WorkspaceApiError);
-    expect(err.status).toBe(413);
-    expect(err.message).toBe('File exceeds 52428800 byte limit');
-  });
-
-  it('uploadFile falls back to the HTTP status when the body is not JSON', async () => {
-    mockedFetch.mockResolvedValueOnce({
-      ok: false,
-      status: 500,
-      json: async () => {
-        throw new Error('not json');
-      },
-    } as unknown as Response);
-    const file = new File(['hi'], 'x.md');
-    await expect(uploadFile('ws-1', 'x.md', file)).rejects.toMatchObject({
-      status: 500,
-      message: 'HTTP 500',
+    expect((err as Error).message).toBe(refusal);
+    const [url, init] = mockedFetch.mock.calls[0]!;
+    expect(url).toBe('/api/mcp');
+    expect(JSON.parse(String(init!.body)).params).toEqual({
+      name: 'request_file_upload',
+      arguments: { body: { branch: 'target-company-state', path: 'GTM/foo.pdf', size: 2, mode: 'overwrite' } },
     });
   });
 
