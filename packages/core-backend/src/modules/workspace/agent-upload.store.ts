@@ -237,6 +237,12 @@ export class AgentUploadStore {
    * must find the token the first one issued.
    */
   private readonly records: ISharedStore<UploadRecord>;
+  /**
+   * Deletions started but not finished (see {@link remove}). The sweep waits
+   * for them before it works: a sweep that ends leaves none still in flight.
+   */
+  // eslint-disable-next-line bevel/no-worker-local-state -- the deletions this process itself started (see remove); another worker's deletion is that worker's disk write, with nothing to wait for across workers
+  private readonly pendingRemovals = new Set<Promise<void>>();
   private readonly root: string;
   private readonly publicBaseUrl: string;
   private readonly tokenPrefix: string;
@@ -642,6 +648,16 @@ export class AgentUploadStore {
    */
   async sweepNow(signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) return;
+    // The refusal of an expired token drops the record and deletes its bytes
+    // without awaiting the delete (see `find`). The sweep waits for deletions
+    // already started before any of its own, so a sweep that ends has none of
+    // them still running beside it. It drains rather than waits once: a
+    // deletion registered while it is waiting (a refusal landing mid-sweep) is
+    // invisible to a snapshot taken before it, and would outlive the sweep.
+    while (this.pendingRemovals.size > 0) {
+      await Promise.all([...this.pendingRemovals]);
+    }
+    if (signal?.aborted) return;
     // First, what an erasure left behind: its last pass runs after the
     // account is gone, and a server-worker that died between the two never
     // made it. Every record here names its account, so the sweep finishes
@@ -780,13 +796,21 @@ export class AgentUploadStore {
     return record;
   }
 
-  /** Best-effort delete of one stored upload. Never throws. */
-  private async remove(id: string): Promise<void> {
-    try {
-      await fs.rm(path.join(this.root, id), { force: true });
-    } catch (err) {
-      log.warn(`could not delete the stored upload "${id}":`, { err });
-    }
+  /**
+   * Best-effort delete of one stored upload. Never throws. Registered in
+   * {@link pendingRemovals} until it has ended, for the sweep to wait for.
+   */
+  private remove(id: string): Promise<void> {
+    const removal = Promise.resolve()
+      .then(() => fs.rm(path.join(this.root, id), { force: true }))
+      .catch((err: unknown) => {
+        log.warn(`could not delete the stored upload "${id}":`, { err });
+      })
+      .finally(() => {
+        this.pendingRemovals.delete(removal);
+      });
+    this.pendingRemovals.add(removal);
+    return removal;
   }
 }
 
