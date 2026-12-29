@@ -620,6 +620,52 @@ describe('FileRoute', () => {
     });
   });
 
+  describe('a skill folder URL', () => {
+    const FOLDER = 'knowledge-base/skills/personal/personal-u1/my-skill';
+
+    it('opens the SKILL.md of the folder on the same branch and puts it in the URL', async () => {
+      const hydrateTabs = vi.fn(async () => makeHydrateResult({ dropped: [FOLDER] }));
+      const addTab = vi.fn<WorkspaceContextValue['addTab']>(async () => true);
+      const workspace = makeWorkspace({ hydrateTabs, addTab });
+      const git = makeGit({ status: makeStatus('alice/draft') });
+
+      renderAt(`/workspace/alice%2Fdraft/${FOLDER}`, { git, workspace });
+
+      await waitFor(() =>
+        expect(screen.getByLabelText('pathname')).toHaveTextContent(`/workspace/alice%2Fdraft/${FOLDER}/SKILL.md`),
+      );
+      expect(addTab).toHaveBeenCalledWith(`${FOLDER}/SKILL.md`);
+      expect(screen.queryByText(/File not found/i)).not.toBeInTheDocument();
+    });
+
+    it('says the folder is not found when it has no SKILL.md either', async () => {
+      const hydrateTabs = vi.fn(async () => makeHydrateResult({ dropped: [FOLDER] }));
+      const addTab = vi.fn<WorkspaceContextValue['addTab']>(async () => {
+        throw new WorkspaceApiError(404);
+      });
+      const workspace = makeWorkspace({ hydrateTabs, addTab });
+      const git = makeGit({ status: makeStatus('alice/draft') });
+
+      renderAt(`/workspace/alice%2Fdraft/${FOLDER}`, { git, workspace });
+
+      await waitFor(() => expect(screen.getByText(/File not found/i)).toBeInTheDocument());
+      expect(addTab).toHaveBeenCalledWith(`${FOLDER}/SKILL.md`);
+      expect(screen.getByLabelText('pathname')).toHaveTextContent(`/workspace/alice%2Fdraft/${FOLDER}`);
+    });
+
+    it('does not look for a SKILL.md inside a missing SKILL.md', async () => {
+      const hydrateTabs = vi.fn(async () => makeHydrateResult({ dropped: [`${FOLDER}/SKILL.md`] }));
+      const addTab = vi.fn<WorkspaceContextValue['addTab']>(async () => true);
+      const workspace = makeWorkspace({ hydrateTabs, addTab });
+      const git = makeGit({ status: makeStatus('alice/draft') });
+
+      renderAt(`/workspace/alice%2Fdraft/${FOLDER}/SKILL.md`, { git, workspace });
+
+      await waitFor(() => expect(screen.getByText(/File not found/i)).toBeInTheDocument());
+      expect(addTab).not.toHaveBeenCalled();
+    });
+  });
+
   it('renders the access-denied view when the URL deeplinks a path that 403s during hydrate', async () => {
     // The denied tab itself auto-closes (hydrateTabs drops it); the route
     // explains why nothing opened.
