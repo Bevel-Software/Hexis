@@ -3290,21 +3290,34 @@ describe('folders never vanish', () => {
     const base = await start();
     await fs.writeFile(KB('unkeepable/only.md'), 'x');
     const write = fs.writeFile.bind(fs);
+    const diskFull = new Error('disk full');
     const spy = vi.spyOn(fs, 'writeFile').mockImplementation(async (p, ...rest) => {
-      if (p.endsWith('.gitkeep')) throw new Error('disk full');
+      if (p.endsWith('.gitkeep')) throw diskFull;
       return write(p, ...rest);
     });
+    const errors: unknown[] = [];
+    const capture: ILogger = {
+      debug: () => {},
+      info: () => {},
+      warn: () => {},
+      error: (_m: string, fields?: Record<string, unknown>) => void errors.push(fields?.err),
+      child: () => capture,
+    };
+    const restore = setLogger(capture);
 
     let res: Awaited<ReturnType<typeof tool>>;
     try {
       res = await tool(base, 'delete_file', { path: KB('unkeepable/only.md') });
     } finally {
       spy.mockRestore();
+      setLogger(restore);
     }
     expect(res.status).toBe(500);
     expect(res.body.error).toBe(
       `"${KB('unkeepable/only.md')}" was removed, but its folder "${KB('unkeepable')}" could not be kept.`,
     );
+    // The reason is not in the answer; it is logged whole, stack and all.
+    expect(errors).toContain(diskFull);
     await expect(fs.exists(KB('unkeepable/only.md'))).resolves.toBe(false);
   });
 

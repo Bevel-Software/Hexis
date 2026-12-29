@@ -459,8 +459,7 @@ export function createWorkspaceRoutes(
         );
       });
     } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      log.error(`could not keep the folder ${printable(dir)} after removing ${printable(removedPath)}: ${printable(reason)}`);
+      log.error(`could not keep the folder ${printable(dir)} after removing ${printable(removedPath)}`, { err });
       throw withKeptFolderContext(err, `"${removedPath}" was removed, but its folder "${dir}" could not be kept`);
     }
   }

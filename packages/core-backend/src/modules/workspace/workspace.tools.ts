@@ -258,8 +258,7 @@ async function keepFolderOf(
       await fs.writeFile(folderPlaceholderPath(dir), '');
     });
   } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
-    log.error(`could not keep the folder ${printable(dir)} after removing ${printable(removedPath)}: ${printable(reason)}`);
+    log.error(`could not keep the folder ${printable(dir)} after removing ${printable(removedPath)}`, { err });
     const context = `"${removedPath}" was removed, but its folder "${dir}" could not be kept`;
     // A reason written for the caller keeps its error and status (a lock held
     // elsewhere stays a 409). Any other reason is ours: logged above, and

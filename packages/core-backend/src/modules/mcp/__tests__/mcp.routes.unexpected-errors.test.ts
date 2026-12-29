@@ -55,12 +55,13 @@ describe('external API key routes: an unexpected failure', () => {
         mint: vi.fn(async () => Promise.reject(failures.mint)),
         revoke: vi.fn(async () => Promise.reject(failures.revoke)),
         remove: vi.fn(async () => Promise.reject(failures.remove)),
-        list: vi.fn(async () => Promise.reject(failures.list)),
+        listForUser: vi.fn(async () => Promise.reject(failures.list)),
       },
     });
     const keys = `${baseUrl}/api/mcp/external-api-keys`;
 
     const calls = [
+      [await fetch(keys), "Couldn't load external API keys.", failures.list],
       [
         await fetch(keys, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: 'laptop' }) }),
         'Could not create the external API key',

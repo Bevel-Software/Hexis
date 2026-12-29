@@ -47,7 +47,7 @@ interface Answerable {
  * its stack and its cause go to the server log only.
  *
  * The error's own message never reaches the caller: a database driver's
- * quotes the failed statement and its parameters, which can hold file names,
+ * message quotes the failed statement and its parameters, which can hold file names,
  * addresses and other personal data of the deployment. An error written FOR
  * the caller carries its own status and is answered by the surface before it
  * gets here.

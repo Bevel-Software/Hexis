@@ -18,6 +18,8 @@ import { WorkspaceService } from '../workspace.service.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
+import { setLogger } from '../../../shared/logging.js';
+import type { ILogger } from '../../../shared/logger.contract.js';
 
 /**
  * A folder exists until someone deletes it, and its placeholder is never shown
@@ -310,16 +312,35 @@ describe('workspace routes — folders never vanish', () => {
     h = await makeHarness();
     await fs.mkdir(path.join(h.kbDir, 'kept'), { recursive: true });
     await fs.writeFile(path.join(h.kbDir, 'kept/only.md'), 'x');
+    const lockStoreDown = new Error('lock store down');
     h.acquireLock.mockImplementation(async (...args: unknown[]) => {
-      if (args[2] === `${KB}/kept/.gitkeep`) throw new Error('lock store down');
+      if (args[2] === `${KB}/kept/.gitkeep`) throw lockStoreDown;
       return { acquired: true, lock: {} as never };
     });
+    const logged: { message: string; err: unknown }[] = [];
+    const capture: ILogger = {
+      debug: () => {},
+      info: () => {},
+      warn: () => {},
+      error: (message, fields) => void logged.push({ message, err: fields?.err }),
+      child: () => capture,
+    };
+    const restore = setLogger(capture);
 
-    const res = await call('DELETE', `/file?path=${encodeURIComponent(`${KB}/kept/only.md`)}`);
+    let res: Response;
+    try {
+      res = await call('DELETE', `/file?path=${encodeURIComponent(`${KB}/kept/only.md`)}`);
+    } finally {
+      setLogger(restore);
+    }
     expect(res.status).toBe(500);
-    expect(((await res.json()) as { error: string }).error).toBe(
-      `"${KB}/kept/only.md" was removed, but its folder "${KB}/kept" could not be kept.`,
-    );
+    const text = await res.text();
+    expect(JSON.parse(text).error).toBe(`"${KB}/kept/only.md" was removed, but its folder "${KB}/kept" could not be kept.`);
+    expect(text).not.toContain('lock store down');
+    // The reason is logged whole, once, under `err`, stack and all.
+    expect(logged).toEqual([
+      { message: `could not keep the folder "${KB}/kept" after removing "${KB}/kept/only.md"`, err: lockStoreDown },
+    ]);
     expect(await exists(path.join(h.kbDir, 'kept/only.md'))).toBe(false);
   });
 });

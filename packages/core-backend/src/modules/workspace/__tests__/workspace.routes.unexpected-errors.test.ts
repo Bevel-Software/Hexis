@@ -113,22 +113,25 @@ describe('workspace routes: an unexpected failure', () => {
   });
 
   it('answers GET /workspace, DELETE /workspace/:id and the knowledge-base files the same way', async () => {
-    const { baseUrl } = await mount({
-      openForReading: vi.fn(async () => Promise.reject(databaseError())),
-      deleteWorkspace: vi.fn(async () => Promise.reject(databaseError())),
-      readAllKbFiles: vi.fn(async () => Promise.reject(databaseError())),
+    const failures = { open: databaseError(), remove: databaseError(), kbFiles: databaseError() };
+    const { baseUrl, logged } = await mount({
+      openForReading: vi.fn(async () => Promise.reject(failures.open)),
+      deleteWorkspace: vi.fn(async () => Promise.reject(failures.remove)),
+      readAllKbFiles: vi.fn(async () => Promise.reject(failures.kbFiles)),
     });
 
     const answers = [
-      [await answerOf(await fetch(`${baseUrl}/api/workspace?branch=main`)), 'Could not open the workspace'],
-      [await answerOf(await fetch(`${baseUrl}/api/workspace/main`, { method: 'DELETE' })), 'Could not delete the workspace'],
-      [await answerOf(await fetch(`${baseUrl}/api/workspace/main/kb-files`)), 'Could not read the knowledge base files'],
+      [await answerOf(await fetch(`${baseUrl}/api/workspace?branch=main`)), 'Could not open the workspace', failures.open],
+      [await answerOf(await fetch(`${baseUrl}/api/workspace/main`, { method: 'DELETE' })), 'Could not delete the workspace', failures.remove],
+      [await answerOf(await fetch(`${baseUrl}/api/workspace/main/kb-files`)), 'Could not read the knowledge base files', failures.kbFiles],
     ] as const;
     for (const [{ status, text }, sentence] of answers) {
       expect(status, sentence).toBe(500);
       expect(JSON.parse(text), sentence).toEqual({ error: sentence });
       expect(text, sentence).not.toContain(PARAM);
     }
+    // Each route logs its own error whole, once.
+    expect(logged).toEqual(answers.map(([, message, err]) => ({ message, fields: { err } })));
   });
 
   it('keeps the status and message of an error written for the caller', async () => {
