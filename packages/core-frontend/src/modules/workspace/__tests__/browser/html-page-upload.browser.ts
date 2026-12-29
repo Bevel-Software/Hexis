@@ -68,13 +68,38 @@ async function bridgeBundle(): Promise<string> {
 
 interface Received {
   tools: Array<{ name: string; arguments: unknown; page: string | undefined }>;
-  uploads: Array<{ url: string; token: string | undefined; sha: string; size: number }>;
+  /** Each read of a page of part addresses, with the token header it carried. */
+  pages: Array<{ url: string; token: string | undefined }>;
+  /** Each part the bucket took: its number, its bytes, and any credential the app might have put on it. */
+  parts: Array<{ part: number; bytes: Buffer; token: string | undefined; authorization: string | undefined }>;
 }
+
+/** The bucket the parts go to: another origin than the app, as an object storage is. */
+const BUCKET = 'https://bucket.example';
+/** Parts of 1 MB, so a 2 MB file is sent in two. */
+const PART_BYTES = 1024 * 1024;
+
+/** The bytes the bucket holds for the upload: its parts, in order. */
+const joined = (received: Received): Buffer => Buffer.concat([...received.parts].sort((a, b) => a.part - b.part).map((p) => p.bytes));
 
 const sha = (data: Buffer): string => createHash('sha256').update(data).digest('hex');
 
 async function host(page: Page) {
-  const received: Received = { tools: [], uploads: [] };
+  const received: Received = { tools: [], pages: [], parts: [] };
+  let size = 0;
+  const cors = { 'access-control-allow-origin': APP_ORIGIN, 'access-control-allow-methods': 'PUT, GET, HEAD', 'access-control-allow-headers': '*', 'access-control-expose-headers': 'ETag' };
+  await page.route(`${BUCKET}/**`, async (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    const headers = req.headers();
+    received.parts.push({
+      part: Number(new URL(req.url()).searchParams.get('partNumber')),
+      bytes: req.postDataBuffer() ?? Buffer.alloc(0),
+      token: headers['x-upload-token'],
+      authorization: headers.authorization,
+    });
+    return route.fulfill({ status: 200, headers: { ...cors, etag: '"e"' }, body: '' });
+  });
   await page.route(`${APP_ORIGIN}/**`, async (route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -86,20 +111,26 @@ async function host(page: Page) {
       const { name, arguments: args } = rpc.params;
       received.tools.push({ name, arguments: args, page: req.headers()['x-bevel-page'] });
       const body = (args.body ?? {}) as Record<string, unknown>;
+      if (name === 'request_file_upload') size = Number(body.size);
       const structuredContent =
         name === 'request_file_upload'
-          ? { uploadUrl: `https://hexis.public.example/api/agent/uploads/${TOKEN}`, token: TOKEN }
-          : { destination: body.destination, count: 1, total: 1, files: [{ path: `${String(body.destination)}/${received.uploads.at(-1)?.url.split('filename=')[1]}`, outcome: 'created' }] };
+          ? { token: TOKEN, place: 'bucket', partBytes: PART_BYTES, parts: Math.ceil(size / PART_BYTES), uploadUrl: `https://hexis.public.example/api/agent/uploads/${TOKEN}` }
+          : { path: 'p', count: 1, total: 1, files: [{ path: 'p', outcome: 'created' }] };
       return route.fulfill({
         status: 200,
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: 'ok' }], structuredContent } }),
       });
     }
-    if (url.pathname === '/api/agent/uploads' && req.method() === 'POST') {
-      const bytes = req.postDataBuffer() ?? Buffer.alloc(0);
-      received.uploads.push({ url: req.url(), token: req.headers()['x-upload-token'], sha: sha(bytes), size: bytes.length });
-      return route.fulfill({ status: 200, headers: { 'content-type': 'application/json' }, body: '{"ok":true}' });
+    if (url.pathname === '/api/agent/uploads' && req.method() === 'GET') {
+      received.pages.push({ url: req.url(), token: req.headers()['x-upload-token'] });
+      const count = Math.ceil(size / PART_BYTES);
+      const parts = Array.from({ length: count }, (_, i) => ({
+        part: i + 1,
+        bytes: i + 1 < count ? PART_BYTES : size - (count - 1) * PART_BYTES,
+        url: `${BUCKET}/tenant/space/file/state?partNumber=${i + 1}&uploadId=u1&X-Amz-Signature=s`,
+      }));
+      return route.fulfill({ status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ parts }) });
     }
     return route.fulfill({ status: 404, body: '' });
   });
@@ -156,7 +187,7 @@ async function host(page: Page) {
 
 test.setTimeout(90_000);
 
-test('a File from the page\'s input arrives at the upload endpoint with its name and its bytes, the token in the header only', async ({ page }) => {
+test('a File from the page\'s input arrives at the bucket in parts with its bytes, the token in the header only', async ({ page }) => {
   const h = await host(page);
   const bytes = randomBytes(2 * 1024 * 1024);
   await h.frame.locator('#pick').setInputFiles({
@@ -183,26 +214,19 @@ test('a File from the page\'s input arrives at the upload endpoint with its name
       options: { branch: 'main', destination: 'Data/Campaigns/Easter' },
     },
   ]);
-  // The three steps, in order, as the page; the endpoint got the very bytes chosen.
+  // The three steps, in order, as the page; the bucket got the very bytes chosen, in two parts.
   expect(h.received.tools.map((t) => t.name)).toEqual(['request_file_upload', 'apply_file_upload']);
   expect(h.received.tools.every((t) => t.page === encodeURIComponent(PAGE_PATH))).toBe(true);
-  expect(h.received.tools[1]!.arguments).toEqual({
-    body: { branch: 'main', token: TOKEN, destination: 'Data/Campaigns/Easter', all: true },
-  });
-  expect(h.received.uploads).toHaveLength(1);
-  const upload = h.received.uploads[0]!;
-  expect(upload.sha).toBe(sha(bytes));
-  expect(upload.size).toBe(bytes.length);
-  expect(upload.token).toBe(TOKEN);
-  expect(upload.url).toBe(`${APP_ORIGIN}/api/agent/uploads?filename=${encodeURIComponent('Easter plan.xlsx')}`);
-  expect(upload.url).not.toContain(TOKEN);
+  expect(h.received.tools[0]!.arguments).toEqual({ body: { branch: 'main', path: 'Data/Campaigns/Easter/Easter plan.xlsx', size: bytes.length } });
+  expect(h.received.tools[1]!.arguments).toEqual({ body: { token: TOKEN, all: true } });
+  // The part addresses read on the app's own origin, the token in the header and never in the address.
+  expect(h.received.pages).toEqual([{ url: `${APP_ORIGIN}/api/agent/uploads?from=1&count=100`, token: TOKEN }]);
+  expect(h.received.parts.map((p) => p.part).sort()).toEqual([1, 2]);
+  expect(sha(joined(h.received))).toBe(sha(bytes));
+  // A part carries no credential of the app: its address carries its own.
+  expect(h.received.parts.every((p) => p.token === undefined && p.authorization === undefined)).toBe(true);
   // The page got the apply's answer, and never the token.
-  expect(answer).toEqual({
-    destination: 'Data/Campaigns/Easter',
-    count: 1,
-    total: 1,
-    files: [{ path: `Data/Campaigns/Easter/${encodeURIComponent('Easter plan.xlsx')}`, outcome: 'created' }],
-  });
+  expect(answer).toEqual({ path: 'p', count: 1, total: 1, files: [{ path: 'p', outcome: 'created' }] });
   const heard = await h.heard();
   expect(heard.length).toBeGreaterThan(0);
   expect(heard.join('\n')).not.toContain(TOKEN);
@@ -231,11 +255,8 @@ test('a Blob built in the page, with a `name` option, arrives under that name wi
       options: { branch: 'main', destination: 'Data/Exports', name: 'rows.csv', mode: 'overwrite' },
     },
   ]);
-  expect(h.received.uploads).toHaveLength(1);
-  expect(h.received.uploads[0]!.sha).toBe(sha(expected));
-  expect(h.received.uploads[0]!.url).toBe(`${APP_ORIGIN}/api/agent/uploads?filename=rows.csv`);
-  expect(h.received.tools[1]!.arguments).toEqual({
-    body: { branch: 'main', token: TOKEN, destination: 'Data/Exports', all: true, mode: 'overwrite' },
-  });
+  expect(sha(joined(h.received))).toBe(sha(expected));
+  expect(h.received.tools[0]!.arguments).toEqual({ body: { branch: 'main', path: 'Data/Exports/rows.csv', size: expected.length, mode: 'overwrite' } });
+  expect(h.received.tools[1]!.arguments).toEqual({ body: { token: TOKEN, all: true } });
   expect((answer as { count: number }).count).toBe(1);
 });
