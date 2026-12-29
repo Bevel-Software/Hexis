@@ -41,13 +41,13 @@ const ascii = (text: string): number[] => [...text].map((c) => c.charCodeAt(0));
 const ZIP = [0x50, 0x4b];
 const OLE = [0xd0, 0xcf, 0x11, 0xe0];
 
-/** The bytes a file of each extension starts with: any one of them. */
-const SIGNATURES: Record<string, number[][]> = {
+/** The bytes a file of each extension starts with: any one of them. `null` takes any byte (a RIFF file's size). */
+const SIGNATURES: Record<string, Array<Array<number | null>>> = {
   png: [[0x89, 0x50, 0x4e, 0x47]],
   jpg: [[0xff, 0xd8, 0xff]],
   jpeg: [[0xff, 0xd8, 0xff]],
   gif: [ascii('GIF87a'), ascii('GIF89a')],
-  webp: [ascii('RIFF')],
+  webp: [[...ascii('RIFF'), null, null, null, null, ...ascii('WEBP')]],
   bmp: [ascii('BM')],
   tif: [[0x49, 0x49, 0x2a, 0x00], [0x4d, 0x4d, 0x00, 0x2a]],
   tiff: [[0x49, 0x49, 0x2a, 0x00], [0x4d, 0x4d, 0x00, 0x2a]],
@@ -69,7 +69,7 @@ const SIGNATURES: Record<string, number[][]> = {
 };
 
 /** Markup a browser would run as a page: never the content of a file whose name promises something else. */
-const PAGE_START = /^\s*<(?:!doctype\s+html|html|head|body|script|iframe|svg|\?xml)/i;
+const PAGE_START = /^(?:\xef\xbb\xbf)?\s*(?:<!--[\s\S]*?-->\s*)*<(?:!doctype\s+html|html|head|body|script|iframe|svg|\?xml)/i;
 
 /**
  * Whether `head`, a file's first bytes, is of the kind `path`'s extension
@@ -82,6 +82,6 @@ export function contentFitsName(path: string, head: Uint8Array): boolean {
   const extension = extensionOf(path);
   // Own keys only: a file named `x.constructor` names no signature.
   const known = Object.hasOwn(SIGNATURES, extension) ? SIGNATURES[extension] : undefined;
-  if (known) return known.some((signature) => signature.every((byte, i) => head[i] === byte));
+  if (known) return known.some((signature) => signature.every((byte, i) => byte === null || head[i] === byte));
   return !PAGE_START.test(Buffer.from(head.buffer, head.byteOffset, head.byteLength).toString('latin1'));
 }

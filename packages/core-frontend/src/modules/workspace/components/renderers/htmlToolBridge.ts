@@ -192,13 +192,16 @@ export class PageToolsClient {
     if (typeof destination !== 'string' || destination === '') {
       throw new PageToolError('uploadFile needs `destination`, the folder the file lands in.');
     }
+    if (mode !== undefined && mode !== 'create' && mode !== 'overwrite' && mode !== 'update') {
+      throw new PageToolError('uploadFile\'s `mode` is `create` (the default), `overwrite` or `update`.');
+    }
     try {
       return await uploadInParts(
         {
           branch,
           path: `${destination.replace(/\/+$/, '')}/${name}`,
           file,
-          ...(mode === 'create' || mode === 'overwrite' || mode === 'update' ? { mode } : {}),
+          ...(mode === undefined ? {} : { mode }),
         },
         (tool, args) => this.callTool(tool, args),
         this.fetchImpl,

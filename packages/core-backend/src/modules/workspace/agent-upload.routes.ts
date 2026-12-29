@@ -62,9 +62,8 @@ export function createAgentUploadRoutes(deps: AgentUploadRouteDeps): express.Rou
 
   const page: express.RequestHandler = async (req, res) => {
     try {
-      const from = numberOf(req.query.from, 1);
-      const count = numberOf(req.query.count, PART_PAGE_MAX);
-      res.json(await uploads.partsPage(tokenOf(req), from, count));
+      // Judged by the store after the token: a caller with no usable token learns nothing of the rest.
+      res.json(await uploads.partsPage(tokenOf(req), numberOf(req.query.from, 1), numberOf(req.query.count, PART_PAGE_MAX)));
     } catch (err) {
       answer(res, err, 'Reading the part addresses');
     }
@@ -93,12 +92,9 @@ export function createAgentUploadRoutes(deps: AgentUploadRouteDeps): express.Rou
   return router;
 }
 
-/** A positive whole number from a query value, or `fallback` when none is given. */
+/** A query value as a number, or `fallback` when none is given. Not judged here: `partsPage` judges it, after the token. */
 function numberOf(value: unknown, fallback: number): number {
-  if (value === undefined || value === '') return fallback;
-  const n = Number(value);
-  if (!Number.isInteger(n) || n < 1) throw new UploadTokenError('`from` and `count` are whole numbers from 1.', 400);
-  return n;
+  return value === undefined || value === '' ? fallback : Number(value);
 }
 
 /**

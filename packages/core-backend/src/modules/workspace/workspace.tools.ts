@@ -4308,7 +4308,8 @@ export function registerWorkspaceTools(
   /** The most a file uploaded to `path` may be where it is kept, and the words a refusal names it with. */
   const uploadLimitAt = (ctx: ToolContext, zip: boolean, inBucket: boolean): { most: number; where: string } => {
     const storage = ctx.workspaceService.fileStorage();
-    if (zip) return { most: Math.min(ZIP_UPLOAD_MAX_BYTES, storage?.maxBytes ?? MAX_UPLOAD_BYTES), where: 'a `.zip`, which is opened in memory to land its entries' };
+    // A `.zip` that lands as its entries is never kept itself: each entry meets its own place's limit as it lands.
+    if (zip) return { most: storage ? ZIP_UPLOAD_MAX_BYTES : MAX_UPLOAD_BYTES, where: 'a `.zip`, which is opened in memory to land its entries' };
     if (inBucket) return { most: storage!.maxBytes, where: 'one file kept in the object storage ("Largest file")' };
     // In the space, a file is held whole as it lands: at most what is read into Hexis at once.
     if (storage) return { most: Math.min(storage.maxBytes, STORED_FILE_READ_MAX_BYTES), where: 'one file kept in the space' };
@@ -4650,9 +4651,9 @@ export function registerWorkspaceTools(
         'Land a file you uploaded (see `request_file_upload`) at its path, in ONE commit, as you; a `.zip` lands as its ' +
         'entries. Checks every part arrived and the first bytes are of the kind the name says. Returns `{ path, count, ' +
         'total, files }`, each file `{ path, outcome }`: `created` / `replaced` / `updated`, or `refused` with `error` ' +
-        'and `message`. `files` is cut to 25 unless `all: true`. A refused entry does not stop the others, except a ' +
+        'and `message`. A refused entry does not stop the others, except a ' +
         '`.bevelignore` lands with its files or nothing does, and nothing lands while someone edits a path. The token is ' +
-        'single-use and yours; a missing part is refused, and you may send it and apply again.',
+        'single-use and yours. A missing part is refused: send it and apply again, or for `place: bucket` request anew.',
       inputs: {
         type: 'object',
         properties: {

@@ -21,10 +21,10 @@ import type { ArchiveEntryJudge, WorkspaceService } from '../workspace.service.j
 
 /**
  * Contract test for the creator's read rule on the creation routes: PUT
- * /file, POST /upload and POST /directory ask for it before anything is
- * written, and POST /unzip leaves it to the extraction's batch. The rule
- * itself is a row the access module writes. Here it is a mock, and the
- * assertion is on what the route asks, writes and locks.
+ * /file and POST /directory ask for it before anything is written, and
+ * POST /unzip leaves it to the extraction's batch. The rule itself is a row
+ * the access module writes. Here it is a mock, and the assertion is on what
+ * the route asks, writes and locks.
  */
 
 const USER_ID = 'user-1';
@@ -36,7 +36,7 @@ interface Harness {
   server: Server;
   baseUrl: string;
   writes: Array<{ path: string; content: string }>;
-  /** The exact bytes each binary write (POST /upload) handed the service. */
+  /** The bytes each binary write handed the service: none, now that the app has no upload route of its own. */
   binaryWrites: Array<{ path: string; bytes: Buffer }>;
   lockedPaths: string[];
   writeFileMock: ReturnType<typeof vi.fn>;

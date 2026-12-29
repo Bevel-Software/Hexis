@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { MemoryObjectStore } from '../../../__tests__/memory-object-store.js';
 import {
   FileStorage,
+  STORED_FILE_ADDRESS_MIN_BYTES,
   STORED_FILE_READ_MAX_BYTES,
   StoredFileError,
   UPLOAD_PART_BYTES,
@@ -35,6 +36,12 @@ describe('the address of a stored file', () => {
     expect(storedFileAddress(file)).toBe(`hexis-file://${SPACE}/abc?sha256=${'a'.repeat(64)}&size=12&version=v%2F1%2Bx%3D!'()*`);
     expect(storedFileText(file)).toBe(`${storedFileAddress(file)}\n`);
     expect(storedFileAddress({ ...file, version: null })).toBe(`hexis-file://${SPACE}/abc?sha256=${'a'.repeat(64)}&size=12`);
+  });
+
+  it('is never shorter than the shortest address its grammar reads', () => {
+    const shortest = storedFileAddress({ key: 'a/b', version: null, sha256: null, size: 0 });
+    expect(storedFileOf(shortest)).toEqual({ key: 'a/b', version: null, sha256: null, size: 0 });
+    expect(shortest.length).toBe(STORED_FILE_ADDRESS_MIN_BYTES);
   });
 
   it('is read back from text and from bytes, with or without its line end', () => {
@@ -121,6 +128,25 @@ describe('the file storage', () => {
     await expect(storage.finishUpload(two.key, two.uploadId, size)).rejects.toMatchObject({ status: 400, payload: { kind: 'stored-file-incomplete' } });
     expect(bucket.uploads.size).toBe(0);
     expect(bucket.objects.has(two.key)).toBe(false);
+  });
+
+  it('drops an upload whose finishing fails, and answers that failure even when the drop fails too', async () => {
+    const size = 3;
+    const failing = new MemoryObjectStore(true);
+    const storage = new FileStorage(failing);
+    const one = await storage.startUpload(SPACE, null);
+    expect(failing.sendPart(await storage.partLink(one.key, one.uploadId, size, 1, 60), Buffer.from('abc'))).toBe(200);
+    failing.completeUpload = async () => {
+      throw new Error('the bucket refused to complete');
+    };
+    await expect(storage.finishUpload(one.key, one.uploadId, size)).rejects.toThrow('the bucket refused to complete');
+    expect(failing.uploads.size).toBe(0);
+
+    const two = await storage.startUpload(SPACE, null);
+    failing.abortUpload = async () => {
+      throw new Error('the bucket refused to abort');
+    };
+    await expect(storage.finishUpload(two.key, two.uploadId, size)).rejects.toMatchObject({ status: 400, payload: { kind: 'stored-file-incomplete' } });
   });
 
   it('keeps every state of one file under its id, an upload too', async () => {
@@ -314,10 +340,19 @@ describe('the first bytes of a file, against its name', () => {
     expect(contentFitsName('cover.psd', PNG_HEAD)).toBe(false);
   });
 
+  it('takes a WebP only with its marker, whatever its RIFF size says', () => {
+    expect(contentFitsName('a.webp', Buffer.from('RIFF\u0010\u0000\u0000\u0000WEBPVP8 '))).toBe(true);
+    expect(contentFitsName('a.webp', Buffer.from('RIFF\u0010\u0000\u0000\u0000AVI LIST'))).toBe(false);
+    expect(contentFitsName('a.webp', Buffer.from('RIFF\u0010\u0000\u0000\u0000WAVEfmt '))).toBe(false);
+  });
+
   it('takes anything named as text, and refuses only a page under any other name', () => {
     expect(contentFitsName('page.md', HTML)).toBe(true);
     expect(contentFitsName('data.bin', Buffer.from([1, 2, 3]))).toBe(true);
     expect(contentFitsName('data.bin', HTML)).toBe(false);
+    // A byte-order mark or a comment before the page does not hide it.
+    expect(contentFitsName('data.bin', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), HTML]))).toBe(false);
+    expect(contentFitsName('data.bin', Buffer.from('<!-- built --> <html><script>alert(1)</script>'))).toBe(false);
     // A name that is no key of the table answers as any other.
     expect(contentFitsName('x.constructor', Buffer.from([1]))).toBe(true);
   });

@@ -80,11 +80,12 @@ export class MemoryObjectStore implements ObjectStore {
     return `memory://${uploadId}/${part}?bytes=${bytes}&seconds=${seconds}`;
   }
 
-  /** What a client's `PUT` to a part link does: refused (403, as S3 does) unless it is the length the link was signed for. */
+  /** What a client's `PUT` to a part link does: refused (403, as S3 does) unless `partLink` signed that part, for that length. */
   sendPart(link: string, bytes: Buffer): number {
     const found = /^memory:\/\/([^/]+)\/(\d+)\?bytes=(\d+)/.exec(link);
     const upload = found ? this.uploads.get(found[1]!) : undefined;
-    if (!found || !upload || Number(found[3]) !== bytes.byteLength) return 403;
+    const length = found ? Number(found[3]) : -1;
+    if (!found || !upload || upload.signed.get(Number(found[2])) !== length || length !== bytes.byteLength) return 403;
     upload.parts.set(Number(found[2]), Buffer.from(bytes));
     return 200;
   }
@@ -102,8 +103,8 @@ export class MemoryObjectStore implements ObjectStore {
     return this.put(key, Buffer.concat(parts.map((one) => upload.parts.get(one.part)!)));
   }
 
-  async abortUpload(_key: string, uploadId: string): Promise<void> {
-    this.uploads.delete(uploadId);
+  async abortUpload(key: string, uploadId: string): Promise<void> {
+    if (this.uploads.get(uploadId)?.key === key) this.uploads.delete(uploadId);
   }
 
   async setUploadRules(origin: string): Promise<void> {

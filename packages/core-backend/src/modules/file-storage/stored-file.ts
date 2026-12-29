@@ -36,7 +36,7 @@ const SCHEME = 'hexis-file://';
 /** No address is longer than this; a longer file is never one. */
 export const STORED_FILE_ADDRESS_MAX_BYTES = 2048;
 /** No address is shorter than this (the scheme, a key of two parts and a size). */
-export const STORED_FILE_ADDRESS_MIN_BYTES = 24;
+export const STORED_FILE_ADDRESS_MIN_BYTES = 23;
 
 const ADDRESS = /^hexis-file:\/\/([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+)\?(?:sha256=([0-9a-f]{64})&)?size=(\d{1,15})(?:&version=([A-Za-z0-9._~!'()*%-]{1,1024}))?\n?$/;
 

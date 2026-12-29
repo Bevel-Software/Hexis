@@ -398,6 +398,12 @@ describe('uploadFile: the three steps, run by the app as the viewer', () => {
     await expect(server.client().uploadFile(XLSX, { branch: 'main', destination: 'Data' })).rejects.toMatchObject({ message: 'It exists.', code: 'exists' });
   });
 
+  it('rejects a mode that is not one of the three, and asks for nothing: it never becomes the default', async () => {
+    const server = uploadServer();
+    await expect(server.client().uploadFile(XLSX, { branch: 'main', destination: 'Data', mode: 'replace' })).rejects.toThrow('`mode`');
+    expect(server.steps()).toEqual([]);
+  });
+
   it("rejects a request the server refuses with its message, and sends and applies nothing", async () => {
     const server = uploadServer({ requested: () => refusal('The file is 60 MB, more than 50 MB, the most one file may be.') });
     await expect(server.client().uploadFile(XLSX, { branch: 'main', destination: 'Data' })).rejects.toThrow('50 MB');

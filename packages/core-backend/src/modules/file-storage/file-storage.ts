@@ -113,26 +113,24 @@ export class FileStorage {
   /**
    * Finish an upload of `size` bytes from the parts the bucket holds, and
    * answer the stored file. Refused (`stored-file-incomplete`) when a part
-   * is missing or of another length than its place says: the upload is then
-   * dropped, and nothing of it stays in the bucket.
+   * is missing or of another length than its place says. On that refusal
+   * and on any other failure the upload is dropped; a drop the bucket
+   * refuses is left to its rule that removes unfinished uploads after a day.
    */
   async finishUpload(key: string, uploadId: string, size: number): Promise<StoredFile> {
-    let parts;
+    // One way out for every failure before the object exists: the upload is dropped, and a drop
+    // that fails is left to the bucket's own rule, so the caller still gets the failure itself.
     try {
-      parts = await this.store.listParts(key, uploadId);
+      const parts = await this.store.listParts(key, uploadId);
+      const count = partCountOf(size);
+      const fits = parts.length === count && parts.every((one, i) => one.part === i + 1 && one.bytes === partBytesOf(size, one.part));
+      if (!fits) throw storedFileIncomplete(size, count, parts.length, parts.reduce((sum, one) => sum + one.bytes, 0));
+      const { version } = await this.store.completeUpload(key, uploadId, parts);
+      return { key, version, sha256: null, size };
     } catch (err) {
       await this.store.abortUpload(key, uploadId).catch(() => undefined);
       throw err;
     }
-    const count = partCountOf(size);
-    const fits = parts.length === count && parts.every((one, i) => one.part === i + 1 && one.bytes === partBytesOf(size, one.part));
-    if (!fits) {
-      await this.store.abortUpload(key, uploadId);
-      const arrived = parts.reduce((sum, one) => sum + one.bytes, 0);
-      throw storedFileIncomplete(size, count, parts.length, arrived);
-    }
-    const { version } = await this.store.completeUpload(key, uploadId, parts);
-    return { key, version, sha256: null, size };
   }
 
   /** Drop an upload that was not finished, with every part of it. */

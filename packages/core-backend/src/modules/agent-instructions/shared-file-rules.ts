@@ -166,7 +166,8 @@ export function sharedFileRules(layout: KbLayout, defaultBranch = ''): readonly 
         'write_file, write_files and edit_file take content as a JSON string you type out in full, so a long file ' +
         'is cut off mid-answer, a file full of backslashes or `\\u` escapes fails to parse as a parameter, and an ' +
         'image, a PDF or a zip cannot be sent at all. For those, call `request_file_upload` with the path and the size, ' +
-        'read the parts\' addresses from its `uploadUrl` and send each part with `PUT` (`curl -T`), then ' +
+        'read the parts\' addresses from its `uploadUrl` page by page (follow `next`) and `PUT` each part to its `url` ' +
+        '(`curl -T`), then ' +
         '`apply_file_upload` lands it in one commit. To take copies OUT, ' +
         '`request_file_download` answers a link per file and a zip per folder, most of them good for one fetch (`curl -o <name> ' +
         '"<downloadUrl>"`). Either way no bytes pass through the conversation.',

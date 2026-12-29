@@ -303,7 +303,8 @@ export class AgentUploadStore {
     if (!Number.isInteger(from) || from < 1 || from > total) {
       throw new UploadTokenError(`\`from\` is a part number from 1 to ${total}.`, 400);
     }
-    const last = Math.min(total, from + Math.max(1, Math.min(PART_PAGE_MAX, Math.floor(count) || PART_PAGE_MAX)) - 1);
+    if (!Number.isInteger(count) || count < 1) throw new UploadTokenError('`count` is a whole number from 1.', 400);
+    const last = Math.min(total, from + Math.min(PART_PAGE_MAX, count) - 1);
     const seconds = Math.max(1, Math.floor((record.expiresAt - Date.now()) / 1000));
     const storage = plan.bucket ? this.storage() : null;
     if (plan.bucket && !storage) throw new UploadTokenError('This deployment no longer has an object storage set up. Ask for a new upload.', 503);

@@ -204,7 +204,10 @@ export class S3ObjectStore implements ObjectStore {
   }
 
   async remove(key: string, version?: string): Promise<void> {
-    await this.client.send(new DeleteObjectCommand({ ...this.at(key), ...(version === undefined ? {} : { VersionId: version }) }));
+    // A version already gone is removed: a retried cleanup succeeds.
+    await this.client.send(new DeleteObjectCommand({ ...this.at(key), ...(version === undefined ? {} : { VersionId: version }) })).catch((err: unknown) => {
+      if (!isAbsent(err)) throw err;
+    });
   }
 
   async startUpload(key: string): Promise<string> {

@@ -558,6 +558,9 @@ describe('request_file_upload', () => {
     const zip = await requestUpload(withStorage, { branch: DRAFT, path: `${KB_DIR}/drop.zip`, size: 2049 * 1024 * 1024 });
     expect(zip.status).toBe(413);
     expect(zip.body.error).toContain('2,048 MB');
+    // A .zip that lands as its entries is never kept itself: "Largest file" bounds each entry, not the archive.
+    const smallLargest = await start({ storage: withBucket(10 * 1024 * 1024, 100 * 1024 * 1024) });
+    expect((await requestUpload(smallLargest, { branch: DRAFT, path: `${KB_DIR}/drop.zip`, size: 500 * 1024 * 1024 })).status).toBe(200);
     expect(bucket!.uploads.size).toBe(0);
   });
 
@@ -641,6 +644,9 @@ describe('the part addresses', () => {
     for (const res of [
       await fetch(`${base}/api/agent/uploads/bevel-up_invented`),
       await fetch(`${base}/api/agent/uploads`),
+      // A page's parameters are judged after the token: a bad one tells a caller with no token nothing.
+      await fetch(`${base}/api/agent/uploads?from=0&count=abc`),
+      await fetch(`${base}/api/agent/uploads/bevel-up_invented?from=-1`),
       await fetch(`${base}/api/agent/uploads/bevel-up_invented/parts/1`, { method: 'PUT', body: 'x' }),
     ]) {
       expect(res.status).toBe(404);

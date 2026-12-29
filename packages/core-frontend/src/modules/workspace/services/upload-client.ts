@@ -9,8 +9,8 @@
  *     or to Hexis. A part the storage refuses is sent once more.
  *  3. `apply_file_upload` with the token lands the file.
  *
- * When anything fails before the apply answered, the token is given up at
- * once, with what was sent.
+ * When any step fails, or the apply lands nothing, the token is given up at
+ * once, with what was sent (a token the apply already spent is gone anyway).
  */
 
 /** Calls one tool and answers its result, or rejects with its refusal. */
@@ -115,17 +115,17 @@ export async function uploadInParts(
       );
       from = page.next;
     }
+    const answer = (await callTool('apply_file_upload', { body: { token, all: true } })) as AppliedUpload;
+    const files = Array.isArray(answer?.files) ? answer.files : [];
+    if (answer?.count === 0 && files.length > 0) {
+      const refused = files[0]!;
+      throw new UploadRefusedError(refused.message ?? 'Nothing was written.', refused.error);
+    }
+    return answer;
   } catch (err) {
     await discard(fetchImpl, address, token);
     throw err;
   }
-  const answer = (await callTool('apply_file_upload', { body: { token, all: true } })) as AppliedUpload;
-  const files = Array.isArray(answer?.files) ? answer.files : [];
-  if (answer?.count === 0 && files.length > 0) {
-    const refused = files[0]!;
-    throw new UploadRefusedError(refused.message ?? 'Nothing was written.', refused.error);
-  }
-  return answer;
 }
 
 /**

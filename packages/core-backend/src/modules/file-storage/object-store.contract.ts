@@ -15,7 +15,7 @@ export interface ObjectStore {
    */
   get(key: string, version: string | null, first?: number): Promise<Buffer | null>;
   /**
-   * Remove what is at `key` now. Nothing when nothing is there. A bucket
+   * Remove what is at `key` now. Nothing when nothing is there, or when `version` is already gone. A bucket
    * that keeps versions keeps the earlier ones: they still answer by their id.
    * With `version`, that version itself is removed for good, and no other.
    */
@@ -41,7 +41,7 @@ export interface ObjectStore {
 
   // ── An upload in parts the client sends to the bucket itself (S3 multipart) ──
 
-  /** Open an upload in parts for `key`. Answers its id. Nothing is at `key` until it is finished. */
+  /** Open an upload in parts for `key`. Answers its id. Nothing of the upload is readable at `key` until it is finished: what is there before stays. */
   startUpload(key: string): Promise<string>;
   /**
    * An address the bucket takes part `part` of the upload at, by `PUT`, for

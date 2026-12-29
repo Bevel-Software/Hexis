@@ -22,9 +22,16 @@ function storage(size: number, partAnswers: Array<number | 'cut'> = []) {
   const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
     calls.push(`${init?.method ?? 'GET'} ${url}`);
     if (init?.method === 'DELETE') return new Response(null, { status: 204 });
-    const from = Number(new URL(url, 'http://x').searchParams.get('from'));
-    const list = Array.from({ length: parts }, (_, i) => ({ part: i + 1, bytes: i + 1 < parts ? PART : size - (parts - 1) * PART, url: `https://bucket.example.com/k?partNumber=${i + 1}` }));
-    return Response.json({ parts: list.filter((p) => p.part >= from).slice(0, 100) });
+    // As the server pages: at most `count` from `from`, and `next` while parts are left.
+    const query = new URL(url, 'http://x').searchParams;
+    const from = Number(query.get('from'));
+    const last = Math.min(parts, from + Number(query.get('count')) - 1);
+    const list = Array.from({ length: last - from + 1 }, (_, i) => from + i).map((part) => ({
+      part,
+      bytes: part < parts ? PART : size - (parts - 1) * PART,
+      url: `https://bucket.example.com/k?partNumber=${part}`,
+    }));
+    return Response.json({ parts: list, ...(last < parts ? { next: last + 1 } : {}) });
   });
   const sent: Array<{ part: number; bytes: number }> = [];
   const sendPart = vi.fn(async (url: string, init?: RequestInit) => {
@@ -62,6 +69,44 @@ describe('uploadInParts', () => {
     ]);
     expect(progress[0]).toBe(0);
     expect(progress.at(-1)).toBe(size);
+  });
+
+  it('reads every page of addresses, following `next`, and sends every part once', async () => {
+    const size = PART * 250 + 1;
+    const s = storage(size);
+    // A Blob that only says its size: 4 GB of bytes are not needed to count the parts.
+    const file = { size, slice: (start: number, end: number) => ({ size: Math.min(end, size) - start }) } as unknown as Blob;
+    s.sendPart.mockImplementation(async (url: string, init?: RequestInit) => {
+      s.sent.push({ part: Number(new URL(url).searchParams.get('partNumber')), bytes: (init!.body as Blob).size });
+      return new Response(null, { status: 200 });
+    });
+    await uploadInParts({ branch: 'main', path: 'big.psd', file }, s.callTool, s.fetchImpl, s.sendPart);
+    expect(s.fetchImpl.mock.calls.map(([url]) => url)).toEqual([
+      '/api/agent/uploads?from=1&count=100',
+      '/api/agent/uploads?from=101&count=100',
+      '/api/agent/uploads?from=201&count=100',
+    ]);
+    expect(s.sent.map((p) => p.part).sort((a, b) => a - b)).toEqual(Array.from({ length: 251 }, (_, i) => i + 1));
+    expect(s.sent.find((p) => p.part === 251)!.bytes).toBe(1);
+  });
+
+  it('gives the token up when the apply fails, or lands nothing', async () => {
+    const failing = storage(1);
+    failing.callTool.mockImplementation(async (name) => {
+      if (name === 'request_file_upload') return { token: TOKEN, place: 'space', partBytes: PART, parts: 1, uploadUrl: `https://kb.example.com/api/agent/uploads/${TOKEN}` };
+      throw new Error('the network dropped');
+    });
+    await expect(uploadInParts({ branch: 'main', path: 'a.md', file: new Blob(['a']) }, failing.callTool, failing.fetchImpl, failing.sendPart)).rejects.toThrow('the network dropped');
+    expect(failing.calls.at(-1)).toBe('DELETE /api/agent/uploads');
+
+    const refused = storage(1);
+    refused.callTool.mockImplementation(async (name) =>
+      name === 'request_file_upload'
+        ? { token: TOKEN, place: 'space', partBytes: PART, parts: 1, uploadUrl: `https://kb.example.com/api/agent/uploads/${TOKEN}` }
+        : { path: 'a.md', count: 0, total: 1, files: [{ path: 'a.md', outcome: 'refused', error: 'exists', message: '"a.md" exists.' }] },
+    );
+    await expect(uploadInParts({ branch: 'main', path: 'a.md', file: new Blob(['a']) }, refused.callTool, refused.fetchImpl, refused.sendPart)).rejects.toThrow('exists');
+    expect(refused.calls.at(-1)).toBe('DELETE /api/agent/uploads');
   });
 
   it('sends a part the storage refused once more, and goes on', async () => {
