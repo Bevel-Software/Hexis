@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { CreateBucketCommand, ListBucketsCommand, PutBucketVersioningCommand, S3Client } from '@aws-sdk/client-s3';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { eventually } from '../../../__tests__/eventually.js';
@@ -158,6 +158,58 @@ describe.skipIf(!ENDPOINT)('a bucket of a server that speaks S3', () => {
     await expect(storage.bytesOf(one)).rejects.toMatchObject({ status: 410 });
     expect((await storage.bytesOf(other)).toString()).toBe('another file');
   });
+
+  it.each([
+    ['keeps versions', () => versioned],
+    ['keeps none', () => plain],
+  ])('puts a file in parts as it arrives in a bucket that %s, and reads back what was sent', async (_name, bucket) => {
+    const store = new S3ObjectStore(configOf(bucket()));
+    // Two parts and a rest, in pieces that do not line up with the parts.
+    const piece = randomBytes(1024 * 1024 + 13);
+    const pieces = 35;
+    const size = piece.byteLength * pieces;
+    const sent = createHash('sha256');
+    const body = async function* () {
+      for (let n = 0; n < pieces; n++) {
+        sent.update(piece);
+        yield piece;
+      }
+    };
+    const put = await store.putFrom('space/in-parts', body(), size);
+    expect(put.version === null).toBe(bucket() === plain);
+    const got = (await store.get('space/in-parts', put.version))!;
+    expect(got.byteLength).toBe(size);
+    expect(createHash('sha256').update(got).digest('hex')).toBe(sent.digest('hex'));
+    expect((await store.get('space/in-parts', put.version, 16))!.equals(piece.subarray(0, 16))).toBe(true);
+  }, 120_000);
+
+  it('puts no object when the bytes of a file stop coming part-way', async () => {
+    const store = new S3ObjectStore(configOf(plain));
+    const piece = randomBytes(1024 * 1024);
+    const body = async function* () {
+      for (let n = 0; n < 40; n++) {
+        if (n === 20) throw new Error('the connection broke');
+        yield piece;
+      }
+    };
+    await expect(store.putFrom('space/broken', body(), 40 * piece.byteLength)).rejects.toThrow('the connection broke');
+    expect(await store.get('space/broken', null)).toBeNull();
+  }, 120_000);
+
+  it('the file storage keeps a file as it arrives, and gives it up again from a bucket that keeps versions too', async () => {
+    const space = '44444444-4444-4444-8444-444444444444';
+    for (const bucket of [versioned, plain]) {
+      const storage = new FileStorage(new S3ObjectStore(configOf(bucket)));
+      const named = await storage.keep(space, Buffer.from('named'), null, true);
+      const piece = randomBytes(1024 * 1024);
+      const kept = await storage.keepFrom(space, { size: 20 * piece.byteLength, bytes: async function* () { for (let n = 0; n < 20; n++) yield piece; } }, named);
+      expect(kept.size).toBe(20 * piece.byteLength);
+      expect((await storage.bytesOf(kept, 8)).equals(piece.subarray(0, 8))).toBe(true);
+      await storage.discard(space, kept);
+      await expect(storage.bytesOf(kept)).rejects.toMatchObject({ status: 410 });
+      expect((await storage.bytesOf(named)).toString()).toBe('named');
+    }
+  }, 120_000);
 
   it('says whether a bucket can be used, and what is wrong with one that cannot', async () => {
     expect(await new S3ObjectStore(configOf(plain)).problem()).toBeNull();

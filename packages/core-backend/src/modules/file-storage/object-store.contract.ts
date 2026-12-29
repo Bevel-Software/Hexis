@@ -9,6 +9,13 @@ export interface ObjectStore {
    */
   put(key: string, bytes: Buffer): Promise<{ version: string | null }>;
   /**
+   * Put the bytes `body` gives, in order, at `key`, over what is there:
+   * `size` of them, sent on as they come and never held whole. Answers as
+   * `put` does. When `body` fails, so does this, and nothing was put: what
+   * was at `key` is still there.
+   */
+  putFrom(key: string, body: AsyncIterable<Uint8Array>, size: number): Promise<{ version: string | null }>;
+  /**
    * The bytes at `key`: of that `version`, or of what is there now when
    * `version` is null. `first`: at most that many bytes from the start.
    * Null when the bucket holds no such object or version.
@@ -17,8 +24,9 @@ export interface ObjectStore {
   /**
    * Remove what is at `key` now. Nothing when nothing is there. A bucket
    * that keeps versions keeps the earlier ones: they still answer by their id.
+   * With `version`, that version itself is removed for good, and no other.
    */
-  remove(key: string): Promise<void>;
+  remove(key: string, version?: string): Promise<void>;
   /**
    * Remove for good every object in the folder `prefix`, which ends with
    * `/`, with every version of each: nothing of them answers afterwards, by

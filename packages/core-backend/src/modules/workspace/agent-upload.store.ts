@@ -6,7 +6,7 @@ import { logger } from '../../shared/logging.js';
 import type { IKeyedLock, ISharedState, ISharedStore, JobDeclaration, StoreDeclaration } from '../../contracts/state/index.js';
 import { LOCKS } from '../../contracts/locks.js';
 import { WorkspaceMutex } from '../kb-fs/index.js';
-import { MAX_UPLOAD_BYTES } from './upload-limits.js';
+import { MAX_UPLOAD_BYTES, ZIP_UPLOAD_MAX_BYTES } from './upload-limits.js';
 import { accountsGone } from './gone-accounts.js';
 
 const log = logger('agent-uploads');
@@ -32,6 +32,30 @@ const CLAIM_GRACE_MS = 10 * 60 * 1000; // 10 minutes
 
 /** How much longer than its last possible use a record may stay stored before the store itself drops it. */
 const RECORD_MARGIN_MS = 5 * 60 * 1000;
+
+/**
+ * How long a file may still be applied from the moment its last byte
+ * arrived, whatever the token's own expiry says: a third of the token's
+ * life, so five minutes of its fifteen.
+ *
+ * A file of several gigabytes takes longer to arrive than a token lives. A
+ * token that was open when its upload began is therefore good for this long
+ * after the upload ended: answering "received" for bytes nobody may apply
+ * would be a success the sender can do nothing with, and refusing them
+ * would have it send the same gigabytes again against a token that expires
+ * the same way. A file that arrived with more of the token's life left than
+ * this keeps the expiry it was issued with.
+ */
+const applyWindowOf = (ttlMs: number): number => Math.round(ttlMs / 3);
+export const APPLY_WINDOW_AFTER_ARRIVAL_MS = applyWindowOf(UPLOAD_TOKEN_TTL_MS);
+
+/**
+ * How often work that holds a record says it is still at it: an upload
+ * whose bytes are arriving (so the record outlives the lifetime it was
+ * stored with) and an apply reading them (so its claim does not look
+ * abandoned, see {@link CLAIM_GRACE_MS}).
+ */
+const STILL_AT_WORK_EVERY_MS = 60 * 1000;
 
 /**
  * THE one refusal for every way a token can fail to be usable: it was never
@@ -67,6 +91,16 @@ export function overLimit(bytes: number, maxBytes: number): string {
     'Send a smaller file, or split it across several uploads.'
   );
 }
+
+/** The refusal a `.zip` over the archive limit gets: a file of its own may be larger than an archive. */
+export function zipOverLimit(bytes: number, maxBytes: number): string {
+  return (
+    `That archive is ${bytes} bytes, over the ${maxBytes} bytes a .zip may be here: an archive is opened whole to read its entries. ` +
+    'Send its large files on their own, one upload each, or split it into smaller archives.'
+  );
+}
+
+const isZipName = (filename: string): boolean => filename.toLowerCase().endsWith('.zip');
 
 /** What an upload with no body is told. */
 const EMPTY_UPLOAD =
@@ -241,6 +275,8 @@ export class AgentUploadStore {
   private readonly publicBaseUrl: string;
   private readonly tokenPrefix: string;
   private readonly ttlMs: number;
+  /** {@link APPLY_WINDOW_AFTER_ARRIVAL_MS}, for this store's own token life. */
+  private readonly applyWindowMs: number;
   private readonly listRoot: (root: string) => Promise<string[]>;
   private readonly limit: () => number;
   private readonly maxOpenPerUser: number;
@@ -248,6 +284,18 @@ export class AgentUploadStore {
   /** The most one upload may be, in bytes, as it is now. */
   get maxBytes(): number {
     return this.limit();
+  }
+
+  /**
+   * What an upload named `filename` is refused as when it is `bytes` long,
+   * or null when it may be that long. An archive has a limit of its own.
+   * `most`: the deployment's limit, for a caller that asks many times and
+   * read it once.
+   */
+  tooLarge(filename: string, bytes: number, most = this.maxBytes): string | null {
+    if (bytes > most) return overLimit(bytes, most);
+    if (isZipName(filename) && bytes > ZIP_UPLOAD_MAX_BYTES) return zipOverLimit(bytes, ZIP_UPLOAD_MAX_BYTES);
+    return null;
   }
 
   /** One user's count-and-mint at a time, across server-workers. Key: the user. */
@@ -260,6 +308,7 @@ export class AgentUploadStore {
     this.publicBaseUrl = options.publicBaseUrl.replace(/\/+$/, '');
     this.tokenPrefix = options.tokenPrefix ?? '';
     this.ttlMs = options.ttlMs ?? UPLOAD_TOKEN_TTL_MS;
+    this.applyWindowMs = applyWindowOf(this.ttlMs);
     this.listRoot = options.listRoot ?? ((root) => fs.readdir(root));
     const most = options.maxBytes ?? MAX_UPLOAD_BYTES;
     this.limit = typeof most === 'function' ? most : () => most;
@@ -414,6 +463,9 @@ export class AgentUploadStore {
     const record: UploadRecord = reserved;
     const stored = path.join(this.root, record.id);
     let bytes = 0;
+    let saidAt = Date.now();
+    // As it is when the upload starts: asked of every chunk, and a file of several gigabytes comes in a hundred thousand.
+    const most = this.maxBytes;
     const received: ReceivedUpload = { filename, bytes: 0, kind: 'file' };
     try {
       await fs.mkdir(this.root, { recursive: true });
@@ -424,7 +476,14 @@ export class AgentUploadStore {
           bytes += buf.byteLength;
           // The real total, counted as it arrives: a `content-length` is the
           // sender's claim, and a chunked body makes none.
-          if (bytes > this.maxBytes) throw new UploadTokenError(overLimit(bytes, this.maxBytes), 413);
+          const tooLarge = this.tooLarge(filename, bytes, most);
+          if (tooLarge !== null) throw new UploadTokenError(tooLarge, 413);
+          // A file that takes longer to arrive than its record was stored for: the record is
+          // given its lifetime again while bytes still come, or the store would drop it under the upload.
+          if (Date.now() - saidAt >= STILL_AT_WORK_EVERY_MS) {
+            saidAt = Date.now();
+            await this.records.update(key, (current) => current, { ttlMs: this.recordLifetimeMs });
+          }
           // To the last byte: one `write` may put down only part of what it
           // was handed and say so in `bytesWritten`, and a chunk counted as
           // received while half of it is on disk would land a file shorter
@@ -438,7 +497,7 @@ export class AgentUploadStore {
       }
       if (bytes === 0) throw new UploadTokenError(EMPTY_UPLOAD, 400);
       received.bytes = bytes;
-      if (filename.toLowerCase().endsWith('.zip')) {
+      if (isZipName(filename)) {
         try {
           received.entries = new AdmZip(stored).getEntries().length;
         } catch (err) {
@@ -459,21 +518,26 @@ export class AgentUploadStore {
         .catch((storeErr: unknown) => log.warn('could not reopen an upload token after a failed upload:', { err: storeErr }));
       throw err;
     }
-    // THE TTL MAY HAVE PASSED while the bytes were arriving — a 40 MB upload
-    // over a slow link takes real time, and the token was issued before it
-    // started. The record was pinned against the sweep throughout (see
-    // {@link pinned}), so neither it nor the file could be deleted under the
-    // write; but an expired token cannot be applied, so answering "received"
-    // would hand the sender a success it can do nothing with. The refusal is
-    // the honest answer, and the bytes go with it rather than waiting for a
-    // sweep to notice.
+    // THE TTL MAY HAVE PASSED while the bytes were arriving: a file of
+    // several gigabytes takes longer than a token lives, and the token was
+    // issued before the upload started. The record was pinned against the
+    // sweep throughout (see {@link pinned}), so neither it nor the file could
+    // be deleted under the write. The token was open when the upload began,
+    // so what arrived may be applied for {@link APPLY_WINDOW_AFTER_ARRIVAL_MS}
+    // from now: "received" is then never a success the sender can do nothing
+    // with. Only a record that is gone (its account erased meanwhile) has
+    // nothing to apply to, and its bytes go at once.
     let kept = false;
-    await this.records.update(key, (current) => {
-      kept = false;
-      if (!current || current.expiresAt <= Date.now()) return undefined;
-      kept = true;
-      return { ...current, received };
-    });
+    await this.records.update(
+      key,
+      (current) => {
+        kept = false;
+        if (!current) return undefined;
+        kept = true;
+        return { ...current, received, expiresAt: Math.max(current.expiresAt, Date.now() + this.applyWindowMs) };
+      },
+      { ttlMs: this.recordLifetimeMs },
+    );
     if (!kept) {
       await this.remove(record.id);
       throw new UploadTokenError(UPLOAD_TOKEN_REFUSAL, 404);
@@ -546,8 +610,30 @@ export class AgentUploadStore {
     return { ...held.received, absolutePath: path.join(this.root, held.id) };
   }
 
+  /**
+   * Say that the apply holding `token` is still reading its bytes. A claim
+   * is given up as abandoned after {@link CLAIM_GRACE_MS}; an apply sending
+   * several gigabytes on to the object storage takes longer, and says so as
+   * it goes. Asked more often than is needed, it writes at most once a
+   * minute. Nothing for a token no apply holds.
+   */
+  async stillApplying(token: string): Promise<void> {
+    const key = hash(token);
+    const now = Date.now();
+    if (now - (this.saidApplying.get(key) ?? 0) < STILL_AT_WORK_EVERY_MS) return;
+    this.saidApplying.set(key, now);
+    await this.records.update(key, (current) => (current?.claimed ? { ...current, claimedAt: Date.now() } : current), {
+      ttlMs: this.recordLifetimeMs,
+    });
+  }
+
+  /** When each claimed token last said it was still being applied, on this server-worker. Key: the token's hash. */
+  // eslint-disable-next-line bevel/no-worker-local-state -- only spares this worker's own apply a write per chunk; the claim it renews is in the shared store
+  private readonly saidApplying = new Map<string, number>();
+
   /** Give a claimed token back, unused — the apply refused without landing anything. */
   async release(token: string): Promise<void> {
+    this.saidApplying.delete(hash(token));
     await this.records.update(hash(token), (current) => {
       if (!current) return current;
       const { claimedAt: _claimedAt, ...rest } = current;
@@ -587,6 +673,7 @@ export class AgentUploadStore {
 
   /** Spend the token and delete its bytes. Idempotent. */
   async consume(token: string): Promise<void> {
+    this.saidApplying.delete(hash(token));
     const record = await this.records.take(hash(token));
     if (!record) return;
     await this.remove(record.id);

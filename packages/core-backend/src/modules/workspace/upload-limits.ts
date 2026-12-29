@@ -10,3 +10,11 @@
  * its next attempt from the answer rather than by bisection.
  */
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB
+
+/**
+ * The most a `.zip` sent to the agent upload route may be, in bytes. An
+ * archive is opened whole in memory to read its entries, so its limit is
+ * what is held in memory and not what the object storage takes: a file of
+ * its own may be far larger (it goes to the storage in parts).
+ */
+export const ZIP_UPLOAD_MAX_BYTES = 2048 * 1024 * 1024; // 2,048 MB

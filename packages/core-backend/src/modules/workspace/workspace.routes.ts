@@ -27,7 +27,8 @@ import type { ICreatorAccess, IChangeReadGate } from '../access-model/index.js';
 import type { VersionControlEventBus } from '../version-control/index.js';
 import { PathTraversalError, PushNeedsAgentResolutionError, VersionControlDomainError } from '../../shared/domain-errors.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
-import { StoredFileError } from '../file-storage/index.js';
+import { STORED_FILE_READ_MAX_BYTES, StoredFileError } from '../file-storage/index.js';
+import { MAX_UPLOAD_BYTES as HELD_UPLOAD_BYTES } from './upload-limits.js';
 import { assertWithinDirectory } from '../../shared/path-containment.js';
 import { AccessFileNotEditedError, isAccessFile, normalizeWorkspacePath } from '../kb-fs/index.js';
 import { RuledMoveInDraftError, ruledMoveInDraft } from './ruled-move.js';
@@ -392,6 +393,26 @@ export function createWorkspaceRoutes(
       eventBus.emit({ kind: 'fs-tree-changed', workspaceId, branch, ...listing });
     }
     return result;
+  }
+
+  /**
+   * What `withLock` would refuse before its op runs, asked ahead of a file
+   * that takes long to arrive: the lock is taken and given back untouched,
+   * so the access rules of the path are asked, and a file someone else is
+   * editing is said so. A caller that holds the lock already has passed both.
+   */
+  async function assertMayWriteNow(workspaceId: string, user: AuthUser, targetPath: string): Promise<void> {
+    const branch = branchForWorkspaceId(workspaceId);
+    const existing = await versionControlService.getLock(workspaceId, branch, targetPath);
+    if (existing && existing.holderUserId === user.id) return;
+    const acquired = await versionControlService.acquireLock(workspaceId, branch, targetPath, user);
+    if (!acquired.acquired) {
+      const holder = acquired.lock.holderName || 'another user';
+      const err: Error & { status?: number } = new Error(`"${targetPath}" is being edited by ${holder}. Try again in a moment.`);
+      err.status = 409;
+      throw err;
+    }
+    await versionControlService.releaseLockUntouched(workspaceId, branch, targetPath, user);
   }
 
   /**
@@ -1546,15 +1567,51 @@ export function createWorkspaceRoutes(
     const defer = req.query.defer === 'true';
     const declaredSize = parseInt(req.headers['content-length'] ?? '', 10);
     // As it is when the upload starts: an admin may change it under Deployment, Object storage.
-    const MAX_UPLOAD_BYTES = workspaceService.maxUploadBytes();
-    if (declaredSize > MAX_UPLOAD_BYTES) {
-      res.status(413).json({ error: `File exceeds ${MAX_UPLOAD_BYTES} byte limit` });
+    const most = workspaceService.maxUploadBytes();
+    if (declaredSize > most) {
+      res.status(413).json({ error: `File exceeds ${most} byte limit` });
       return;
     }
     const user = await requireUser(req, res);
     if (!user) return;
 
     try {
+      // A file larger than is held in memory goes to the file storage as it
+      // arrives, where the path's files are kept there, and the write below
+      // is then given its address. Its bytes are kept BEFORE the lock is
+      // taken: a lock lasts a minute, and such a file takes longer to arrive.
+      if (declaredSize > HELD_UPLOAD_BYTES) {
+        const incoming = await workspaceService.incomingFileAt(id, filePath, declaredSize, user);
+        if (incoming) {
+          await creatorAccess.grantForCreate(id, user, filePath, 'file');
+          // Before a byte is read: whoever may not write here, or finds the file being edited, hears so now.
+          await assertMayWriteNow(id, user, filePath);
+          const kept = await incoming.keep({ size: declaredSize, bytes: () => req });
+          try {
+            await withLock(
+              id,
+              user,
+              filePath,
+              () => kept.naming(() => workspaceService.writeFileBinary(id, filePath, kept.line, user)),
+              defer ? { skipFsTreeEvent: true } : undefined,
+            );
+          } catch (err) {
+            await kept.discard().catch((discardErr: unknown) => log.warn(`could not discard the file kept for "${filePath}":`, { err: discardErr }));
+            throw err;
+          }
+          res.json({ status: 'uploaded' });
+          return;
+        }
+        if (declaredSize > STORED_FILE_READ_MAX_BYTES) {
+          const err: Error & { status?: number } = new Error(
+            `"${requested}" cannot take a file larger than ${STORED_FILE_READ_MAX_BYTES / (1024 * 1024)} MB: only a file kept in the object storage may be larger, and this path's files are not kept there.`,
+          );
+          err.status = 413;
+          throw err;
+        }
+      }
+      // Held whole from here on, so never more than is read into memory.
+      const MAX_UPLOAD_BYTES = Math.min(most, STORED_FILE_READ_MAX_BYTES);
       const chunks: Buffer[] = [];
       let totalBytes = 0;
       for await (const chunk of req) {
@@ -1581,6 +1638,8 @@ export function createWorkspaceRoutes(
       );
       res.json({ status: 'uploaded' });
     } catch (err) {
+      // What was not read of the upload is not waited for: the connection ends with the answer.
+      if (!req.complete && !res.headersSent) res.setHeader('Connection', 'close');
       sendError(res, err);
     }
   });

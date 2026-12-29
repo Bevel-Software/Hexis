@@ -1,7 +1,7 @@
 import express from 'express';
 import { validateFilename } from '@bevel-software/platform-shared';
 import { logger } from '../../shared/logging.js';
-import { AgentUploadStore, UploadTokenError, overLimit } from './agent-upload.store.js';
+import { AgentUploadStore, UploadTokenError } from './agent-upload.store.js';
 import { dispositionFilename } from './content-disposition.js';
 
 const log = logger('agent-uploads');
@@ -110,8 +110,11 @@ export function createAgentUploadRoutes(deps: AgentUploadRouteDeps): express.Rou
       // counted by the store as the bytes arrive — `content-length` is the
       // sender's claim, not a fact.
       const declared = Number.parseInt(req.headers['content-length'] ?? '', 10);
-      if (Number.isFinite(declared) && declared > uploads.maxBytes) {
-        res.status(413).json({ error: overLimit(declared, uploads.maxBytes) });
+      const tooLarge = Number.isFinite(declared) ? uploads.tooLarge(filename, declared) : null;
+      if (tooLarge !== null) {
+        // What was not read of the upload is not waited for: the connection ends with the answer.
+        res.setHeader('Connection', 'close');
+        res.status(413).json({ error: tooLarge });
         return;
       }
       // The request itself, as a stream: the store writes the bytes to disk as

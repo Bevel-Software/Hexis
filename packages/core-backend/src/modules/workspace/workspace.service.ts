@@ -60,8 +60,12 @@ import { StoreWorkspaceView } from './store-workspace-view.js';
 import {
   STORED_FILE_ADDRESS_MAX_BYTES,
   StoredFileError,
+  namingStored,
+  storedFileText,
+  type IncomingFile,
   type ObjectLinkAnswer,
   type StoredFile,
+  type StoredFileKeeps,
   type StoredFileReads,
 } from '../file-storage/index.js';
 import { DefaultBranchTree, type WalkedSpace } from './default-branch-tree.js';
@@ -509,6 +513,17 @@ export interface DefaultBranchContent {
 }
 
 /** A place in a space: the space, and the path inside it. */
+/** A file the file storage kept as it arrived, for the write that will name it (`WorkspaceService.incomingFileAt`). */
+export interface KeptIncomingFile {
+  readonly file: StoredFile;
+  /** The file's address, as its one line: what the write is given as the file's content. */
+  readonly line: Buffer;
+  /** Run the write. Only inside it is the address taken as this file, and not refused as one a caller wrote. */
+  naming<T>(write: () => Promise<T>): Promise<T>;
+  /** Take the file out of the storage again: the write was refused, or failed. Nothing when the path names the file after all. */
+  discard(): Promise<void>;
+}
+
 export interface DefaultBranchPlace {
   readonly spaceId: string;
   readonly path: string;
@@ -1323,6 +1338,75 @@ export class WorkspaceService implements IWorkspaceService {
     const rel = relativePath.split(path.sep).join('/');
     if (!this.storedFiles || !rel.startsWith(`${this.kbDirName}/`)) return bytes;
     return this.storedFiles.resolved(workspaceId, rel.slice(this.kbDirName.length + 1), bytes, first);
+  }
+
+  private incomingFiles: StoredFileKeeps | null = null;
+
+  /** With this set, a file too large to hold is kept in the file storage as it arrives (`incomingFileAt`). */
+  keepIncomingFilesWith(keeps: StoredFileKeeps): void {
+    this.incomingFiles = keeps;
+  }
+
+  /**
+   * How a file of `size` bytes is written at `wsPath` without being held:
+   * the file storage keeps it as it arrives, and the write is then given
+   * its address in place of its bytes. Null where that cannot be: the
+   * deployment has no file storage, the storage leaves a file of that size
+   * to git, the path is in no space, or the branch is a checkout on disk
+   * (its files are their own bytes). A file such a path cannot take this
+   * way is written from its bytes, held whole, as any other.
+   *
+   * Nothing is checked here that the write checks: `keep` puts the bytes
+   * in the bucket, and the caller then makes the write inside `naming`, as
+   * whoever it writes for, under the lock it writes under. A write that is
+   * refused or fails leaves the caller to `discard` what was kept.
+   */
+  async incomingFileAt(
+    workspaceId: string,
+    wsPath: string,
+    size: number,
+    author?: DraftAuthor,
+  ): Promise<{ keep(file: IncomingFile): Promise<KeptIncomingFile> } | null> {
+    const keeps = this.incomingFiles;
+    if (!keeps || !this.authorOf(author)) return null;
+    let repositoryPath: string;
+    let replaces: () => Promise<StoredFile | null>;
+    const inNodes = this.defaultContent?.place(workspaceId, wsPath) ?? null;
+    if (inNodes) {
+      if (inNodes.path === '') return null;
+      repositoryPath = wsPath.slice(this.kbDirName.length + 1).replace(/\/+$/, '');
+      replaces = () => this.defaultContent!.stored(inNodes);
+    } else {
+      const inStore = await this.storeWriteAt(workspaceId, wsPath);
+      if (!inStore) return null;
+      const rel = inStore.relativePath.split(path.sep).join('/');
+      if (!rel.startsWith(`${this.kbDirName}/`)) return null;
+      repositoryPath = rel.slice(this.kbDirName.length + 1);
+      replaces = async () => {
+        const now = await inStore.writer.at(inStore.absolutePath, inStore.relativePath);
+        return now.bytes === null ? null : (this.storedFiles?.fileAt(workspaceId, repositoryPath, now.bytes) ?? null);
+      };
+    }
+    if (!keeps.takes(workspaceId, repositoryPath, size)) return null;
+    return {
+      keep: async (file) => {
+        // Only so every state of one file stays under one id: a path that cannot be read yet is a new file.
+        const kept = await keeps.keepFrom(workspaceId, repositoryPath, file, await replaces().catch(() => null));
+        if (kept === null) throw new Error(`the file storage took no file for "${wsPath}", which it said it takes`);
+        return {
+          file: kept,
+          line: Buffer.from(storedFileText(kept), 'utf-8'),
+          naming: (write) => namingStored(kept, write),
+          discard: async () => {
+            // Never a file the path came to name after all (a write that failed once its save had landed):
+            // an object nothing names costs room, and an address that names nothing is a lost file.
+            // A path that cannot be asked leaves the object where it is, for the same reason.
+            if ((await replaces())?.key === kept.key) return;
+            await keeps.discard(workspaceId, repositoryPath, kept);
+          },
+        };
+      },
+    };
   }
 
   private uploadLimit: () => number = () => MAX_UPLOAD_BYTES;

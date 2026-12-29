@@ -1,8 +1,12 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { MemoryObjectStore } from '../../../__tests__/memory-object-store.js';
 import {
   FileStorage,
+  STORED_FILE_READ_MAX_BYTES,
   StoredFileError,
+  namedNow,
+  namingStored,
   followed,
   s3ConfigFromEnv,
   startsLikeStoredFile,
@@ -15,6 +19,18 @@ import {
 const SPACE = '11111111-1111-4111-8111-111111111111';
 const OTHER = '22222222-2222-4222-8222-222222222222';
 const bytes = (text: string) => Buffer.from(text, 'utf-8');
+/** A file that arrives in pieces, as an upload does; `asked` counts how often its bytes were asked for. */
+const arriving = (pieces: string[], size = pieces.join('').length) => {
+  const file = {
+    size,
+    asked: 0,
+    bytes: async function* () {
+      file.asked++;
+      for (const piece of pieces) yield bytes(piece);
+    },
+  };
+  return file;
+};
 
 describe('the address of a stored file', () => {
   const file = { key: `${SPACE}/abc`, version: "v/1+x=!'()*", sha256: 'a'.repeat(64), size: 12 };
@@ -126,6 +142,102 @@ describe('the file storage', () => {
   });
 });
 
+describe('a file kept as it arrives', () => {
+  it('is put under the id of its space as its bytes come, with the hash and size of what came', async () => {
+    const bucket = new MemoryObjectStore(true);
+    const storage = new FileStorage(bucket);
+    const file = await storage.keepFrom(SPACE, arriving(['the ', 'first ', 'master']), null);
+    expect(file).toMatchObject({ version: 'v1', size: 16, sha256: createHash('sha256').update('the first master').digest('hex') });
+    expect(file.key.startsWith(`${SPACE}/`)).toBe(true);
+    expect((await storage.bytesOf(file)).toString()).toBe('the first master');
+    // No more than one piece was handed over at a time.
+    expect(bucket.mostHeld).toBe(6);
+  });
+
+  it('is an object of its own under the id of the file it replaces, on the default branch too', async () => {
+    const bucket = new MemoryObjectStore(true);
+    const storage = new FileStorage(bucket);
+    const one = await storage.keep(SPACE, bytes('one'), null, true);
+    const two = await storage.keepFrom(SPACE, arriving(['two']), one);
+    // The path does not name it yet: what the path names stays the latest version of its own object.
+    expect(two.key).not.toBe(one.key);
+    expect(two.key.split('/').slice(0, 2)).toEqual(one.key.split('/').slice(0, 2));
+    expect(bucket.objects.get(one.key)).toHaveLength(1);
+    // The file of another space gives it no id.
+    const theirs = await storage.keep(OTHER, bytes('theirs'), null, true);
+    expect((await storage.keepFrom(SPACE, arriving(['mine']), theirs)).key.startsWith(`${SPACE}/`)).toBe(true);
+  });
+
+  it('is not kept when more or fewer bytes come than were announced', async () => {
+    const bucket = new MemoryObjectStore(false);
+    const storage = new FileStorage(bucket);
+    await expect(storage.keepFrom(SPACE, arriving(['short'], 9), null)).rejects.toMatchObject({ status: 400, payload: { kind: 'stored-file-incomplete' } });
+    await expect(storage.keepFrom(SPACE, arriving(['too ', 'long'], 5), null)).rejects.toMatchObject({ status: 400, payload: { kind: 'stored-file-incomplete' } });
+    expect(bucket.keys()).toEqual([]);
+  });
+
+  it('is refused above the most one file may be, before a byte of it is asked for', async () => {
+    const bucket = new MemoryObjectStore(false);
+    const storage = new FileStorage(bucket, 0, 8);
+    const file = arriving(['nine byte']);
+    await expect(storage.keepFrom(SPACE, file, null)).rejects.toMatchObject({ status: 413, payload: { kind: 'stored-file-too-large' } });
+    expect(file.asked).toBe(0);
+    expect(bucket.keys()).toEqual([]);
+  });
+
+  it('goes again when its write was refused: from a bucket that keeps versions too, and never another space’s', async () => {
+    for (const keepsVersions of [true, false]) {
+      const bucket = new MemoryObjectStore(keepsVersions);
+      const storage = new FileStorage(bucket);
+      const named = await storage.keep(SPACE, bytes('named'), null, true);
+      const refused = await storage.keepFrom(SPACE, arriving(['refused']), named);
+      // Not through the id of another space.
+      await storage.discard(OTHER, refused);
+      expect((await storage.bytesOf(refused)).toString()).toBe('refused');
+      await storage.discard(SPACE, refused);
+      expect(bucket.keys()).toEqual([named.key]);
+      await expect(storage.bytesOf(refused)).rejects.toMatchObject({ status: 410 });
+      expect((await storage.bytesOf(named)).toString()).toBe('named');
+    }
+  });
+
+  it('is named only by the write it was kept for', async () => {
+    const storage = new FileStorage(new MemoryObjectStore(true));
+    const kept = await storage.keepFrom(SPACE, arriving(['kept']), null);
+    const other = await storage.keepFrom(SPACE, arriving(['other']), null);
+    const line = bytes(storedFileText(kept));
+    // Outside that write its address is one a caller wrote.
+    expect(namedNow(line)).toBeNull();
+    await namingStored(kept, async () => {
+      expect(namedNow(line)).toEqual(kept);
+      // Across what the write waits for, too.
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      expect(namedNow(storedFileText(kept))).toEqual(kept);
+      // Another file's address is no more its own there than anywhere.
+      expect(namedNow(storedFileText(other))).toBeNull();
+      expect(namedNow(bytes('some text'))).toBeNull();
+    });
+    // A write running beside it names nothing of it.
+    const beside = namingStored(other, async () => namedNow(line));
+    expect(await beside).toBeNull();
+    expect(namedNow(line)).toBeNull();
+  });
+
+  it('is not read into memory whole when it is larger than is read at once; its start is', async () => {
+    const bucket = new MemoryObjectStore(false);
+    const storage = new FileStorage(bucket);
+    const kept = await storage.keepFrom(SPACE, arriving(['8BPS', ' and the rest']), null);
+    // As the address of a master of 7 GB says it.
+    const large = { ...kept, size: 7 * 1024 * 1024 * 1024 };
+    expect(large.size).toBeGreaterThan(STORED_FILE_READ_MAX_BYTES);
+    const refusal = await storage.bytesOf(large).catch((err: unknown) => err);
+    expect(refusal).toBeInstanceOf(StoredFileError);
+    expect(refusal).toMatchObject({ status: 413, payload: { kind: 'stored-file-too-large-to-read' } });
+    expect((refusal as Error).message).toContain('request_file_download');
+    expect((await storage.bytesOf(large, 4)).toString()).toBe('8BPS');
+  });
+});
+
 describe('an address met by a reader', () => {
   const storage = new FileStorage(new MemoryObjectStore(true));
   const address = bytes(storedFileText({ key: `${SPACE}/abc`, version: null, sha256: 'b'.repeat(64), size: 3 }));
@@ -184,7 +296,10 @@ describe('the file storage from the environment', () => {
   it('refuses half a pair of keys, and a size that is no number', () => {
     expect(() => s3ConfigFromEnv({ S3_BUCKET: 'files', S3_ACCESS_KEY_ID: 'id' }, 'acme')).toThrow(/set together/);
     expect(() => storedFileSizesFromEnv({ S3_MIN_FILE_MB: '1MB' })).toThrow(/megabytes/);
-    expect(() => storedFileSizesFromEnv({ S3_MAX_FILE_MB: '5000' })).toThrow(/At most/);
+    // The largest file may be 20 GB: it is sent to the bucket in parts. The size git gives way at stays below what is held in memory.
+    expect(storedFileSizesFromEnv({ S3_MAX_FILE_MB: '20480' }).maxBytes).toBe(20480 * 1024 * 1024);
+    expect(() => storedFileSizesFromEnv({ S3_MAX_FILE_MB: '20481' })).toThrow(/At most 20480/);
+    expect(() => storedFileSizesFromEnv({ S3_MIN_FILE_MB: '5000' })).toThrow(/At most 2048/);
   });
 
   it('reads the sizes in megabytes, and names none for a default', () => {
