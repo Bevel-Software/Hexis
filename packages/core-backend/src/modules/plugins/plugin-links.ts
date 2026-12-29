@@ -258,17 +258,22 @@ export class PluginLinkIndex implements IPluginLinkIndex {
         }
       }
       const grantedSkills = new Map<string, boolean>();
+      /** The declared root each skill's Repair and Unlink act on: the granting root, else its first. */
+      const rootOfSkill = new Map<string, string>();
       for (const skillPath of linkedSkills) {
         if (inline(skillPath)) continue;
+        const via = rootsOfSkill.get(skillPath) ?? [];
+        rootOfSkill.set(skillPath, via[0] ?? skillPath);
         if (!plugin.linksAreManaged) {
           grantedSkills.set(skillPath, true);
           continue;
         }
         let granted = false;
-        for (const root of rootsOfSkill.get(skillPath) ?? []) {
+        for (const root of via) {
           if (!carriesGrants.get(root)) continue;
           if (await this.deniedBetween(root, skillPath, slug)) continue;
           granted = true;
+          rootOfSkill.set(skillPath, root);
           break;
         }
         grantedSkills.set(skillPath, granted);
@@ -296,7 +301,13 @@ export class PluginLinkIndex implements IPluginLinkIndex {
       });
       for (const skillPath of linkedSkills) {
         if (inline(skillPath)) continue;
-        add(skillPath, { name: plugin.name, linked: true, granted: grantedSkills.get(skillPath) === true });
+        const root = rootOfSkill.get(skillPath) ?? skillPath;
+        add(skillPath, {
+          name: plugin.name,
+          linked: true,
+          granted: grantedSkills.get(skillPath) === true,
+          ...(root !== skillPath ? { root } : {}),
+        });
       }
     }
 
