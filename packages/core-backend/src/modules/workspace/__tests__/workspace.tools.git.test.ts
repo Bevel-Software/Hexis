@@ -3303,7 +3303,7 @@ describe('folders never vanish', () => {
     }
     expect(res.status).toBe(500);
     expect(res.body.error).toBe(
-      `"${KB('unkeepable/only.md')}" was removed, but its folder "${KB('unkeepable')}" could not be kept: disk full`,
+      `"${KB('unkeepable/only.md')}" was removed, but its folder "${KB('unkeepable')}" could not be kept.`,
     );
     await expect(fs.exists(KB('unkeepable/only.md'))).resolves.toBe(false);
   });

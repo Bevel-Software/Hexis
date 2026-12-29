@@ -318,7 +318,7 @@ describe('workspace routes — folders never vanish', () => {
     const res = await call('DELETE', `/file?path=${encodeURIComponent(`${KB}/kept/only.md`)}`);
     expect(res.status).toBe(500);
     expect(((await res.json()) as { error: string }).error).toBe(
-      `"${KB}/kept/only.md" was removed, but its folder "${KB}/kept" could not be kept: lock store down`,
+      `"${KB}/kept/only.md" was removed, but its folder "${KB}/kept" could not be kept.`,
     );
     expect(await exists(path.join(h.kbDir, 'kept/only.md'))).toBe(false);
   });

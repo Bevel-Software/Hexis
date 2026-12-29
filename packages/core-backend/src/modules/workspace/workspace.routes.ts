@@ -461,7 +461,7 @@ export function createWorkspaceRoutes(
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       log.error(`could not keep the folder ${printable(dir)} after removing ${printable(removedPath)}: ${printable(reason)}`);
-      throw withKeptFolderContext(err, `"${removedPath}" was removed, but its folder "${dir}" could not be kept: ${reason}`);
+      throw withKeptFolderContext(err, `"${removedPath}" was removed, but its folder "${dir}" could not be kept`);
     }
   }
 
@@ -1643,14 +1643,19 @@ async function enumerateFilesUnder(disk: ITreeWalker, absoluteDir: string, works
 }
 
 /**
- * The error a failed folder keep answers: the original one — its type,
- * status and payload decide the response — with `message` saying what
- * landed and what did not. Anything that is not an Error becomes one.
+ * The error a failed folder keep answers, saying what landed and what did
+ * not. A reason written for the caller (an error with a status: a lock held
+ * by someone else is a 409) stays the original error, its type, status and
+ * payload deciding the response, with `context` before its message. Any
+ * other reason is ours: the caller has logged it, and the answer is a 500
+ * with `context` alone, never the reason's message.
  */
-function withKeptFolderContext(err: unknown, message: string): Error {
-  if (!(err instanceof Error)) return new Error(message);
-  err.message = message;
-  return err;
+function withKeptFolderContext(err: unknown, context: string): Error {
+  if (err instanceof Error && typeof (err as { status?: unknown }).status === 'number') {
+    err.message = `${context}: ${err.message}`;
+    return err;
+  }
+  return Object.assign(new Error(`${context}.`, { cause: err }), { status: 500 });
 }
 
 /**
