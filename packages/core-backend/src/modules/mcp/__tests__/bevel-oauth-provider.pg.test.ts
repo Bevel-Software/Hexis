@@ -152,54 +152,135 @@ describe.skipIf(!PG_ADMIN_URL)('refresh-token rotation, on a real Postgres', () 
     await expect(provider.exchangeRefreshToken(client, next.refresh_token!)).resolves.toMatchObject({ token_type: 'Bearer' });
   }, PG_TEST_TIMEOUT);
 
-  it('a retired refresh token is honoured once more within the grace — which ends the retired pair — and refused after that, or later', async () => {
+  it('a retired refresh token is honoured again within the grace, and stays retired, not revoked', async () => {
     const { client, access, refresh } = await seed('replay');
     const winner = await provider.exchangeRefreshToken(client, refresh);
     // The loser of a double refresh, a moment later: a fresh pair of its own.
     const loser = await provider.exchangeRefreshToken(client, refresh);
     expect(loser.refresh_token).not.toBe(winner.refresh_token);
-    // The replay revoked the retired row, access token included.
-    expect((await rowOf(refresh))?.revokedAt).toBeInstanceOf(Date);
-    await expect(provider.verifyAccessToken(access)).rejects.toBeInstanceOf(InvalidTokenError);
-    // Once: a third presentation is refused.
-    await expect(provider.exchangeRefreshToken(client, refresh)).rejects.toBeInstanceOf(InvalidGrantError);
+    // A replay is not a revoke: the row stays retired, and its access token keeps its hour.
+    const row = await rowOf(refresh);
+    expect(row?.rotatedAt).toBeInstanceOf(Date);
+    expect(row?.revokedAt).toBeNull();
+    await expect(provider.verifyAccessToken(access)).resolves.toMatchObject({ clientId: client.client_id });
     // Both pairs are live and refresh on their own.
-    const winnerNext = await provider.exchangeRefreshToken(client, winner.refresh_token!);
+    await expect(provider.exchangeRefreshToken(client, winner.refresh_token!)).resolves.toMatchObject({ token_type: 'Bearer' });
     await expect(provider.exchangeRefreshToken(client, loser.refresh_token!)).resolves.toMatchObject({ token_type: 'Bearer' });
-    // Past the grace, a retired token is not honoured again at all.
-    minutes(2);
-    await expect(provider.exchangeRefreshToken(client, winner.refresh_token!)).rejects.toBeInstanceOf(InvalidGrantError);
-    await expect(provider.exchangeRefreshToken(client, winnerNext.refresh_token!)).resolves.toMatchObject({ token_type: 'Bearer' });
   }, PG_TEST_TIMEOUT);
 
-  it('three refreshes of one token at the same instant: exactly two pairs, the third refused — the row lock decides', async () => {
+  it('three refreshes of one token at the same instant: three pairs — the row lock serialises them', async () => {
     // What a client refreshing from several places at once actually sends.
     // All three read the token fresh; the row lock serialises their retires,
-    // so one wins and the other two find it rotated under them; of those,
-    // the replay statement admits exactly one, and the last finds the row
-    // revoked. Nothing here is mocked: the database's own locking is the
+    // so one wins and the other two find it retired under them, within the
+    // grace. Nothing here is mocked: the database's own locking is the
     // mechanism, and this is the one place it is exercised.
     const { client, refresh } = await seed('race');
-    const outcomes = await Promise.allSettled([
+    const outcomes = await Promise.all([
       provider.exchangeRefreshToken(client, refresh),
       provider.exchangeRefreshToken(client, refresh),
       provider.exchangeRefreshToken(client, refresh),
     ]);
-    const fulfilled = outcomes.filter((o): o is PromiseFulfilledResult<Awaited<ReturnType<typeof provider.exchangeRefreshToken>>> => o.status === 'fulfilled');
-    const rejected = outcomes.filter((o): o is PromiseRejectedResult => o.status === 'rejected');
-    expect(fulfilled).toHaveLength(2);
-    expect(rejected).toHaveLength(1);
-    expect(rejected[0]!.reason).toBeInstanceOf(InvalidGrantError);
-    // Two distinct pairs, both live.
-    const [a, b] = fulfilled.map((o) => o.value.refresh_token!);
-    expect(a).not.toBe(b);
-    await expect(provider.exchangeRefreshToken(client, a)).resolves.toMatchObject({ token_type: 'Bearer' });
-    await expect(provider.exchangeRefreshToken(client, b)).resolves.toMatchObject({ token_type: 'Bearer' });
-    // The original is spent for good: retired by the winner, revoked by the replay.
+    expect(new Set(outcomes.map((o) => o.refresh_token)).size).toBe(3);
     const row = await rowOf(refresh);
     expect(row?.rotatedAt).toBeInstanceOf(Date);
-    expect(row?.revokedAt).toBeInstanceOf(Date);
+    expect(row?.revokedAt).toBeNull();
+  }, PG_TEST_TIMEOUT);
+
+  it('a client that lost the answers to its refresh comes back with the retired token: honoured, and the unused pairs are revoked', async () => {
+    // Two refreshes a second apart, neither pair ever used, and the same
+    // token again half an hour later — twice.
+    const { client, refresh } = await seed('lost');
+    const first = await provider.exchangeRefreshToken(client, refresh);
+    const second = await provider.exchangeRefreshToken(client, refresh);
+    minutes(30);
+    const recovered = await provider.exchangeRefreshToken(client, refresh);
+    // The other runner of the same client, a moment later: within the grace the recovery opened.
+    const twin = await provider.exchangeRefreshToken(client, refresh);
+    expect(twin.refresh_token).not.toBe(recovered.refresh_token);
+    // The pairs nobody used are gone: access and refresh.
+    await expect(provider.verifyAccessToken(first.access_token)).rejects.toBeInstanceOf(InvalidTokenError);
+    await expect(provider.exchangeRefreshToken(client, second.refresh_token!)).rejects.toBeInstanceOf(InvalidGrantError);
+    // The recovered pair works.
+    await expect(provider.verifyAccessToken(recovered.access_token)).resolves.toMatchObject({ clientId: client.client_id });
+    await expect(provider.exchangeRefreshToken(client, recovered.refresh_token!)).resolves.toMatchObject({ token_type: 'Bearer' });
+    // And now that it is in use, the old token is spent for good.
+    minutes(2);
     await expect(provider.exchangeRefreshToken(client, refresh)).rejects.toBeInstanceOf(InvalidGrantError);
+  }, PG_TEST_TIMEOUT);
+
+  it('a client that loses the answer a second time is honoured a second time', async () => {
+    const { client, refresh } = await seed('lost-twice');
+    await provider.exchangeRefreshToken(client, refresh);
+    minutes(30);
+    const first = await provider.exchangeRefreshToken(client, refresh);
+    minutes(30);
+    const second = await provider.exchangeRefreshToken(client, refresh);
+    await expect(provider.verifyAccessToken(first.access_token)).rejects.toBeInstanceOf(InvalidTokenError);
+    await expect(provider.verifyAccessToken(second.access_token)).resolves.toMatchObject({ clientId: client.client_id });
+  }, PG_TEST_TIMEOUT);
+
+  it('two presentations of a retired token at the same instant, past the grace: both get a pair', async () => {
+    const { client, refresh } = await seed('lost-twin');
+    await provider.exchangeRefreshToken(client, refresh);
+    minutes(30);
+    const [a, b] = await Promise.all([
+      provider.exchangeRefreshToken(client, refresh),
+      provider.exchangeRefreshToken(client, refresh),
+    ]);
+    expect(a.refresh_token).not.toBe(b.refresh_token);
+    await expect(provider.verifyAccessToken(a.access_token)).resolves.toMatchObject({ clientId: client.client_id });
+    await expect(provider.verifyAccessToken(b.access_token)).resolves.toMatchObject({ clientId: client.client_id });
+  }, PG_TEST_TIMEOUT);
+
+  it('a sign-out is not undone by an older token: a revoked pair issued since counts as in use', async () => {
+    const { client, refresh } = await seed('signed-out');
+    const next = await provider.exchangeRefreshToken(client, refresh);
+    // A second live pair keeps the agent connection open through the sign-out.
+    await provider.exchangeRefreshToken(client, refresh);
+    await provider.revokeToken(client, { token: next.refresh_token! });
+    minutes(2);
+    await expect(provider.exchangeRefreshToken(client, refresh)).rejects.toBeInstanceOf(InvalidGrantError);
+  }, PG_TEST_TIMEOUT);
+
+  it('past the grace, a retired token is refused once a pair issued since is in use — sent, or refreshed', async () => {
+    // Sent: the client holds the next pair, so whoever presents the old token is not it.
+    // The verify records the pair's first use before it answers, so the send
+    // is already on the row here — no wait for an audit write.
+    const sent = await seed('stolen-sent');
+    const next = await provider.exchangeRefreshToken(sent.client, sent.refresh);
+    await provider.verifyAccessToken(next.access_token);
+    minutes(2);
+    await expect(provider.exchangeRefreshToken(sent.client, sent.refresh)).rejects.toBeInstanceOf(InvalidGrantError);
+    // The refusal changes nothing: the pair in use stays live.
+    await expect(provider.exchangeRefreshToken(sent.client, next.refresh_token!)).resolves.toMatchObject({ token_type: 'Bearer' });
+
+    // Refreshed: the same, for a client that only ever refreshes.
+    const refreshed = await seed('stolen-refreshed');
+    const a = await provider.exchangeRefreshToken(refreshed.client, refreshed.refresh);
+    const b = await provider.exchangeRefreshToken(refreshed.client, a.refresh_token!);
+    minutes(2);
+    await expect(provider.exchangeRefreshToken(refreshed.client, refreshed.refresh)).rejects.toBeInstanceOf(InvalidGrantError);
+    await expect(provider.verifyAccessToken(b.access_token)).resolves.toMatchObject({ clientId: refreshed.client.client_id });
+  }, PG_TEST_TIMEOUT);
+
+  it('a revoked retired token is never honoured again, used pairs or not', async () => {
+    const { client, access, refresh } = await seed('revoked-retired');
+    await provider.exchangeRefreshToken(client, refresh);
+    await provider.revokeByAccessToken(access);
+    await expect(provider.exchangeRefreshToken(client, refresh)).rejects.toBeInstanceOf(InvalidGrantError);
+    minutes(30);
+    await expect(provider.exchangeRefreshToken(client, refresh)).rejects.toBeInstanceOf(InvalidGrantError);
+  }, PG_TEST_TIMEOUT);
+
+  it('a replay at exactly the 60 s grace boundary is still within the grace', async () => {
+    // One inclusive boundary: a token rotated exactly 60 s ago is admitted,
+    // not refused as a concurrent loss.
+    const { client, refresh } = await seed('boundary');
+    await provider.exchangeRefreshToken(client, refresh); // rotates the row at T0
+    vi.setSystemTime(new Date(T0.getTime() + 60_000)); // exactly the grace later
+    await expect(provider.exchangeRefreshToken(client, refresh)).resolves.toMatchObject({ token_type: 'Bearer' });
+    // The replay is not a revoke, also at the boundary.
+    expect((await rowOf(refresh))?.revokedAt).toBeNull();
   }, PG_TEST_TIMEOUT);
 
   it('a mint that fails after the consume rolls the consume back: the token is exactly as it was, and still refreshes', async () => {
@@ -306,19 +387,18 @@ describe.skipIf(!PG_ADMIN_URL)('refresh-token rotation, on a real Postgres', () 
     await expect(provider.exchangeRefreshToken(client, refresh)).rejects.toBeInstanceOf(InvalidGrantError);
   }, PG_TEST_TIMEOUT);
 
-  it('the prune keeps a retired row for its hour and the grace, then removes it', async () => {
+  it('the prune keeps a retired row for a day, so a client that lost its refresh can come back, then removes it', async () => {
     const { client, refresh } = await seed('prune');
     const next = await provider.exchangeRefreshToken(client, refresh);
-    // The mint prunes, and the row it just retired is kept: it can still verify and be replayed.
     expect(await rowOf(refresh)).toBeDefined();
-    minutes(30);
+    minutes(20 * 60);
     const later = await provider.exchangeRefreshToken(client, next.refresh_token!);
     expect(await rowOf(refresh)).toBeDefined();
-    // 62 minutes after its rotation it can do neither, and the next mint's prune drops it.
-    minutes(32);
+    // 25 hours after its rotation, the next mint's prune drops it.
+    minutes(5 * 60);
     await provider.exchangeRefreshToken(client, later.refresh_token!);
     expect(await rowOf(refresh)).toBeUndefined();
-    // The row retired 32 minutes ago is still there.
+    // The row retired five hours ago is still there.
     expect(await rowOf(next.refresh_token!)).toBeDefined();
   }, PG_TEST_TIMEOUT);
 });

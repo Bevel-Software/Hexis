@@ -584,8 +584,7 @@ export const agentConnections = pgTable('agent_connections', {
  * revoked token can't be re-issued. One row per pair; refresh rotation
  * retires the old row (`rotated_at`) and inserts a new one. A retired row's
  * access token still verifies until its own expiry, unless the row is then
- * revoked: by a revoke, a sign-out, or its refresh token's one allowed replay
- * within the reuse grace, which revokes it in the statement that admits it.
+ * revoked: by a revoke or a sign-out, never by a replay of its refresh token.
  *
  * `connection_id` names the {@link agentConnections} row the pair belongs to,
  * so every call made with the token is attributed to that agent and revoking
@@ -608,9 +607,9 @@ export const oauthTokens = pgTable('oauth_tokens', {
    * When a refresh of this row's refresh token minted its successor. Set by
    * rotation and never by a revoke, so the two are told apart: a rotated
    * row's access token still verifies until its own expiry, and its refresh
-   * token is honoured once more within the reuse grace (see
-   * `exchangeRefreshToken`), a replay that revokes the row — access token
-   * included — in the statement that admits it; a revoked row does neither.
+   * token is honoured again within the reuse grace, and past it while no
+   * pair issued to its client since is in use (see `exchangeRefreshToken`);
+   * a revoked row does neither.
    * Null on a row whose refresh token has not been used, and on rows from
    * before the column existed, which rotation then marks as it does any
    * other.
