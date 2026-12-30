@@ -304,8 +304,8 @@ export class AgentUploadStore {
    * The addresses of parts `from` to `from + count - 1` of the token's
    * upload. For the bucket, links the bucket answers, each bound to its part's
    * number and length and signed for {@link PART_LINK_TTL_MS}, never past the
-   * token's own end. For the space, this server's part address. `next`: where the next page starts, absent after
-   * the last part.
+   * token's own end. For the space, this server's part address. `next`:
+   * where the next page starts, absent after the last part.
    */
   async partsPage(token: string, from: number, count: number): Promise<{ parts: PartAddress[]; next?: number }> {
     const record = await this.open(token);
@@ -316,14 +316,13 @@ export class AgentUploadStore {
     }
     if (!Number.isInteger(count) || count < 1) throw new UploadTokenError('`count` is a whole number from 1.', 400);
     const last = Math.min(total, from + Math.min(PART_PAGE_MAX, count) - 1);
-    const seconds = Math.max(1, Math.floor(Math.min(PART_LINK_TTL_MS, record.expiresAt - Date.now()) / 1000));
     const storage = plan.bucket ? this.storage() : null;
     if (plan.bucket && !storage) throw new UploadTokenError('This deployment no longer has an object storage set up. Ask for a new upload.', 503);
     const parts: PartAddress[] = [];
     for (let part = from; part <= last; part++) {
       const bytes = partBytesOf(plan.size, part);
       const url = plan.bucket
-        ? await storage!.partLink(plan.bucket.key, plan.bucket.uploadId, plan.size, part, seconds)
+        ? await storage!.partLink(plan.bucket.key, plan.bucket.uploadId, plan.size, part, linkSeconds(record))
         : `${this.uploadUrlFor(token)}/parts/${part}`;
       parts.push({ part, bytes, url });
     }
@@ -600,6 +599,17 @@ export class AgentUploadStore {
       log.warn(`could not delete the stored upload "${id}":`, { err });
     }
   }
+}
+
+/**
+ * How long a part's link is signed for if it is signed now. A token in its
+ * last second is refused as an expired one is: a link lasts whole seconds,
+ * so the shortest one would outlast it.
+ */
+function linkSeconds(record: UploadRecord): number {
+  const seconds = Math.floor(Math.min(PART_LINK_TTL_MS, record.expiresAt - Date.now()) / 1000);
+  if (seconds < 1) throw new UploadTokenError(UPLOAD_TOKEN_REFUSAL, 404);
+  return seconds;
 }
 
 function hash(token: string): string {

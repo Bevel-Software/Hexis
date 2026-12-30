@@ -4611,7 +4611,7 @@ export function registerWorkspaceTools(
         'Start an upload of a file, so its bytes never pass through this conversation: a large or binary ' +
         'file, a file full of escapes, or many files as one `.zip` (landed as its entries in the folder of `path`). ' +
         'A write it would refuse is refused here. Returns `{ token, place, partBytes, parts, uploadUrl, expiresAt }`. ' +
-        'THEN: (1) `GET <uploadUrl>?from=1&count=20` lists the parts\' addresses, each good for 1 hour; (2) `PUT` part n, ' +
+        'THEN: (1) `GET <uploadUrl>?from=1&count=20` lists the parts\' addresses, each good for up to 1 hour; (2) `PUT` part n, ' +
         'bytes from `(n-1)*partBytes`, to its address (`curl -T`), in any order, again on a failure, and read the next ' +
         'page; (3) `apply_file_upload` with ' +
         'the `token`. An upload not applied by `expiresAt` is removed.',
@@ -4635,7 +4635,7 @@ export function registerWorkspaceTools(
           place: {
             type: 'string',
             enum: ['bucket', 'space'],
-            description: 'Where the file is kept: `bucket`, the object storage (the parts go to it straight), or `space`, the space itself.',
+            description: 'Where the file is kept: `bucket`, the object storage (the parts go to it straight), or `space`, the space itself (each entry of a `.zip` goes where its own name and size say).',
           },
           partBytes: int('How many bytes each part is; the last part is what is left.'),
           parts: int('How many parts the file is sent in.'),

@@ -13,8 +13,8 @@ import { createSetupRoutes, objectStorageCheck } from '../setup.routes.js';
 /**
  * Saving the object storage settings, through the settings route, against a
  * real server that speaks S3: the save sets the bucket's CORS rule and the
- * rule that removes unfinished uploads, and a save the timeout refused sets
- * neither. CI starts the server; without `S3_TEST_ENDPOINT` these are skipped.
+ * rule that removes unfinished uploads, and a save the timeout refused before
+ * either was sent sets neither. CI starts the server; without `S3_TEST_ENDPOINT` these are skipped.
  *
  * versitygw offers no lifecycle rules, so the address the settings name is a
  * front of it: every request passes to versitygw as it came, except the
@@ -152,8 +152,8 @@ describe.skipIf(!ENDPOINT)('saving the object storage settings', () => {
     ]);
   }, 60_000);
 
-  // Held while the bucket is still being tried, and held between reading its rules and setting them.
-  it.each(['GET object', 'GET cors'])('sets no rule once the timeout has refused the save (%s held)', async (held) => {
+  // Held while the bucket is still being tried, and held at each read of its rules, which both come before the first is set.
+  it.each(['GET object', 'GET cors', 'GET lifecycle'])('sets no rule once the timeout has refused the save (%s held)', async (held) => {
     const bucket = await newBucket();
     const s3 = await front(held);
     const refused = await save(s3.address, bucket, 1_000);

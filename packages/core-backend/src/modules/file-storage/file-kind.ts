@@ -14,7 +14,7 @@ const TEXT_EXTENSIONS = new Set([
   'py', 'pyi', 'rb', 'go', 'rs', 'java', 'kt', 'kts', 'scala', 'swift', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs',
   'php', 'pl', 'lua', 'r', 'dart', 'ex', 'exs', 'hs', 'clj', 'groovy', 'gradle', 'sql', 'graphql', 'gql', 'proto', 'sh', 'bash', 'zsh', 'fish', 'ps1', 'bat', 'cmd',
   'tf', 'tfvars', 'hcl', 'lock', 'po', 'pot', 'puml', 'hbs', 'j2',
-  'tool', 'workflow', 'agent', 'mermaid', 'mmd', 'dot', 'dockerfile',
+  'tool', 'workflow', 'agent', 'mermaid', 'mmd', 'dot', 'gitignore', 'bevelignore', 'dockerfile',
 ]);
 
 /** The extension of a path's file name, lowercase and without the dot; '' for a name without one, such as `Dockerfile` or `.gitkeep`. */

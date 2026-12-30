@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import AdmZip from 'adm-zip';
 import express from 'express';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LocalFilesystem } from '@mastra/core/workspace';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { ToolRegistry } from '../../tool-registry/index.js';
@@ -741,6 +741,30 @@ describe('an upload kept in the bucket', () => {
     const left = secondsOf((await partsPage(ending, short)).body.parts[0]!.url);
     expect(left).toBeGreaterThan(9 * 60);
     expect(left).toBeLessThanOrEqual(10 * 60);
+  });
+
+  it('signs each link of a page for what is left as it is signed, and none in the last second of the token', async () => {
+    const base = await start({ storage: withBucket(), ttlMs: 10 * 60 * 1000 });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/a.psd`, size: UPLOAD_PART_BYTES * 2 });
+      const end = Date.parse(issued.expiresAt);
+      // Signing a page takes time: a minute for each link here.
+      const signed: number[] = [];
+      const sign = bucket!.partLink.bind(bucket!);
+      bucket!.partLink = async (key, uploadId, part, bytes, seconds) => {
+        signed.push(Date.now() + seconds * 1000);
+        vi.setSystemTime(Date.now() + 60 * 1000);
+        return sign(key, uploadId, part, bytes, seconds);
+      };
+      expect((await partsPage(base, issued)).body.parts).toHaveLength(2);
+      expect(signed).toEqual([end, end]);
+      vi.setSystemTime(end - 999);
+      expect(await partsPage(base, issued)).toMatchObject({ status: 404, body: { error: UPLOAD_TOKEN_REFUSAL } });
+      expect(signed).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('gives a token the parts of its own upload only, lands it at the path it was asked for, and dies with the apply', async () => {

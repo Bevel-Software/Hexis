@@ -275,6 +275,11 @@ export class S3ObjectStore implements ObjectStore {
    * no lifecycle rules (versitygw) gets none: an upload nobody applies is
    * still dropped when its token expires. `cancel`: once it aborts, no
    * further request is sent.
+   *
+   * Both are read before either is set, so a service that refuses a read is
+   * left as it was. A failure between the two sets leaves the CORS rule: it
+   * opens nothing without a signed link, and the next save puts it in place
+   * again. It is not taken back, since that could undo the next save's.
    */
   async setUploadRules(origin: string, cancel?: AbortSignal): Promise<void> {
     const asked = { abortSignal: cancel };
@@ -283,6 +288,10 @@ export class S3ObjectStore implements ObjectStore {
     const cors = await this.client.send(new GetBucketCorsCommand({ Bucket }), asked).then(
       (got) => got.CORSRules ?? [],
       (err: unknown) => (isNoRules(err) ? [] : Promise.reject(err)),
+    );
+    const lifecycle = await this.client.send(new GetBucketLifecycleConfigurationCommand({ Bucket }), asked).then(
+      (got) => got.Rules ?? [],
+      (err: unknown) => (isNoRules(err) ? [] : isNotOffered(err) ? null : Promise.reject(err)),
     );
     const corsRule: CORSRule = {
       ID: id,
@@ -293,10 +302,6 @@ export class S3ObjectStore implements ObjectStore {
       MaxAgeSeconds: 3600,
     };
     await this.client.send(new PutBucketCorsCommand({ Bucket, CORSConfiguration: { CORSRules: [...cors.filter((rule) => rule.ID !== id), corsRule] } }), asked);
-    const lifecycle = await this.client.send(new GetBucketLifecycleConfigurationCommand({ Bucket }), asked).then(
-      (got) => got.Rules ?? [],
-      (err: unknown) => (isNoRules(err) ? [] : isNotOffered(err) ? null : Promise.reject(err)),
-    );
     if (lifecycle === null) return;
     const cleanup: LifecycleRule = {
       ID: id,

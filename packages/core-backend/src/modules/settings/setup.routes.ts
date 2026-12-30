@@ -58,7 +58,7 @@ export interface ObjectStorageProblem {
  * writes there, where its files go. With `appOrigin`, a bucket that works is then given the rules
  * a browser's upload from that address needs (`S3ObjectStore.setUploadRules`): a bucket that
  * refuses them is a problem too, since the app could not upload to it. Once the timeout has
- * answered, the save is refused, and no request for a rule is sent any more.
+ * answered, the save is refused, and no request for a rule is sent any more; one sent just before may still take effect.
  */
 export const objectStorageCheck = (folder: string, appOrigin?: string, timeoutMs = OBJECT_STORAGE_CHECK_TIMEOUT_MS) => async (env: Record<string, string>): Promise<ObjectStorageProblem | null> => {
   try {

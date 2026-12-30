@@ -7,7 +7,7 @@
  *  2. The parts' addresses are read from the upload address, a page at a
  *     time, and each part is sent with `PUT`: to the object storage itself,
  *     or to Hexis. A part the storage refuses is sent once more, to an
- *     address read again: one in the object storage lasts an hour.
+ *     address read again: one in the object storage lasts an hour at most.
  *  3. `apply_file_upload` with the token lands the file.
  *
  * When any step fails, or the apply lands nothing, the token is given up at

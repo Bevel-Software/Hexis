@@ -82,7 +82,7 @@ describe('the file storage', () => {
     // Decided by the extension: a name without one is text.
     expect(placeFor(storage, 'Dockerfile', 10)).toBe('space');
     // Subtitles are text, and so is a name that is only a dot and a word, as the file that keeps an empty folder.
-    for (const path of ['Film/en.srt', 'Film/en.vtt', 'Empty/.gitkeep', '.gitignore', '.editorconfig']) expect(placeFor(storage, path, 10), path).toBe('space');
+    for (const path of ['Film/en.srt', 'Film/en.vtt', 'Empty/.gitkeep', '.gitignore', '.editorconfig', 'Templates/Node.gitignore', 'Templates/base.bevelignore']) expect(placeFor(storage, path, 10), path).toBe('space');
     // A space that holds less text than the limit: what it cannot hold goes to the bucket.
     expect(placeFor(storage, 'Notes/a.md', 501, 500)).toBe('bucket');
     expect(placeFor(storage, 'Notes/a.md', 500, 500)).toBe('space');

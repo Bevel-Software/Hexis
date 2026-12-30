@@ -269,7 +269,9 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
     const zip = new AdmZip();
     zip.addFile('zipped.srt', srt);
     zip.addFile('zipped.unknown', other);
-    const inBucket = async (path: string) => ok(await p.admin.call('GET', `${main}/file/in-object-storage?${at(path)}`)).inObjectStorage;
+    // Told by whose link its download is, which a draft's file has too.
+    const inBucket = async (branch: string, path: string) =>
+      (ok(await p.admin.tool('request_file_download', { branch, paths: [path] })).files as Array<{ downloadUrl: string }>)[0]!.downloadUrl.startsWith(BUCKET_LINKS);
     for (const [branch, folder] of [['main', 'KnowledgeBase/Places'], [draft, 'KnowledgeBase/DraftPlaces']] as const) {
       const place = (name: string) => `${KB}/${folder}/${name}`;
       for (const [name, bytes] of [['alone.srt', srt], ['alone.unknown', other]] as const) {
@@ -279,15 +281,13 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
       for (const kind of ['srt', 'unknown']) ok(await p.admin.tool('copy_file', { branch, src: place(`alone.${kind}`), dest: place(`copied.${kind}`) }));
       for (const [kind, bytes] of [['srt', srt], ['unknown', other]] as const) {
         for (const how of ['alone', 'zipped', 'copied']) {
-          expect(ok(await p.admin.tool('read_file', { branch, path: place(`${how}.${kind}`) })).content, `${branch} ${how}.${kind}`).toBe(bytes.toString('utf-8'));
+          const path = place(`${how}.${kind}`);
+          expect(ok(await p.admin.tool('read_file', { branch, path })).content, `${branch} ${path}`).toBe(bytes.toString('utf-8'));
+          expect(await inBucket(branch, path), `${branch} ${path}`).toBe(kind === 'unknown');
         }
       }
     }
-    // The three files that are not text by name, on each branch, and not one of the subtitles.
+    // Nothing else was put there: not the .zip itself, nor a second object of a file.
     expect(bucket.keys()).toHaveLength(before + 6);
-    for (const how of ['alone', 'zipped', 'copied']) {
-      expect(await inBucket(`KnowledgeBase/Places/${how}.srt`), how).toBe(false);
-      expect(await inBucket(`KnowledgeBase/Places/${how}.unknown`), how).toBe(true);
-    }
   }, PG_TEST_TIMEOUT);
 });
