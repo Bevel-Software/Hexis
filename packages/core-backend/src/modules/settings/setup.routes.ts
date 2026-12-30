@@ -57,9 +57,10 @@ export interface ObjectStorageProblem {
  * bucket is named. `folder` is the deployment's folder in the bucket (its tenant id): the check
  * writes there, where its files go. With `appOrigin`, a bucket that works is then given the rules
  * a browser's upload from that address needs (`S3ObjectStore.setUploadRules`): a bucket that
- * refuses them is a problem too, since the app could not upload to it.
+ * refuses them is a problem too, since the app could not upload to it. Once the timeout has
+ * answered, the save is refused, and no request for a rule is sent any more.
  */
-export const objectStorageCheck = (folder: string, appOrigin?: string) => async (env: Record<string, string>): Promise<ObjectStorageProblem | null> => {
+export const objectStorageCheck = (folder: string, appOrigin?: string, timeoutMs = OBJECT_STORAGE_CHECK_TIMEOUT_MS) => async (env: Record<string, string>): Promise<ObjectStorageProblem | null> => {
   try {
     // A size entered on the screen was checked against its own field already; one set in the
     // environment is checked here, as a wrong one keeps the storage off.
@@ -77,14 +78,18 @@ export const objectStorageCheck = (folder: string, appOrigin?: string) => async 
       return { key: 'objectStorageAccessKeyId', message: 'Enter the access key ID and the secret access key together, or neither.' };
     }
     let timer: NodeJS.Timeout | undefined;
+    const cancel = new AbortController();
     const late = new Promise<string>((resolve) => {
-      timer = setTimeout(() => resolve('The service did not answer in time.'), OBJECT_STORAGE_CHECK_TIMEOUT_MS);
+      timer = setTimeout(() => {
+        cancel.abort();
+        resolve('The service did not answer in time.');
+      }, timeoutMs);
     });
     const store = new S3ObjectStore(config);
     const problem = await Promise.race([
       store.problem().then(async (found) => {
-        if (found !== null || appOrigin === undefined) return found;
-        return store.setUploadRules(appOrigin).then(
+        if (found !== null || appOrigin === undefined || cancel.signal.aborted) return found;
+        return store.setUploadRules(appOrigin, cancel.signal).then(
           () => null,
           (err: unknown) => `Its upload rules could not be set (the CORS rule and the removal of unfinished uploads): ${(err as Error).message}`,
         );

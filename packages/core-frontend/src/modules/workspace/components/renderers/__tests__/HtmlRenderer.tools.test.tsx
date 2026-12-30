@@ -284,7 +284,7 @@ describe('an upload from the file page', () => {
       await waitFor(() => expect(frame.replies.at(-1)).toMatchObject({ requestId: 'u1', ok: true, result: { count: 1 } }));
       expect(server.requests.map((r) => r.step)).toEqual([
         'request_file_upload',
-        'GET /api/agent/uploads?from=1&count=100',
+        'GET /api/agent/uploads?from=1&count=20',
         `PUT /api/agent/uploads/${TOKEN}/parts/1`,
         'apply_file_upload',
       ]);

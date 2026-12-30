@@ -6,7 +6,8 @@
  *     the server checks the write and says where the file is kept.
  *  2. The parts' addresses are read from the upload address, a page at a
  *     time, and each part is sent with `PUT`: to the object storage itself,
- *     or to Hexis. A part the storage refuses is sent once more.
+ *     or to Hexis. A part the storage refuses is sent once more, to an
+ *     address read again: one in the object storage lasts an hour.
  *  3. `apply_file_upload` with the token lands the file.
  *
  * When any step fails, or the apply lands nothing, the token is given up at
@@ -50,10 +51,19 @@ interface PartAddress {
   url: string;
 }
 
+interface AddressPage {
+  parts: PartAddress[];
+  next?: number;
+}
+
 /** How many parts are sent at once. */
 const PARALLEL_PARTS = 4;
-/** How many part addresses one page is asked for. */
-const PAGE_SIZE = 100;
+/**
+ * How many part addresses one page is asked for: few enough to be sent well
+ * within the hour an address lasts, at the speed that sends 7 GB in the 12
+ * hours a token lasts.
+ */
+const PAGE_SIZE = 20;
 
 /** A refusal from a step of the upload, in words a person reads. */
 export class UploadRefusedError extends Error {
@@ -95,19 +105,23 @@ export async function uploadInParts(
   }
   const { token, partBytes } = issued;
   const address = headerAddress(issued.uploadUrl);
+  const addressesFrom = async (from: number, count: number): Promise<AddressPage> => {
+    const res = await fetchImpl(`${address}?from=${from}&count=${count}`, { headers: { 'x-upload-token': token } });
+    if (!res.ok) throw new UploadRefusedError(await refusalOf(res));
+    return res.json();
+  };
   try {
     let sent = 0;
     upload.onProgress?.(0, file.size);
     for (let from: number | undefined = 1; from !== undefined; ) {
-      const res = await fetchImpl(`${address}?from=${from}&count=${PAGE_SIZE}`, { headers: { 'x-upload-token': token } });
-      if (!res.ok) throw new UploadRefusedError(await refusalOf(res));
-      const page = (await res.json()) as { parts: PartAddress[]; next?: number };
+      const page: AddressPage = await addressesFrom(from, PAGE_SIZE);
       const queue = [...page.parts];
       await Promise.all(
         Array.from({ length: Math.min(PARALLEL_PARTS, queue.length) }, async () => {
           for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
             const start = (next.part - 1) * partBytes;
-            await sendOne(sendPart, next, file.slice(start, start + next.bytes));
+            const { part } = next;
+            await sendOne(sendPart, next, file.slice(start, start + next.bytes), async () => (await addressesFrom(part, 1)).parts[0]!);
             sent += next.bytes;
             upload.onProgress?.(sent, file.size);
           }
@@ -129,14 +143,16 @@ export async function uploadInParts(
 }
 
 /**
- * Send one part, and once more when it is refused or cut. A browser cannot
- * read why an object storage refused a part (its answer carries no CORS
- * header), so the second refusal says only that it refused.
+ * Send one part, and once more when it is refused or cut, to the address
+ * `again` reads: the first may have run out. A browser cannot read why an
+ * object storage refused a part (its answer carries no CORS header), so the
+ * second refusal says only that it refused.
  */
-async function sendOne(sendPart: Fetch, part: PartAddress, bytes: Blob): Promise<void> {
+async function sendOne(sendPart: Fetch, part: PartAddress, bytes: Blob, again: () => Promise<PartAddress>): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
-      const res = await sendPart(onThisOrigin(part.url), { method: 'PUT', body: bytes });
+      const { url } = attempt === 1 ? part : await again();
+      const res = await sendPart(onThisOrigin(url), { method: 'PUT', body: bytes });
       if (res.ok) return;
       if (attempt >= 2) throw new UploadRefusedError(`The storage refused part ${part.part} of the file (HTTP ${res.status}). Nothing was saved.`);
     } catch (err) {

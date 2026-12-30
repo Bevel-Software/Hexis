@@ -475,7 +475,7 @@ export interface DefaultBranchContent {
   bytes(place: DefaultBranchPlace): Promise<Buffer | 'absent' | null>;
   /** The stored file the file at the place is, when its node names one the object storage holds; else null. */
   stored(place: DefaultBranchPlace): Promise<StoredFile | null>;
-  /** Write a file whatever its bytes are: text as text, anything else kept in git (D29). Git follows. */
+  /** Write a file whatever its bytes are, kept where its name and size say (`placeFor`). Git follows. */
   writeBytes(place: DefaultBranchPlace, bytes: Uint8Array, author: DraftAuthor): Promise<void>;
   /** Make the folder at the place, and the folders it lies in; nothing when it is there. Git follows. */
   makeFolder(place: DefaultBranchPlace, author: DraftAuthor): Promise<void>;
@@ -513,6 +513,8 @@ export interface DefaultBranchContent {
 export interface UploadStorage {
   storage(): FileStorage | null;
   spaceIdAt(workspaceId: string, repositoryPath: string): string | null;
+  /** The most text the workspace's space itself holds, where that is less than any limit of a file (`placeFor`). */
+  mostTextAt(workspaceId: string): number | undefined;
 }
 
 /** A place in a space: the space, and the path inside it. */
@@ -1332,7 +1334,7 @@ export class WorkspaceService implements IWorkspaceService {
     return this.storedFiles.resolved(workspaceId, rel.slice(this.kbDirName.length + 1), bytes, first);
   }
 
-  private uploads: UploadStorage = { storage: () => null, spaceIdAt: () => null };
+  private uploads: UploadStorage = { storage: () => null, spaceIdAt: () => null, mostTextAt: () => undefined };
 
   /** The file storage an upload may be kept in, and the space a path is in: set by the composition root. */
   keepUploadsWith(uploads: UploadStorage): void {
@@ -1361,7 +1363,7 @@ export class WorkspaceService implements IWorkspaceService {
     const rel = wsPath.replace(/\/+$/, '');
     if (!storage || !rel.startsWith(`${this.kbDirName}/`)) return null;
     const repositoryPath = rel.slice(this.kbDirName.length + 1);
-    if (placeFor(storage, repositoryPath, size) !== 'bucket') return null;
+    if (placeFor(storage, repositoryPath, size, this.uploads.mostTextAt(workspaceId)) !== 'bucket') return null;
     const spaceId = this.uploads.spaceIdAt(workspaceId, repositoryPath);
     if (spaceId === null) return null;
     const inNodes = this.defaultContent?.place(workspaceId, rel) ?? null;

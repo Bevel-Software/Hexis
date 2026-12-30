@@ -28,6 +28,7 @@ import {
   isZipPath,
   namingContent,
   notInObjectStorage,
+  type FileStorage,
   type StoredFile,
 } from '../file-storage/index.js';
 import { BranchNotFoundError, GitInternalsError, PushNeedsAgentResolutionError, VersionControlValidationError } from '../../shared/domain-errors.js';
@@ -92,7 +93,7 @@ import { logger } from '../../shared/logging.js';
 import { printable } from '../../shared/printable.js';
 import { DestinationTakenError, inspectDestination } from '../../shared/rename-no-replace.js';
 import type { AgentUploadStore, UploadPlan } from './agent-upload.store.js';
-import { MAX_UPLOAD_BYTES, ZIP_UPLOAD_MAX_BYTES } from './upload-limits.js';
+import { MAX_UPLOAD_BYTES } from './upload-limits.js';
 import { DOWNLOAD_TOKEN_TTL_MS, type IAgentDownloadStore } from './agent-download.store.js';
 import { attachmentDisposition } from './agent-download.routes.js';
 import { buildDownload } from './agent-download.builder.js';
@@ -595,6 +596,8 @@ const APPLY_ANSWER_CAP = 25;
 interface PlannedUploadPath {
   path: string;
   content?: Buffer;
+  /** The file's first bytes, where `content` is not the file itself but the address of one in the bucket. */
+  head?: Buffer;
   error?: string;
   message?: string;
   /**
@@ -4305,15 +4308,19 @@ export function registerWorkspaceTools(
   // one change. The bytes never enter a prompt, and a file kept in the bucket
   // never passes through this server.
 
-  /** The most a file uploaded to `path` may be where it is kept, and the words a refusal names it with. */
-  const uploadLimitAt = (ctx: ToolContext, zip: boolean, inBucket: boolean): { most: number; where: string } => {
-    const storage = ctx.workspaceService.fileStorage();
-    // A `.zip` that lands as its entries is never kept itself: each entry meets its own place's limit as it lands.
-    if (zip) return { most: storage ? ZIP_UPLOAD_MAX_BYTES : MAX_UPLOAD_BYTES, where: 'a `.zip`, which is opened in memory to land its entries' };
+  /**
+   * The most an upload may be that Hexis holds whole as it lands: a file kept
+   * in the space, and a `.zip` that lands as its entries. "Largest file", and
+   * never more than is read into Hexis at once.
+   */
+  const heldWholeMost = (storage: FileStorage | null): number =>
+    storage ? Math.min(storage.maxBytes, STORED_FILE_READ_MAX_BYTES) : MAX_UPLOAD_BYTES;
+
+  /** The most a file may be where it is kept, and the words a refusal names it with. */
+  const uploadLimitAt = (storage: FileStorage | null, inBucket: boolean): { most: number; where: string } => {
     if (inBucket) return { most: storage!.maxBytes, where: 'one file kept in the object storage ("Largest file")' };
-    // In the space, a file is held whole as it lands: at most what is read into Hexis at once.
-    if (storage) return { most: Math.min(storage.maxBytes, STORED_FILE_READ_MAX_BYTES), where: 'one file kept in the space' };
-    return { most: MAX_UPLOAD_BYTES, where: 'one file on this deployment, which has no object storage' };
+    const where = storage ? 'one file kept in the space' : 'one file on this deployment, which has no object storage';
+    return { most: heldWholeMost(storage), where };
   };
 
   /** A file cannot land where a folder is. */
@@ -4336,8 +4343,11 @@ export function registerWorkspaceTools(
       throw new ToolError('`size` is the size of the file in bytes: a whole number from 1.', 400, { code: 'bad_size' });
     }
     const mode = modeOf(a);
-    // A `.zip` lands as its entries unless the caller keeps it as a file (the app does, and offers Unzip).
-    const zip = isZipPath(path) && a.unzip !== false;
+    const storage = ctx.workspaceService.fileStorage();
+    // A `.zip` lands as its entries unless the caller keeps it as a file (the app does, and offers Unzip),
+    // or it is larger than Hexis holds to open it: then it is a file like any other, and the answer says so.
+    const entriesAsked = isZipPath(path) && a.unzip !== false;
+    const zip = entriesAsked && size <= heldWholeMost(storage);
     // A `.zip` lands as its entries, in the folder that holds it: that folder is the target.
     const target = zip ? posix.dirname(path) : path;
     writePolicy.assertPathWritable(ctx.sessionId, path);
@@ -4353,7 +4363,7 @@ export function registerWorkspaceTools(
       decideWrite(mode, path, there !== null);
     }
     const bucket = zip ? null : await ctx.workspaceService.bucketPlaceAt(workspaceIdForBranch(branch), path, size);
-    const { most, where } = uploadLimitAt(ctx, zip, bucket !== null);
+    const { most, where } = uploadLimitAt(storage, bucket !== null);
     if (size > most) {
       throw new ToolError(
         `The file is ${megabytes(size)} MB, more than ${megabytes(most)} MB, the most ${where} may be. Nothing was started.`,
@@ -4362,7 +4372,18 @@ export function registerWorkspaceTools(
       );
     }
     const outward = ctx.spacePaths?.outward ?? ((p: string) => p);
-    const plan: UploadPlan = { branch, path, mode, size, unzip: zip, place: bucket ? 'bucket' : 'space', said: outward(path) };
+    const plan: UploadPlan = {
+      branch,
+      path,
+      mode,
+      size,
+      unzip: zip,
+      place: bucket ? 'bucket' : 'space',
+      said: outward(path),
+      ...(entriesAsked && !zip
+        ? { note: `This .zip is larger than ${megabytes(heldWholeMost(storage))} MB, the most Hexis unpacks: it is kept as one file and not unpacked.` }
+        : {}),
+    };
     return uploads.issue(
       ctx.user,
       plan,
@@ -4402,33 +4423,6 @@ export function registerWorkspaceTools(
   };
 
   /**
-   * Finish an upload kept in the bucket and check its first bytes against
-   * the kind its path names. Answers the one path the apply lands: the
-   * content that names the finished file (`namingContent`). Any refusal here
-   * leaves nothing in the bucket.
-   */
-  const finishedInBucket = async (ctx: ToolContext, plan: UploadPlan): Promise<{ file: StoredFile; planned: PlannedUploadPath[] }> => {
-    const storage = ctx.workspaceService.fileStorage();
-    const bucket = plan.bucket!;
-    if (!storage) throw fileStorageNotSetUp();
-    const file = await storage.finishUpload(bucket.key, bucket.uploadId, plan.size);
-    const head = await storage.bytesOf(file, CONTENT_HEAD_BYTES).catch(async (err: unknown) => {
-      await storage.discard(bucket.spaceId, file);
-      throw err;
-    });
-    if (!contentFitsName(plan.path, head)) {
-      await storage.discard(bucket.spaceId, file);
-      throw new ToolError(
-        `"${plan.said}" does not hold what its name says: its first bytes are not those of a ${posix.extname(plan.path) || 'file of that kind'}. ` +
-          'Nothing was saved, and the file was removed from the storage. Upload it under a name of its own kind.',
-        422,
-        { code: 'not_its_kind' },
-      );
-    }
-    return { file, planned: [{ path: plan.path, content: namingContent(file) }] };
-  };
-
-  /**
    * `apply_file_upload`'s handler: land what the token's upload holds at the
    * path `request_file_upload` was asked for, as ONE commit, under every rule
    * of a write.
@@ -4436,7 +4430,9 @@ export function registerWorkspaceTools(
    * Each path is put to the archive judge `unzip` uses too (the path rules,
    * the platform's rule files, the run's write policy and the deployment's
    * write hook, and, through each path's lock, the write rule and
-   * read-before-write). The link rule and the mode are asked under the lock.
+   * read-before-write), and its first bytes to the kind its name says
+   * (`contentFitsName`), wherever the file is kept. The link rule and the mode
+   * are asked under the lock.
    * A path that fails one is that path's outcome and no more, except that a
    * `.bevelignore` of the upload that will not land refuses all of it.
    *
@@ -4474,7 +4470,10 @@ export function registerWorkspaceTools(
         // From here the bucket's upload is finished or dropped: the token cannot be applied again.
         spent = true;
         await uploads.consume(token);
-        ({ file: finished, planned } = await finishedInBucket(ctx, plan));
+        const storage = ctx.workspaceService.fileStorage();
+        if (!storage) throw fileStorageNotSetUp();
+        finished = await storage.finishUpload(plan.bucket.key, plan.bucket.uploadId, plan.size);
+        planned = [{ path: plan.path, content: namingContent(finished), head: await storage.bytesOf(finished, CONTENT_HEAD_BYTES) }];
       } else {
         planned = await planUpload(upload.absolutePath!, plan);
       }
@@ -4502,6 +4501,14 @@ export function registerWorkspaceTools(
         }
         try {
           await judge.entry(item.path, 'file');
+          if (!contentFitsName(item.path, item.head ?? item.content)) {
+            throw new ToolError(
+              `"${said(item.path)}" does not hold what its name says: its first bytes are not those of a ${posix.extname(item.path)}. ` +
+                'It was not saved. Upload it under a name of its own kind.',
+              422,
+              { code: 'not_its_kind' },
+            );
+          }
           const write = { path: item.path, content: item.content };
           writes.push(write);
           entryOf.set(write, entry);
@@ -4572,6 +4579,7 @@ export function registerWorkspaceTools(
         total: outcomes.length,
         files: listed,
         ...(listed.length < outcomes.length ? { truncated: true } : {}),
+        ...(plan.note === undefined ? {} : { note: plan.note }),
       };
     } finally {
       // A file the bucket finished that no path came to name goes: an object nothing names costs room.
@@ -4603,8 +4611,9 @@ export function registerWorkspaceTools(
         'Start an upload of a file, so its bytes never pass through this conversation: a large or binary ' +
         'file, a file full of escapes, or many files as one `.zip` (landed as its entries in the folder of `path`). ' +
         'A write it would refuse is refused here. Returns `{ token, place, partBytes, parts, uploadUrl, expiresAt }`. ' +
-        'THEN: (1) `GET <uploadUrl>?from=1&count=100` lists the parts\' addresses; (2) `PUT` part n, bytes from ' +
-        '`(n-1)*partBytes`, to its address (`curl -T`), in any order, again on a failure; (3) `apply_file_upload` with ' +
+        'THEN: (1) `GET <uploadUrl>?from=1&count=20` lists the parts\' addresses, each good for 1 hour; (2) `PUT` part n, ' +
+        'bytes from `(n-1)*partBytes`, to its address (`curl -T`), in any order, again on a failure, and read the next ' +
+        'page; (3) `apply_file_upload` with ' +
         'the `token`. An upload not applied by `expiresAt` is removed.',
       inputs: {
         type: 'object',
@@ -4632,10 +4641,12 @@ export function registerWorkspaceTools(
           parts: int('How many parts the file is sent in.'),
           uploadUrl: str(
             'Where the parts\' addresses are read: `GET` it with `?from=<n>&count=<m>` (at most 1000) for `{ parts: [{ part, bytes, url }], next? }`. ' +
+              'Read a page as you get to its parts, and again when an address ran out. ' +
               'To keep the token out of a URL, `GET` this address without its last segment and send the token in an `x-upload-token` header.',
           ),
-          expiresAt: str('ISO-8601 instant after which the token and its part addresses are gone, and the upload removed.'),
+          expiresAt: str('ISO-8601 instant after which the token is gone, and the upload removed.'),
           expiresInSeconds: int('Seconds from now until `expiresAt`.'),
+          note: str('Says that a `.zip` too large to unpack is kept as one file.'),
         },
         required: ['token', 'place', 'partBytes', 'parts', 'uploadUrl', 'expiresAt', 'expiresInSeconds'],
       },
@@ -4692,6 +4703,7 @@ export function registerWorkspaceTools(
             },
           },
           truncated: { type: 'boolean', description: 'True when `files` was cut: `total` is larger than what it lists. Pass `all: true` for the rest.' },
+          note: str('The `note` of `request_file_upload`, when it gave one.'),
         },
         required: ['path', 'count', 'total', 'files'],
       },
@@ -4725,7 +4737,7 @@ export function registerWorkspaceTools(
         'Copy knowledge-base files onto your own disk without their content passing through the conversation — the ' +
         'way out, as `request_file_upload` is the way in. Give `branch` and `paths` (files or folders). Every file, ' +
         'inside a folder too, is included only if you may read AND download it. Returns ' +
-        '`{ expiresAt, expiresInSeconds, files: [{ path, bytes, sha256, downloadUrl }], folders: [{ path, bytes, ' +
+        '`{ expiresAt, expiresInSeconds, files: [{ path, bytes, sha256?, downloadUrl }], folders: [{ path, bytes, ' +
         'downloadUrl, files }], refused: [{ path, reason }] }`: a link per file and per ' +
         `folder a zip at full repository paths (\`apply_file_upload\` it at \`${kbDirName}/\` to put them back). ` +
         'Fetch with `curl -o <name> "<downloadUrl>"` (or the address without its last segment and an ' +

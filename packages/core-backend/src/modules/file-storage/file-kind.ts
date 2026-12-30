@@ -7,23 +7,24 @@
 
 /** The extensions of files that are text: kept in the space below `S3_MIN_FILE_MB`, and searchable there. */
 const TEXT_EXTENSIONS = new Set([
-  'md', 'mdx', 'markdown', 'txt', 'text', 'rst', 'adoc', 'tex', 'log',
-  'json', 'jsonl', 'ndjson', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'conf', 'env', 'properties',
-  'csv', 'tsv', 'xml', 'html', 'htm', 'css', 'scss', 'less', 'svg',
-  'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'vue', 'svelte',
-  'py', 'rb', 'go', 'rs', 'java', 'kt', 'kts', 'scala', 'swift', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs',
-  'php', 'pl', 'lua', 'r', 'sql', 'graphql', 'gql', 'proto', 'sh', 'bash', 'zsh', 'ps1', 'bat',
-  'tool', 'workflow', 'agent', 'mermaid', 'mmd', 'dot', 'gitignore', 'bevelignore', 'dockerfile',
+  'md', 'mdx', 'mdc', 'markdown', 'txt', 'text', 'rst', 'adoc', 'org', 'tex', 'bib', 'log', 'srt', 'vtt', 'ics', 'vcf', 'diff', 'patch',
+  'json', 'jsonc', 'json5', 'jsonl', 'ndjson', 'geojson', 'ipynb', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'conf', 'env', 'properties',
+  'csv', 'tsv', 'xml', 'xsd', 'xsl', 'xslt', 'html', 'htm', 'css', 'scss', 'less', 'svg',
+  'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'vue', 'svelte', 'astro',
+  'py', 'pyi', 'rb', 'go', 'rs', 'java', 'kt', 'kts', 'scala', 'swift', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs',
+  'php', 'pl', 'lua', 'r', 'dart', 'ex', 'exs', 'hs', 'clj', 'groovy', 'gradle', 'sql', 'graphql', 'gql', 'proto', 'sh', 'bash', 'zsh', 'fish', 'ps1', 'bat', 'cmd',
+  'tf', 'tfvars', 'hcl', 'lock', 'po', 'pot', 'puml', 'hbs', 'j2',
+  'tool', 'workflow', 'agent', 'mermaid', 'mmd', 'dot', 'dockerfile',
 ]);
 
-/** The extension of a path's file name, lowercase and without the dot; '' for a name without one. */
+/** The extension of a path's file name, lowercase and without the dot; '' for a name without one, such as `Dockerfile` or `.gitkeep`. */
 function extensionOf(path: string): string {
   const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
   const dot = name.lastIndexOf('.');
-  return dot < 0 ? '' : name.slice(dot + 1);
+  return dot <= 0 ? '' : name.slice(dot + 1);
 }
 
-/** Whether `path` names a text file. A name without an extension (`Dockerfile`, `LICENSE`) is text. */
+/** Whether `path` names a text file. A name without an extension (`LICENSE`, `.gitignore`) is text. */
 export function isTextPath(path: string): boolean {
   const extension = extensionOf(path);
   return extension === '' || TEXT_EXTENSIONS.has(extension);
@@ -55,9 +56,10 @@ const SIGNATURES: Record<string, Array<Array<number | null>>> = {
   psb: [ascii('8BPS')],
   pdf: [ascii('%PDF-')],
   zip: [ZIP],
-  docx: [ZIP],
-  xlsx: [ZIP],
-  pptx: [ZIP],
+  // One saved with a password is an OLE file.
+  docx: [ZIP, OLE],
+  xlsx: [ZIP, OLE],
+  pptx: [ZIP, OLE],
   odt: [ZIP],
   ods: [ZIP],
   odp: [ZIP],

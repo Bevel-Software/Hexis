@@ -223,6 +223,8 @@ describe.skipIf(!ENDPOINT)('a bucket of a server that speaks S3', () => {
       const kept = await storage.finishUpload(key, uploadId, file.byteLength);
       expect(kept).toMatchObject({ key, size: file.byteLength, sha256: null });
       expect((await storage.bytesOf(kept)).equals(file)).toBe(true);
+      // The upload is over: an address still within its hour takes nothing more.
+      expect(await sendPart(await storage.partLink(key, uploadId, file.byteLength, 3, 600), part(3))).toBe(404);
     }
   }, 120_000);
 

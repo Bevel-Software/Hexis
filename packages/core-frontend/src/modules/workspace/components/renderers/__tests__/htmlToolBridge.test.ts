@@ -373,7 +373,7 @@ describe('uploadFile: the three steps, run by the app as the viewer', () => {
     expect(answer).toMatchObject({ count: 1, files: [{ path: 'knowledge-base/Data/Campaigns/Easter/Assets.xlsx', outcome: 'created' }] });
     expect(server.steps()).toEqual([
       'request_file_upload',
-      'GET /api/agent/uploads?from=1&count=100',
+      'GET /api/agent/uploads?from=1&count=20',
       `PUT /api/agent/uploads/${TOKEN}/parts/1`,
       'apply_file_upload',
     ]);

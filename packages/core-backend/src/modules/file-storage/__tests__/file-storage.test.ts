@@ -81,6 +81,11 @@ describe('the file storage', () => {
     expect(placeFor(storage, 'Masters/cover.PSD', 1)).toBe('bucket');
     // Decided by the extension: a name without one is text.
     expect(placeFor(storage, 'Dockerfile', 10)).toBe('space');
+    // Subtitles are text, and so is a name that is only a dot and a word, as the file that keeps an empty folder.
+    for (const path of ['Film/en.srt', 'Film/en.vtt', 'Empty/.gitkeep', '.gitignore', '.editorconfig']) expect(placeFor(storage, path, 10), path).toBe('space');
+    // A space that holds less text than the limit: what it cannot hold goes to the bucket.
+    expect(placeFor(storage, 'Notes/a.md', 501, 500)).toBe('bucket');
+    expect(placeFor(storage, 'Notes/a.md', 500, 500)).toBe('space');
   });
 
   it('places everything in the space without a bucket', () => {
@@ -338,6 +343,10 @@ describe('the first bytes of a file, against its name', () => {
     expect(contentFitsName('a.png', HTML)).toBe(false);
     expect(contentFitsName('cover.psd', Buffer.from('8BPS\u0000\u0001'))).toBe(true);
     expect(contentFitsName('cover.psd', PNG_HEAD)).toBe(false);
+    // An Office file is a zip, and one saved with a password an OLE file.
+    expect(contentFitsName('plan.xlsx', Buffer.from('PK\u0003\u0004'))).toBe(true);
+    expect(contentFitsName('plan.xlsx', Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1]))).toBe(true);
+    expect(contentFitsName('plan.xlsx', HTML)).toBe(false);
   });
 
   it('takes a WebP only with its marker, whatever its RIFF size says', () => {

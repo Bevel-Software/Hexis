@@ -220,7 +220,7 @@ test('a File from the page\'s input arrives at the bucket in parts with its byte
   expect(h.received.tools[0]!.arguments).toEqual({ body: { branch: 'main', path: 'Data/Campaigns/Easter/Easter plan.xlsx', size: bytes.length } });
   expect(h.received.tools[1]!.arguments).toEqual({ body: { token: TOKEN, all: true } });
   // The part addresses read on the app's own origin, the token in the header and never in the address.
-  expect(h.received.pages).toEqual([{ url: `${APP_ORIGIN}/api/agent/uploads?from=1&count=100`, token: TOKEN }]);
+  expect(h.received.pages).toEqual([{ url: `${APP_ORIGIN}/api/agent/uploads?from=1&count=20`, token: TOKEN }]);
   expect(h.received.parts.map((p) => p.part).sort()).toEqual([1, 2]);
   expect(sha(joined(h.received))).toBe(sha(bytes));
   // A part carries no credential of the app: its address carries its own.

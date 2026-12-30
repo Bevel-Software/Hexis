@@ -92,9 +92,9 @@ const megabytes = (env: Record<string, string | undefined>, name: string, most?:
 
 /**
  * The sizes the file storage goes by, in bytes; undefined for a default.
- * `minBytes`: from what size on a file that is not text goes to the bucket
- * in a space kept in a repository (`S3_MIN_FILE_MB`). `maxBytes`: the most
- * one file may be (`S3_MAX_FILE_MB`).
+ * `minBytes`: from what size on a text file goes to the bucket
+ * (`S3_MIN_FILE_MB`; `placeFor`). `maxBytes`: the most one file may be
+ * (`S3_MAX_FILE_MB`).
  */
 export function storedFileSizesFromEnv(env: Record<string, string | undefined>): { minBytes?: number; maxBytes?: number } {
   const maxBytes = megabytes(env, 'S3_MAX_FILE_MB', STORED_FILE_MAX_SETTING_MAX_MB);
@@ -265,16 +265,22 @@ export class S3ObjectStore implements ObjectStore {
   }
 
   /**
+   * Set the bucket's rules an upload from a browser needs: `PUT`, `GET` and
+   * `HEAD` from `origin` with `ETag` readable (CORS), and the removal of an
+   * unfinished upload after one day.
+   *
    * Each rule under an id of this deployment's folder, put in place of the
    * one with that id: the bucket's other rules, of the admin or of another
    * deployment sharing the bucket, stay as they are. A service that offers
    * no lifecycle rules (versitygw) gets none: an upload nobody applies is
-   * still dropped when its token expires.
+   * still dropped when its token expires. `cancel`: once it aborts, no
+   * further request is sent.
    */
-  async setUploadRules(origin: string): Promise<void> {
+  async setUploadRules(origin: string, cancel?: AbortSignal): Promise<void> {
+    const asked = { abortSignal: cancel };
     const Bucket = this.config.bucket;
     const id = `hexis-uploads${this.config.prefix ? `-${this.config.prefix.replace(/\/+$/, '')}` : ''}`;
-    const cors = await this.client.send(new GetBucketCorsCommand({ Bucket })).then(
+    const cors = await this.client.send(new GetBucketCorsCommand({ Bucket }), asked).then(
       (got) => got.CORSRules ?? [],
       (err: unknown) => (isNoRules(err) ? [] : Promise.reject(err)),
     );
@@ -286,8 +292,8 @@ export class S3ObjectStore implements ObjectStore {
       ExposeHeaders: ['ETag'],
       MaxAgeSeconds: 3600,
     };
-    await this.client.send(new PutBucketCorsCommand({ Bucket, CORSConfiguration: { CORSRules: [...cors.filter((rule) => rule.ID !== id), corsRule] } }));
-    const lifecycle = await this.client.send(new GetBucketLifecycleConfigurationCommand({ Bucket })).then(
+    await this.client.send(new PutBucketCorsCommand({ Bucket, CORSConfiguration: { CORSRules: [...cors.filter((rule) => rule.ID !== id), corsRule] } }), asked);
+    const lifecycle = await this.client.send(new GetBucketLifecycleConfigurationCommand({ Bucket }), asked).then(
       (got) => got.Rules ?? [],
       (err: unknown) => (isNoRules(err) ? [] : isNotOffered(err) ? null : Promise.reject(err)),
     );
@@ -300,6 +306,7 @@ export class S3ObjectStore implements ObjectStore {
     };
     await this.client.send(
       new PutBucketLifecycleConfigurationCommand({ Bucket, LifecycleConfiguration: { Rules: [...lifecycle.filter((rule) => rule.ID !== id), cleanup] } }),
+      asked,
     );
   }
 

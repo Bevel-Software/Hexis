@@ -68,6 +68,7 @@ import {
   FileStorage,
   S3ObjectStore,
   followed,
+  placeFor,
   s3ConfigFromEnv,
   storedFileSizesFromEnv,
   storedFileOf,
@@ -76,7 +77,6 @@ import {
   type StoredFile,
   type StoredFileReads,
 } from '../modules/file-storage/index.js';
-import { isTextBytes } from '../shared/utf8-text.js';
 import { users } from '../modules/database/index.js';
 import type { DraftAuthor } from '../modules/workspace/draft-writer.js';
 import { ChangeRunner, DbChangeQueue, mergeTexts } from '../modules/change-queue/index.js';
@@ -1741,7 +1741,11 @@ async function buildCoreServices(
     linkBase: async () => (await fileStorageNow()?.linkBase()) ?? null,
   };
   workspaceService.readStoredFilesWith(storedFileReads);
-  workspaceService.keepUploadsWith({ storage: fileStorageNow, spaceIdAt });
+  workspaceService.keepUploadsWith({
+    storage: fileStorageNow,
+    spaceIdAt,
+    mostTextAt: (workspaceId) => (databaseSpaceIdOf(branchForWorkspaceId(workspaceId)) === null ? undefined : SPACE_FILE_MAX_BYTES),
+  });
   versionControlService.readStoredFilesWith(storedFileReads);
   /** What a save to a draft holds in the repository: the address of a file the file storage took, else the bytes. */
   const storedForDraft = async (workspaceId: string, repositoryPath: string, bytes: Buffer, before: Buffer | null, movedFrom?: string): Promise<Buffer> => {
@@ -1762,9 +1766,7 @@ async function buildCoreServices(
           if (into === null || into === from) return bytes;
           return Buffer.from(storedFileText(await fileStorage.keep(into, await fileStorage.bytesOf(moved), null, false)), 'utf-8');
         }
-        if (!fileStorage.takes(repositoryPath, bytes.byteLength)) return bytes;
-        // Text a node can keep stays text, as on the default branch.
-        if (bytes.byteLength <= SPACE_FILE_MAX_BYTES && isTextBytes(bytes)) return bytes;
+        if (placeFor(fileStorage, repositoryPath, bytes.byteLength) !== 'bucket') return bytes;
         const spaceId = spaceIdAt(workspaceId, repositoryPath);
         if (spaceId === null) return bytes;
         return Buffer.from(storedFileText(await fileStorage.keep(spaceId, bytes, storedFileOf(before), false)), 'utf-8');

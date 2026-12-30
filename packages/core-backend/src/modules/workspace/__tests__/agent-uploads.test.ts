@@ -371,6 +371,7 @@ interface Issued {
   uploadUrl: string;
   expiresAt: string;
   expiresInSeconds: number;
+  note?: string;
 }
 
 /** `request_file_upload`, answered whole: the issued upload, or the refusal's body and status. */
@@ -545,6 +546,29 @@ describe('request_file_upload', () => {
     expect((await requestUpload(without, { branch: DRAFT, path: `${KB_DIR}/a.png`, size: 200 * 1024 })).body.place).toBe('space');
   });
 
+  it('unpacks a .zip up to "Largest file", and keeps a larger one that fits the bucket as one file, saying so', async () => {
+    const MB = 1024 * 1024;
+    // "Largest file" at its default: a .zip above it fits nowhere.
+    const base = await start({ storage: withBucket(10 * MB, 100 * MB) });
+    const unpacked = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/drop.zip`, size: 100 * MB });
+    expect(unpacked.body).toMatchObject({ place: 'space', parts: 7 });
+    expect(unpacked.body.note).toBeUndefined();
+    const over = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/drop.zip`, size: 100 * MB + 1 });
+    expect(over.status).toBe(413);
+    expect(over.body.error).toContain('100 MB');
+    expect(over.body.token).toBeUndefined();
+    // "Largest file" above what Hexis holds in memory: a .zip between the two is a file of the bucket.
+    const large = await start({ storage: withBucket(10 * MB, 4096 * MB) });
+    const kept = await requestUpload(large, { branch: DRAFT, path: `${KB_DIR}/drop.zip`, size: 2048 * MB + 1 });
+    expect(kept.body).toMatchObject({ place: 'bucket', parts: 129 });
+    expect(kept.body.note).toContain('larger than 2,048 MB');
+    expect(kept.body.note).toContain('not unpacked');
+    // One the caller asked to keep as a file is what was asked: nothing to say.
+    const asked = await requestUpload(large, { branch: DRAFT, path: `${KB_DIR}/drop.zip`, size: 2048 * MB + 1, unzip: false });
+    expect(asked.body.place).toBe('bucket');
+    expect(asked.body.note).toBeUndefined();
+  });
+
   it('refuses a size above the limit of where the file is kept, naming the limit, and gives no address', async () => {
     const without = await start();
     const noStorage = await requestUpload(without, { branch: DRAFT, path: `${KB_DIR}/big.png`, size: 60 * 1024 * 1024 });
@@ -555,12 +579,6 @@ describe('request_file_upload', () => {
     const large = await requestUpload(withStorage, { branch: DRAFT, path: `${KB_DIR}/big.psd`, size: 4096 * 1024 * 1024 + 1 });
     expect(large.status).toBe(413);
     expect(large.body.error).toContain('4,096 MB');
-    const zip = await requestUpload(withStorage, { branch: DRAFT, path: `${KB_DIR}/drop.zip`, size: 2049 * 1024 * 1024 });
-    expect(zip.status).toBe(413);
-    expect(zip.body.error).toContain('2,048 MB');
-    // A .zip that lands as its entries is never kept itself: "Largest file" bounds each entry, not the archive.
-    const smallLargest = await start({ storage: withBucket(10 * 1024 * 1024, 100 * 1024 * 1024) });
-    expect((await requestUpload(smallLargest, { branch: DRAFT, path: `${KB_DIR}/drop.zip`, size: 500 * 1024 * 1024 })).status).toBe(200);
     expect(bucket!.uploads.size).toBe(0);
   });
 
@@ -706,11 +724,53 @@ describe('an upload kept in the bucket', () => {
     const html = Buffer.from('<!DOCTYPE html><html><script>alert(1)</script></html>');
     const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/Images/logo.png`, size: html.byteLength });
     await sendParts(base, issued, html);
-    const res = await call(base, 'apply_file_upload', { token: issued.token });
-    expect(res.status).toBe(422);
-    expect(await json<{ code?: string }>(res)).toMatchObject({ code: 'not_its_kind' });
+    const answer = await apply(base, { token: issued.token });
+    expect(answer).toMatchObject({ count: 0, files: [{ path: `${KB_DIR}/Images/logo.png`, outcome: 'refused', error: 'not_its_kind' }] });
     expect(bucket!.keys().flatMap((key) => bucket!.objects.get(key) ?? [])).toEqual([]);
     await expect(readFile(join(tempDir, KB_DIR, 'Images/logo.png'))).rejects.toThrow();
+  });
+
+  it('signs a part link for one hour, and never past the end of the token', async () => {
+    const secondsOf = (url: string): number => Number(/seconds=(\d+)/.exec(url)![1]);
+    const base = await start({ storage: withBucket() });
+    const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/a.png`, size: PNG.byteLength });
+    expect(issued.expiresInSeconds).toBe(12 * 60 * 60);
+    expect(secondsOf((await partsPage(base, issued)).body.parts[0]!.url)).toBe(60 * 60);
+    const ending = await start({ storage: withBucket(), ttlMs: 10 * 60 * 1000 });
+    const { body: short } = await requestUpload(ending, { branch: DRAFT, path: `${KB_DIR}/a.png`, size: PNG.byteLength });
+    const left = secondsOf((await partsPage(ending, short)).body.parts[0]!.url);
+    expect(left).toBeGreaterThan(9 * 60);
+    expect(left).toBeLessThanOrEqual(10 * 60);
+  });
+
+  it('gives a token the parts of its own upload only, lands it at the path it was asked for, and dies with the apply', async () => {
+    const base = await start({ storage: withBucket() });
+    const { body: mine } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/mine.png`, size: PNG.byteLength });
+    const { body: other } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/other.png`, size: PNG.byteLength + 1 });
+    const [mineId, otherId] = [...bucket!.uploads.keys()];
+    // The upload's id and the declared length are in each address, and neither is the caller's to choose.
+    expect((await partsPage(base, mine)).body.parts.map((p) => p.url)).toEqual([expect.stringContaining(`memory://${mineId}/1?bytes=${PNG.byteLength}&`)]);
+    expect((await partsPage(base, other)).body.parts.map((p) => p.url)).toEqual([expect.stringContaining(`memory://${otherId}/1?bytes=${PNG.byteLength + 1}&`)]);
+    await sendParts(base, mine, PNG);
+    // A path named with the token is refused: the path is the one the token was issued for.
+    expect((await call(base, 'apply_file_upload', { token: mine.token, path: `${KB_DIR}/elsewhere.png` })).status).toBe(400);
+    expect((await apply(base, { token: mine.token })).files).toEqual([{ path: `${KB_DIR}/mine.png`, outcome: 'created' }]);
+    expect(await partsPage(base, mine)).toMatchObject({ status: 404, body: { error: UPLOAD_TOKEN_REFUSAL } });
+    expect((await call(base, 'apply_file_upload', { token: mine.token })).status).toBe(404);
+    // The other upload is untouched.
+    expect((await partsPage(base, other)).status).toBe(200);
+  });
+
+  it('removes the finished file when its first bytes cannot be read, and answers the failure', async () => {
+    const base = await start({ storage: withBucket() });
+    const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/a.png`, size: PNG.byteLength });
+    await sendParts(base, issued, PNG);
+    bucket!.get = async () => {
+      throw new Error('the bucket hung up');
+    };
+    expect((await call(base, 'apply_file_upload', { token: issued.token })).status).toBe(500);
+    expect(bucket!.keys().flatMap((key) => bucket!.objects.get(key) ?? [])).toEqual([]);
+    await expect(readFile(join(tempDir, KB_DIR, 'a.png'))).rejects.toThrow();
   });
 
   it('refuses an upload a part of which never arrived as incomplete, and leaves nothing in the bucket', async () => {
@@ -777,6 +837,20 @@ describe('an upload kept in the space', () => {
     expect((await readFile(join(tempDir, KB_DIR, 'Drop/bundle.zip'))).equals(zip)).toBe(true);
     const unpacked = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Drop`, filename: 'bundle.zip', data: zip });
     expect(unpacked.files).toEqual([{ path: `${KB_DIR}/Drop/a.md`, outcome: 'created' }]);
+  });
+
+  it('checks the first bytes of a file kept in the space, and of each entry of a .zip', async () => {
+    const base = await start();
+    const html = Buffer.from('<!DOCTYPE html><html><script>alert(1)</script></html>');
+    const single = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Images`, filename: 'logo.png', data: html });
+    expect(single).toMatchObject({ count: 0, files: [{ path: `${KB_DIR}/Images/logo.png`, outcome: 'refused', error: 'not_its_kind' }] });
+    expect(single.files[0]!.message).toContain('.png');
+    const zip = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Images`, filename: 'all.zip', data: zipOf({ 'fake.png': html, 'real.png': PNG, 'page.html': html }) });
+    expect(outcomeAt(zip, `${KB_DIR}/Images/fake.png`)).toMatchObject({ outcome: 'refused', error: 'not_its_kind' });
+    expect(outcomeAt(zip, `${KB_DIR}/Images/real.png`)).toMatchObject({ outcome: 'created' });
+    expect(outcomeAt(zip, `${KB_DIR}/Images/page.html`)).toMatchObject({ outcome: 'created' });
+    expect((await readdir(join(tempDir, KB_DIR, 'Images'))).sort()).toEqual(['page.html', 'real.png']);
+    expect(await readdir(uploadsDir)).toEqual([]);
   });
 
   it('refuses an apply while a part is missing, and lands once it is sent', async () => {
@@ -1353,6 +1427,9 @@ describe('a token is good once, for one user, for a limited time', () => {
     const second = await call(base, 'apply_file_upload', { token: issued.token });
     expect(second.status).toBe(404);
     expect((await json<{ error: string }>(second)).error).toBe(UPLOAD_TOKEN_REFUSAL);
+    // Nor does it give an address or take a part any more.
+    expect((await partsPage(base, issued)).status).toBe(404);
+    expect(await putPart(base, `${issued.uploadUrl}/parts/1`, Buffer.from('b'))).toBe(404);
   });
 
   it('is spent by an apply whose commit lands and whose push needs resolution', async () => {

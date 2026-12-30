@@ -60,7 +60,7 @@ describe('uploadInParts', () => {
       ['apply_file_upload', { body: { token: TOKEN, all: true } }],
     ]);
     // The page of addresses on the app's own origin, the token in a header and never in the address.
-    expect(s.fetchImpl.mock.calls[0]![0]).toBe('/api/agent/uploads?from=1&count=100');
+    expect(s.fetchImpl.mock.calls[0]![0]).toBe('/api/agent/uploads?from=1&count=20');
     expect(new Headers(s.fetchImpl.mock.calls[0]![1]!.headers).get('x-upload-token')).toBe(TOKEN);
     expect(s.sent.sort((a, b) => a.part - b.part)).toEqual([
       { part: 1, bytes: PART },
@@ -71,23 +71,30 @@ describe('uploadInParts', () => {
     expect(progress.at(-1)).toBe(size);
   });
 
-  it('reads every page of addresses, following `next`, and sends every part once', async () => {
-    const size = PART * 250 + 1;
+  it('reads a page of addresses once the parts of the one before are sent, and sends every part once', async () => {
+    const size = PART * 50 + 1;
     const s = storage(size);
     // A Blob that only says its size: 4 GB of bytes are not needed to count the parts.
     const file = { size, slice: (start: number, end: number) => ({ size: Math.min(end, size) - start }) } as unknown as Blob;
+    const sentBeforePage: number[] = [];
+    const pages = s.fetchImpl.getMockImplementation()!;
+    s.fetchImpl.mockImplementation(async (url, init) => {
+      sentBeforePage.push(s.sent.length);
+      return pages(url, init);
+    });
     s.sendPart.mockImplementation(async (url: string, init?: RequestInit) => {
       s.sent.push({ part: Number(new URL(url).searchParams.get('partNumber')), bytes: (init!.body as Blob).size });
       return new Response(null, { status: 200 });
     });
     await uploadInParts({ branch: 'main', path: 'big.psd', file }, s.callTool, s.fetchImpl, s.sendPart);
     expect(s.fetchImpl.mock.calls.map(([url]) => url)).toEqual([
-      '/api/agent/uploads?from=1&count=100',
-      '/api/agent/uploads?from=101&count=100',
-      '/api/agent/uploads?from=201&count=100',
+      '/api/agent/uploads?from=1&count=20',
+      '/api/agent/uploads?from=21&count=20',
+      '/api/agent/uploads?from=41&count=20',
     ]);
-    expect(s.sent.map((p) => p.part).sort((a, b) => a - b)).toEqual(Array.from({ length: 251 }, (_, i) => i + 1));
-    expect(s.sent.find((p) => p.part === 251)!.bytes).toBe(1);
+    expect(sentBeforePage).toEqual([0, 20, 40]);
+    expect(s.sent.map((p) => p.part).sort((a, b) => a - b)).toEqual(Array.from({ length: 51 }, (_, i) => i + 1));
+    expect(s.sent.find((p) => p.part === 51)!.bytes).toBe(1);
   });
 
   it('gives the token up when the apply fails, or lands nothing', async () => {
@@ -109,10 +116,13 @@ describe('uploadInParts', () => {
     expect(refused.calls.at(-1)).toBe('DELETE /api/agent/uploads');
   });
 
-  it('sends a part the storage refused once more, and goes on', async () => {
-    const s = storage(10, [403]);
-    await uploadInParts({ branch: 'main', path: 'a.png', file: new Blob([new Uint8Array(10)]) }, s.callTool, s.fetchImpl, s.sendPart);
-    expect(s.sendPart).toHaveBeenCalledTimes(2);
+  it('sends a part the storage refused once more, to an address read again, and goes on', async () => {
+    const s = storage(PART + 10, [200, 403]);
+    await uploadInParts({ branch: 'main', path: 'a.png', file: new Blob([new Uint8Array(PART + 10)]) }, s.callTool, s.fetchImpl, s.sendPart);
+    expect(s.sendPart).toHaveBeenCalledTimes(3);
+    // The address of the refused part alone: the first may have run out.
+    expect(s.fetchImpl.mock.calls.map(([url]) => url)).toEqual(['/api/agent/uploads?from=1&count=20', '/api/agent/uploads?from=2&count=1']);
+    expect(s.sent.map((p) => p.part).sort()).toEqual([1, 2]);
     expect(s.calls.at(-1)).toBe('apply_file_upload');
   });
 

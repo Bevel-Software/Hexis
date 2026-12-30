@@ -105,7 +105,7 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
     const answer = ok(await p.admin.tool('request_file_download', { branch: 'main', paths: [`${KB}/${VIDEO}`, `${KB}/${small}`] }));
     expect(answer.refused).toEqual([]);
     const [video, dot] = answer.files as Array<{ path: string; bytes: number; sha256: string; downloadUrl: string }>;
-    // The file in the bucket: the bucket's link to the state the default branch has, with the file's own size and hash.
+    // The file in the bucket: the bucket's link to the state the default branch has, with the file's own size.
     const key = bucket.keys()[1]!;
     const latest = bucket.objects.get(key)!.at(-1)!.version;
     // Hexis computes no hash of a file it keeps in the bucket.
@@ -258,5 +258,36 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
     expect(await p.core.accountErasureService.eraseUser(gus.id)).toBe(true);
     expect(bucket.keys().filter((key) => key.startsWith(`${space.id}/`))).toEqual([]);
     expect(bucket.keys()).toEqual(others);
+  }, PG_TEST_TIMEOUT);
+
+  it('keeps a file in the same place alone, out of a .zip and copied, on the default branch and in a draft', async () => {
+    const before = bucket.keys().length;
+    const draft = (ok(await p.admin.tool('create_branch', { branch: 'main', name: 'admin/places' })).branch as { name: string }).name;
+    const srt = Buffer.from('1\n00:00:01,000 --> 00:00:02,000\nHello\n');
+    // Text by its bytes, and no text by its name.
+    const other = Buffer.from('plain words\n');
+    const zip = new AdmZip();
+    zip.addFile('zipped.srt', srt);
+    zip.addFile('zipped.unknown', other);
+    const inBucket = async (path: string) => ok(await p.admin.call('GET', `${main}/file/in-object-storage?${at(path)}`)).inObjectStorage;
+    for (const [branch, folder] of [['main', 'KnowledgeBase/Places'], [draft, 'KnowledgeBase/DraftPlaces']] as const) {
+      const place = (name: string) => `${KB}/${folder}/${name}`;
+      for (const [name, bytes] of [['alone.srt', srt], ['alone.unknown', other]] as const) {
+        expect((await p.admin.upload(branch, place(name), bytes)).body).toMatchObject({ count: 1 });
+      }
+      expect((await p.admin.upload(branch, place('all.zip'), zip.toBuffer(), 'overwrite', true)).body).toMatchObject({ count: 2, total: 2 });
+      for (const kind of ['srt', 'unknown']) ok(await p.admin.tool('copy_file', { branch, src: place(`alone.${kind}`), dest: place(`copied.${kind}`) }));
+      for (const [kind, bytes] of [['srt', srt], ['unknown', other]] as const) {
+        for (const how of ['alone', 'zipped', 'copied']) {
+          expect(ok(await p.admin.tool('read_file', { branch, path: place(`${how}.${kind}`) })).content, `${branch} ${how}.${kind}`).toBe(bytes.toString('utf-8'));
+        }
+      }
+    }
+    // The three files that are not text by name, on each branch, and not one of the subtitles.
+    expect(bucket.keys()).toHaveLength(before + 6);
+    for (const how of ['alone', 'zipped', 'copied']) {
+      expect(await inBucket(`KnowledgeBase/Places/${how}.srt`), how).toBe(false);
+      expect(await inBucket(`KnowledgeBase/Places/${how}.unknown`), how).toBe(true);
+    }
   }, PG_TEST_TIMEOUT);
 });

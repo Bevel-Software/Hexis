@@ -155,15 +155,14 @@ spreadsheet, a document, an image or a zip the viewer picks goes in through
 `<input type="file">` or a drop) or a `Blob` with a `name` option; `branch`
 and `destination`, the folder it lands in, are required; `mode` is `create`
 (the default), `overwrite` or `update`, with `write_file`'s meaning. The app
-does what an agent does, as the viewer: `request_file_upload`, each part sent
-to its address, `apply_file_upload`. The file lands under its own name
-with its bytes unchanged, and a zip lands as its entries. The promise resolves
-with `apply_file_upload`'s answer, `{ path, count, total, files }`,
+uploads it as the viewer. The file lands under its own name with its bytes
+unchanged, and a zip lands as its entries (one too large to unpack stays a
+file). The promise resolves with `apply_file_upload`'s answer, `{ path, count, total, files }`,
 `files` naming every path (a zip's every entry) with its outcome, and
-rejects with the refusal: a file over the deployment's upload limit (the
-message names it), a destination the viewer may not write, or, when nothing
-landed, the first path's refusal, with its code in `error.code` (`exists`
-under `create`, `missing` under `update`). A zip that one of its entries
+rejects with the refusal: a file over the deployment's upload limit (the message
+names it), bytes that are not what the name says, a destination the viewer may not
+write, or, when nothing landed, the first path's refusal, with its code in
+`error.code` (`exists` under `create`, `missing` under `update`). A zip that one of its entries
 refuses whole has no `error.code` and its message ends with
 `{"kind":"archive-refused","entry":…}`, the entry that decided it: a `.bevelignore` that cannot land.
 A refused upload writes nothing,

@@ -54,12 +54,6 @@ export interface ObjectStore {
   completeUpload(key: string, uploadId: string, parts: readonly UploadedPart[]): Promise<{ version: string | null }>;
   /** Drop the upload and every part of it. Nothing when it is gone already. */
   abortUpload(key: string, uploadId: string): Promise<void>;
-  /**
-   * Set the bucket's rules an upload from a browser needs: `PUT`, `GET` and
-   * `HEAD` from `origin` with `ETag` readable (CORS), and the removal of an
-   * unfinished upload after one day, where the service offers such a rule.
-   */
-  setUploadRules(origin: string): Promise<void>;
 }
 
 /** One part of an upload in parts, as the bucket holds it. */

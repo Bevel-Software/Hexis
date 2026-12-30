@@ -64,8 +64,6 @@ export class MemoryObjectStore implements ObjectStore {
 
   /** Every unfinished upload in parts: its key, and each part that arrived. */
   readonly uploads = new Map<string, { key: string; parts: Map<number, Buffer>; signed: Map<number, number> }>();
-  /** The rules `setUploadRules` set: the origin, for a test to read back. */
-  rulesFor: string | null = null;
 
   async startUpload(key: string): Promise<string> {
     const id = `u${++this.made}`;
@@ -105,10 +103,6 @@ export class MemoryObjectStore implements ObjectStore {
 
   async abortUpload(key: string, uploadId: string): Promise<void> {
     if (this.uploads.get(uploadId)?.key === key) this.uploads.delete(uploadId);
-  }
-
-  async setUploadRules(origin: string): Promise<void> {
-    this.rulesFor = origin;
   }
 
   /** The keys of the objects that are there, in the order they were first put. */

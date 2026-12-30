@@ -17,11 +17,10 @@ export {
   partCountOf,
   placeFor,
   storedFileGone,
-  storedFileTooLargeToRead,
   type FilePlace,
   type StoredFileReads,
 } from './file-storage.js';
-export { CONTENT_HEAD_BYTES, contentFitsName, isTextPath, isZipPath } from './file-kind.js';
+export { CONTENT_HEAD_BYTES, contentFitsName, isZipPath } from './file-kind.js';
 export type { ObjectLinkAnswer, ObjectStore, UploadedPart } from './object-store.contract.js';
 export {
   S3ObjectStore,

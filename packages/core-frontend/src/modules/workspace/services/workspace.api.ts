@@ -1,6 +1,7 @@
 import type { WorkspaceInfo, FileTreeEntry } from '@bevel-software/platform-shared';
 import { authFetch } from '../../../lib/api';
 import { spacePathOf } from '../../spaces';
+import { canonicalizeWorkspaceId } from '../../version-control';
 import { ToolCallError, callToolAsMe } from './tool-call';
 import { UploadRefusedError, uploadInParts } from './upload-client';
 
@@ -225,7 +226,8 @@ export async function uploadFile(
   file: File,
   options?: { onProgress?: (sent: number, total: number) => void },
 ): Promise<void> {
-  const branch = branchOfWorkspace(workspaceId);
+  // The id is the branch, URI-encoded.
+  const branch = canonicalizeWorkspaceId(workspaceId);
   try {
     await uploadInParts(
       {
@@ -244,15 +246,6 @@ export async function uploadFile(
   } catch (err) {
     if (err instanceof UploadRefusedError || err instanceof ToolCallError) throw new WorkspaceApiError(400, err.message, err instanceof UploadRefusedError ? err.code : undefined);
     throw err;
-  }
-}
-
-/** The branch a workspace id names: the id is the branch, URI-encoded. */
-function branchOfWorkspace(workspaceId: string): string {
-  try {
-    return decodeURIComponent(workspaceId);
-  } catch {
-    return workspaceId;
   }
 }
 

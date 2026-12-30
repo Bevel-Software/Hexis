@@ -12,11 +12,18 @@ import { accountsGone } from './gone-accounts.js';
 const log = logger('agent-uploads');
 
 /**
- * How long an issued token, and the part addresses it gives, stay usable: 12
- * hours, which covers 7 GB sent at 1.5 Mbit/s. An upload not applied by then
- * is removed, and its unfinished upload in the bucket dropped.
+ * How long an issued token stays usable: 12 hours, which covers 7 GB sent at
+ * 1.5 Mbit/s. An upload not applied by then is removed, and its unfinished
+ * upload in the bucket dropped.
  */
 export const UPLOAD_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * How long a part's link to the bucket is signed for: 1 hour, or what is left
+ * of the token. A client reads its links a page at a time as it sends, and one
+ * that ran out is read again with the token.
+ */
+export const PART_LINK_TTL_MS = 60 * 60 * 1000;
 
 /** How often the store looks for tokens that have expired. */
 const SWEEP_INTERVAL_MS = 60 * 1000;
@@ -88,6 +95,8 @@ export interface UploadPlan {
   /** `path` as the caller named it, for the answers: a space's path where the caller named one. */
   readonly said: string;
   readonly place: FilePlace;
+  /** What the answer tells the caller of a file that lands in another way than asked. */
+  readonly note?: string;
   /** For a file kept in the bucket: the space it is a file of, and the bucket's upload of it. */
   readonly bucket?: { readonly spaceId: string; readonly key: string; readonly uploadId: string };
 }
@@ -104,10 +113,11 @@ export interface IssuedUpload {
   parts: number;
   /** The address the parts' own addresses are read from, a page at a time (`?from=<n>&count=<m>`). */
   uploadUrl: string;
-  /** ISO-8601 instant after which the token and its part addresses are gone. */
+  /** ISO-8601 instant after which the token is gone, and the upload removed. */
   expiresAt: string;
   /** Seconds from now until `expiresAt`. */
   expiresInSeconds: number;
+  note?: string;
 }
 
 /** One part's address, as a page of the upload address lists it. */
@@ -286,14 +296,15 @@ export class AgentUploadStore {
       uploadUrl: this.uploadUrlFor(token),
       expiresAt: new Date(expiresAt).toISOString(),
       expiresInSeconds: Math.round(this.ttlMs / 1000),
+      ...(plan.note === undefined ? {} : { note: plan.note }),
     };
   }
 
   /**
    * The addresses of parts `from` to `from + count - 1` of the token's
    * upload. For the bucket, links the bucket answers, each bound to its part's
-   * number and length and lasting as long as the token. For the space, this
-   * server's part address. `next`: where the next page starts, absent after
+   * number and length and signed for {@link PART_LINK_TTL_MS}, never past the
+   * token's own end. For the space, this server's part address. `next`: where the next page starts, absent after
    * the last part.
    */
   async partsPage(token: string, from: number, count: number): Promise<{ parts: PartAddress[]; next?: number }> {
@@ -305,7 +316,7 @@ export class AgentUploadStore {
     }
     if (!Number.isInteger(count) || count < 1) throw new UploadTokenError('`count` is a whole number from 1.', 400);
     const last = Math.min(total, from + Math.min(PART_PAGE_MAX, count) - 1);
-    const seconds = Math.max(1, Math.floor((record.expiresAt - Date.now()) / 1000));
+    const seconds = Math.max(1, Math.floor(Math.min(PART_LINK_TTL_MS, record.expiresAt - Date.now()) / 1000));
     const storage = plan.bucket ? this.storage() : null;
     if (plan.bucket && !storage) throw new UploadTokenError('This deployment no longer has an object storage set up. Ask for a new upload.', 503);
     const parts: PartAddress[] = [];

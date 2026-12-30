@@ -33,10 +33,17 @@ export type FilePlace = 'bucket' | 'space';
  * Where a file at `path` of `size` bytes is kept. With a file storage, a
  * text file below `S3_MIN_FILE_MB` stays in the space and every other file
  * goes to the bucket. Without one, everything stays in the space, as it
- * always did. Text or not is said by the path's extension (`isTextPath`).
+ * always did. Text or not is said by the path's extension (`isTextPath`),
+ * never by the bytes, so an upload is told its place before a byte is sent and
+ * a file lands in the same place alone, out of a `.zip` or copied. Asked of
+ * every file saved as bytes; text a caller saves as text, to edit it again
+ * (`SpaceFiles.write`), stays in the space whatever its name.
+ *
+ * `mostText`: the most text the space itself can hold, for one that holds
+ * less than `S3_MIN_FILE_MB` (a space kept in the database).
  */
-export function placeFor(storage: FileStorage | null, path: string, size: number): FilePlace {
-  return storage?.takes(path, size) ? 'bucket' : 'space';
+export function placeFor(storage: FileStorage | null, path: string, size: number, mostText = Infinity): FilePlace {
+  return storage !== null && (!isTextPath(path) || size >= storage.minBytes || size > mostText) ? 'bucket' : 'space';
 }
 
 /**
@@ -49,11 +56,12 @@ export function placeFor(storage: FileStorage | null, path: string, size: number
  * from `minBytes` on (`placeFor`). A smaller text file stays in the space,
  * where it is searched.
  *
- * Where: each file has an object of its own, under the id of its space.
- * When the bucket keeps versions, a new save of the file on the default
- * branch is a new version of the same object, so the bucket holds the file's
- * versions and its own rules decide how long. A bucket that keeps none gets a
- * new object for each save, and the one it replaces is removed
+ * Where: under the id of its space, then an id of the file. An upload is
+ * always a new object. When the bucket keeps versions, a save whose bytes
+ * Hexis itself puts (`keep`) over a stored file on the default branch is a new
+ * version of that file's object, and the bucket's own rules decide how long
+ * versions stay. A bucket that keeps none gets a new object for each save,
+ * the same bytes included, and the one it replaces is removed
  * (`forget`): no object is ever written over, so what an address names is
  * what it named when it was written, or nothing.
  *
@@ -64,15 +72,11 @@ export function placeFor(storage: FileStorage | null, path: string, size: number
 export class FileStorage {
   constructor(
     private readonly store: ObjectStore,
-    private readonly minBytes: number = DEFAULT_STORED_FILE_MIN_BYTES,
+    /** A text file from this size on is kept here (`placeFor`). */
+    readonly minBytes: number = DEFAULT_STORED_FILE_MIN_BYTES,
     /** The most one file may be. */
     readonly maxBytes: number = DEFAULT_STORED_FILE_MAX_BYTES,
   ) {}
-
-  /** Whether a file at `path` of `size` bytes is kept here (`placeFor`). */
-  takes(path: string, size: number): boolean {
-    return !isTextPath(path) || size >= this.minBytes;
-  }
 
   /**
    * Keep `bytes` as a file of the space. `replaces`: the stored file that is
@@ -146,11 +150,6 @@ export class FileStorage {
   async discard(spaceId: string, file: StoredFile): Promise<void> {
     if (!this.isOf(spaceId, file)) return;
     await this.store.remove(file.key, file.version ?? undefined);
-  }
-
-  /** Set the rules a browser's upload needs on the bucket, for the app at `origin` (`ObjectStore.setUploadRules`). */
-  setUploadRules(origin: string): Promise<void> {
-    return this.store.setUploadRules(origin);
   }
 
   /**
@@ -242,7 +241,7 @@ export const storedFileGone = (): StoredFileError =>
 const megabytesOf = (bytes: number): string => Math.ceil(bytes / (1024 * 1024)).toLocaleString('en-US');
 
 /** A file larger than is read into Hexis was asked for whole. */
-export const storedFileTooLargeToRead = (size: number): StoredFileError =>
+const storedFileTooLargeToRead = (size: number): StoredFileError =>
   new StoredFileError(
     `This file is ${megabytesOf(size)} MB, more than the ${megabytesOf(STORED_FILE_READ_MAX_BYTES)} MB that are read through Hexis at once. ` +
       'Download it from the object storage itself: `request_file_download` gives a link to it.',
