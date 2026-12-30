@@ -198,13 +198,13 @@ async function call(base: string, tool: string, body: Record<string, unknown>): 
   return { status: res.status, body: await res.json() as Record<string, unknown> };
 }
 
-/** The dates aside, which are the disk's in a checkout: what every read tool answers about the draft. */
+/** The dates aside, which are the disk's in a checkout, and a failed answer's own id: what every read tool answers about the draft. */
 function withoutDates(v: unknown): unknown {
   // A listing's order is the filesystem's own on a checkout (alphabetical on
   // Windows, hash order on Linux), never a promise, so entries compare as a set.
   return JSON.parse(
     JSON.stringify(v, (k, x) => {
-      if (k === 'createdAt' || k === 'modifiedAt') return undefined;
+      if (k === 'createdAt' || k === 'modifiedAt' || k === 'requestId') return undefined;
       // A folder's size is the disk's (4096 on Linux, 0 on Windows), never the folder's content.
       if (x && typeof x === 'object' && (x as { type?: unknown }).type === 'directory' && 'size' in x) {
         return Object.fromEntries(Object.entries(x as Record<string, unknown>).filter(([key]) => key !== 'size'));

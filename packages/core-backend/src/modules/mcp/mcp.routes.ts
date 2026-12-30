@@ -1,5 +1,6 @@
 import express, { type Request, type Response, type RequestHandler } from 'express';
 import { logger } from '../../shared/logging.js';
+import { answerUnexpectedError } from '../../shared/http-errors.js';
 
 const log = logger('mcp');
 import { InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
@@ -42,8 +43,12 @@ const INTERNAL_ERROR = -32603;
  * SDK: the request id is not reliably known on a body we may never have parsed
  * as a single message.
  */
+function jsonRpcErrorBody(code: number, message: string, data?: Record<string, unknown>) {
+  return { jsonrpc: '2.0', error: { code, message, ...(data ? { data } : {}) }, id: null };
+}
+
 function jsonRpcError(res: Response, status: number, code: number, message: string): void {
-  res.status(status).json({ jsonrpc: '2.0', error: { code, message }, id: null });
+  res.status(status).json(jsonRpcErrorBody(code, message));
 }
 
 /** The header a page's calls carry: the page's knowledge-base path, URI-encoded. */
@@ -191,13 +196,9 @@ export function createMcpRoutes(
       await server.connect(transport);
       await transport.handleRequest(req, res, req.body);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unknown error';
-      log.error('POST /mcp failed:', { detail: msg });
-      if (!res.headersSent) {
-        jsonRpcError(res, 500, INTERNAL_ERROR, msg);
-      } else {
-        res.end();
-      }
+      answerUnexpectedError(res, log, err, 'Could not handle the MCP request', (message, requestId) =>
+        jsonRpcErrorBody(INTERNAL_ERROR, message, { requestId }),
+      );
     }
   });
 
@@ -245,8 +246,7 @@ export function createMcpRoutes(
       await mcpService.recordPageRefusal({ userId: req.userId!, bearer: extractBearer(req) }, body.page, body.tool, args);
       res.status(204).end();
     } catch (err) {
-      log.error('recording a page refusal failed:', { err });
-      res.status(500).json({ error: 'Failed to record the refusal' });
+      answerUnexpectedError(res, log, err, 'Failed to record the refusal');
     }
   });
 
@@ -258,8 +258,7 @@ export function createMcpRoutes(
     try {
       res.json({ bots: bots && req.userEmail ? await bots.choicesFor(req.userEmail) : [] });
     } catch (err) {
-      log.error('listing the bots to connect as failed:', { err });
-      res.status(500).json({ error: 'Failed to list the bots' });
+      answerUnexpectedError(res, log, err, 'Failed to list the bots');
     }
   });
 
@@ -291,10 +290,7 @@ export function createMcpRoutes(
         })),
       );
     } catch (err) {
-      // A failed read here is a database error, whose message names tables
-      // and SQL: logged for the operator, never sent to the browser.
-      log.error('listing external API keys failed:', { err });
-      res.status(500).json({ error: "Couldn't load external API keys." });
+      answerUnexpectedError(res, log, err, "Couldn't load external API keys.");
     }
   });
 
@@ -341,8 +337,7 @@ export function createMcpRoutes(
         res.status(400).json({ error: err.message });
         return;
       }
-      const msg = err instanceof Error ? err.message : 'Unknown error';
-      res.status(500).json({ error: msg });
+      answerUnexpectedError(res, log, err, 'Could not create the external API key');
     }
   });
 
@@ -355,8 +350,7 @@ export function createMcpRoutes(
         res.status(404).json({ error: err.message });
         return;
       }
-      const msg = err instanceof Error ? err.message : 'Unknown error';
-      res.status(500).json({ error: msg });
+      answerUnexpectedError(res, log, err, 'Could not revoke the external API key');
     }
   });
 
@@ -376,8 +370,7 @@ export function createMcpRoutes(
         res.status(409).json({ error: err.message });
         return;
       }
-      const msg = err instanceof Error ? err.message : 'Unknown error';
-      res.status(500).json({ error: msg });
+      answerUnexpectedError(res, log, err, 'Could not delete the external API key');
     }
   });
 
@@ -515,8 +508,7 @@ export function createMcpRoutes(
       if (err instanceof InvalidTokenError) {
         unauthorized('Invalid, expired, or revoked access token');
       } else {
-        log.error('local-token exchange failed:', { err });
-        res.status(500).json({ error: 'Authentication backend unavailable' });
+        answerUnexpectedError(res, log, err, 'Authentication backend unavailable');
       }
     }
   });

@@ -410,7 +410,7 @@ export function isMissingRemoteBranchFailure(message: string): boolean {
  * 403 carrying the exact message the file verbs answer, because
  * `WorkspaceService.assertWithinWorkspace` throws a bare `Error` with this
  * text and `workspace.routes.sendError` maps that text to 403. The lock
- * service raises this instead of a bare `Error`, because `toHttpError` on the
+ * service raises this instead of a bare `Error`, because `sendError` on the
  * version-control routes reads the status off the class and would otherwise call it
  * a 500. Both surfaces then answer identically for the same input. See
  * `canonicalFileIdentity`.

@@ -9,6 +9,7 @@ import type { WorkspaceService } from '../workspace/index.js';
 import type { KbContext } from '../../shared/kb-context.js';
 import type { ReleasedPlace, ReleasedPlaces } from '../spaces/index.js';
 import { discoverInSpaces } from '../plugins/index.js';
+import { forCaller } from '../../shared/http-errors.js';
 import { utcpNamespacePrefix } from '../../shared/utcp-namespace.js';
 import type { IAccessControl } from '../access/index.js';
 import type { IFsProbe } from '../../shared/fs.contract.js';
@@ -232,11 +233,12 @@ export class ToolDeleteService {
         if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 50 * (attempt + 1)));
       }
     }
-    const why = last instanceof Error ? last.message : String(last);
-    throw new ToolDeleteError(
-      `The ${tool.name} tool was deleted, but its stored credentials could not be wiped (${why}). ` +
-        'Remove them from Secrets before anything reuses the name.',
-      500,
+    throw forCaller(
+      new Error(
+        `The ${tool.name} tool was deleted, but its stored credentials could not be wiped. ` +
+          'Remove them from Secrets before anything reuses the name.',
+        { cause: last },
+      ),
     );
   }
 

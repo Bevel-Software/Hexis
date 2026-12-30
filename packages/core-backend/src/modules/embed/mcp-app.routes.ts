@@ -1,5 +1,9 @@
 import express, { type RequestHandler } from 'express';
 import type { McpAppManifest } from '@bevel-software/platform-mcp-core';
+import { answerUnexpectedError } from '../../shared/http-errors.js';
+import { logger } from '../../shared/logging.js';
+
+const log = logger('embed');
 
 /**
  * The deployment's MCP Apps over REST, for the LOCAL MCP server.
@@ -32,8 +36,7 @@ export function createMcpAppRoutes(
       res.setHeader('Cache-Control', 'no-store');
       res.json(manifest);
     } catch (err) {
-      console.error('[embed] could not build the MCP App manifest:', err);
-      res.status(500).json({ error: 'Something went wrong.' });
+      answerUnexpectedError(res, log, err, 'Could not build the MCP App manifest');
     }
   });
 

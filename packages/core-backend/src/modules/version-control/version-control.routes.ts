@@ -14,7 +14,7 @@
  * file-lock service, not via per-user clones.
  *
  * Error mapping: every version-control error class extends `VersionControlDomainError`
- * which exposes `.status` + optional `.payload`, so a single `toHttpError`
+ * which exposes `.status` + optional `.payload`, so a single `sendError`
  * covers all branches/changes/CR errors uniformly.
  */
 
@@ -40,18 +40,16 @@ import type { VersionControlEventBus } from './event-bus.js';
 import { VersionControlDomainError } from '../../shared/domain-errors.js';
 import { assertReadableOnBranch, workspaceInRepositoryOf } from './read-on-branch.js';
 import { assertValidRelativePath } from '../kb-fs/index.js';
-import { domainErrorBody } from '../../shared/http-errors.js';
+import { answerUnexpectedError, domainErrorBody, logUnexpectedError } from '../../shared/http-errors.js';
 import { canonicalFileIdentity } from '../../shared/canonical-file-identity.js';
 import '../auth/index.js'; // Express Request augmentation
 
-function toHttpError(
-  err: unknown,
-): { status: number; body: Record<string, unknown> } {
+function sendError(res: express.Response, err: unknown): void {
   if (err instanceof VersionControlDomainError) {
-    return { status: err.status, body: domainErrorBody(err) };
+    res.status(err.status).json(domainErrorBody(err));
+    return;
   }
-  log.error('unhandled error:', { err });
-  return { status: 500, body: { error: 'Internal server error' } };
+  answerUnexpectedError(res, log, err, 'Internal server error');
 }
 
 /**
@@ -116,8 +114,7 @@ export function createVersionControlRoutes(
       }
       return user;
     } catch (err) {
-      log.error('requireUser failed:', { err });
-      res.status(500).json({ error: 'Internal server error' });
+      sendError(res, err);
       return null;
     }
   }
@@ -167,8 +164,7 @@ export function createVersionControlRoutes(
         relativePath,
       );
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
       return false;
     }
     if (!allowed) {
@@ -259,8 +255,7 @@ export function createVersionControlRoutes(
       const freshFetch = isTruthyQuery(req.query.fresh);
       res.json(await versionControl.listBranches(req.params.id, { freshFetch }));
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -287,8 +282,7 @@ export function createVersionControlRoutes(
       const draft = await versionControl.draftNameFor(req.params.id, name, user);
       res.json(await versionControl.createBranch(req.params.id, draft, fromBase ?? undefined));
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -300,8 +294,7 @@ export function createVersionControlRoutes(
       await versionControl.deleteBranch(req.params.id, req.params.name, user, { onlyIfNoRemote });
       res.json({ status: 'deleted' });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -327,8 +320,7 @@ export function createVersionControlRoutes(
       await workspaceService.openForReading(branchForWorkspaceId(req.params.id));
       res.json(await versionControl.branchStatus(req.params.id));
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -342,8 +334,7 @@ export function createVersionControlRoutes(
       await versionControl.shareCurrentBranch(req.params.id, user);
       res.json({ status: 'shared' });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -353,8 +344,7 @@ export function createVersionControlRoutes(
       await versionControl.refreshRemotes(req.params.id);
       res.json({ status: 'refreshed' });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -365,8 +355,7 @@ export function createVersionControlRoutes(
       await versionControl.updateFromRemote(req.params.id);
       res.json({ status: 'updated' });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -381,8 +370,7 @@ export function createVersionControlRoutes(
       const base = await versionControl.resolveForkBase(req.params.id, branch);
       res.json({ base });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -392,8 +380,7 @@ export function createVersionControlRoutes(
       const paths = await versionControl.listPendingChangePaths(req.params.id);
       res.json({ paths });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -409,8 +396,7 @@ export function createVersionControlRoutes(
     try {
       res.json(await versionControl.commitChange(req.params.id, user, input));
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -426,8 +412,7 @@ export function createVersionControlRoutes(
     try {
       res.json({ changes: await versionControl.listChangesForFile(req.params.id, pathParam, limit) });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -452,8 +437,7 @@ export function createVersionControlRoutes(
       });
       res.json({ diff: compared.diff });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -469,8 +453,7 @@ export function createVersionControlRoutes(
       const diff = await versionControl.showFileAtChange(req.params.id, pathParam, sha);
       res.json({ diff });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -486,8 +469,7 @@ export function createVersionControlRoutes(
       const { baseline, current } = await versionControl.fileAtChange(req.params.id, pathParam, sha);
       res.json({ baseline, current });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -497,7 +479,7 @@ export function createVersionControlRoutes(
   // which is where ONE file identity is decided (`canonicalFileIdentity`), so
   // `./x//a.md` and `x/a.md` are the same lock on every verb below. Refusals
   // arrive here as `VersionControlDomainError`s carrying the status the file verbs
-  // answer for that same input, and `toHttpError` passes it through unchanged.
+  // answer for that same input, and `sendError` passes it through unchanged.
   // Nothing is canonicalised at this layer on purpose: a route-level fix would
   // leave any other caller of the service coordinating on its own identity.
   // (The status read canonicalises once for its read gate only; the lookup
@@ -514,8 +496,7 @@ export function createVersionControlRoutes(
     try {
       res.json(await versionControl.acquireLock(req.params.id, branch, targetPath, user));
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -539,8 +520,7 @@ export function createVersionControlRoutes(
       await versionControl.releaseLock(req.params.id, branch, targetPath, user);
       res.json({ queued: true });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -568,8 +548,7 @@ export function createVersionControlRoutes(
       );
       res.json({ change });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -584,8 +563,7 @@ export function createVersionControlRoutes(
     try {
       res.json(await versionControl.heartbeatLock(req.params.id, branch, targetPath, user));
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -620,8 +598,7 @@ export function createVersionControlRoutes(
       }
       res.json({ lock: await versionControl.getLock(req.params.id, branch, targetPath) });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -632,8 +609,7 @@ export function createVersionControlRoutes(
     try {
       res.json(await scopeApplyFailures(req, await versionControl.listChangeRequests({ fresh })));
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -647,8 +623,7 @@ export function createVersionControlRoutes(
     try {
       res.json(await scopeApplyFailures(req, await versionControl.listChangeRequestsAuthoredBy(user.email, { fresh }), user));
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -667,8 +642,7 @@ export function createVersionControlRoutes(
         await scopeApplyFailures(req, await versionControl.listChangeRequestsForUser(workspace.id, user.email, { fresh }), user),
       );
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -713,8 +687,7 @@ export function createVersionControlRoutes(
     try {
       res.json({ requests: await versionControl.changeRequestsUnderFolder(folder, user) });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -731,8 +704,7 @@ export function createVersionControlRoutes(
     try {
       res.json({ results: await versionControl.removeFolderFromChangeRequests(folder, user) });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -753,8 +725,7 @@ export function createVersionControlRoutes(
       const mirror = mirrorLinkOf ? await mirrorLinkOf(num) : null;
       res.json(mirror ? { ...scoped, mirror } : scoped);
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -816,8 +787,7 @@ export function createVersionControlRoutes(
       const [scoped] = await scopeApplyFailures(req, [detail]);
       res.json(scoped);
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -839,8 +809,7 @@ export function createVersionControlRoutes(
       await versionControl.deleteChangeRequest(num, user);
       res.json({ deleted: true });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -878,8 +847,7 @@ export function createVersionControlRoutes(
       const [scoped] = await scopeApplyFailures(req, [updated], user);
       res.json(scoped);
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -905,8 +873,7 @@ export function createVersionControlRoutes(
     try {
       res.json(await versionControl.revertChangeRequestFile(num, user, body.path));
     } catch (err) {
-      const { status, body: errBody } = toHttpError(err);
-      res.status(status).json(errBody);
+      sendError(res, err);
     }
   });
 
@@ -934,8 +901,7 @@ export function createVersionControlRoutes(
         }),
       );
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -961,8 +927,7 @@ export function createVersionControlRoutes(
       const workspace = await workspaceService.openForReading(cr.branch);
       res.json(await versionControl.updateFromTarget(workspace.id, user, num));
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -1019,8 +984,7 @@ export function createVersionControlRoutes(
       const content = await versionControl.fileAtForkPoint(workspace.id, cr.base, forkSha, repoPath);
       res.json({ content, forkSha });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -1067,8 +1031,7 @@ export function createVersionControlRoutes(
       );
       res.json({ approvals });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -1112,8 +1075,7 @@ export function createVersionControlRoutes(
       );
       res.json({ approvals });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -1150,8 +1112,7 @@ export function createVersionControlRoutes(
       );
       res.json(result);
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -1253,20 +1214,18 @@ export function createVersionControlRoutes(
         }
         // Success path: `versionControl.mergeChangeRequest` emits `change-request-merged`.
       } catch (err) {
-        const { status, body: errBody } = toHttpError(err);
-        log.error(`async merge of change request #${num} failed:`, { err });
+        // The 202 is out: a refusal's reason is reported below, and any other
+        // failure is reported in the words `sendError` would answer it with.
+        logUnexpectedError(res, log, err, 'Applying a change request failed');
+        const refusal = err instanceof VersionControlDomainError ? err : null;
         // A refusal of the CALLER (not allowed, nothing to act on) says nothing
         // about the request itself — it goes to the clicker alone.
-        const aboutTheCaller = status === 401 || status === 403 || status === 404;
+        const aboutTheCaller = refusal !== null && [401, 403, 404].includes(refusal.status);
         // The gate's refusal carries the reasons it still waits on; an approval
         // can answer it. Anything else (a push, an internal
         // error) an approval does not touch.
-        const gateRefusal = Array.isArray(errBody.mergeBlockedReasons);
-        await reportFailure(
-          typeof errBody.error === 'string' ? errBody.error : 'Merge failed',
-          gateRefusal ? 'gate' : 'error',
-          !aboutTheCaller,
-        );
+        const gateRefusal = Array.isArray(refusal?.payload?.mergeBlockedReasons);
+        await reportFailure(refusal?.message ?? 'Internal server error', gateRefusal ? 'gate' : 'error', !aboutTheCaller);
       } finally {
         versionControl.endApplyAttempt(num, attempt);
       }

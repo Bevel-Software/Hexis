@@ -9,7 +9,7 @@ import express from 'express';
 import { testKbContext } from '../../../../__tests__/kb-context.js';
 import { toolHandlerFactory } from '../../../../__tests__/tool-handler.js';
 import { WorkspaceIdMutex, checkoutUnderRoot, leftoverIndexLockRemover } from '../../../kb-fs/index.js';
-import type { ToolContext } from '../../../tool-helpers/index.js';
+import { hasHttpStatus, type ToolContext } from '../../../tool-helpers/index.js';
 import { GitService } from '../git.service.js';
 import { NodeGitRunner } from '../node-git-runner.js';
 import { gitOut, runGit, stubVersionControlHooks, stubWorkspaceService } from './git-test-helpers.js';
@@ -378,6 +378,7 @@ describe('when git still finds a lock file', () => {
     );
 
     expect(err).not.toBeNull();
+    expect(hasHttpStatus(err)).toBe(false);
     for (const text of [err!.message, err!.stderr ?? '']) {
       expect(text).not.toContain(root);
       expect(text).not.toContain('index.lock');
@@ -399,8 +400,8 @@ describe('when git still finds a lock file', () => {
     expect(err?.message).not.toMatch(/may be tried again/);
   });
 
-  // No status of its own is promised: the refusal is git's failure, answered as every git failure is (500),
-  // with the cleaned words, which an agent reads.
+  // It is a failure of ours with words of its own, not a refusal: it carries no status, so whoever catches it on
+  // the way does not read one, and it is a 500 with the cleaned words in place of the surface's fixed sentence.
   it('an agent whose write meets it is answered 500 with the cleaned words', async () => {
     const { workspaceDir, repo } = await cloneCheckout('main');
     await fs.mkdir(await indexLockOf(repo)); // a file that stays: unlink refuses a folder

@@ -10,7 +10,7 @@ import {
   VersionControlDomainError,
 } from '../../shared/domain-errors.js';
 import { branchHandlingFor, type BranchHandling } from './tool-def.js';
-import { domainErrorBody } from '../../shared/http-errors.js';
+import { answerUnexpectedError, domainErrorBody } from '../../shared/http-errors.js';
 import { gitBranchOf, withPlainBranchNames } from '../../shared/workspace-id.js';
 import type { ResolveToolContext } from './tool-context.js';
 import { argumentsRefusal } from './route-argument-check.js';
@@ -484,13 +484,7 @@ export function createToolHandlerFactory(
       } catch (err) {
         // A handler can throw after streaming has begun (headers committed); in
         // that case we can only end the stream, not rewrite the status.
-        if (res.headersSent) {
-          if (hasHttpStatus(err)) log.error('handler failed post-stream:', { detail: err.message });
-          else log.error('handler failed post-stream:', { err });
-          res.end();
-          return;
-        }
-        if (hasHttpStatus(err)) {
+        if (hasHttpStatus(err) && !res.headersSent) {
           // Structured details ride beside `error`, never over it. A domain
           // refusal brings its own payload exactly as it does on the HTTP
           // routes — most subclasses carry a `kind` and whatever that kind
@@ -508,9 +502,12 @@ export function createToolHandlerFactory(
           res.status(err.status).json(outwardBranches({ ...details, error: withPlainBranchNames(err.message) }));
           return;
         }
-        const msg = err instanceof Error ? err.message : 'Unknown error';
-        log.error('handler failed:', { detail: msg });
-        res.status(500).json({ error: withPlainBranchNames(msg) });
+        // Anything else is ours, not the caller's. The same sentence from
+        // every tool, so two tools that meet the same failure answer it alike.
+        answerUnexpectedError(res, log, err, 'Could not run the tool', (sentence, requestId) => ({
+          error: withPlainBranchNames(sentence),
+          requestId,
+        }));
       }
     };
   };

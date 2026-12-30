@@ -3,10 +3,12 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import type { IVersionControlService } from '@bevel-software/platform-shared';
-import type { IAccessControl } from '../../access/access-control.interface.js';
-import type { AuthService } from '../../auth/auth.service.js';
+import type { IAccessControl } from '../../access/index.js';
+import type { AuthService } from '../../auth/index.js';
 import type { IDiffService } from '../diff.interface.js';
 import { createDiffRoutes } from '../diff.routes.js';
+import { capturingLogger } from '../../../__tests__/capturing-logger.js';
+import { setLogger } from '../../../shared/logging.js';
 
 const USER = { id: 'u1', email: 'alice@example.com', name: 'Alice' };
 const WS = 'target-company-state';
@@ -62,6 +64,22 @@ describe('diff/review read gates', () => {
   let h: Harness | null = null;
   afterEach(async () => { if (h) await close(h.server); h = null; });
   const get = (p: string) => fetch(`${h!.baseUrl}/api/workspace/${WS}${p}`);
+
+  it('answers a failure of ours with a fixed sentence and an id, never the error', async () => {
+    const { logger, lines } = capturingLogger();
+    const restore = setLogger(logger);
+    try {
+      h = await makeHarness({ fileDiff: async () => Promise.reject(new Error('Failed query: select 1\nparams: jane.doe@example.com')) });
+      const res = await get(`/review/file?path=${encodeURIComponent(`${KB}/Open/a.md`)}`);
+      expect(res.status).toBe(500);
+      const body = (await res.json()) as { requestId: string };
+      expect(body).toEqual({ error: 'Could not review the changes', requestId: expect.any(String) });
+      expect(lines).toMatchObject([{ message: 'Could not review the changes', fields: { requestId: body.requestId } }]);
+      expect(JSON.stringify(lines)).not.toMatch(/Failed query|select|jane\.doe/);
+    } finally {
+      setLogger(restore);
+    }
+  });
 
   it('GET /review drops changes to unreadable nodes', async () => {
     h = await makeHarness({

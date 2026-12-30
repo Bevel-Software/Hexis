@@ -7,17 +7,19 @@ import express from 'express';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import type { FileTreeEntry, IVersionControlService } from '@bevel-software/platform-shared';
-import { NodeFs } from '../../kb-fs/node-fs.js';
-import type { IAccessControl } from '../../access/access-control.interface.js';
-import type { VersionControlEventBus } from '../../version-control/event-bus.js';
-import type { AuthService } from '../../auth/auth.service.js';
-import type { IAdminAccessService } from '../../admin/admin.interface.js';
-import type { ICreatorAccess } from '../../access-model/creator.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
+import type { IAccessControl } from '../../access/index.js';
+import type { VersionControlEventBus } from '../../version-control/index.js';
+import type { AuthService } from '../../auth/index.js';
+import type { IAdminAccessService } from '../../admin/index.js';
+import type { ICreatorAccess } from '../../access-model/index.js';
 import { createWorkspaceRoutes } from '../workspace.routes.js';
 import { WorkspaceService } from '../workspace.service.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { primaryBranch } from '../../../__tests__/branch-refs.js';
 import { newWorkspaceService } from '../../../__tests__/workspace-service.js';
+import { capturingLogger } from '../../../__tests__/capturing-logger.js';
+import { setLogger } from '../../../shared/logging.js';
 
 /**
  * A folder exists until someone deletes it, and its placeholder is never shown
@@ -57,7 +59,7 @@ async function makeHarness(): Promise<Harness> {
   const workspaceDir = path.join(root, workspaceId);
   // The inner `.git` lets the service accept the workspace without cloning.
   await fs.mkdir(path.join(workspaceDir, KB, '.git'), { recursive: true });
-  const workspaceService = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB, branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } }), new NodeFs());
+  const workspaceService = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB, branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } }), realDisk());
   await workspaceService.getWorkspacePath(workspaceId);
 
   const releaseLock = vi.fn<(...args: unknown[]) => Promise<never>>(async () => undefined as never);
@@ -90,7 +92,7 @@ async function makeHarness(): Promise<Harness> {
       testKbContext({ kbDirName: KB, branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } }),
       stubCreatorAccess,
       { isAdmin: async () => false } as unknown as IAdminAccessService,
-      new NodeFs(),
+      realDisk(),
     ),
   );
   const server = await new Promise<Server>((resolve) => {
@@ -314,12 +316,25 @@ describe('workspace routes — folders never vanish', () => {
       if (args[2] === `${KB}/kept/.gitkeep`) throw new Error('lock store down');
       return { acquired: true, lock: {} as never };
     });
+    const { logger, lines } = capturingLogger();
+    const restore = setLogger(logger);
 
-    const res = await call('DELETE', `/file?path=${encodeURIComponent(`${KB}/kept/only.md`)}`);
+    let res: Response;
+    try {
+      res = await call('DELETE', `/file?path=${encodeURIComponent(`${KB}/kept/only.md`)}`);
+    } finally {
+      setLogger(restore);
+    }
     expect(res.status).toBe(500);
-    expect(((await res.json()) as { error: string }).error).toBe(
-      `"${KB}/kept/only.md" was removed, but its folder "${KB}/kept" could not be kept: lock store down`,
-    );
+    const text = await res.text();
+    const answer = JSON.parse(text) as { error: string; requestId: string };
+    expect(answer.error).toBe(`"${KB}/kept/only.md" was removed, but its folder "${KB}/kept" could not be kept.`);
+    expect(text).not.toContain('lock store down');
+    // One line, found by the answer's id: the reason's class as the cause, and neither its words nor the path.
+    expect(lines).toMatchObject([
+      { level: 'error', message: 'Could not delete the file', fields: { requestId: answer.requestId, failure: { cause: { error: 'Error' } } } },
+    ]);
+    expect(JSON.stringify(lines)).not.toMatch(/lock store down|only\.md/);
     expect(await exists(path.join(h.kbDir, 'kept/only.md'))).toBe(false);
   });
 });
@@ -336,7 +351,7 @@ describe('WorkspaceService.writeFolderPlaceholder', () => {
     const workspaceId = workspaceIdForBranch(primaryBranch('main'));
     const kbDir = path.join(root, workspaceId, KB);
     await fs.mkdir(path.join(kbDir, '.git'), { recursive: true });
-    return { svc: newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB, branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } }), new NodeFs()), workspaceId, kbDir };
+    return { svc: newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB, branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } }), realDisk()), workspaceId, kbDir };
   }
 
   it('writes into an empty folder, and leaves a full or a vanished one alone', async () => {
@@ -379,7 +394,7 @@ describe('WorkspaceService.withFolderTurn', () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'folder-turn-'));
     const workspaceId = workspaceIdForBranch(primaryBranch('main'));
     await fs.mkdir(path.join(root, workspaceId, KB, '.git'), { recursive: true });
-    const svc = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB, branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } }), new NodeFs());
+    const svc = newWorkspaceService(root, 'https://example.invalid/kb.git', testKbContext({ kbDirName: KB, branchModel: { defaultBranch: 'main', protectedBranches: ['main'] } }), realDisk());
 
     const events: string[] = [];
     let open!: () => void;

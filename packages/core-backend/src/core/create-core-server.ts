@@ -3,6 +3,7 @@ import cors from 'cors';
 import path from 'node:path';
 import { createHmac } from 'node:crypto';
 import type { Router, RequestHandler } from 'express';
+import { uncaughtErrorHandler } from '../shared/http-errors.js';
 import { logger } from '../shared/logging.js';
 import { createAuthRoutes } from '../modules/auth/auth.routes.js';
 import { authCookieSecure } from '../modules/auth/auth.middleware.js';
@@ -1159,5 +1160,7 @@ export async function createCoreServer(
     });
   }
 
+  // After everything else, an overlay's routes included.
+  app.use(uncaughtErrorHandler(logger('server')));
   return app;
 }

@@ -77,6 +77,7 @@ async function harness(opts: { email?: string | null; hidden?: string[] } = {}) 
         update: async (id, request) => {
           const found = table.find((s) => s.id === id);
           if (!found) return null;
+          if (request.name === 'Stuck') throw new SpaceRefusedError('The space stays as it was. (Failed query: insert into "spaces")', 502, 'space-source-change-failed');
           updated.push({ id, request });
           return { ...found, name: request.name ?? found.name };
         },
@@ -210,6 +211,12 @@ describe('making, changing and removing a space', () => {
     const res = await call('POST', '', { app: 'knowledge', name: 'Nodes' });
     expect(res.status).toBe(400);
     expect(res.body).toMatchObject({ error: '"Nodes" cannot be the name of a space.', kind: 'space-name-invalid' });
+  });
+
+  it('answers a change that failed with its status, and none of the failure\'s own words', async () => {
+    const { call } = await harness();
+    const res = await call('PATCH', '/space-1', { name: 'Stuck' });
+    expect(res).toEqual({ status: 502, body: { error: 'Internal error.', requestId: expect.any(String) } });
   });
 
   it('changes a space, and turns change-request mirroring off with null', async () => {

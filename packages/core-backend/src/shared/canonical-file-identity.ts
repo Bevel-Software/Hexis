@@ -68,7 +68,7 @@ export function canonicalFileIdentity(targetPath: string): string {
   // A JSON body can hold anything and the lock routes' own guard only tests
   // falsiness, so a truthy non-string (`{"path": 123}`) arrives here. The
   // canonicaliser calls `.startsWith` on it and throws a bare `TypeError`,
-  // which `toHttpError` can only read as a 500 — for what is a client
+  // which `sendError` can only read as a 500 — for what is a client
   // mistake. `PUT /file` answers 400 for that same body (its `requestPath`
   // type-guards before canonicalising), and this surface answers what that one
   // answers. The message is the validator's own for a non-string, so the two

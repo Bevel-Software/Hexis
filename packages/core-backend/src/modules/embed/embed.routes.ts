@@ -8,7 +8,11 @@ import {
 } from './embed.errors.js';
 import { EmbedRefParseError } from './embed-link.js';
 import { rawExtensionOf, rawMimeFor } from '../workspace/index.js';
+import { answerUnexpectedError } from '../../shared/http-errors.js';
+import { logger } from '../../shared/logging.js';
 import '../auth/index.js'; // Express Request augmentation
+
+const log = logger('embed');
 
 /**
  * What `/api/embed/raw` answers as `Content-Type`, by extension — the types a
@@ -358,6 +362,9 @@ function messageFor(err: unknown): string {
 
 function sendJsonError(res: express.Response, err: unknown): void {
   const status = statusFor(err);
-  if (status === 500) console.error('[embed] unexpected error:', err);
+  if (status === 500) {
+    answerUnexpectedError(res, log, err, 'Something went wrong.');
+    return;
+  }
   res.status(status).json({ error: messageFor(err) });
 }

@@ -75,6 +75,7 @@ import {
 } from '@bevel-software/platform-shared';
 import type { KbContext } from '../../shared/kb-context.js';
 import { removeEmptyDirs } from './empty-dirs.js';
+import { folderNotKept } from './folder-not-kept.js';
 import {
   compareSearchPaths,
   PATTERN_DIALECT,
@@ -268,13 +269,7 @@ async function keepFolderOf(
       await fs.writeFile(folderPlaceholderPath(dir), '');
     });
   } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
-    log.error(`could not keep the folder ${printable(dir)} after removing ${printable(removedPath)}: ${printable(reason)}`);
-    const message = `"${removedPath}" was removed, but its folder "${dir}" could not be kept: ${reason}`;
-    // The original error keeps its status (a lock held elsewhere stays a 409).
-    if (!(err instanceof Error)) throw new ToolError(message, 500);
-    err.message = message;
-    throw err;
+    throw folderNotKept(err, removedPath, dir);
   }
 }
 

@@ -13,6 +13,7 @@ import {
 import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { PRIMARY_REPOSITORY_KEY } from '../../../shared/workspace-id.js';
 import { repositoryKeyOfDir } from '../../../shared/repository-dirs.js';
+import { forCaller } from '../../../shared/http-errors.js';
 import { logger } from '../../../shared/logging.js';
 import { credentialHelperValue, sharedCheckoutFlock } from '../../kb-fs/index.js';
 
@@ -494,7 +495,7 @@ export class NodeGitRunner implements IGitRunner {
         const busy =
           `git ${subcommand} failed: another git operation was using this working copy, ` +
           'so the change could not be made. It may be tried again.';
-        throw new GitRunError(busy, { exitCode, stderr: busy });
+        throw forCaller(new GitRunError(busy, { exitCode, stderr: busy }));
       }
       throw new GitRunError(`git ${subcommand} failed: ${scrub(message)}`, {
         exitCode,

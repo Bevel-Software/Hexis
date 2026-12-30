@@ -5,7 +5,7 @@ import { printable } from '../../shared/printable.js';
 
 const log = logger('accounts');
 import type { AuthUser } from '@bevel-software/platform-shared';
-import type { AuthService } from './auth.service.js';
+import { PasswordRefusedError, type AuthService } from './auth.service.js';
 import type { IAccountHooks } from './account-hooks.js';
 import { AccountAdmissionRefusedError, AccountChangeRefusedError } from './account-admission.js';
 import { erasedAccountId, type IAccountErasureService } from './account-erasure.service.js';
@@ -78,12 +78,12 @@ export function createAccountRoutes(
   // refusal was because the account is switched off.
   router.post('/admin/accounts', requireAdmin, async (req, res) => {
     const { email, name, password, keepExistingPassword } = req.body as {
-      email?: string;
+      email?: unknown;
       name?: string;
       password?: unknown;
       keepExistingPassword?: unknown;
     };
-    if (!email) {
+    if (!email || typeof email !== 'string') {
       res.status(400).json({ error: 'email is required' });
       return;
     }
@@ -156,16 +156,19 @@ export function createAccountRoutes(
       const user = await authService.createAccount(email, name, password);
       res.status(201).json(user);
     } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Unknown error';
       // The deployment has no place for the account (a seat limit, say): the
       // port's own words, as a refusal rather than a malformed request.
       // `kind` tells it apart from `requireAdmin`'s 403, which a caller must
       // not read as "no seat left".
       if (error instanceof AccountAdmissionRefusedError) {
-        res.status(403).json({ error: msg, kind: 'admission' });
+        res.status(403).json({ error: error.message, kind: 'admission' });
         return;
       }
-      res.status(400).json({ error: msg });
+      if (error instanceof AccountChangeRefusedError || error instanceof PasswordRefusedError) {
+        res.status(error.status).json({ error: error.message });
+        return;
+      }
+      sendError(res, error, 'accounts');
     }
   });
 
