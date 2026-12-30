@@ -16,7 +16,7 @@ import { ToolDescriptionNotes } from '../../workspace/agent-access.gate.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
 import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
-import { NodeFs } from '../../kb-fs/node-fs.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import type { WorkspaceService } from '../workspace.service.js';
 
@@ -81,7 +81,7 @@ beforeAll(async () => {
     await writeFile(abs, text);
   }
   const workspaceService = { getWorkspacePath: async () => root, readPlaceOf: async () => ({ repoDir: `${root}/knowledge-base`, gitDir: `${root}/knowledge-base`, store: null }), ensureRemotesFetched: async () => undefined } as unknown as WorkspaceService;
-  service = new AccessControlService(workspaceService, KB, new NodeFs());
+  service = new AccessControlService(workspaceService, KB, realDisk());
   const fs = new HugeFiles({ basePath: root, contained: true });
 
   const resolve = async (auth: ToolAuth, signal: AbortSignal, sessionId?: string): Promise<ToolContext> => ({
