@@ -12,22 +12,35 @@ export type DownloadOutcome = { ok: true } | { ok: false; status: number; body: 
  * the browser has actually begun the navigation the click started — the
  * download silently never happens on the affected engines.
  *
+ * A file the object storage keeps is answered with a redirect to the storage's
+ * own signed link. The browser then downloads it from there itself, by the
+ * same address (its session cookie carries the user): no size of file is held
+ * in the page.
+ *
  * On a non-OK response the outcome carries the status and (best-effort) body
  * so each caller keeps its own error copy; nothing is downloaded.
  */
 export async function downloadViaBlob(url: string, fileName: string): Promise<DownloadOutcome> {
-  const res = await authFetch(url);
+  const res = await authFetch(url, { redirect: 'manual' });
+  if (res.type === 'opaqueredirect') {
+    clickDownload(url, fileName);
+    return { ok: true };
+  }
   if (!res.ok) {
     return { ok: false, status: res.status, body: await res.text().catch(() => '') };
   }
   const blob = await res.blob();
   const blobUrl = URL.createObjectURL(blob);
+  clickDownload(blobUrl, fileName);
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 0);
+  return { ok: true };
+}
+
+function clickDownload(href: string, fileName: string): void {
   const a = document.createElement('a');
-  a.href = blobUrl;
+  a.href = href;
   a.download = fileName;
   document.body.appendChild(a);
   a.click();
   a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 0);
-  return { ok: true };
 }

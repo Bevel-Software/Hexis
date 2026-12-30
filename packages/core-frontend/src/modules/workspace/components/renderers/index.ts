@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react';
+import type { NotShown } from '../../services/workspace.api';
 import type { FileRendererProps } from './types';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { TextRenderer } from './TextRenderer';
@@ -279,11 +280,17 @@ export function isViewOnlyFile(filePath: string): boolean {
  * of the page-in-chat is that it renders with the app's renderer for the
  * type, a registered one included, so a second spelling here would be a
  * second answer and the embed would be the one that lagged.
+ *
+ * `notShown`: why the open tab holds no text of the file (`OpenTab.notShown`).
+ * One that is not text still has the viewer that reads its own bytes; without
+ * one, and for one too large to show at all, it is a note and the download.
  */
 export function pickFileRenderer(
   filePath: string,
   overrides: readonly { extensions: string[]; Component: ComponentType<FileRendererProps> }[] = [],
+  notShown?: NotShown['reason'],
 ): ComponentType<FileRendererProps> {
+  if (notShown === 'too-large') return LegacyOfficeRenderer;
   // The access rules file is plain text on every surface, whatever a
   // deployment registered for `.md`: rules rendered as a page could hide or
   // misstate what they grant.
@@ -291,5 +298,6 @@ export function pickFileRenderer(
   if (name === ACCESS_RULES_FILE) return TextRenderer;
   const ext = filePath.slice(filePath.lastIndexOf('.')).toLowerCase();
   const override = overrides.find((r) => r.extensions.includes(ext));
-  return override?.Component ?? getFileRenderer(filePath);
+  const noViewer = notShown ? LegacyOfficeRenderer : fallbackRenderer;
+  return override?.Component ?? mappedRenderer(filePath) ?? noViewer;
 }

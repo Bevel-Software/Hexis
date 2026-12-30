@@ -5,6 +5,7 @@ import { render, screen, waitFor, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route, useLocation, useNavigationType } from 'react-router-dom';
 import { useContext, useEffect, useState } from 'react';
+import type { NotShown } from '../../services/workspace.api';
 import { PAGE_HEADER_TESTID } from '../../../../shared/theme/header';
 import type {
   BranchInfo,
@@ -254,6 +255,7 @@ function ViewerHarness({
   onSaveFile,
   routeSearch,
   renderers,
+  notShown,
   spacesState,
   addressSpaces,
 }: {
@@ -299,6 +301,8 @@ function ViewerHarness({
   onSaveFile?: (relativePath: string, content: string) => void;
   /** The query the entry opens with, e.g. `?fullscreen=1`. */
   routeSearch?: string;
+  /** Why the open tab holds no text of its file. */
+  notShown?: NotShown;
   /** Renderers a deployment registers, as the enterprise overlay's `.html` one. */
   renderers?: FileRendererDef[];
   /** The spaces as the provider says them; with none given, no provider (the list not known). */
@@ -331,6 +335,7 @@ function ViewerHarness({
         savedContent: effectiveSaved,
         isDirty: false,
         pendingFileContent,
+        notShown,
       }
     : null;
   const workspace: WorkspaceContextValue = {
@@ -724,6 +729,15 @@ describe('FileViewer', () => {
   // View-only routes (legacy Office, ODF) render a no-preview note — there is
   // no editing surface behind an Edit click, so neither Edit nor Propose may
   // be offered, even on a draft branch where editing is otherwise free.
+  it('shows a file the object storage keeps, of a kind no viewer shows, as its download: no text and no Edit', async () => {
+    render(<ViewerHarness filePath="knowledge-base/Knowledge/master.psd" initialContent="" notShown={{ reason: 'not-text', state: 'k@' }} />);
+    expect(await screen.findByText(/can't be shown here/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download' })).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Propose changes' })).not.toBeInTheDocument();
+  });
+
   it('offers no Edit or Propose on a legacy .doc — the no-preview note has no editing surface', async () => {
     render(<ViewerHarness initialContent="" filePath="knowledge-base/old/memo.doc" />);
     expect(await screen.findByText(/legacy Word format/)).toBeInTheDocument();

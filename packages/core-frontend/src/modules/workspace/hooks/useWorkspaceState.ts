@@ -59,6 +59,27 @@ const UNSAVED_TAB_WARNING = (filename: string) =>
 const UNSAVED_TABS_BULK_WARNING = (filenames: string[]) =>
   `You have unsaved changes in:\n  - ${filenames.join('\n  - ')}\nClose anyway?`;
 
+/** What a tab holds of its file on disk. */
+type FileRead = Pick<OpenTab, 'content' | 'savedContent' | 'notShown'>;
+
+/**
+ * Read a file for its tab. One with no text to show is there all the same: it
+ * opens, and the file page offers its viewer or its download.
+ */
+async function readForTab(workspaceId: string, path: string): Promise<FileRead> {
+  try {
+    const content = await readFile(workspaceId, path);
+    return { content, savedContent: content, notShown: undefined };
+  } catch (err) {
+    if (err instanceof WorkspaceApiError && err.notShown) return { content: '', savedContent: '', notShown: err.notShown };
+    throw err;
+  }
+}
+
+/** Whether the tab already holds what was read, with nothing typed over it. */
+const holds = (tab: OpenTab, read: FileRead): boolean =>
+  tab.content === read.content && tab.savedContent === read.content && tab.notShown?.reason === read.notShown?.reason && tab.notShown?.state === read.notShown?.state;
+
 function basename(path: string): string {
   const i = path.lastIndexOf('/');
   return i >= 0 ? path.slice(i + 1) : path;
@@ -470,10 +491,10 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       // 403 — is about the branch that was left, so it must neither overwrite
       // that tab nor close it.
       const readFrom = workspaceId;
-      readFile(readFrom, path).then((content) => {
+      readForTab(readFrom, path).then((read) => {
         if (workspaceIdRef.current !== readFrom) return;
         setOpenTabs((prev) => prev.map((t) => (
-          t.path === path ? { ...t, content, savedContent: content } : t
+          t.path === path ? { ...t, ...read } : t
         )));
       }).catch((err) => {
         if (workspaceIdRef.current !== readFrom) return;
@@ -507,7 +528,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     }
     const requestId = ++addRequestIdRef.current;
     try {
-      const content = await readFile(workspaceId, relativePath);
+      const read = await readForTab(workspaceId, relativePath);
       // A read that outlived its workspace belongs to another branch's tab
       // strip; drop it rather than splicing those bytes into this one.
       if (workspaceIdRef.current !== workspaceId) {
@@ -525,8 +546,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       }
       const newTab: OpenTab = {
         path: relativePath,
-        content,
-        savedContent: content,
+        ...read,
         isDirty: false,
         pendingFileContent: null,
       };
@@ -653,7 +673,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     // retry loop — but reported separately so a denied DEEPLINK can surface an
     // access message instead of "file not found". Other errors throw so the
     // caller can show "file-load-failed".
-    const results = await Promise.allSettled(uniqPaths.map((p) => readFile(workspaceId, p)));
+    const results = await Promise.allSettled(uniqPaths.map((p) => readForTab(workspaceId, p)));
     // The strip is no longer this hydration's to write: the workspace moved to
     // another branch, or a newer restore started while these reads were in
     // flight. Report what we read so the caller can still classify its
@@ -674,8 +694,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       if (res.status === 'fulfilled') {
         survivors.push({
           path,
-          content: res.value,
-          savedContent: res.value,
+          ...res.value,
           isDirty: false,
           pendingFileContent: null,
         });
@@ -1417,7 +1436,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
     // to a new-branch tab would silently corrupt the buffer.
     const expectedWorkspaceId = workspaceId;
     try {
-      const fresh = await readFile(expectedWorkspaceId, relativePath);
+      const fresh = await readForTab(expectedWorkspaceId, relativePath);
       if (workspaceIdRef.current !== expectedWorkspaceId) return;
       setOpenTabs((prev) => prev.map((t) => {
         if (t.path !== relativePath) return t;
@@ -1428,11 +1447,10 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
         if (t.isDirty || t.pendingFileContent !== null) return t;
         // Skip if bytes are already in sync — avoids a useless re-render that
         // would briefly unmount the renderer.
-        if (fresh === t.content && fresh === t.savedContent) return t;
+        if (holds(t, fresh)) return t;
         return {
           ...t,
-          content: fresh,
-          savedContent: fresh,
+          ...fresh,
           isDirty: false,
           pendingFileContent: null,
         };
@@ -1579,7 +1597,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       const expectedWorkspaceId = workspaceId;
       const baselineContent = activeBeforeInvalidation?.content ?? null;
       const baselineSavedContent = activeBeforeInvalidation?.savedContent ?? null;
-      readFile(expectedWorkspaceId, activePath).then((content) => {
+      readForTab(expectedWorkspaceId, activePath).then((read) => {
         if (workspaceIdRef.current !== expectedWorkspaceId) return;
         if (activeTabPathRef.current !== activePath) return;
         setOpenTabs((prev) => prev.map((t) => {
@@ -1593,8 +1611,8 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
           // Same-bytes short-circuit: a save-triggered bump where the tab
           // was already updated synchronously by saveFile() will land here
           // with identical content, so we avoid a needless re-render.
-          if (content === t.content && content === t.savedContent) return t;
-          return { ...t, content, savedContent: content };
+          if (holds(t, read)) return t;
+          return { ...t, ...read };
         }));
       }).catch((err) => {
         if (workspaceIdRef.current !== expectedWorkspaceId) return;
@@ -1757,8 +1775,8 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       if (!matchingTab) return;
       // A tab with a pending agent preview is read too, so a delete of its
       // file is noticed; the bytes read never replace the preview (below).
-      readFile(subscribedWorkspaceId, event.path)
-        .then((content) => {
+      readForTab(subscribedWorkspaceId, event.path)
+        .then((read) => {
           if (workspaceIdRef.current !== subscribedWorkspaceId) {
             // Workspace switched while the refetch was in flight. The
             // tab list we'd be mutating is for a different branch now
@@ -1781,12 +1799,11 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
               // Self-save echo: backend emits the event for our own
               // releaseLock too. Skip the update so the tab doesn't
               // re-render uselessly.
-              if (content === t.savedContent && content === t.content && !t.deletedBy) return t;
+              if (holds(t, read) && !t.deletedBy) return t;
               // A file marked deleted that reads again was put back.
               return {
                 ...t,
-                content,
-                savedContent: content,
+                ...read,
                 isDirty: false,
                 pendingFileContent: null,
                 deletedBy: undefined,
@@ -1840,17 +1857,16 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
       // Don't clobber a pending agent preview — see file-changed
       // handler above for the same guard's rationale.
       if (matchingTab.pendingFileContent !== null) return;
-      readFile(subscribedWorkspaceId, event.path)
-        .then((content) => {
+      readForTab(subscribedWorkspaceId, event.path)
+        .then((read) => {
           if (workspaceIdRef.current !== subscribedWorkspaceId) return;
           setOpenTabs((tabs) => tabs.map((t) => {
             if (t.path !== event.path) return t;
             if (t.pendingFileContent !== null) return t;
-            if (content === t.savedContent && content === t.content) return t;
+            if (holds(t, read)) return t;
             return {
               ...t,
-              content,
-              savedContent: content,
+              ...read,
               isDirty: false,
               pendingFileContent: null,
             };

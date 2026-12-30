@@ -8,7 +8,7 @@ import {
 const apiMock = vi.hoisted(() => ({ authFetch: vi.fn() }));
 vi.mock('../../../../../lib/api', () => ({ authFetch: apiMock.authFetch }));
 
-import { getFileRenderer, hasFileViewer, rendersAsText } from '../index';
+import { getFileRenderer, hasFileViewer, pickFileRenderer, rendersAsText } from '../index';
 import { LegacyOfficeRenderer } from '../LegacyOfficeRenderer';
 import { TextRenderer } from '../TextRenderer';
 import { ImageRenderer } from '../ImageRenderer';
@@ -124,6 +124,22 @@ describe('rendersAsText', () => {
     'notes/scratch.unknown',
   ])('%s is not', (path) => {
     expect(rendersAsText(path)).toBe(false);
+  });
+});
+
+describe('pickFileRenderer, of a file whose text the page does not hold', () => {
+  it('keeps the viewer that reads the file itself, and is the download note for a file without one', () => {
+    expect(pickFileRenderer('art/pic.png', [], 'not-text')).toBe(getFileRenderer('art/pic.png'));
+    expect(pickFileRenderer('art/master.psd', [], 'not-text')).toBe(LegacyOfficeRenderer);
+    // The same name with its text at hand is shown as text, as any file without a viewer.
+    expect(pickFileRenderer('art/master.psd')).toBe(getFileRenderer('notes/a.unknown'));
+  });
+
+  it('is the download note for any file too large to show, a registered viewer or not', () => {
+    const Component = () => null;
+    expect(pickFileRenderer('art/pic.png', [], 'too-large')).toBe(LegacyOfficeRenderer);
+    expect(pickFileRenderer('data/big.json', [{ extensions: ['.json'], Component }], 'too-large')).toBe(LegacyOfficeRenderer);
+    expect(pickFileRenderer('art/master.psd', [{ extensions: ['.psd'], Component }], 'not-text')).toBe(Component);
   });
 });
 

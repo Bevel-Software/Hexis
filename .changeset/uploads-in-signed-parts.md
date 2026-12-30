@@ -9,4 +9,6 @@ With a file storage, every file that is not text goes to the bucket, and a text 
 
 `unzip` (the tool and the app's Unzip) now asks each entry what an upload is asked: an entry whose first bytes are not of the kind its name says is skipped, with that reason, and the rest lands.
 
+The app opens, shows and downloads a file kept in the bucket through the bucket's own signed link, too. `GET /api/workspace/:id/file/raw` answers such a file with a redirect (302) to it, after the same read and download checks, and `GET /api/workspace/:id/file` answers `{ content: null, stored: { url, bytes, state, text } }` in place of its text; an earlier version (`?ref=`) is still read through Hexis. A download is the browser's own, so its size does not matter to the page. A stored file with no viewer in the app, or too large for one (more than 25 MB of text, more than 200 MB of anything else), opens as a note with the Download button, not as its bytes shown as text. The app reads the bucket from its own address, so a bucket set up before this release needs the CORS rule: save the object storage settings once after updating, or stored PDFs, images opened on their own and documents do not open.
+
 Migration `0030_nodes_size_bigint` widens `nodes.size_bytes` from `integer` to `bigint`, so a file above 2,147,483,647 bytes can be named; it rewrites the `nodes` table once at boot.

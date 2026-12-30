@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { promisify } from 'node:util';
 import AdmZip from 'adm-zip';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { eventually } from '../../__tests__/eventually.js';
 import { MemoryObjectStore } from '../../__tests__/memory-object-store.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
@@ -52,6 +52,8 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
   };
   const fileOf = async (who: Person, ws: string, path: string, more = '') => {
     const res = await who.raw('GET', `${ws}/file/raw?${at(path)}${more}`);
+    // A file in the bucket is answered with the bucket's link to it.
+    if (res.status === 302) return (await bucket.follow(res.location!))!;
     expect(res.status, res.bytes.toString('utf-8').slice(0, 300)).toBe(200);
     return res.bytes;
   };
@@ -133,6 +135,37 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
     expect(sources).toHaveLength(2);
     expect(dot!.downloadUrl.startsWith(sources[0]!)).toBe(true);
     expect(sources[1]).toBe(BUCKET_LINKS);
+  }, PG_TEST_TIMEOUT);
+
+  it("opens and downloads a file in the bucket through the bucket's own link, and reads no more of it than its first bytes", async () => {
+    const NOTES = 'KnowledgeBase/Files/large.json';
+    const notes = Buffer.from(JSON.stringify({ notes: 'x'.repeat(3000) }));
+    await upload(p.admin, main, NOTES, notes);
+    const read = vi.spyOn(bucket, 'get');
+    try {
+      const shown = await p.admin.raw('GET', `${main}/file/raw?${at(VIDEO)}`);
+      expect(shown.status).toBe(302);
+      expect(shown.location!.startsWith(BUCKET_LINKS)).toBe(true);
+      expect(shown.location).toContain('&as=inline&seconds=900');
+      const saved = await p.admin.raw('GET', `${main}/file/raw?${at(VIDEO)}&download=1`);
+      expect(saved.status).toBe(302);
+      expect(saved.location).toContain(`&as=${encodeURIComponent('attachment; filename="video.bin"')}`);
+
+      // As the app opens a file: no text of one that is not text, and the link of one that is.
+      const video = ok(await p.admin.call('GET', `${main}/file?${at(VIDEO)}`));
+      expect(video).toMatchObject({ content: null, stored: { bytes: second.byteLength, text: false } });
+      const opened = ok(await p.admin.call('GET', `${main}/file?${at(NOTES)}`)) as { content: null; stored: { url: string; text: boolean } };
+      expect(opened).toMatchObject({ content: null, stored: { bytes: notes.byteLength, text: true } });
+      expect(read.mock.calls.length).toBeGreaterThan(0);
+      for (const [, , first] of read.mock.calls) expect(first).toBeLessThanOrEqual(512);
+      expect((await bucket.follow(opened.stored.url))!.equals(notes)).toBe(true);
+    } finally {
+      read.mockRestore();
+    }
+    // A file in git is served by Hexis, as before.
+    expect((await p.admin.raw('GET', `${main}/file/raw?${at('KnowledgeBase/Files/dot.txt')}`)).status).toBe(200);
+    // The tests below count the bucket's objects.
+    ok(await p.admin.tool('delete_file', { branch: 'main', path: `${KB}/${NOTES}`, permanently: true }));
   }, PG_TEST_TIMEOUT);
 
   it("gives a draft's save an object of its own, and the default branch keeps its file", async () => {

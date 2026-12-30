@@ -64,7 +64,7 @@ async function makeHarness(
   } as unknown as IAccessControl;
 
   const readFileBinary = vi.fn(async () => TREE_BYTES);
-  const workspaceService = { readFileBinary } as unknown as WorkspaceService;
+  const workspaceService = { readFileBinary, storedFileLinkAt: async () => null } as unknown as WorkspaceService;
 
   const fileBytesAtChange = vi.fn(
     opts.atRef ?? (async () => ({ bytes: PAST_BYTES, blobId: 'deadbeef'.repeat(5) })),

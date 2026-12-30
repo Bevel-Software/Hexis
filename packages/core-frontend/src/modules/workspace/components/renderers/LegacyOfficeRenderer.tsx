@@ -3,7 +3,7 @@ import { DownloadFileButton } from './DownloadFileButton';
 import type { FileRendererProps } from './types';
 
 /**
- * The no-preview note, in two honest flavours:
+ * The no-preview note, in three honest flavours:
  *
  *  - Pre-2007 Office binaries (`.doc` / `.ppt` / `.xls`): nothing in the
  *    browser (or on the backend) parses these — they are OLE compound
@@ -16,6 +16,9 @@ import type { FileRendererProps } from './types';
  *    (the backend extracts their text) — only the browser viewer is missing.
  *    So the copy says exactly that and offers Download, WITHOUT a convert
  *    hint that would wrongly imply the file is unusable as-is.
+ *
+ *  - Any other file the object storage keeps that has no viewer here, or is
+ *    too large for the one it has (`pickFileRenderer`): just the Download.
  *
  * Either way this beats the old behaviour: the text fallback printing
  * megabytes of undecodable bytes.
@@ -36,7 +39,7 @@ const ODF_FORMATS: Record<string, string> = {
 export function LegacyOfficeRenderer({ filePath }: FileRendererProps) {
   const ext = filePath.slice(filePath.lastIndexOf('.')).toLowerCase();
   const odf = ODF_FORMATS[ext];
-  const format = LEGACY_FORMATS[ext] ?? { label: 'Office', modern: 'a modern format' };
+  const format = LEGACY_FORMATS[ext];
 
   return (
     <div className="flex min-h-40 flex-col items-center justify-center gap-3 p-6 text-center">
@@ -47,6 +50,8 @@ export function LegacyOfficeRenderer({ filePath }: FileRendererProps) {
             No preview for OpenDocument files yet — this is an OpenDocument {odf} ({ext}).
             Download the file to view it.
           </>
+        ) : format === undefined ? (
+          <>This file can't be shown here. Download it to open it.</>
         ) : (
           <>
             This is a legacy {format.label} format ({ext}) that can't be previewed here. Convert
