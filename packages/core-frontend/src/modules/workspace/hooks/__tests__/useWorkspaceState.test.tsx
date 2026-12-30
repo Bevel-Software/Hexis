@@ -47,7 +47,7 @@ const proposeMocks = vi.hoisted(() => ({
 vi.mock('../../../change-requests/services/propose.api', () => proposeMocks);
 
 import type { ReactNode } from 'react';
-import { AuthContext } from '../../../auth/state/auth.context';
+import { AuthContext } from '../../../auth';
 import { PR_STALE_EVENT, SUGGESTIONS_OPTIMISTIC_EVENT } from '../../../../core/events';
 import { useWorkspaceState } from '../useWorkspaceState';
 import {

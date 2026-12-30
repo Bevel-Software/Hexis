@@ -72,8 +72,10 @@ const SIGNATURES: Record<string, Array<Array<number | null>>> = {
 
 /**
  * Markup a browser would run as a page: never the content of a file whose name
- * promises something else. A leading comment is markup too, so no page can
- * hide behind one, however long it is.
+ * promises something else. A leading comment is markup too, so a page does
+ * not pass by starting with one. Only the first `CONTENT_HEAD_BYTES` are
+ * read: a page behind that much whitespace passes here, and is still never
+ * served as a page, since a file is served by the kind its name says.
  */
 const PAGE_START = /^(?:\xef\xbb\xbf)?\s*<(?:!--|!doctype\s+html|html|head|body|script|iframe|svg|\?xml)/i;
 

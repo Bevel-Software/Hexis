@@ -59,6 +59,7 @@ import { StoreWorkspaceView } from './store-workspace-view.js';
 import {
   STORED_FILE_ADDRESS_MAX_BYTES,
   StoredFileError,
+  contentFitsName,
   placeFor,
   type FileStorage,
   type ObjectLinkAnswer,
@@ -4280,6 +4281,11 @@ export class WorkspaceService implements IWorkspaceService {
       }
 
       if (!(await allowEntry('file'))) continue;
+      // The question an upload is asked (`apply_file_upload`): an archive kept as a file and unzipped later is no way around it.
+      if (!contentFitsName(step.target, step.data)) {
+        skip(step.name, step.target, `Its first bytes are not those of a ${path.posix.extname(step.target)} file, so it was not extracted.`);
+        continue;
+      }
       writes.push({ path: step.target, content: step.data });
       entryNameAt.set(step.target, step.name);
       extracted.push(step.target);
