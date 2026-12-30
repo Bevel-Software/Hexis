@@ -228,7 +228,7 @@ describe('GET /access/prospective', () => {
     // would hang the fetch until the 2s budget instead, and a raw message
     // would leak a server path to a caller who asked about one file.
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'Internal error.' });
+    expect(await res.json()).toEqual({ error: 'Internal error.', requestId: expect.any(String) });
   });
 
   it('asks about a folder source the same way, keeping its name at the destination', async () => {

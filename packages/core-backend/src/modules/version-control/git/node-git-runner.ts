@@ -13,6 +13,7 @@ import {
 import { gitArgsWithBranchNames } from '../../../shared/git-branch-args.js';
 import { PRIMARY_REPOSITORY_KEY } from '../../../shared/workspace-id.js';
 import { repositoryKeyOfDir } from '../../../shared/repository-dirs.js';
+import { forCaller } from '../../../shared/http-errors.js';
 import { logger } from '../../../shared/logging.js';
 import { credentialHelperValue, sharedCheckoutFlock } from '../../kb-fs/index.js';
 
@@ -489,14 +490,12 @@ export class NodeGitRunner implements IGitRunner {
       const exitCode = typeof original.code === 'number' ? original.code : undefined;
       if (INDEX_LOCK_EXISTS.test(`${stderr ?? ''}\n${message}`)) {
         // The whole text, path included, stays in the server's log; the
-        // caller is told what happened and that it may try again. Its 500
-        // says these words are written for the caller, so a surface answers
-        // them rather than its fixed sentence for a failure of ours.
+        // caller is told what happened and that it may try again.
         log.warn(`git ${subcommand} found an index.lock in ${cwd}`, { detail: scrub(stderr ?? message) });
         const busy =
           `git ${subcommand} failed: another git operation was using this working copy, ` +
           'so the change could not be made. It may be tried again.';
-        throw Object.assign(new GitRunError(busy, { exitCode, stderr: busy }), { status: 500 });
+        throw forCaller(new GitRunError(busy, { exitCode, stderr: busy }));
       }
       throw new GitRunError(`git ${subcommand} failed: ${scrub(message)}`, {
         exitCode,

@@ -31,7 +31,7 @@ import {
 } from '../access-model/index.js';
 import { emailsInView, holderPrincipals, labelAccountHolders, resolveAccessView } from './access-view.js';
 import type { AccessView, LabelledAccessView } from './access-view.js';
-import { toHttpError as sharedToHttpError, requireNonEmptyString as sharedRequireNonEmptyString } from './admin-route-helpers.js';
+import { sendError, requireNonEmptyString as sharedRequireNonEmptyString } from './admin-route-helpers.js';
 import { RolesAdminError, RolesAdminService } from './roles-admin.service.js';
 import type { AppRole } from './capability-registry.js';
 import type { IRolesGroups } from '../roles-groups/index.js';
@@ -42,13 +42,6 @@ import '../auth/index.js';
 
 /** Verbs the share UI may grant. Verbs are independent — `download` is grantable on its own. */
 const GRANTABLE_VERBS = new Set<string>(['read', 'write', 'owner', 'download']);
-
-/** Shared access-family error shape (see admin-route-helpers): typed domain
- *  errors render themselves; anything else is logged and answered generically
- *  — a raw `err.message` never leaks through a 500. */
-function toHttpError(err: unknown): { status: number; body: Record<string, unknown> } {
-  return sharedToHttpError(err, 'access');
-}
 
 /** Shared non-empty-string coercion; 400s render as RolesAdminError-family. */
 function requireNonEmptyString(value: unknown, field: string): string {
@@ -118,8 +111,7 @@ export function createAccessRoutes(
       }
       return user;
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err, 'access');
       return null;
     }
   }
@@ -207,8 +199,7 @@ export function createAccessRoutes(
       assertRepoRelativeTarget(repoRelTarget, kind);
       res.json(await resolvedView(req.params.id, repoRelTarget, user.email, kind));
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err, 'access');
     }
   });
 
@@ -261,8 +252,7 @@ export function createAccessRoutes(
         overrides: overrides.filter((o) => readable.get(o.governs) === true),
       });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err, 'access');
     }
   });
 
@@ -342,8 +332,7 @@ export function createAccessRoutes(
         changes,
       });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err, 'access');
     }
   });
 
@@ -394,8 +383,7 @@ export function createAccessRoutes(
       for (const [k, v] of result) obj[k] = v;
       res.json({ results: obj });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err, 'access');
     }
   });
 
@@ -539,8 +527,7 @@ export function createAccessRoutes(
         plugins: matchedRoles,
       });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err, 'access');
     }
   });
 
@@ -720,8 +707,7 @@ export function createAccessRoutes(
       }
       res.json({ changes });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err, 'access');
     }
   });
 
@@ -761,8 +747,7 @@ export function createAccessRoutes(
       if (err instanceof AccessDeniedError) {
         logger('access.grant.denied').warn(`ws=${workspaceId} byUserId=${user.id} -> 403`);
       }
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err, 'access');
     }
   });
 
@@ -934,8 +919,7 @@ export function createAccessRoutes(
           }`,
         );
       }
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err, 'access');
     }
   });
 
@@ -977,8 +961,7 @@ export function createAccessRoutes(
       await assertRolesAdmin(user.email);
       res.json({ roles: await rolesAdmin.getRoster() });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err, 'access');
     }
   });
 
@@ -1010,8 +993,7 @@ export function createAccessRoutes(
         .sort((a, b) => a.name.localeCompare(b.name) || a.email.localeCompare(b.email));
       res.json({ admins });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err, 'access');
     }
   });
 
@@ -1043,8 +1025,7 @@ export function createAccessRoutes(
         roles: await rolesAdmin.addMember(user, canonical, email, ifActive ? { aroundWrite: whileSwitchedOn } : undefined),
       });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err, 'access');
     }
   });
 
@@ -1063,8 +1044,7 @@ export function createAccessRoutes(
       const group = requireNonEmptyString((req.body ?? {}).group, 'group');
       res.json({ roles: await rolesAdmin.assignGroup(user, canonical, group) });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err, 'access');
     }
   });
 
@@ -1076,8 +1056,7 @@ export function createAccessRoutes(
       const canonical = canonicalRoleName(req.params.canonical);
       res.json({ roles: await rolesAdmin.unassignGroup(user, canonical, String(req.params.group)) });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err, 'access');
     }
   });
 
@@ -1091,8 +1070,7 @@ export function createAccessRoutes(
       const canonical = canonicalRoleName(req.params.canonical);
       res.json({ roles: await rolesAdmin.convertRoleToGroup(user, canonical) });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err, 'access');
     }
   });
 
@@ -1108,8 +1086,7 @@ export function createAccessRoutes(
       const confirm = req.query.confirm === 'true';
       res.json({ roles: await rolesAdmin.removeMember(user, canonical, email, confirm) });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err, 'access');
     }
   });
 

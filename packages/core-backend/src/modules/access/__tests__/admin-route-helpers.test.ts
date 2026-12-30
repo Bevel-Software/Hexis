@@ -1,46 +1,56 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import type express from 'express';
+import { describe, expect, it } from 'vitest';
 
-import { toHttpError, requireNonEmptyString } from '../admin-route-helpers.js';
+import { requireNonEmptyString, sendError } from '../admin-route-helpers.js';
+import { capturingLogger } from '../../../__tests__/capturing-logger.js';
 import { VersionControlDomainError } from '../../../shared/domain-errors.js';
+import { setLogger } from '../../../shared/logging.js';
 import { AccessMutationError } from '../access-mutation.service.js';
 
-describe('toHttpError — the shared access-family error shape', () => {
-  afterEach(() => vi.restoreAllMocks());
+/** What `sendError` answers `err` with, and what it logged. */
+function answered(err: unknown): { status: number; body: Record<string, unknown>; logged: string } {
+  const { logger, lines } = capturingLogger();
+  const restore = setLogger(logger);
+  const got = { status: 0, body: {} as Record<string, unknown> };
+  const res = {
+    headersSent: false,
+    req: { method: 'GET', baseUrl: '/api', route: { path: '/x' } },
+    status: (code: number) => {
+      got.status = code;
+      return { json: (body: Record<string, unknown>) => void (got.body = body) };
+    },
+  } as unknown as express.Response;
+  try {
+    sendError(res, err, 'test');
+  } finally {
+    setLogger(restore);
+  }
+  return { ...got, logged: JSON.stringify(lines) };
+}
 
-  it('a sub-500 domain error keeps its status, message, and payload', () => {
+describe('sendError — the shared access-family error shape', () => {
+  it('a domain error keeps its status, message, and payload, and is not logged', () => {
     const err = new VersionControlDomainError('groups are being edited', 409, { kind: 'idp-mode' });
-    expect(toHttpError(err, 'test')).toEqual({
-      status: 409,
-      body: { error: 'groups are being edited', kind: 'idp-mode' },
-    });
+    expect(answered(err)).toEqual({ status: 409, body: { error: 'groups are being edited', kind: 'idp-mode' }, logged: '[]' });
+    expect(answered(new VersionControlDomainError('Try again in a moment.', 503)).body).toEqual({ error: 'Try again in a moment.' });
   });
 
-  it('a 500-status DOMAIN error never leaks its message — generic body, full server-side log', () => {
-    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    // AccessMutationService wraps unexpected raw errors (fs/db failures) in a
-    // 500 AccessMutationError with the RAW message — that must not reach the
-    // client.
-    const err = new AccessMutationError("ENOENT: open '/srv/kb/secret-folder/access.md'", 500);
-    const { status, body } = toHttpError(err, 'test');
-    expect(status).toBe(500);
-    expect(body).toEqual({ error: 'Internal error.' });
-    expect(JSON.stringify(body)).not.toContain('secret-folder');
-    expect(spy).toHaveBeenCalled(); // the details land server-side
-  });
-
-  it('a raw (non-domain) error is a generic 500', () => {
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    expect(toHttpError(new Error('db connection string postgres://u:p@host'), 'test')).toEqual({
-      status: 500,
-      body: { error: 'Internal error.' },
-    });
+  it('a 500-status DOMAIN error, whose message can be a raw one, and a raw error are generic 500s; the log has no word of either', () => {
+    for (const err of [
+      new AccessMutationError("ENOENT: open '/srv/kb/secret-folder/access.md'", 500),
+      new Error('db connection string postgres://u:p@host/secret-folder'),
+    ]) {
+      const { status, body, logged } = answered(err);
+      expect(status).toBe(500);
+      expect(body).toEqual({ error: 'Internal error.', requestId: expect.any(String) });
+      expect(logged).toContain(body.requestId);
+      expect(logged).not.toContain('secret-folder');
+    }
   });
 
   it("a payload key named 'error' cannot overwrite the client-facing message", () => {
     const err = new VersionControlDomainError('the real message', 422, { error: 'spoofed', kind: 'x' });
-    const { body } = toHttpError(err, 'test');
-    expect(body.error).toBe('the real message');
-    expect(body.kind).toBe('x');
+    expect(answered(err).body).toEqual({ error: 'the real message', kind: 'x' });
   });
 });
 

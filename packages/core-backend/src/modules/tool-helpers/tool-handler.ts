@@ -484,13 +484,7 @@ export function createToolHandlerFactory(
       } catch (err) {
         // A handler can throw after streaming has begun (headers committed); in
         // that case we can only end the stream, not rewrite the status.
-        if (res.headersSent) {
-          if (hasHttpStatus(err)) log.error('handler failed post-stream:', { detail: err.message });
-          else log.error('handler failed post-stream:', { err });
-          res.end();
-          return;
-        }
-        if (hasHttpStatus(err)) {
+        if (hasHttpStatus(err) && !res.headersSent) {
           // Structured details ride beside `error`, never over it. A domain
           // refusal brings its own payload exactly as it does on the HTTP
           // routes — most subclasses carry a `kind` and whatever that kind
@@ -508,11 +502,12 @@ export function createToolHandlerFactory(
           res.status(err.status).json(outwardBranches({ ...details, error: withPlainBranchNames(err.message) }));
           return;
         }
-        // Anything else is ours, not the caller's: logged whole, answered as a
-        // fixed sentence, never with the error's message (a driver's quotes
-        // its SQL and parameters). The same sentence from every tool, so two
-        // tools that meet the same failure answer it alike.
-        answerUnexpectedError(res, log, err, 'Could not run the tool');
+        // Anything else is ours, not the caller's. The same sentence from
+        // every tool, so two tools that meet the same failure answer it alike.
+        answerUnexpectedError(res, log, err, 'Could not run the tool', (sentence, requestId) => ({
+          error: withPlainBranchNames(sentence),
+          requestId,
+        }));
       }
     };
   };

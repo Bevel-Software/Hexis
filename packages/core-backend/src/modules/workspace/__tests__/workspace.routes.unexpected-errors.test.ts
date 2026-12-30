@@ -3,25 +3,27 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
-import { NodeFs } from '../../kb-fs/node-fs.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
+import { capturingLogger, type CapturedLine } from '../../../__tests__/capturing-logger.js';
 import type { IVersionControlService } from '@bevel-software/platform-shared';
-import type { IAccessControl } from '../../access/access-control.interface.js';
-import type { VersionControlEventBus } from '../../version-control/event-bus.js';
-import type { AuthService } from '../../auth/auth.service.js';
-import type { IAdminAccessService } from '../../admin/admin.interface.js';
-import type { ICreatorAccess } from '../../access-model/creator.js';
+import type { IAccessControl } from '../../access/index.js';
+import type { VersionControlEventBus } from '../../version-control/index.js';
+import type { AuthService } from '../../auth/index.js';
+import type { IAdminAccessService } from '../../admin/index.js';
+import type { ICreatorAccess } from '../../access-model/index.js';
 import type { WorkspaceService } from '../workspace.service.js';
 import { createWorkspaceRoutes } from '../workspace.routes.js';
 import { BranchNotFoundError } from '../../../shared/domain-errors.js';
 import { setLogger } from '../../../shared/logging.js';
-import type { ILogger, LogFields } from '../../../shared/logger.contract.js';
+import type { ILogger } from '../../../shared/logger.contract.js';
 
 /**
  * A failure the caller did not cause is answered as a fixed sentence naming
  * what could not be done. The error's own message never reaches the caller:
  * a database driver's quotes the failed statement and its parameters, which
  * can hold personal data (on 2026-12-29 an upload's 500 carried a whole
- * `insert into "nodes"` and its file names). The error goes to the log.
+ * `insert into "nodes"` and its file names). The log line, found by the id the
+ * answer carries, names the kind of failure and the route, and quotes it no more.
  */
 
 const USER = { id: 'user-1', email: 'alice@example.com', name: 'Alice' };
@@ -30,24 +32,8 @@ const PARAM = 'payroll/jane.doe@example.com-salary.md';
 
 function databaseError(): Error {
   return new Error(`Failed query: ${SQL}\nparams: ${PARAM},jane.doe@example.com`, {
-    cause: new Error('duplicate key value violates unique constraint "nodes_path_key"'),
+    cause: Object.assign(new Error(`Key (path)=(${PARAM}) already exists`), { code: '23505' }),
   });
-}
-
-interface Logged {
-  message: string;
-  fields?: LogFields;
-}
-
-function capturingLogger(lines: Logged[]): ILogger {
-  const self: ILogger = {
-    debug: () => {},
-    info: () => {},
-    warn: () => {},
-    error: (message, fields) => void lines.push({ message, ...(fields ? { fields } : {}) }),
-    child: () => self,
-  };
-  return self;
 }
 
 let server: Server | null = null;
@@ -60,10 +46,11 @@ afterEach(async () => {
   restoreLogger = null;
 });
 
-async function mount(workspaceService: Partial<Record<keyof WorkspaceService, unknown>>): Promise<{ baseUrl: string; logged: Logged[] }> {
-  const logged: Logged[] = [];
-  restoreLogger = setLogger(capturingLogger(logged));
+async function mount(workspaceService: Partial<Record<keyof WorkspaceService, unknown>>): Promise<{ baseUrl: string; logged: CapturedLine[] }> {
+  const { logger, lines: logged } = capturingLogger();
+  restoreLogger = setLogger(logger);
   const accessControl = {
+    canRead: async () => true,
     canReadBatch: async (_w: string, _u: string, paths: string[]) => new Map(paths.map((p) => [p, true])),
   } as unknown as IAccessControl;
   const app = express();
@@ -83,7 +70,7 @@ async function mount(workspaceService: Partial<Record<keyof WorkspaceService, un
       testKbContext(),
       { grantForCreate: async () => {} } satisfies ICreatorAccess,
       { isAdmin: async () => false } as unknown as IAdminAccessService,
-      new NodeFs(),
+      realDisk(),
     ),
   );
   server = await new Promise<Server>((resolve) => {
@@ -92,46 +79,40 @@ async function mount(workspaceService: Partial<Record<keyof WorkspaceService, un
   return { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, logged };
 }
 
-async function answerOf(res: Response): Promise<{ status: number; text: string }> {
-  return { status: res.status, text: await res.text() };
+/** Asserts the fixed answer, and its one log line on `route`: neither quotes the database error. */
+async function expectFixed(res: Response, logged: CapturedLine[], sentence: string, route: string): Promise<void> {
+  const text = await res.text();
+  expect(res.status, sentence).toBe(500);
+  const body = JSON.parse(text) as { requestId: string };
+  expect(body, sentence).toEqual({ error: sentence, requestId: expect.any(String) });
+  const line = logged.filter((l) => l.fields.requestId === body.requestId);
+  expect(line, sentence).toMatchObject([
+    { level: 'error', message: sentence, fields: { route, failure: { error: 'Error', cause: { error: 'Error', code: '23505' } } } },
+  ]);
+  for (const kept of [text, JSON.stringify(line)]) {
+    expect(kept, sentence).not.toContain('insert into');
+    expect(kept, sentence).not.toContain('jane.doe');
+  }
 }
 
 describe('workspace routes: an unexpected failure', () => {
-  it('answers the file listing with a fixed sentence, and logs the database error whole', async () => {
-    const failure = databaseError();
-    const { baseUrl, logged } = await mount({ listFiles: vi.fn(async () => Promise.reject(failure)) });
+  it('answers a fixed sentence with an id, and logs no word of the database error', async () => {
+    const fail = vi.fn(async () => Promise.reject(databaseError()));
+    const { baseUrl, logged } = await mount({ listFiles: fail, openForReading: fail, deleteWorkspace: fail, readAllKbFiles: fail, readFile: fail });
+    const api = `${baseUrl}/api/workspace`;
 
-    const { status, text } = await answerOf(await fetch(`${baseUrl}/api/workspace/main/files`));
-
-    expect(status).toBe(500);
-    expect(JSON.parse(text)).toEqual({ error: 'Could not list the files' });
-    expect(text).not.toContain('insert into');
-    expect(text).not.toContain(PARAM);
-    expect(text).not.toContain('jane.doe');
-    // The operator still has the error itself, its cause with it.
-    expect(logged).toEqual([{ message: 'Could not list the files', fields: { err: failure } }]);
-  });
-
-  it('answers GET /workspace, DELETE /workspace/:id and the knowledge-base files the same way', async () => {
-    const failures = { open: databaseError(), remove: databaseError(), kbFiles: databaseError() };
-    const { baseUrl, logged } = await mount({
-      openForReading: vi.fn(async () => Promise.reject(failures.open)),
-      deleteWorkspace: vi.fn(async () => Promise.reject(failures.remove)),
-      readAllKbFiles: vi.fn(async () => Promise.reject(failures.kbFiles)),
-    });
-
-    const answers = [
-      [await answerOf(await fetch(`${baseUrl}/api/workspace?branch=main`)), 'Could not open the workspace', failures.open],
-      [await answerOf(await fetch(`${baseUrl}/api/workspace/main`, { method: 'DELETE' })), 'Could not delete the workspace', failures.remove],
-      [await answerOf(await fetch(`${baseUrl}/api/workspace/main/kb-files`)), 'Could not read the knowledge base files', failures.kbFiles],
-    ] as const;
-    for (const [{ status, text }, sentence] of answers) {
-      expect(status, sentence).toBe(500);
-      expect(JSON.parse(text), sentence).toEqual({ error: sentence });
-      expect(text, sentence).not.toContain(PARAM);
-    }
-    // Each route logs its own error whole, once.
-    expect(logged).toEqual(answers.map(([, message, err]) => ({ message, fields: { err } })));
+    await expectFixed(await fetch(`${api}/main/files`), logged, 'Could not list the files', 'GET /api/workspace/:id/files');
+    await expectFixed(await fetch(`${api}?branch=main`), logged, 'Could not open the workspace', 'GET /api/workspace');
+    await expectFixed(await fetch(`${api}/main`, { method: 'DELETE' }), logged, 'Could not delete the workspace', 'DELETE /api/workspace/:id');
+    await expectFixed(await fetch(`${api}/main/kb-files`), logged, 'Could not read the knowledge base files', 'GET /api/workspace/:id/kb-files');
+    await expectFixed(
+      await fetch(`${api}/main/file?path=${encodeURIComponent(PARAM)}`),
+      logged,
+      "Couldn't read the file.",
+      'GET /api/workspace/:id/file',
+    );
+    // One line each, and no other.
+    expect(logged).toHaveLength(5);
   });
 
   it('keeps the status and message of an error written for the caller', async () => {
@@ -142,9 +123,9 @@ describe('workspace routes: an unexpected failure', () => {
       openForReading: vi.fn(async () => Promise.reject(new BranchNotFoundError('gone-branch'))),
     });
 
-    const listing = await answerOf(await fetch(`${baseUrl}/api/workspace/main/files`));
+    const listing = await fetch(`${baseUrl}/api/workspace/main/files`);
     expect(listing.status).toBe(413);
-    expect(JSON.parse(listing.text)).toEqual({ error: 'The folder is too large to list.' });
+    expect(await listing.json()).toEqual({ error: 'The folder is too large to list.' });
 
     const opening = await fetch(`${baseUrl}/api/workspace?branch=gone-branch`);
     expect(opening.status).toBe(404);

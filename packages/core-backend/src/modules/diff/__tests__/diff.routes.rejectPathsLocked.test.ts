@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import type { AuthUser, IVersionControlService } from '@bevel-software/platform-shared';
 import type { IDiffService } from '../diff.interface.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
-import { VersionControlValidationError } from '../../../shared/domain-errors.js';
+import { VersionControlDomainError, VersionControlValidationError } from '../../../shared/domain-errors.js';
 import { PathHeldError, type LockingFilesystem, type LockingFilesystemContext } from '../../kb-fs/index.js';
 import { rejectPathsLocked } from '../diff.routes.js';
 
@@ -77,11 +77,20 @@ describe('rejectPathsLocked', () => {
   it('surfaces any other refusal of the batch as one VersionControlValidationError', async () => {
     const h = harness({
       writeFiles: async () => {
-        throw new Error('push rejected.');
+        throw new VersionControlDomainError('The branch is protected.', 403);
       },
     });
     const refused = reject(h, ['knowledge-base/a.md']);
     await expect(refused).rejects.toBeInstanceOf(VersionControlValidationError);
-    await expect(refused).rejects.toThrow('Couldn\'t revert: push rejected. No changes were committed');
+    await expect(refused).rejects.toThrow('Couldn\'t revert: The branch is protected. No changes were committed');
+  });
+
+  it('a failure that is no refusal says only that nothing was reverted, and keeps its reason as the cause', async () => {
+    const failure = new Error('Failed query: insert into "nodes"\nparams: jane.doe@example.com');
+    const h = harness({ writeFiles: async () => Promise.reject(failure) });
+    const failed = await reject(h, ['knowledge-base/a.md']).then(() => null, (e: unknown) => e as Error);
+    expect(failed).not.toBeInstanceOf(VersionControlDomainError);
+    expect(failed?.message).toBe("Couldn't revert the changes. No changes were committed.");
+    expect(failed?.cause).toBe(failure);
   });
 });

@@ -294,7 +294,7 @@ describe('the data routes', () => {
     const client = await serve(service);
     const res = await client.get(`/api/embed/load?token=${TOKEN}`);
     expect(res.status).toBe(500);
-    expect((await res.json()).error).toBe('Something went wrong.');
+    expect(await res.json()).toEqual({ error: 'Something went wrong.', requestId: expect.any(String) });
   });
 });
 

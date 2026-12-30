@@ -5,19 +5,20 @@ import type { AuthService } from '../auth/index.js';
 import type { IAccessControl } from '../access/index.js';
 import { canReadWorkspacePath, toKbRelative, resolveReadableMap } from '../access-model/index.js';
 import { VersionControlDomainError, VersionControlValidationError } from '../../shared/domain-errors.js';
-import { domainErrorBody } from '../../shared/http-errors.js';
+import { answerUnexpectedError, domainErrorBody, forCaller } from '../../shared/http-errors.js';
+import { logger } from '../../shared/logging.js';
 import { PathHeldError, type LockingFilesystem, type LockingFilesystemContext } from '../kb-fs/index.js';
 import { branchForWorkspaceId } from '../../shared/workspace-id.js';
 import '../auth/index.js';
 
-function toHttpError(
-  err: unknown,
-): { status: number; body: Record<string, unknown> } {
+const log = logger('review');
+
+function sendError(res: express.Response, err: unknown): void {
   if (err instanceof VersionControlDomainError) {
-    return { status: err.status, body: domainErrorBody(err) };
+    res.status(err.status).json(domainErrorBody(err));
+    return;
   }
-  const message = err instanceof Error ? err.message : 'Unknown error';
-  return { status: 500, body: { error: message } };
+  answerUnexpectedError(res, log, err, 'Could not review the changes');
 }
 
 /**
@@ -70,13 +71,17 @@ export async function rejectPathsLocked(
       plan.deletes,
     );
   } catch (err) {
-    // Fail-closed: writeFiles committed nothing. Surface ONE clean 4xx
-    // sentence. The contention case is rebuilt from the refusal's path and
-    // holder rather than nested, in this route's own words.
+    // Fail-closed: writeFiles committed nothing. A failure of ours says that
+    // and no more.
+    if (!(err instanceof VersionControlDomainError)) {
+      throw forCaller(new Error("Couldn't revert the changes. No changes were committed.", { cause: err }));
+    }
+    // A refusal is ONE clean 4xx sentence. The contention case is rebuilt from
+    // the refusal's path and holder rather than nested, in this route's own words.
     const reason =
       err instanceof PathHeldError
         ? `"${err.path}" is being edited by ${err.holderName ?? 'another user'}`
-        : (err instanceof Error ? err.message : 'unknown error').replace(/\.\s*$/, '');
+        : err.message.replace(/\.\s*$/, '');
     throw new VersionControlValidationError(
       `Couldn't revert: ${reason}. No changes were committed — try again when the files are free.`,
     );
@@ -120,8 +125,7 @@ export function createDiffRoutes(
       }
       return user;
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
       return null;
     }
   }
@@ -177,8 +181,7 @@ export function createDiffRoutes(
       }
       res.json({ session });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -201,8 +204,7 @@ export function createDiffRoutes(
       const payload = await diffService.fileDiff(req.params.id, pathParam);
       res.json(payload);
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -241,8 +243,7 @@ export function createDiffRoutes(
         res.json({ session });
       }
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 
@@ -279,8 +280,7 @@ export function createDiffRoutes(
       await rejectPathsLocked(versionControlService, diffService, req.params.id, user, kbDirName, paths, draftWriter);
       res.json({ session: await diffService.currentSession(req.params.id) });
     } catch (err) {
-      const { status, body } = toHttpError(err);
-      res.status(status).json(body);
+      sendError(res, err);
     }
   });
 

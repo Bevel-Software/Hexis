@@ -1,10 +1,11 @@
 import express from 'express';
 import type { AuthUser } from '@bevel-software/platform-shared';
+import { answerUnexpectedError } from '../../shared/http-errors.js';
 import { logger } from '../../shared/logging.js';
 import type { AuthService } from '../auth/index.js';
 import type { IAccessControl } from './access-control.interface.js';
 import { AccessMutationError, type TargetKind } from './access-mutation.service.js';
-import { toHttpError as sharedToHttpError } from './admin-route-helpers.js';
+import { sendError } from './admin-route-helpers.js';
 import { REQUEST_NOTE_MAX, type IAccessRequests } from './access-requests.service.js';
 import '../auth/index.js'; // Express Request.userId augmentation
 
@@ -79,8 +80,7 @@ export function createAccessRequestRoutes(deps: {
     try {
       assertSafeTarget(path, kind);
     } catch (err) {
-      const { status, body } = sharedToHttpError(err, 'access');
-      res.status(status).json(body);
+      sendError(res, err, 'access.request');
       return null;
     }
     if (!(await accessControl.canRead(wsId, user.email, path))) {
@@ -109,9 +109,7 @@ export function createAccessRequestRoutes(deps: {
       const opened = await requests.open({ user: ctx.user, workspaceId: ctx.wsId, path: ctx.path, verb: level as RequestLevel, note });
       res.json({ ok: true, state: 'pending', id: opened.id, level: opened.verb });
     } catch (err) {
-      const { status, body: errBody } = sharedToHttpError(err, 'access');
-      if (status >= 500) log.error('failed to open an access request:', { err });
-      res.status(status).json(errBody);
+      sendError(res, err, 'access.request');
     }
   });
 
@@ -123,8 +121,7 @@ export function createAccessRequestRoutes(deps: {
       const status = await requests.status(ctx.user, ctx.wsId, ctx.path);
       res.json({ state: status.state, ...(status.verb ? { level: status.verb } : {}), ...(status.id ? { id: status.id } : {}) });
     } catch (err) {
-      log.error('failed to read an access request:', { err });
-      res.status(500).json({ error: 'Failed to read the request' });
+      answerUnexpectedError(res, log, err, 'Failed to read the request');
     }
   });
 
@@ -139,8 +136,7 @@ export function createAccessRequestRoutes(deps: {
       }
       res.json({ requests: (await requests.list(ctx.wsId, ctx.path)).map(({ verb, ...rest }) => ({ ...rest, level: verb })) });
     } catch (err) {
-      log.error('failed to list access requests:', { err });
-      res.status(500).json({ error: 'Failed to list access requests' });
+      answerUnexpectedError(res, log, err, 'Failed to list access requests');
     }
   });
 
@@ -160,9 +156,7 @@ export function createAccessRequestRoutes(deps: {
       }
       res.json({ ok: true, state: verdict });
     } catch (err) {
-      const { status, body: errBody } = sharedToHttpError(err, 'access');
-      if (status >= 500) log.error('failed to answer an access request:', { err });
-      res.status(status).json(errBody);
+      sendError(res, err, 'access.request');
     }
   };
   router.post('/workspace/:id/access/requests/:requestId/approve', answer('approved'));

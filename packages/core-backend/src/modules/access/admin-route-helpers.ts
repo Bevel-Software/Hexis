@@ -3,37 +3,24 @@
  * groups-admin.routes) — one error shape, one input-coercion rule, so the two
  * surfaces can't drift apart again.
  *
- * Error shape: a sub-500 `VersionControlDomainError` renders as its own status +
+ * Error shape: a `VersionControlDomainError` renders as its own status +
  * message + payload; everything else — a raw error OR a 500-status domain
- * error (e.g. AccessMutationService wraps unexpected raw errors in a 500
- * AccessMutationError, message included) — is an INTERNAL error: logged
- * server-side in full, answered with a generic message. A raw `err.message`
- * must never leak through a 500 (it can carry fs/db paths and internals the
- * caller has no business seeing).
+ * error, whose message can be a raw error's — is a failure of ours
+ * (`answerUnexpectedError`).
  */
 
 import type express from 'express';
 import { logger } from '../../shared/logging.js';
 import { VersionControlDomainError } from '../../shared/domain-errors.js';
-import { domainErrorBody } from '../../shared/http-errors.js';
+import { answerUnexpectedError, domainErrorBody } from '../../shared/http-errors.js';
 
-/** One error shape for every access-family route. */
-export function toHttpError(
-  err: unknown,
-  logTag: string,
-): { status: number; body: Record<string, unknown> } {
-  if (err instanceof VersionControlDomainError && err.status < 500) {
-    return { status: err.status, body: domainErrorBody(err) };
-  }
-  logger(logTag).error('route failure:', { err });
-  const status = err instanceof VersionControlDomainError ? err.status : 500;
-  return { status, body: { error: 'Internal error.' } };
-}
-
-/** Answer `res` with the shared error shape. */
+/** Answer `res` with the one error shape of every access-family route. */
 export function sendError(res: express.Response, err: unknown, logTag: string): void {
-  const { status, body } = toHttpError(err, logTag);
-  res.status(status).json(body);
+  if (err instanceof VersionControlDomainError && err.status !== 500) {
+    res.status(err.status).json(domainErrorBody(err));
+    return;
+  }
+  answerUnexpectedError(res, logger(logTag), err, 'Internal error.');
 }
 
 /**

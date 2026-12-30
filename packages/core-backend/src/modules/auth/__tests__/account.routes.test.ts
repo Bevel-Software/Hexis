@@ -3,7 +3,7 @@ import express from 'express';
 import type { Server } from 'node:http';
 import { createAccountRoutes } from '../account.routes.js';
 import { AccountHooks, type AccountInvitedEvent } from '../account-hooks.js';
-import { AuthService } from '../auth.service.js';
+import { AuthService, PasswordRefusedError } from '../auth.service.js';
 import { AccountAdmissionRefusedError, AccountChangeRefusedError } from '../account-admission.js';
 import { VersionControlDomainError } from '../../../shared/domain-errors.js';
 import { hashPassword } from '../password-hash.js';
@@ -357,7 +357,7 @@ describe('account routes — admin gate', () => {
     expect(missing.status).toBe(400);
 
     vi.mocked(authService.createAccount).mockRejectedValueOnce(
-      new Error('Password must be at least 8 characters'),
+      new PasswordRefusedError('Password must be at least 8 characters'),
     );
     const tooShort = await fetch(`${base}/api/admin/accounts`, {
       method: 'POST',
@@ -367,6 +367,22 @@ describe('account routes — admin gate', () => {
     expect(tooShort.status).toBe(400);
     const body = (await tooShort.json()) as { error: string };
     expect(body.error).toContain('at least 8');
+  });
+
+  it('a database failure while creating an account is a 500 that shows none of the query', async () => {
+    const base = await listen(makeApp({ admin: true }));
+    vi.mocked(authService.createAccount).mockRejectedValueOnce(
+      new Error('Failed query: insert into "users" ("email") values ($1)\nparams: jane.doe@example.com'),
+    );
+    const res = await fetch(`${base}/api/admin/accounts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'jane.doe@example.com', password: 'long-enough-pw' }),
+    });
+    expect(res.status).toBe(500);
+    const text = await res.text();
+    expect(text).not.toContain('insert into');
+    expect(text).not.toContain('jane.doe');
   });
 });
 

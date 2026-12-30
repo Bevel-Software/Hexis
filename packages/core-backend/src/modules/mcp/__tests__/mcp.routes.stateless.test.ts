@@ -159,7 +159,7 @@ describe('POST /mcp (stateless)', () => {
     expect(res.status).toBe(500);
     await expect(res.json()).resolves.toEqual({
       jsonrpc: '2.0',
-      error: { code: -32603, message: 'Could not handle the MCP request' },
+      error: { code: -32603, message: 'Could not handle the MCP request', data: { requestId: expect.any(String) } },
       id: null,
     });
   });

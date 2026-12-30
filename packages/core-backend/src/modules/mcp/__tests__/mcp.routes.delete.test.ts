@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TokenNotFoundError, TokenStillActiveError } from '../../tool-auth/external-api-key.errors.js';
-import type { IExternalApiKeyService } from '../../tool-auth/external-api-key.interface.js';
+import { TokenNotFoundError, TokenStillActiveError, type IExternalApiKeyService } from '../../tool-auth/index.js';
 import { closeMountedRoutes, mountMcpRoutes } from './mcp-routes-harness.js';
 
 /**
@@ -64,6 +63,9 @@ describe('DELETE /mcp/external-api-keys/:id/permanent', () => {
     });
     const res = await del(baseUrl, 'oops');
     expect(res.status).toBe(500);
-    await expect(res.json()).resolves.toEqual({ error: 'Could not delete the external API key' });
+    await expect(res.json()).resolves.toEqual({
+      error: 'Could not delete the external API key',
+      requestId: expect.any(String),
+    });
   });
 });

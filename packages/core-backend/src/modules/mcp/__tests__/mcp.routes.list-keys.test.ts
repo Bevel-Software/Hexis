@@ -93,6 +93,6 @@ describe('GET /mcp/external-api-keys', () => {
 
     const res = await fetch(`${base}/api/mcp/external-api-keys`);
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: "Couldn't load external API keys." });
+    expect(await res.json()).toEqual({ error: "Couldn't load external API keys.", requestId: expect.any(String) });
   });
 });

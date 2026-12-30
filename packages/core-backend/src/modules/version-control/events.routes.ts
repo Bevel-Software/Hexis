@@ -40,6 +40,7 @@
  */
 
 import type { Response } from 'express';
+import { answerUnexpectedError } from '../../shared/http-errors.js';
 import { logger } from '../../shared/logging.js';
 
 const log = logger('events');
@@ -273,11 +274,9 @@ export function createEventsRoutes(
     // Two openings of one session whose writes are out at once ON ONE WORKER
     // may both be ended (the record names one, this worker kept the other).
     // Left so on purpose: the browser's EventSource opens again by itself.
-    void open(req, res, sessionId).catch((err: unknown) => {
-      log.error(`opening session=${sessionId} failed:`, { err });
-      if (!res.headersSent) res.status(500).json({ error: 'The event stream could not be opened.' });
-      else res.destroy();
-    });
+    void open(req, res, sessionId).catch((err: unknown) =>
+      answerUnexpectedError(res, log, err, 'The event stream could not be opened.'),
+    );
   });
 
   /** Open one stream: write the opening, then register the stream. */

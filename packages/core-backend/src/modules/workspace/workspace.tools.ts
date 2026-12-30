@@ -65,6 +65,7 @@ import {
 } from '@bevel-software/platform-shared';
 import type { KbContext } from '../../shared/kb-context.js';
 import { removeEmptyDirs } from './empty-dirs.js';
+import { folderNotKept } from './folder-not-kept.js';
 import {
   compareSearchPaths,
   PATTERN_DIALECT,
@@ -258,16 +259,7 @@ async function keepFolderOf(
       await fs.writeFile(folderPlaceholderPath(dir), '');
     });
   } catch (err) {
-    log.error(`could not keep the folder ${printable(dir)} after removing ${printable(removedPath)}`, { err });
-    const context = `"${removedPath}" was removed, but its folder "${dir}" could not be kept`;
-    // A reason written for the caller keeps its error and status (a lock held
-    // elsewhere stays a 409). Any other reason is ours: logged above, and
-    // answered as the context alone, never the reason's message.
-    if (err instanceof Error && typeof (err as { status?: unknown }).status === 'number') {
-      err.message = `${context}: ${err.message}`;
-      throw err;
-    }
-    throw new ToolError(`${context}.`, 500);
+    throw folderNotKept(err, removedPath, dir);
   }
 }
 

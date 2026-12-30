@@ -32,6 +32,7 @@ import { isBranchAuthoredBy, isOwnSuggestionsBranch } from '@bevel-software/plat
 import { LockingFilesystem, normalizeWorkspacePath } from '../../kb-fs/index.js';
 import { GIT_INTERNALS_MESSAGE, PathNotFoundError } from '../../../shared/domain-errors.js';
 import { isAbsence } from '../../../shared/fs.contract.js';
+import { capturingLogger } from '../../../__tests__/capturing-logger.js';
 import { setLogger } from '../../../shared/logging.js';
 import type { ILogger } from '../../../shared/logger.contract.js';
 import { gitBranchOf, workspaceIdForBranch } from '../../../shared/workspace-id.js';
@@ -1244,7 +1245,8 @@ describe('grep with a path that names a file', () => {
     // `fs.readFile` read_file calls. grep must not dress that up as absence
     // (a false 404), nor invent a failure of its own: one path, one story.
     expect(grepRes.status).toBe(readRes.status);
-    expect(await grepRes.json()).toEqual(await readRes.json());
+    // Only the id of the log line is each answer's own.
+    expect(await grepRes.json()).toEqual({ ...((await readRes.json()) as object), requestId: expect.any(String) });
   });
 
   it('a DIRECTORY path still walks the whole subtree (unchanged)', async () => {
@@ -3290,20 +3292,12 @@ describe('folders never vanish', () => {
     const base = await start();
     await fs.writeFile(KB('unkeepable/only.md'), 'x');
     const write = fs.writeFile.bind(fs);
-    const diskFull = new Error('disk full');
     const spy = vi.spyOn(fs, 'writeFile').mockImplementation(async (p, ...rest) => {
-      if (p.endsWith('.gitkeep')) throw diskFull;
+      if (p.endsWith('.gitkeep')) throw new Error('disk full');
       return write(p, ...rest);
     });
-    const errors: unknown[] = [];
-    const capture: ILogger = {
-      debug: () => {},
-      info: () => {},
-      warn: () => {},
-      error: (_m: string, fields?: Record<string, unknown>) => void errors.push(fields?.err),
-      child: () => capture,
-    };
-    const restore = setLogger(capture);
+    const { logger, lines } = capturingLogger();
+    const restore = setLogger(logger);
 
     let res: Awaited<ReturnType<typeof tool>>;
     try {
@@ -3316,8 +3310,10 @@ describe('folders never vanish', () => {
     expect(res.body.error).toBe(
       `"${KB('unkeepable/only.md')}" was removed, but its folder "${KB('unkeepable')}" could not be kept.`,
     );
-    // The reason is not in the answer; it is logged whole, stack and all.
-    expect(errors).toContain(diskFull);
+    // The log line is found by the answer's id, and holds neither the reason's words nor the path.
+    const line = lines.find((l) => l.fields.requestId === res.body.requestId);
+    expect(line).toMatchObject({ level: 'error', message: 'Could not run the tool', fields: { failure: { cause: { error: 'Error' } } } });
+    expect(JSON.stringify(line)).not.toMatch(/disk full|only\.md/);
     await expect(fs.exists(KB('unkeepable/only.md'))).resolves.toBe(false);
   });
 
@@ -5566,7 +5562,8 @@ describe('a move preview judges the destination as it will be', () => {
     for (const body of [{ ...args, dryRun: true }, args, { ...args, confirm: true }]) {
       const res = await call(base, 'move_file', body);
       expect(res.status).toBe(read.status);
-      expect(res.body).toEqual(read.body);
+      // Only the id of the log line is each answer's own.
+      expect(res.body).toEqual({ ...read.body, requestId: expect.any(String) });
       expect(JSON.stringify(res.body)).not.toContain('ops@x.io');
     }
     expect(await fs.exists(args.src)).toBe(true);

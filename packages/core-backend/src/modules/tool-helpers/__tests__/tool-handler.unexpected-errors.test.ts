@@ -3,14 +3,16 @@ import express from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createToolHandlerFactory } from '../tool-handler.js';
 import { ToolError, type ToolContext } from '../tool.contract.js';
-import type { ToolAuth } from '../../tool-auth/tool-auth.middleware.js';
+import type { ToolAuth } from '../../tool-auth/index.js';
 import { setLogger } from '../../../shared/logging.js';
-import type { ILogger, LogFields } from '../../../shared/logger.contract.js';
+import type { ILogger } from '../../../shared/logger.contract.js';
+import { capturingLogger, type CapturedLine } from '../../../__tests__/capturing-logger.js';
 
 /**
  * A tool that fails on something the caller did not cause answers a fixed
- * sentence, never the error's message: a database driver's
- * quotes the failed query and its parameters. The error goes to the log.
+ * sentence, never the error's message: a database driver's quotes the failed
+ * query and its parameters. The log line under the answer's id does not
+ * quote them either.
  */
 
 let server: HttpServer | undefined;
@@ -23,16 +25,9 @@ afterEach(async () => {
   restoreLogger = null;
 });
 
-async function mount(tool: string, fails: () => Error): Promise<{ base: string; logged: Array<{ message: string; fields?: LogFields }> }> {
-  const logged: Array<{ message: string; fields?: LogFields }> = [];
-  const sink: ILogger = {
-    debug: () => {},
-    info: () => {},
-    warn: () => {},
-    error: (message, fields) => void logged.push({ message, ...(fields ? { fields } : {}) }),
-    child: () => sink,
-  };
-  restoreLogger = setLogger(sink);
+async function mount(tool: string, fails: () => Error, first?: string): Promise<{ base: string; logged: CapturedLine[] }> {
+  const { logger, lines: logged } = capturingLogger();
+  restoreLogger = setLogger(logger);
   const toolHandler = createToolHandlerFactory(
     async (auth: ToolAuth, abortSignal: AbortSignal): Promise<ToolContext> =>
       ({ user: { id: 'u', email: 'e@x.io', name: 'N' }, scope: auth.scope, source: auth.source, abortSignal }) as unknown as ToolContext,
@@ -46,7 +41,11 @@ async function mount(tool: string, fails: () => Error): Promise<{ base: string; 
       next();
     },
     toolHandler(async () => {
-      throw fails();
+      if (first === undefined) throw fails();
+      return (async function* () {
+        yield first;
+        throw fails();
+      })();
     }),
   );
   server = await new Promise<HttpServer>((r) => {
@@ -63,18 +62,35 @@ const call = (base: string, tool: string) =>
   });
 
 describe('a tool route: an unexpected failure', () => {
-  it('answers a fixed sentence, and logs the error whole', async () => {
-    const failure = new Error('Failed query: select * from "nodes" where "path" = $1\nparams: jane.doe@example.com/notes.md');
-    const { base, logged } = await mount('fails_on_the_database', () => failure);
+  const databaseError = () => new Error('Failed query: select * from "nodes" where "path" = $1\nparams: jane.doe@example.com/notes.md');
+
+  it('answers a fixed sentence with an id, and neither it nor its log line quotes the error', async () => {
+    const { base, logged } = await mount('fails_on_the_database', databaseError);
 
     const res = await call(base, 'fails_on_the_database');
     const text = await res.text();
 
     expect(res.status).toBe(500);
-    expect(JSON.parse(text)).toEqual({ error: 'Could not run the tool' });
-    expect(text).not.toContain('select');
-    expect(text).not.toContain('jane.doe');
-    expect(logged).toEqual([{ message: 'Could not run the tool', fields: { err: failure } }]);
+    const body = JSON.parse(text) as { requestId: string };
+    expect(body).toEqual({ error: 'Could not run the tool', requestId: expect.any(String) });
+    expect(logged.filter((l) => l.level === 'error')).toMatchObject([
+      { message: 'Could not run the tool', fields: { requestId: body.requestId, route: 'POST /api/agent/tools/fails_on_the_database', failure: { error: 'Error' } } },
+    ]);
+    expect(text + JSON.stringify(logged)).not.toMatch(/select|jane\.doe/);
+  });
+
+  it('a stream that fails, a refusal with a status included, is ended and logged without the words', async () => {
+    for (const fails of [databaseError, () => new ToolError('jane.doe@example.com is editing it.', 409)]) {
+      const { base, logged } = await mount('fails_midway', fails, 'first');
+      const res = await call(base, 'fails_midway');
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe('data: "first"\n\n');
+      expect(logged.filter((l) => l.level === 'error')).toMatchObject([{ message: 'Could not run the tool' }]);
+      expect(JSON.stringify(logged)).not.toContain('jane.doe');
+      await new Promise<void>((r) => server!.close(() => r()));
+      server = undefined;
+      setLogger(restoreLogger!);
+    }
   });
 
   it('keeps the status and message of a refusal written for the caller', async () => {

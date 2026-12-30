@@ -21,6 +21,8 @@ import {
   OpenChangeRequestBlocksMergeError,
   VersionControlDomainError,
 } from '../../../../shared/domain-errors.js';
+import { GitRunError } from '../../../../shared/git.contract.js';
+import { forCaller } from '../../../../shared/http-errors.js';
 
 const WS = 'target-company-state';
 
@@ -97,6 +99,8 @@ let mergeApprovals: { path: string; isApproved: boolean; inMergeGate: boolean; v
 let approvedPaths = new Set<string>();
 /** Set to make `mergeChangeRequest` throw instead (the gate's refusal). */
 let mergeFails: Error | undefined;
+/** Set to make `bundleChangeRequestSource` throw. */
+let bundleFails: Error | undefined;
 const externalApiKeyService = {
   looksLikeExternalApiKey: (t: string) => typeof t === 'string' && t.startsWith('bevel_'),
   verifyAndLoadToken: async (t: string) =>
@@ -152,6 +156,7 @@ const versionControlService = {
   // the next read, as the real detail does.
   bundleChangeRequestSource: async (number: number) => {
     calls.push(['bundleChangeRequestSource', number]);
+    if (bundleFails) throw bundleFails;
   },
   getChangeRequestDetail: async (number: number, opts: { fresh?: boolean }) => {
     calls.push(['getChangeRequestDetail', number, opts.fresh]);
@@ -392,6 +397,7 @@ beforeEach(() => {
   mergeApprovals = [];
   approvedPaths = new Set();
   mergeFails = undefined;
+  bundleFails = undefined;
 });
 afterEach(async () => {
   if (httpServer) await new Promise<void>((r) => httpServer!.close(() => r()));
@@ -530,6 +536,15 @@ describe('registerVersionControlTools', () => {
       expect(names.indexOf('getChangeRequestDetail')).toBeLessThan(bundled);
       expect(names.indexOf('getChangeRequestDetail', bundled)).toBeGreaterThan(bundled);
       expect(names.indexOf('getChangeRequestDetail', bundled)).toBeLessThan(names.indexOf('approveFile'));
+    });
+
+    it('merge_change_request answers a checkout another git command holds as a failure to retry (503), not a refusal', async () => {
+      mergeApprovals = [file('Mine.md')];
+      bundleFails = forCaller(new GitRunError('git commit failed: another git operation was using this working copy.', { exitCode: 128 }));
+      const base = await start();
+      const res = await post(`${base}/api/agent/tools/merge_change_request`, writeTok(), { number: 4 });
+      expect(res.status).toBe(503);
+      expect(mergeCalls()).toEqual([]);
     });
 
     it("merge_change_request answers the gate's refusal, and keeps the approval it recorded", async () => {

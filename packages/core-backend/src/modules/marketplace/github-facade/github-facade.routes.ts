@@ -1,4 +1,5 @@
 import express from 'express';
+import { answerUnexpectedError } from '../../../shared/http-errors.js';
 import { logger } from '../../../shared/logging.js';
 
 const log = logger('github-facade');
@@ -109,8 +110,7 @@ export function createGitHubFacadeRoutes(deps: GitHubFacadeRoutesDeps): express.
     try {
       resolved = await keys.verifyAndLoadToken(token);
     } catch (err) {
-      log.error('key verification failed:', { err });
-      res.status(500).json({ message: 'Authentication backend unavailable' });
+      answerOurs(res, err, 'Authentication backend unavailable');
       return;
     }
     if (!resolved) {
@@ -245,8 +245,12 @@ function answerError(res: express.Response, err: unknown): void {
     res.status(err.status).json({ message: err.message });
     return;
   }
-  log.error('request failed:', { err });
-  res.status(500).json({ message: 'Internal error' });
+  answerOurs(res, err, 'Internal error');
+}
+
+/** A failure of ours, in the shape GitHub's clients read (`message`, not `error`). */
+function answerOurs(res: express.Response, err: unknown, failed: string): void {
+  answerUnexpectedError(res, log, err, failed, (message, requestId) => ({ message, requestId }));
 }
 
 /** A repository as GitHub describes one — the fields a marketplace sync reads. */

@@ -2,12 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { closeMountedRoutes, mountMcpRoutes } from './mcp-routes-harness.js';
 import { TokenNotFoundError } from '../../tool-auth/index.js';
 import { setLogger } from '../../../shared/logging.js';
-import type { ILogger, LogFields } from '../../../shared/logger.contract.js';
+import type { ILogger } from '../../../shared/logger.contract.js';
+import { capturingLogger, type CapturedLine } from '../../../__tests__/capturing-logger.js';
 
 /**
  * The external API key routes answer a failure the caller did not cause as a
  * fixed sentence. The error's message never reaches the caller: a database
- * driver's quotes the failed statement and its parameters. It goes to the log.
+ * driver's quotes the failed statement and its parameters. The log line under
+ * the answer's id does not quote them either.
  */
 
 const SQL = 'delete from "external_api_keys" where "id" = $1 and "user_id" = $2';
@@ -19,11 +21,6 @@ function databaseError(): Error {
   });
 }
 
-interface Logged {
-  message: string;
-  fields?: LogFields;
-}
-
 let restoreLogger: ILogger | null = null;
 
 afterEach(async () => {
@@ -33,50 +30,40 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-function captureLogs(): Logged[] {
-  const lines: Logged[] = [];
-  const self: ILogger = {
-    debug: () => {},
-    info: () => {},
-    warn: () => {},
-    error: (message, fields) => void lines.push({ message, ...(fields ? { fields } : {}) }),
-    child: () => self,
-  };
-  restoreLogger = setLogger(self);
+function captureLogs(): CapturedLine[] {
+  const { logger, lines } = capturingLogger();
+  restoreLogger = setLogger(logger);
   return lines;
 }
 
 describe('external API key routes: an unexpected failure', () => {
-  it('answers each route with a fixed sentence, never the query or its parameters, and logs the error whole', async () => {
+  it('answers each route with a fixed sentence and an id, and neither it nor its log line holds the query or its parameters', async () => {
     const logged = captureLogs();
-    const failures = { mint: databaseError(), revoke: databaseError(), remove: databaseError(), list: databaseError() };
-    const baseUrl = await mountMcpRoutes({
-      externalApiKeyService: {
-        mint: vi.fn(async () => Promise.reject(failures.mint)),
-        revoke: vi.fn(async () => Promise.reject(failures.revoke)),
-        remove: vi.fn(async () => Promise.reject(failures.remove)),
-        listForUser: vi.fn(async () => Promise.reject(failures.list)),
-      },
-    });
+    const fail = vi.fn(async () => Promise.reject(databaseError()));
+    const baseUrl = await mountMcpRoutes({ externalApiKeyService: { mint: fail, revoke: fail, remove: fail, listForUser: fail } });
     const keys = `${baseUrl}/api/mcp/external-api-keys`;
 
     const calls = [
-      [await fetch(keys), "Couldn't load external API keys.", failures.list],
+      [await fetch(keys), "Couldn't load external API keys.", 'GET /api/mcp/external-api-keys'],
       [
         await fetch(keys, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ label: 'laptop' }) }),
         'Could not create the external API key',
-        failures.mint,
+        'POST /api/mcp/external-api-keys',
       ],
-      [await fetch(`${keys}/tok-1`, { method: 'DELETE' }), 'Could not revoke the external API key', failures.revoke],
-      [await fetch(`${keys}/tok-1/permanent`, { method: 'DELETE' }), 'Could not delete the external API key', failures.remove],
+      [await fetch(`${keys}/tok-1`, { method: 'DELETE' }), 'Could not revoke the external API key', 'DELETE /api/mcp/external-api-keys/:id'],
+      [await fetch(`${keys}/tok-1/permanent`, { method: 'DELETE' }), 'Could not delete the external API key', 'DELETE /api/mcp/external-api-keys/:id/permanent'],
     ] as const;
-    for (const [res, sentence, failure] of calls) {
+    for (const [res, sentence, route] of calls) {
       const text = await res.text();
       expect(res.status, sentence).toBe(500);
-      expect(JSON.parse(text), sentence).toEqual({ error: sentence });
-      expect(text, sentence).not.toContain('external_api_keys');
-      expect(text, sentence).not.toContain(PARAM);
-      expect(logged, sentence).toContainEqual({ message: sentence, fields: { err: failure } });
+      const body = JSON.parse(text) as { requestId: string };
+      expect(body, sentence).toEqual({ error: sentence, requestId: expect.any(String) });
+      const line = logged.filter((l) => l.fields.requestId === body.requestId);
+      expect(line, sentence).toMatchObject([{ level: 'error', message: sentence, fields: { route } }]);
+      for (const kept of [text, JSON.stringify(line)]) {
+        expect(kept, sentence).not.toContain('delete from');
+        expect(kept, sentence).not.toContain(PARAM);
+      }
     }
   });
 

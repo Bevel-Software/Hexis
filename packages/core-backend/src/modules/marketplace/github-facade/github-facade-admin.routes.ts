@@ -1,4 +1,5 @@
 import express from 'express';
+import { answerUnexpectedError } from '../../../shared/http-errors.js';
 import { logger } from '../../../shared/logging.js';
 
 const log = logger('github-facade');
@@ -73,8 +74,7 @@ export function createGitHubFacadeAdminRoutes(deps: GitHubFacadeAdminRoutesDeps)
         res.status(409).json({ error: err.message });
         return;
       }
-      log.error('admin route failed:', { err });
-      res.status(500).json({ error: 'Internal error' });
+      answerUnexpectedError(res, log, err, 'Internal error');
     }
   };
 

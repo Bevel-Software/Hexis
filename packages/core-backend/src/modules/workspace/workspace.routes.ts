@@ -26,7 +26,8 @@ import { canReadWorkspacePath, resolveReadableMap, toKbRelative, decidesListing 
 import type { ICreatorAccess, IChangeReadGate } from '../access-model/index.js';
 import type { VersionControlEventBus } from '../version-control/index.js';
 import { PathTraversalError, PushNeedsAgentResolutionError, VersionControlDomainError } from '../../shared/domain-errors.js';
-import { answerUnexpectedError, domainErrorBody } from '../../shared/http-errors.js';
+import { answerUnexpectedError, domainErrorBody, forCaller } from '../../shared/http-errors.js';
+import { folderNotKept } from './folder-not-kept.js';
 import { StoredFileError } from '../file-storage/index.js';
 import { assertWithinDirectory } from '../../shared/path-containment.js';
 import { AccessFileNotEditedError, isAccessFile, normalizeWorkspacePath } from '../kb-fs/index.js';
@@ -190,8 +191,7 @@ export function createWorkspaceRoutes(
       }
       return user;
     } catch (err) {
-      log.error('requireUser failed:', { err });
-      res.status(500).json({ error: 'Internal server error' });
+      answerUnexpectedError(res, log, err, 'Internal server error');
       return null;
     }
   }
@@ -459,8 +459,7 @@ export function createWorkspaceRoutes(
         );
       });
     } catch (err) {
-      log.error(`could not keep the folder ${printable(dir)} after removing ${printable(removedPath)}`, { err });
-      throw withKeptFolderContext(err, `"${removedPath}" was removed, but its folder "${dir}" could not be kept`);
+      throw folderNotKept(err, removedPath, dir);
     }
   }
 
@@ -472,8 +471,8 @@ export function createWorkspaceRoutes(
    *     its TYPE; this surface used to recognise all three by their message)
    *   - Anything else with a `.status` → that status and its message, which
    *     was written for the caller
-   *   - Default → a logged 500 answering `failed`, a fixed sentence naming
-   *     what could not be done, never the error's own message
+   *   - Default → a failure of ours (`answerUnexpectedError`): `failed` names
+   *     what could not be done
    */
   function sendError(res: express.Response, err: unknown, failed: string): void {
     if (err instanceof VersionControlDomainError) {
@@ -903,12 +902,7 @@ export function createWorkspaceRoutes(
       // had vanished, and would do it silently — so it is a logged 500, and
       // "Try again" in the pane is then a truthful offer.
       if (ref !== null) {
-        log.error(
-          `could not read ${printable(filePath)} at ${printable(ref)}: ${printable(
-            error instanceof Error ? error.message : String(error),
-          )}`,
-        );
-        res.status(500).json({ error: 'Could not read this version of the file' });
+        answerUnexpectedError(res, log, error, 'Could not read this version of the file');
         return;
       }
       // A file the object storage held and can no longer give is there, and says why it cannot be shown.
@@ -1059,14 +1053,9 @@ export function createWorkspaceRoutes(
         sendError(res, error, 'Could not read the file');
         return;
       }
-      // Anything else is a real failure, and it says so WITHOUT quoting
-      // itself: an errno message carries absolute workspace paths and a
-      // bootstrap failure carries git's stderr, neither of which belongs in a
-      // response body. The distinction this route exists to make is still
-      // made — an unreadable file is not a missing one — it is just not
-      // narrated to the client.
-      log.warn(`GET /file failed for "${filePath}" in "${id}":`, { err: error });
-      res.status(500).json({ error: "Couldn't read the file." });
+      // Anything else is a real failure: an unreadable file is not a missing
+      // one, and the answer says so without saying why.
+      answerUnexpectedError(res, log, error, "Couldn't read the file.");
     }
   });
 
@@ -1625,36 +1614,14 @@ async function enumerateFilesUnder(disk: ITreeWalker, absoluteDir: string, works
       },
     ]);
   } catch (err) {
-    // The operator's line carries the errno and the path; the caller's answer
-    // names only the folder they asked about — an OS message would leak the
-    // server's spelling of the workspace, and would not help them anyway.
-    // Both halves of the log line are user- or disk-controlled text, so both
-    // go through `printable`: a folder name or an OS message carrying a
-    // control character must not steer the terminal or forge a log line.
+    // The answer names only the folder the caller asked about: an OS message
+    // would leak the server's spelling of the workspace.
     const folder = path.relative(workspaceDir, absoluteDir).replace(/\\/g, '/');
-    const reason = err instanceof Error ? err.message : String(err);
-    logger('workspace').error(`could not list every file under ${printable(folder)} for a delete: ${printable(reason)}`);
-    throw Object.assign(new Error(`Could not list every file under "${folder}" — nothing was deleted. Try again, or ask an admin.`), {
-      status: 500,
-    });
+    throw forCaller(
+      new Error(`Could not list every file under "${folder}" — nothing was deleted. Try again, or ask an admin.`, { cause: err }),
+    );
   }
   return out;
-}
-
-/**
- * The error a failed folder keep answers, saying what landed and what did
- * not. A reason written for the caller (an error with a status: a lock held
- * by someone else is a 409) stays the original error, its type, status and
- * payload deciding the response, with `context` before its message. Any
- * other reason is ours: the caller has logged it, and the answer is a 500
- * with `context` alone, never the reason's message.
- */
-function withKeptFolderContext(err: unknown, context: string): Error {
-  if (err instanceof Error && typeof (err as { status?: unknown }).status === 'number') {
-    err.message = `${context}: ${err.message}`;
-    return err;
-  }
-  return Object.assign(new Error(`${context}.`, { cause: err }), { status: 500 });
 }
 
 /**

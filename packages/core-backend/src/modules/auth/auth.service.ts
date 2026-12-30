@@ -439,7 +439,7 @@ export class AuthService implements IAccountSwitchGuard {
   ): Promise<AuthUser> {
     const normalizedEmail = canonicalEmail(email ?? '');
     if (!EMAIL_REGEX.test(normalizedEmail)) {
-      throw new Error('Invalid email');
+      throw new AccountChangeRefusedError('Invalid email');
     }
     this.assertNotBotAddress(normalizedEmail);
     const suppliedName = (name ?? '').trim();
@@ -490,7 +490,7 @@ export class AuthService implements IAccountSwitchGuard {
   ): Promise<{ user: AuthUser; created: boolean }> {
     const normalizedEmail = canonicalEmail(email ?? '');
     if (!EMAIL_REGEX.test(normalizedEmail)) {
-      throw new Error('Invalid email');
+      throw new AccountChangeRefusedError('Invalid email');
     }
     this.assertNotBotAddress(normalizedEmail);
     const suppliedName = (name ?? '').trim();
@@ -530,7 +530,7 @@ export class AuthService implements IAccountSwitchGuard {
   ): Promise<{ user: AuthUser; created: boolean; passwordSet: boolean; deactivated: boolean }> {
     const normalizedEmail = canonicalEmail(email ?? '');
     if (!EMAIL_REGEX.test(normalizedEmail)) {
-      throw new Error('Invalid email');
+      throw new AccountChangeRefusedError('Invalid email');
     }
     this.assertNotSystemAccount(normalizedEmail);
     this.assertNotBotAddress(normalizedEmail);

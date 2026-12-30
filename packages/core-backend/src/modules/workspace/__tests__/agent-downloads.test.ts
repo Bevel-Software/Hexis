@@ -22,6 +22,8 @@ import { RoutineWritePolicyService } from '../routine-write-policy.js';
 import { ToolDescriptionNotes } from '../agent-access.gate.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
+import { GitRunError } from '../../../shared/git.contract.js';
+import { forCaller } from '../../../shared/http-errors.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import { AgentDownloadStore, DOWNLOAD_TOKEN_REFUSAL } from '../agent-download.store.js';
 import { attachmentDisposition, createAgentDownloadRoutes, createDownloadFetcherIdentifier } from '../agent-download.routes.js';
@@ -907,6 +909,14 @@ describe('limits', () => {
     const built = await buildDownload([`${KB}/a/big.bin`, `${KB}/a/note.md`], deps);
     expect(built.files.map((f) => f.path)).toEqual([`${KB}/a/note.md`]);
     expect(built.refused).toEqual([{ path: `${KB}/a/big.bin`, reason: storedFileGone().message }]);
+  });
+
+  it('fails on a checkout another git command holds, rather than answering that the file is not there', async () => {
+    const busy = forCaller(new GitRunError('git show failed: another git operation was using this working copy.', { exitCode: 128 }));
+    const candidates = { ...withLinks({}), candidatesAt: async () => Promise.reject(busy) };
+    await expect(buildDownload([`${KB}/a/note.md`], candidates)).rejects.toBe(busy);
+    const bytes = { ...withLinks({}), readFile: async () => Promise.reject(busy) };
+    await expect(buildDownload([`${KB}/a/note.md`], bytes)).rejects.toBe(busy);
   });
 
   it('counts calls still building against the cap, so parallel calls cannot all pass it', async () => {
