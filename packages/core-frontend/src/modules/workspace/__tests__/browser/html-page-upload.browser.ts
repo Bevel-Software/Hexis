@@ -221,7 +221,11 @@ test('a File from the page\'s input arrives at the bucket in parts with its byte
   expect(h.received.tools[1]!.arguments).toEqual({ body: { token: TOKEN, all: true } });
   // The part addresses read on the app's own origin, the token in the header and never in the address.
   expect(h.received.pages).toEqual([{ url: `${APP_ORIGIN}/api/agent/uploads?from=1&count=20`, token: TOKEN }]);
-  expect(h.received.parts.map((p) => p.part).sort()).toEqual([1, 2]);
+  // Each part at its own length: a wrong cut could still join to the same bytes.
+  expect([...h.received.parts].sort((a, b) => a.part - b.part).map((p) => [p.part, p.bytes.length])).toEqual([
+    [1, PART_BYTES],
+    [2, PART_BYTES],
+  ]);
   expect(sha(joined(h.received))).toBe(sha(bytes));
   // A part carries no credential of the app: its address carries its own.
   expect(h.received.parts.every((p) => p.token === undefined && p.authorization === undefined)).toBe(true);

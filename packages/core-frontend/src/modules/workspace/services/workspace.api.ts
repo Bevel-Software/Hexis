@@ -244,7 +244,9 @@ export async function uploadFile(
       authFetch,
     );
   } catch (err) {
-    if (err instanceof UploadRefusedError || err instanceof ToolCallError) throw new WorkspaceApiError(400, err.message, err instanceof UploadRefusedError ? err.code : undefined);
+    // A tool's refusal is the caller's to fix (400); an answer the server itself refused keeps its status.
+    if (err instanceof UploadRefusedError) throw new WorkspaceApiError(400, err.message, err.code);
+    if (err instanceof ToolCallError) throw new WorkspaceApiError(err.status ?? 400, err.message);
     throw err;
   }
 }

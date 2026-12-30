@@ -434,6 +434,22 @@ describe('PluginLinksService', () => {
       expect(await grantedOf('Skills/Eng/deploy')).toBe(false);
     });
 
+    it('writes no grant beside a denial of the plugin at the root, and does not call that link repaired', async () => {
+      // Only the denial is there. A grant written beside it would win over it
+      // (a grant beats a denial of the same principal in one file), so the
+      // repair would undo what the root's editors decided.
+      await write('Skills/Eng/deploy/access.md', '---\n---\nread:\n  - deny plugin/gtm/read\nwrite:\n  - Mia <mia@x.io>\n');
+      await linkByHand('Skills/Eng/deploy');
+
+      const report = await svc.repairAll(manager, 'gtm');
+      expect(report.repaired).toEqual([]);
+      expect(report.skipped).toMatchObject([{ root: 'Skills/Eng/deploy', reason: 'denied' }]);
+      const held = await rulesAt('Skills/Eng/deploy');
+      expect(held.filter((rule) => rule.startsWith('deny read plugin/'))).toHaveLength(1);
+      expect(held.filter((rule) => rule.startsWith('read plugin/'))).toEqual([]);
+      expect(await grantedOf('Skills/Eng/deploy')).toBe(false);
+    });
+
     it('repairs every link the writer may write, silently, and says nothing about them', async () => {
       await write('Skills/Eng/access.md', '---\n---\nwrite:\n  - Eve <eve@x.io>\n  - Mia <mia@x.io>\n');
       await linkByHand('Skills/Eng/deploy', 'Skills/Eng/rollback');

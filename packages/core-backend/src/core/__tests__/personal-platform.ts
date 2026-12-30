@@ -201,6 +201,8 @@ export async function startPersonalPlatform(opts: {
         const local = (url: string): string => (new URL(url).pathname.startsWith('/api/agent/uploads/') ? `${baseUrl}${new URL(url).pathname}` : url);
         for (let from: number | undefined = 1; from !== undefined; ) {
           const page = await fetch(`${local(issued.uploadUrl)}?from=${from}&count=1000`);
+          // A token refused between the request and this page is the refused step's answer, as the others are.
+          if (page.status !== 200) return answerOf(page);
           const { parts, next } = (await page.json()) as { parts: Array<{ part: number; bytes: number; url: string }>; next?: number };
           for (const part of parts) {
             const chunk = bytes.subarray((part.part - 1) * issued.partBytes, (part.part - 1) * issued.partBytes + part.bytes);

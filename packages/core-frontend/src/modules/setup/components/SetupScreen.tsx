@@ -184,7 +184,7 @@ const FIELDS: Record<
   },
   objectStorageMaxFileMb: {
     label: 'Largest file (MB)',
-    help: 'The most one file kept in the object storage may be, in megabytes, up to 20480 (20 GB). Its parts go to the object storage straight, not through the server. A .zip that is unpacked as it is uploaded is held in the server’s memory: it may be this large too, and at most 2048.',
+    help: 'The most one file kept in the object storage may be, in megabytes, up to 20480 (20 GB). Its parts go to the object storage straight, not through the server. A .zip that is unpacked as it is uploaded is held in the server’s memory: it is unpacked up to this size and at most 2048 MB, and a larger one is kept as one file.',
     placeholder: '100',
   },
   objectStorageMinFileMb: {

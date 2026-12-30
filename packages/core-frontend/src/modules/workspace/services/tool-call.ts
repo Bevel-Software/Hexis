@@ -11,8 +11,12 @@ type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 /** A refusal of the tool, or of the server, in its own words. */
 export class ToolCallError extends Error {
-  constructor(message: string) {
+  /** The HTTP status of an answer the server itself refused (not signed in, an error of its own); none for a tool's refusal. */
+  readonly status?: number;
+
+  constructor(message: string, status?: number) {
     super(message);
+    this.status = status;
     this.name = 'ToolCallError';
   }
 }
@@ -56,8 +60,9 @@ export async function callToolOverMcp(
   });
   const messages = await readMessages(res);
   const answer = messages.find((m) => m.id === id) ?? messages[0];
-  if (!answer) throw new ToolCallError(`The tool server answered HTTP ${res.status} with nothing to read.`);
-  if (answer.error) throw new ToolCallError(String(answer.error.message ?? 'The tool server refused the call.'));
+  const refused = res.ok ? undefined : res.status;
+  if (!answer) throw new ToolCallError(`The tool server answered HTTP ${res.status} with nothing to read.`, refused);
+  if (answer.error) throw new ToolCallError(String(answer.error.message ?? 'The tool server refused the call.'), refused);
   return resultOf(answer.result as CallToolResult | undefined);
 }
 

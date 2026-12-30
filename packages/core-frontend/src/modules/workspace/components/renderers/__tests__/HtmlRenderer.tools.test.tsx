@@ -281,7 +281,7 @@ describe('an upload from the file page', () => {
       expect(server.requests).toEqual([]);
 
       fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
-      await waitFor(() => expect(frame.replies.at(-1)).toMatchObject({ requestId: 'u1', ok: true, result: { count: 1 } }));
+      await waitFor(() => expect(frame.replies.at(-1)).toMatchObject({ requestId: 'u1', ok: true, result: { path: 'knowledge-base/Data/Campaigns/Easter/Assets.xlsx', count: 1 } }));
       expect(server.requests.map((r) => r.step)).toEqual([
         'request_file_upload',
         'GET /api/agent/uploads?from=1&count=20',

@@ -4339,8 +4339,8 @@ export function registerWorkspaceTools(
     const path = (a.path as string).replace(/\/+$/, '');
     assertInsideRepo(path, kbDirName);
     const size = a.size;
-    if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 1) {
-      throw new ToolError('`size` is the size of the file in bytes: a whole number from 1.', 400, { code: 'bad_size' });
+    if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0) {
+      throw new ToolError('`size` is the size of the file in bytes: a whole number, 0 for an empty file.', 400, { code: 'bad_size' });
     }
     const mode = modeOf(a);
     const storage = ctx.workspaceService.fileStorage();

@@ -35,7 +35,9 @@ export type FilePlace = 'bucket' | 'space';
  * goes to the bucket. Without one, everything stays in the space, as it
  * always did. Text or not is said by the path's extension (`isTextPath`),
  * never by the bytes, so an upload is told its place before a byte is sent and
- * a file lands in the same place alone, out of a `.zip` or copied. Asked of
+ * a file lands in the same place alone, out of a `.zip` or copied. An empty
+ * file stays in the space whatever its name: there is nothing to keep
+ * elsewhere, and a bucket upload has no part to send. Asked of
  * every file saved as bytes; text a caller saves as text, to edit it again
  * (`SpaceFiles.write`), stays in the space whatever its name.
  *
@@ -43,7 +45,7 @@ export type FilePlace = 'bucket' | 'space';
  * less than `S3_MIN_FILE_MB` (a space kept in the database).
  */
 export function placeFor(storage: FileStorage | null, path: string, size: number, mostText = Infinity): FilePlace {
-  return storage !== null && (!isTextPath(path) || size >= storage.minBytes || size > mostText) ? 'bucket' : 'space';
+  return storage !== null && size > 0 && (!isTextPath(path) || size >= storage.minBytes || size > mostText) ? 'bucket' : 'space';
 }
 
 /**

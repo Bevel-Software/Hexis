@@ -605,9 +605,9 @@ describe('request_file_upload', () => {
     expect(res.body).toMatchObject({ code: 'is_a_folder' });
   });
 
-  it('refuses a size that is not a whole number of bytes from 1', async () => {
+  it('refuses a size that is not a whole number of bytes from 0', async () => {
     const base = await start();
-    for (const size of [0, -1, 1.5, '10']) {
+    for (const size of [-1, 1.5, '10']) {
       expect((await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/a.md`, size })).status).toBe(400);
     }
   });
@@ -841,6 +841,19 @@ describe('an upload kept in the bucket', () => {
 });
 
 describe('an upload kept in the space', () => {
+  it('lands an empty file, and keeps it in the space whatever its name, also with a file storage', async () => {
+    const base = await start({ storage: withBucket() });
+    for (const name of ['Notes/empty.md', 'Images/.gitkeep', 'Data/empty.bin']) {
+      const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/${name}`, size: 0 });
+      expect(issued).toMatchObject({ place: 'space', parts: 1 });
+      await sendParts(base, issued, Buffer.alloc(0));
+      expect((await apply(base, { token: issued.token })).files).toEqual([{ path: `${KB_DIR}/${name}`, outcome: 'created' }]);
+      expect((await readFile(join(tempDir, KB_DIR, name))).byteLength).toBe(0);
+    }
+    expect(bucket!.uploads.size).toBe(0);
+    expect(bucket!.keys()).toEqual([]);
+  });
+
   it('joins parts sent to Hexis and writes the file to git', async () => {
     const base = await start();
     const data = Buffer.concat([PNG, Buffer.alloc(UPLOAD_PART_BYTES, 9)]);

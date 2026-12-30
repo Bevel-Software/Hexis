@@ -131,10 +131,8 @@ export async function uploadInParts(
     }
     const answer = (await callTool('apply_file_upload', { body: { token, all: true } })) as AppliedUpload;
     const files = Array.isArray(answer?.files) ? answer.files : [];
-    if (answer?.count === 0 && files.length > 0) {
-      const refused = files[0]!;
-      throw new UploadRefusedError(refused.message ?? 'Nothing was written.', refused.error);
-    }
+    // Nothing written is a refusal, also when no file is named with a reason (an archive with no entries).
+    if (answer?.count === 0) throw new UploadRefusedError(files[0]?.message ?? 'Nothing was written.', files[0]?.error);
     return answer;
   } catch (err) {
     await discard(fetchImpl, address, token);

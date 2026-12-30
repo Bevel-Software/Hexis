@@ -362,7 +362,9 @@ export class PluginLinksService {
 
   /**
    * The two rules of a link. Returns whether anything changed, so a caller
-   * can tell a repair that wrote from one that had nothing to write.
+   * can tell a repair that wrote from one that had nothing to write. A root
+   * that denies the plugin one of the two is not one a repair fixed, whatever
+   * else it wrote there: it answers false, and the link stays reported.
    */
   private async grantTokens(user: AuthUser, folder: string, root: string): Promise<boolean> {
     const [read, write] = this.tokens(folder);
@@ -370,7 +372,7 @@ export class PluginLinksService {
     // A denial at the root is its editors' decision: a link never lifts it.
     const a = await this.mutation.grant(at.wsId, 'folder', at.path, 'read', read!, { userId: user.id }, { keepDenial: true });
     const b = await this.mutation.grant(at.wsId, 'folder', at.path, 'write', write!, { userId: user.id }, { keepDenial: true });
-    return a.changed || b.changed;
+    return !a.denied && !b.denied && (a.changed || b.changed);
   }
 
   /**
