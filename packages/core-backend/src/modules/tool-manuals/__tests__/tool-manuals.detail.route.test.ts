@@ -4,17 +4,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
 import { afterEach, describe, expect, it, test, vi } from 'vitest';
-import { NodeFs } from '../../kb-fs/node-fs.js';
-import { KbPluginSource } from '../../plugins/discovery/kb-plugin-source.js';
+import { realDisk, realPluginSource } from '../../../__tests__/real-disk.js';
 
 /** The one disk, as production wires it: the service and its discovery read the same one. */
-const disk = new NodeFs();
+const disk = realDisk();
 import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { createToolManualsBrowserRoutes } from '../tool-manuals.routes.js';
 import { ToolManualService } from '../tool-manuals.service.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
-import type { WorkspaceService } from '../../workspace/workspace.service.js';
-import type { IAccessControl } from '../../access/access-control.interface.js';
+import type { WorkspaceService } from '../../workspace/index.js';
+import type { IAccessControl } from '../../access/index.js';
 import type { IToolManualService, ToolManualDetail } from '../tool-manuals.contract.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';
@@ -113,7 +112,7 @@ describe('GET /api/tools/:slug — route', () => {
     });
     const res = await fetch(`${base}/api/tools/github`);
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'Failed to load tool' });
+    expect(await res.json()).toEqual({ error: 'Failed to load tool', requestId: expect.any(String) });
   });
 
   it('does not shadow the literal POST /tools/preview sibling', async () => {
@@ -170,7 +169,7 @@ describe('ToolManualService.getDetail — capabilities + access', () => {
 
   const svc = (access: IAccessControl = allowAll) =>
     withSpaces(
-      new ToolManualService(withWorkingCopyReads(workspaceService, KB_DIR), access, testKbContext({ kbDirName: KB_DIR }), disk, new KbPluginSource(disk, testKbContext({ kbDirName: KB_DIR }))),
+      new ToolManualService(withWorkingCopyReads(workspaceService, KB_DIR), access, testKbContext({ kbDirName: KB_DIR }), disk, realPluginSource(disk, testKbContext({ kbDirName: KB_DIR }))),
       testKbContext({ kbDirName: KB_DIR }),
     );
 

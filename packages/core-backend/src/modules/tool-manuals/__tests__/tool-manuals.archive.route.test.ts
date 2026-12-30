@@ -216,7 +216,7 @@ describe('GET /agent/plugins/:folder/archive', () => {
     const base = await baseUrl();
     const res = await fetch(`${base}/api/agent/plugins/gtm/archive`);
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'Failed to archive plugin' });
+    expect(await res.json()).toEqual({ error: 'Failed to archive plugin', requestId: expect.any(String) });
   });
 });
 

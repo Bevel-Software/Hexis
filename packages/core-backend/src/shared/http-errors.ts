@@ -28,7 +28,7 @@ import type { ILogger } from './logger.contract.js';
  * made into the only way to build the body.
  *
  * The STATUS is deliberately not decided here. Each surface keeps its own
- * policy for a domain error that is a 500 — the access routes never show its
+ * policy for a domain error that is a 5xx — the access routes never show its
  * message, while the workspace routes do — and those differ on purpose, not
  * by drift.
  */
@@ -85,8 +85,9 @@ export function answerUnexpectedError(
  * The app's last handler, for a failure no route caught (a rejection outside
  * its `try`). Express's own writes the whole error to stderr and, outside
  * production, answers its stack. An error with a 4xx status is the caller's (a
- * body that does not parse) and stays Express's to answer. Once the answer has
- * begun it is cut, not ended: nobody may take what was sent for all of it.
+ * body that does not parse) and stays Express's to answer and to write to
+ * stderr, its message included. Once the answer has begun it is cut, not
+ * ended: nobody may take what was sent for all of it.
  */
 export function uncaughtErrorHandler(log: ILogger): ErrorRequestHandler {
   return (err: unknown, _req, res, next) => {
@@ -100,7 +101,7 @@ export function uncaughtErrorHandler(log: ILogger): ErrorRequestHandler {
 
 /**
  * The log line of an unexpected failure; returns its `requestId`. On its own
- * only where the answer is already out or is not a JSON body.
+ * only where the answer is already out, is not a JSON body or is not a 500.
  *
  * A log is storage, and personal data is never stored unencrypted. So the
  * line says what KIND of failure it was and where, never the error's words:

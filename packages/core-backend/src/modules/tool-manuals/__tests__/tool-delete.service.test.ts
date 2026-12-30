@@ -5,16 +5,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_BRANCH as DEFAULT_GIT_BRANCH, type AuthUser } from '@bevel-software/platform-shared';
 const DEFAULT_BRANCH = primaryBranch(DEFAULT_GIT_BRANCH);
-import { NodeFs } from '../../kb-fs/node-fs.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
-import type { WorkspaceService } from '../../workspace/workspace.service.js';
-import type { IAccessControl } from '../../access/access-control.interface.js';
-import type { ISkillService } from '../../skills/skills.contract.js';
-import type { IPluginIndexService, PluginCatalogEntry } from '../../plugins/plugins.contract.js';
-import type { PluginSource, Discovery } from '../../plugins/discovery/plugin-source.js';
+import type { WorkspaceService } from '../../workspace/index.js';
+import type { IAccessControl } from '../../access/index.js';
+import type { ISkillService } from '../../skills/index.js';
+import type { Discovery, IPluginIndexService, PluginCatalogEntry, PluginSource } from '../../plugins/index.js';
 import type { IToolManualService, ToolManualSummary } from '../tool-manuals.contract.js';
 import { ToolDeleteError, ToolDeleteService } from '../tool-delete.service.js';
 import { testKbContext } from '../../../__tests__/kb-context.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
 import { withRecordedChanges, type RecordedChanges } from '../../../__tests__/recorded-changes.js';
 import { withSpaces, withWorkingCopyReads } from '../../../__tests__/released-places.js';
 
@@ -165,7 +164,7 @@ function build(
       opts.source ?? discovery([]),
       vault as never,
       kb,
-      new NodeFs(),
+      realDisk(),
     ),
     kb,
   );
@@ -440,10 +439,14 @@ describe('the credentials wipe', () => {
   });
 
   it('says the tool went but its credentials did not, when the vault will not have it', async () => {
-    vault.removeNamespace.mockRejectedValue(new Error('vault down'));
+    const down = new Error('vault down');
+    vault.removeNamespace.mockRejectedValue(down);
+    // The vault's own words go along as the cause alone, never in the sentence.
     await expect(svc.deleteTool(USER, 'weather')).rejects.toMatchObject({
-      status: 500,
-      message: expect.stringContaining('could not be wiped'),
+      message:
+        'The weather tool was deleted, but its stored credentials could not be wiped. ' +
+        'Remove them from Secrets before anything reuses the name.',
+      cause: down,
     });
     // The delete itself is not undone — HEAD has no such tool any more.
     await expect(fs.stat(path.join(repo, 'Plugins/GTM/weather.tool'))).rejects.toThrow();

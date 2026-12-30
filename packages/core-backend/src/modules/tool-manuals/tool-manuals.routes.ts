@@ -20,6 +20,7 @@ import type { AuthUser } from '@bevel-software/platform-shared';
 import '../auth/index.js'; // Express Request augmentation (req.userId / req.userEmail)
 import { createCallerScope, type ReadCaller } from '../tool-auth/index.js'; // and the Express Request augmentation (req.toolAuth)
 import { hasGitInternalsSegment } from '../../shared/git-internals.js';
+import { answerUnexpectedError } from '../../shared/http-errors.js';
 import { NOT_AVAILABLE_TO_CONNECTION, connectionOf, type ConnectionScopeWire } from '../agent-scope/index.js';
 
 /** Resolve a connection-key/internal-token user id to its email (per-caller ACL). */
@@ -196,8 +197,7 @@ export function createToolManualsAgentRoutes(
         await readManualList({ userId: req.toolAuth?.userId, connection: req.toolAuth?.connection }, { remoteOnly }),
       );
     } catch (err) {
-      log.error('all-tools failed:', { err });
-      res.status(500).json({ error: 'Failed to list tools' });
+      answerUnexpectedError(res, log, err, 'Failed to list tools');
     }
   });
 
@@ -376,8 +376,7 @@ export function createToolManualsAgentRoutes(
       res.setHeader('Content-Type', 'application/zip');
       res.send(zip.toBuffer());
     } catch (err) {
-      log.error('plugin archive failed:', { err });
-      res.status(500).json({ error: 'Failed to archive plugin' });
+      answerUnexpectedError(res, log, err, 'Failed to archive plugin');
     }
   });
 
@@ -387,8 +386,7 @@ export function createToolManualsAgentRoutes(
       res.json(await readInlineManual({ userId: req.toolAuth?.userId, connection: req.toolAuth?.connection }, String(slug)));
     } catch (err) {
       if (err instanceof InlineManualRefusedError) return void res.status(err.status).json({ error: err.message });
-      log.error('manual resolve failed:', { err });
-      res.status(500).json({ error: 'Failed to resolve manual' });
+      answerUnexpectedError(res, log, err, 'Failed to resolve manual');
     }
   });
 
@@ -434,8 +432,7 @@ export function createToolManualsBrowserRoutes(
       res.json(await toolDelete.service.dependents(email, String(req.params.slug)));
     } catch (err) {
       if (err instanceof ToolDeleteError) return void res.status(err.status).json({ error: err.message });
-      log.error('dependents failed:', { err });
-      res.status(500).json({ error: 'Failed to read what depends on this tool' });
+      answerUnexpectedError(res, log, err, 'Failed to read what depends on this tool');
     }
   });
 
@@ -448,8 +445,7 @@ export function createToolManualsBrowserRoutes(
       res.json(await toolDelete.service.deleteTool(user, String(req.params.slug)));
     } catch (err) {
       if (err instanceof ToolDeleteError) return void res.status(err.status).json({ error: err.message });
-      log.error('tool delete failed:', { err });
-      res.status(500).json({ error: 'Failed to delete the tool' });
+      answerUnexpectedError(res, log, err, 'Failed to delete the tool');
     }
   });
 
@@ -469,8 +465,7 @@ export function createToolManualsBrowserRoutes(
       if (!view) return void res.status(404).json({ error: 'Not found' });
       res.json(view);
     } catch (err) {
-      log.error('server read failed:', { err });
-      res.status(500).json({ error: 'Failed to read the server' });
+      answerUnexpectedError(res, log, err, 'Failed to read the server');
     }
   });
 
@@ -490,8 +485,7 @@ export function createToolManualsBrowserRoutes(
       if (err instanceof McpServerEditError) {
         return void res.status(err.status).json({ error: err.message });
       }
-      log.error('server write failed:', { err });
-      res.status(500).json({ error: 'Failed to save the server' });
+      answerUnexpectedError(res, log, err, 'Failed to save the server');
     }
   });
 
@@ -515,8 +509,7 @@ export function createToolManualsBrowserRoutes(
         invalid: catalog.invalid.filter((i) => inSpace(i.path)),
       });
     } catch (err) {
-      log.error('list failed:', { err });
-      res.status(500).json({ error: 'Internal error' });
+      answerUnexpectedError(res, log, err, 'Internal error');
     }
   });
 
@@ -554,8 +547,7 @@ export function createToolManualsBrowserRoutes(
       if (!tool) return void res.status(404).json({ error: 'Not found' });
       res.json({ tool });
     } catch (err) {
-      log.error('detail failed:', { err });
-      res.status(500).json({ error: 'Failed to load tool' });
+      answerUnexpectedError(res, log, err, 'Failed to load tool');
     }
   });
 

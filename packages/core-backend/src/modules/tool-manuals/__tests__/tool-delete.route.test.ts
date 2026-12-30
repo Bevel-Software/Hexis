@@ -5,6 +5,9 @@ import type { AuthUser } from '@bevel-software/platform-shared';
 import { createToolManualsBrowserRoutes } from '../tool-manuals.routes.js';
 import { ToolDeleteError, type ToolDeleteService } from '../tool-delete.service.js';
 import type { IToolManualService } from '../tool-manuals.contract.js';
+import { capturingLogger } from '../../../__tests__/capturing-logger.js';
+import { forCaller } from '../../../shared/http-errors.js';
+import { setLogger } from '../../../shared/logging.js';
 
 /**
  * `GET /api/tools/:slug/dependents` and `DELETE /api/tools/:slug` — the route
@@ -123,6 +126,30 @@ describe('DELETE /api/tools/:slug', () => {
     });
     const res = await fetch(`${base}/api/tools/weather`, { method: 'DELETE' });
     expect(res.status).toBe(404);
+  });
+
+  it('answers a failure of ours with a fixed sentence, or the one the service wrote for the caller, and none of the database\'s words', async () => {
+    const { logger, lines } = capturingLogger();
+    const restore = setLogger(logger);
+    try {
+      const cause = new Error('Failed query: delete from "secrets" where "owner" = $1\nparams: jane.doe@example.com');
+      const deleteTool = vi
+        .fn()
+        .mockRejectedValueOnce(cause)
+        .mockRejectedValueOnce(forCaller(new Error('The tool was deleted, but its credentials stayed.', { cause })));
+      const base = await baseUrl({ email: USER.email, userId: USER.id, service: { deleteTool } as never });
+      for (const sentence of ['Failed to delete the tool', 'The tool was deleted, but its credentials stayed.']) {
+        const res = await fetch(`${base}/api/tools/weather`, { method: 'DELETE' });
+        expect(res.status).toBe(500);
+        const body = (await res.json()) as { requestId: string };
+        expect(body).toEqual({ error: sentence, requestId: expect.any(String) });
+        expect(lines.at(-1)?.fields).toMatchObject({ requestId: body.requestId, route: 'DELETE /api/tools/:slug' });
+      }
+      expect(lines).toHaveLength(2);
+      expect(JSON.stringify(lines)).not.toMatch(/delete from|jane\.doe/);
+    } finally {
+      setLogger(restore);
+    }
   });
 
   it('is absent — not a 500 — on a deployment that does not wire the service', async () => {
