@@ -227,6 +227,9 @@ const BINARY_EXTENSIONS = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.ico',
   '.pdf', '.docx', '.xlsx', '.pptx', '.doc', '.ppt', '.xls', '.zip',
   '.odt', '.odp', '.ods', '.eml', '.msg',
+  // Photoshop masters: no viewer, so a change request and the history offer
+  // their download instead of a diff of bytes.
+  '.psd', '.psb',
 ]);
 
 export function isBinaryFile(filePath: string): boolean {

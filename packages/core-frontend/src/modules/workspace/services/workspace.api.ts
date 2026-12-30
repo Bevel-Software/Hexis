@@ -40,8 +40,9 @@ export interface NotShown {
   state: string;
 }
 
-/** The largest file of the object storage the page shows: more of it, as text or in a viewer, freezes the tab. */
+/** The most text of a file in the object storage the page shows. 25 MB takes it seconds to lay out. */
 const STORED_TEXT_MAX_BYTES = 25 * 1024 * 1024;
+/** The largest file in the object storage a viewer is given: each holds the whole file in the tab. */
 const STORED_FILE_MAX_BYTES = 200 * 1024 * 1024;
 
 /**

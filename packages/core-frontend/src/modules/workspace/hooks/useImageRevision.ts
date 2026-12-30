@@ -32,7 +32,8 @@ export function isImagePath(path: string): boolean {
  * cannot express either: a switch starts at 0, and there is nothing to evict.
  * The cost is that one changed image revalidates every image on the page;
  * with `Cache-Control: private, no-cache` and the ETag Express sets, each of
- * those is a 304 with no bytes.
+ * those is a 304 with no bytes. An image the object storage keeps has a new
+ * signed link each time, so that one is fetched again, from the storage.
  *
  * Only `file-changed` feeds it, never `fs-tree-changed`. The tree event names
  * no file and follows EVERY write (`withLock` in `workspace.routes.ts` emits
