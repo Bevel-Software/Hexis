@@ -192,7 +192,7 @@ describe('the html-views guide section agrees with the renderer', () => {
     // uploadFile: its arguments, the promise, the consent rule and the size limit.
     expect(flat).toContain('`uploadFile(file, { branch, destination, mode })`. `file` is a `File` (from an `<input type="file">` or a drop) or a `Blob` with a `name` option');
     expect(flat).toContain("`mode` is `create` (the default), `overwrite` or `update`");
-    expect(flat).toContain("The promise resolves with `apply_file_upload`'s answer, `{ destination, count, total, files }`");
+    expect(flat).toContain("The promise resolves with `apply_file_upload`'s answer, `{ path, count, total, files }`");
     expect(flat).toContain("a file over the deployment's upload limit (the message names it)");
     expect(flat).toContain('An upload is a writing call: the first one shows the card above, and an Allow covers it and every later upload and writing call of the page view.');
     expect(flat).toContain("The upload's token stays in the app; the page never sees it.");

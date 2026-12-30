@@ -137,9 +137,9 @@ describe.skipIf(!PG_ADMIN_URL)('a personal space through the routes of every spa
   }, PG_TEST_TIMEOUT);
 
   it('keeps no file that is not text, and says what is needed for it', async () => {
-    const res = await gus.raw('POST', `${ws}/upload?${at('logo.png')}`, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]));
-    expect(res.status, res.bytes.toString('utf-8')).toBe(400);
-    expect(res.bytes.toString('utf-8')).toContain('S3 bucket must be configured');
+    const res = await gus.upload('main', `${KB}/${space.name}/logo.png`, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]));
+    expect(res.status, JSON.stringify(res.body)).toBe(400);
+    expect(JSON.stringify(res.body)).toContain('S3 bucket must be configured');
     expect(await tree(gus)).not.toContain('logo.png');
   }, PG_TEST_TIMEOUT);
 

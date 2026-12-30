@@ -11,7 +11,7 @@ vi.mock('../../../../lib/api', () => ({
 }));
 
 import { FileExplorer } from '../FileExplorer';
-import { WorkspaceContext } from '../../state/workspace.context';
+import { WorkspaceContext, type WorkspaceContextValue } from '../../state/workspace.context';
 import { OpenChangeRequestsContext } from '../../state/open-change-requests.context';
 import { makeWorkspaceFixture } from '../../__tests__/testFixtures';
 import { GitContext, type GitContextValue } from '../../../git';
@@ -140,7 +140,9 @@ function Address() {
   return <div aria-label="address">{`${location.pathname}${location.search}`}</div>;
 }
 
-async function renderSidebar(opts: { branch?: string; tree?: FileTreeEntry; openFilePath?: string } = {}) {
+async function renderSidebar(
+  opts: { branch?: string; tree?: FileTreeEntry; openFilePath?: string; dispatchUpload?: WorkspaceContextValue['dispatchUpload'] } = {},
+) {
   const branch = opts.branch ?? primaryBranch('main');
   const fileTree = opts.tree ?? FIRST_TREE;
   const workspace = makeWorkspaceFixture({
@@ -149,6 +151,7 @@ async function renderSidebar(opts: { branch?: string; tree?: FileTreeEntry; open
     workspaceBranch: branch,
     openFilePath: opts.openFilePath ?? null,
     refreshFileTree: async () => fileTree,
+    ...(opts.dispatchUpload ? { dispatchUpload: opts.dispatchUpload } : {}),
   });
   render(
     <MemoryRouter initialEntries={['/knowledge']}>
@@ -217,6 +220,22 @@ describe('FileExplorer: the spaces of Knowledge', () => {
     expect(screen.getAllByText('KnowledgeBase')).toHaveLength(1);
     // The space stands where "Knowledge" stood: there are not two rows for one folder.
     expect(screen.queryByText('Knowledge')).toBeNull();
+  });
+
+  it("offers Add files and Add folder on the open space's row, and uploads into the space's folder", async () => {
+    serveSpaces(() => json({ spaces: [FIRST, SALES], mayManage: false }));
+    const dispatchUpload = vi.fn(async () => {});
+    await renderSidebar({ dispatchUpload });
+
+    // One of each, on the open space's row.
+    const addFiles = screen.getByRole('button', { name: 'Add files' });
+    expect(addFiles.closest<HTMLElement>('[data-space-row]')?.dataset.spaceRow).toBe('sp-kb');
+    expect(screen.getAllByRole('button', { name: 'Add folder' })).toHaveLength(1);
+
+    const picked = new File([new Uint8Array(20)], 'master.psd');
+    await userEvent.upload(screen.getByTestId('file-explorer-file-input'), picked);
+    expect(dispatchUpload).toHaveBeenCalledTimes(1);
+    expect(dispatchUpload.mock.calls[0]?.slice(0, 2)).toEqual([{ kind: 'files', files: [picked] }, `${KB_DIR}/KnowledgeBase`]);
   });
 
   it('draws nothing outside the spaces: a top folder in no space has no row', async () => {

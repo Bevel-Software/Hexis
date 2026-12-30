@@ -6,18 +6,17 @@ import express from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
 import { LocalFilesystem } from '@mastra/core/workspace';
-import { ToolRegistry } from '../../tool-registry/tool-registry.js';
-import { createToolHandlerFactory } from '../../tool-helpers/tool-handler.js';
-import type { ToolContext } from '../../tool-helpers/tool.contract.js';
-import type { ToolAuth } from '../../tool-auth/tool-auth.middleware.js';
+import { ToolRegistry } from '../../tool-registry/index.js';
+import { createToolHandlerFactory, VersionControlHooks } from '../../../__tests__/tool-wiring.js';
+import type { ToolContext } from '../../tool-helpers/index.js';
+import type { ToolAuth } from '../../tool-auth/index.js';
 import { registerWorkspaceTools } from '../workspace.tools.js';
 import { RoutineWritePolicyService } from '../routine-write-policy.js';
-import { VersionControlHooks } from '../../version-control/version-control-hooks.js';
 import { ToolDescriptionNotes } from '../../workspace/agent-access.gate.js';
 import { DocExtractService } from '../file-readers/doc-extract.service.js';
 import { WorkerDocumentExtractor } from '../file-readers/extract-in-worker.js';
 import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
-import { NodeFs } from '../../kb-fs/node-fs.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
 import { workspaceIdForBranch } from '../../../shared/workspace-id.js';
 import type { WorkspaceService } from '../workspace.service.js';
 
@@ -42,7 +41,30 @@ const TREE: Record<string, string> = {
   'Home.md': '---\nwrite:\n  - deny role/Admin\n---\n# Home\n',
   'Locked/access.md': '---\nwrite:\n  - deny role/Admin\n---\n',
   'Locked/chart.png': 'not really a png',
+  // Stand-ins for files the object storage keeps: `HugeFiles` below gives their size.
+  'Files/master.psd': 'stand-in',
+  'Files/export.json': '{}',
+  'Files/scan.pdf': 'stand-in',
 };
+
+/** 3 GB: more than Hexis reads at once. */
+const HUGE = 3 * 1024 * 1024 * 1024;
+
+/**
+ * The disk, except that the stand-ins are 3 GB files a read of which is
+ * refused, as a read of a file the object storage keeps above 2,048 MB is.
+ */
+class HugeFiles extends LocalFilesystem {
+  private huge = (path: string) => path.includes('/Files/');
+  override async stat(path: string) {
+    const out = await super.stat(path);
+    return this.huge(path) ? { ...out, size: HUGE } : out;
+  }
+  override async readFile(path: string, options?: Parameters<LocalFilesystem['readFile']>[1]) {
+    if (this.huge(path)) throw new Error('stored-file-too-large-to-read');
+    return super.readFile(path, options);
+  }
+}
 
 let root = '';
 let docCache = '';
@@ -59,8 +81,8 @@ beforeAll(async () => {
     await writeFile(abs, text);
   }
   const workspaceService = { getWorkspacePath: async () => root, readPlaceOf: async () => ({ repoDir: `${root}/knowledge-base`, gitDir: `${root}/knowledge-base`, store: null }), ensureRemotesFetched: async () => undefined } as unknown as WorkspaceService;
-  service = new AccessControlService(workspaceService, KB, new NodeFs());
-  const fs = new LocalFilesystem({ basePath: root, contained: true });
+  service = new AccessControlService(workspaceService, KB, realDisk());
+  const fs = new HugeFiles({ basePath: root, contained: true });
 
   const resolve = async (auth: ToolAuth, signal: AbortSignal, sessionId?: string): Promise<ToolContext> => ({
     user: { id: caller, email: caller, name: caller },
@@ -126,6 +148,7 @@ async function stat(
   as: string,
   path: string,
   explain = true,
+  status = 200,
 ): Promise<Stat & { access: Stat['access'] & { self: Record<Verb, Decision> } }> {
   caller = as;
   const res = await fetch(`${base}/api/agent/tools/file_stat`, {
@@ -133,7 +156,7 @@ async function stat(
     headers: { 'content-type': 'application/json', authorization: 'Bearer x' },
     body: JSON.stringify({ branch: BRANCH, path, ...(explain ? { explainAccess: true } : {}) }),
   });
-  expect(res.status).toBe(200);
+  expect(res.status).toBe(status);
   const out = (await res.json()) as Stat;
   const verbs = ['read', 'write', 'download', 'owner'] as const;
   const self = Object.fromEntries(verbs.map((v) => [v, { allowed: out.access[v], ...out.access.why?.[v] }])) as Record<Verb, Decision>;
@@ -298,5 +321,18 @@ describe('file_stat access', () => {
       expect(self.download.allowed, `${who} download`).toBe(await service.canDownload(workspaceId, who, rel));
       expect(self.owner.allowed, `${who} owner`).toBe(await service.canOwner(workspaceId, who, rel));
     }
+  });
+});
+
+describe('file_stat of a file larger than Hexis reads at once', () => {
+  it('answers its size and kind from its extension, without reading it', async () => {
+    const psd = (await stat('admin@x.io', `${KB}/Files/master.psd`, false)) as unknown as Record<string, unknown>;
+    expect(psd).toMatchObject({ type: 'file', size: HUGE, contentMode: 'binary', textEditable: false });
+    // A text extension does not make it text: no text tool takes a file this large.
+    const json = (await stat('admin@x.io', `${KB}/Files/export.json`, false)) as unknown as Record<string, unknown>;
+    expect(json).toMatchObject({ size: HUGE, contentMode: 'binary', kind: 'binary', textEditable: false });
+    const pdf = (await stat('admin@x.io', `${KB}/Files/scan.pdf`, false)) as unknown as Record<string, unknown>;
+    expect(pdf).toMatchObject({ size: HUGE, contentMode: 'document' });
+    expect(pdf.unreadable).toBeUndefined();
   });
 });

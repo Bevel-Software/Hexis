@@ -264,16 +264,17 @@ describe.skipIf(!PG_ADMIN_URL)('two server-workers, as two whole graphs on one r
   it('an upload address issued by one is accepted by the other, once', async () => {
     // A real account: a token is minted only for one that exists.
     const person = (await a.authService.getOrCreateByEmail('uploader@example.com'))!;
-    const issued = await a.agentUploadStore.issue({ id: person.id });
+    const text = Buffer.from('hello from the other worker\n');
+    const plan = { branch: 'main', path: 'knowledge-base/note.txt', said: 'knowledge-base/note.txt', mode: 'create' as const, size: text.byteLength, unzip: false, place: 'space' as const };
+    const issued = await a.agentUploadStore.issue({ id: person.id }, plan);
     async function* bytes() {
-      yield Buffer.from('hello from the other worker\n');
+      yield text;
     }
-    const received = await b.agentUploadStore.receive(issued.token, 'note.txt', bytes());
-    expect(received.filename).toBe('note.txt');
-    // The record of it is one record: the worker that issued knows it was used.
-    await expect(a.agentUploadStore.receive(issued.token, 'again.txt', bytes())).rejects.toThrow();
+    expect(await b.agentUploadStore.receivePart(issued.token, 1, bytes())).toEqual({ part: 1, bytes: text.byteLength });
     const claimed = await a.agentUploadStore.claim(issued.token, person.id);
-    expect(claimed.filename).toBe('note.txt');
+    expect(claimed.plan.path).toBe('knowledge-base/note.txt');
+    // The record of it is one record: the worker that issued knows it is held, and takes no part for it.
+    await expect(b.agentUploadStore.receivePart(issued.token, 1, bytes())).rejects.toThrow();
     // Applied through the other again: the claim one worker made is the claim both know.
     await b.agentUploadStore.consume(issued.token);
     await expect(a.agentUploadStore.claim(issued.token, person.id)).rejects.toThrow();

@@ -1,8 +1,16 @@
 import { randomBytes } from 'node:crypto';
-import { CreateBucketCommand, ListBucketsCommand, PutBucketVersioningCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  CreateBucketCommand,
+  GetBucketCorsCommand,
+  GetBucketLifecycleConfigurationCommand,
+  ListBucketsCommand,
+  ListMultipartUploadsCommand,
+  PutBucketVersioningCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { eventually } from '../../../__tests__/eventually.js';
-import { FileStorage, S3ObjectStore, s3ConfigFromEnv, type S3Config } from '../index.js';
+import { FileStorage, S3ObjectStore, UPLOAD_PART_BYTES, s3ConfigFromEnv, type S3Config } from '../index.js';
 
 /**
  * The file storage against a real server that speaks S3 and is not AWS, as
@@ -163,5 +171,118 @@ describe.skipIf(!ENDPOINT)('a bucket of a server that speaks S3', () => {
     expect(await new S3ObjectStore(configOf(plain)).problem()).toBeNull();
     expect(await new S3ObjectStore(configOf(versioned)).problem()).toBeNull();
     expect(await new S3ObjectStore(configOf(`hexis-never-made-${run}`)).problem()).toEqual(expect.any(String));
+  });
+
+  /** A client of the bucket as its admin, for reading back what the store did. */
+  const adminClient = (): S3Client =>
+    new S3Client({
+      region: 'us-east-1',
+      endpoint: ENDPOINT,
+      forcePathStyle: true,
+      credentials: { accessKeyId: process.env.S3_TEST_ACCESS_KEY_ID!, secretAccessKey: process.env.S3_TEST_SECRET_ACCESS_KEY! },
+    });
+
+  /**
+   * Send `bytes` to a part link, as a browser or `curl -T` does: the request's length is the body's.
+   * Answers the status, or 0 when the bucket cut the connection before answering (a long refused body).
+   */
+  const sendPart = async (link: string, bytes: Buffer): Promise<number> =>
+    fetch(link, { method: 'PUT', body: new Uint8Array(bytes) }).then(
+      (res) => res.status,
+      () => 0,
+    );
+
+  const unfinishedUploads = async (bucket: string): Promise<number> => {
+    const admin = adminClient();
+    try {
+      return (await admin.send(new ListMultipartUploadsCommand({ Bucket: bucket }))).Uploads?.length ?? 0;
+    } finally {
+      admin.destroy();
+    }
+  };
+
+  it('refuses a part longer than its link was signed for', async () => {
+    const space = '44444444-4444-4444-8444-444444444444';
+    const storage = new FileStorage(new S3ObjectStore(configOf(plain)));
+    const { key, uploadId } = await storage.startUpload(space, null);
+    const link = await storage.partLink(key, uploadId, 1024, 1, 600);
+    // Refused, whether with its 403 or by cutting the connection (`sendPart` answers 0).
+    expect([403, 0]).toContain(await sendPart(link, randomBytes(2048)));
+    expect(await sendPart(link, randomBytes(1024))).toBe(200);
+    await storage.abortUpload(key, uploadId);
+  });
+
+  it('joins parts sent out of order and twice into the file that was sent', async () => {
+    const space = '55555555-5555-4555-8555-555555555555';
+    for (const bucket of [plain, versioned]) {
+      const storage = new FileStorage(new S3ObjectStore(configOf(bucket)));
+      const file = randomBytes(UPLOAD_PART_BYTES * 2 + 1234);
+      const { key, uploadId } = await storage.startUpload(space, null);
+      const part = (n: number) => file.subarray((n - 1) * UPLOAD_PART_BYTES, n * UPLOAD_PART_BYTES);
+      for (const n of [3, 1, 2, 1]) expect(await sendPart(await storage.partLink(key, uploadId, file.byteLength, n, 600), part(n))).toBe(200);
+      const kept = await storage.finishUpload(key, uploadId, file.byteLength);
+      expect(kept).toMatchObject({ key, size: file.byteLength, sha256: null });
+      expect((await storage.bytesOf(kept)).equals(file)).toBe(true);
+      // The upload is over: an address still within its hour takes nothing more.
+      expect(await sendPart(await storage.partLink(key, uploadId, file.byteLength, 3, 600), part(3))).toBe(404);
+    }
+  }, 120_000);
+
+  it('aborts an upload whose parts do not add up to the declared size', async () => {
+    const space = '66666666-6666-4666-8666-666666666666';
+    const bucket = `hexis-incomplete-${run}`;
+    const admin = adminClient();
+    await admin.send(new CreateBucketCommand({ Bucket: bucket }));
+    admin.destroy();
+    const storage = new FileStorage(new S3ObjectStore(configOf(bucket)));
+    const size = UPLOAD_PART_BYTES + 10;
+    const { key, uploadId } = await storage.startUpload(space, null);
+    // Part 2 never arrives; a part 1 longer than signed for was refused by the bucket itself.
+    expect([403, 0]).toContain(await sendPart(await storage.partLink(key, uploadId, size, 1, 600), randomBytes(UPLOAD_PART_BYTES + 1)));
+    expect(await unfinishedUploads(bucket)).toBe(1);
+    await expect(storage.finishUpload(key, uploadId, size)).rejects.toMatchObject({ status: 400, payload: { kind: 'stored-file-incomplete' } });
+    expect(await unfinishedUploads(bucket)).toBe(0);
+    await expect(storage.bytesOf({ key, version: null, sha256: null, size })).rejects.toMatchObject({ status: 410 });
+  }, 120_000);
+
+  it('answers a range through its link, as a cut download resumes', async () => {
+    const store = new S3ObjectStore(configOf(plain));
+    const bytes = randomBytes(3000);
+    await store.put('space/ranged', bytes);
+    const link = await store.link('space/ranged', null, { contentType: 'application/octet-stream', disposition: 'attachment', seconds: 60 });
+    const got = await fetch(link, { headers: { Range: 'bytes=100-199' } });
+    expect(got.status).toBe(206);
+    expect(Buffer.from(await got.arrayBuffer()).equals(bytes.subarray(100, 200))).toBe(true);
+  });
+
+  it('sets the CORS and unfinished-upload rules and reads them back, keeping the bucket’s other rules', async () => {
+    const bucket = `hexis-rules-${run}`;
+    const admin = adminClient();
+    try {
+      await admin.send(new CreateBucketCommand({ Bucket: bucket }));
+      const store = new S3ObjectStore(configOf(bucket, 'tenant'));
+      await store.setUploadRules('https://app.example.com');
+      // Saved again, with another address: still one rule of this deployment.
+      await store.setUploadRules('https://kb.example.com');
+      const cors = (await admin.send(new GetBucketCorsCommand({ Bucket: bucket }))).CORSRules ?? [];
+      expect(cors).toHaveLength(1);
+      expect(cors[0]).toMatchObject({ AllowedOrigins: ['https://kb.example.com'], ExposeHeaders: ['ETag'] });
+      expect(cors[0]!.AllowedMethods).toEqual(expect.arrayContaining(['PUT', 'GET']));
+      // Another deployment of the same bucket adds its own, and leaves this one.
+      await new S3ObjectStore(configOf(bucket, 'other')).setUploadRules('https://other.example.com');
+      expect((await admin.send(new GetBucketCorsCommand({ Bucket: bucket }))).CORSRules).toHaveLength(2);
+      // The removal of unfinished uploads, where the service offers lifecycle rules (versitygw does not).
+      const lifecycle = await admin.send(new GetBucketLifecycleConfigurationCommand({ Bucket: bucket })).then(
+        (got) => got.Rules ?? [],
+        (err: { name?: string }) => (err.name === 'NotImplemented' ? null : Promise.reject(err)),
+      );
+      if (lifecycle !== null) {
+        expect(lifecycle).toEqual(
+          expect.arrayContaining([expect.objectContaining({ Filter: { Prefix: 'tenant/' }, AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 } })]),
+        );
+      }
+    } finally {
+      admin.destroy();
+    }
   });
 });

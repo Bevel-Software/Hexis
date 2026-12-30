@@ -177,12 +177,8 @@ describe.skipIf(!PG_ADMIN_URL)('the file tools over a personal space', () => {
     ok(await copy('for-all.md', false));
     expect(String(ok(await p.admin.tool('read_file', { branch: 'main', path: `${own}/for-all.md` })).content)).toContain('shared text');
 
-    const uploaded = await p.admin.raw(
-      'POST',
-      `/workspace/${encodeURIComponent('~primary~main')}/upload?path=${encodeURIComponent(`${shared}/logo.png`)}`,
-      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]),
-    );
-    expect(uploaded.status, uploaded.bytes.toString('utf-8')).toBeLessThan(300);
+    const uploaded = await p.admin.upload('main', `${shared}/logo.png`, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]));
+    expect(uploaded.status, JSON.stringify(uploaded.body)).toBeLessThan(300);
     expect(ok(await copy('logo.png', true))).toMatchObject({ dryRun: true, allowed: false, reason: expect.stringContaining('S3 bucket must be configured') });
     const refused = await copy('logo.png', false);
     expect(refused.status).toBe(400);

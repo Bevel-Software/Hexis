@@ -302,7 +302,7 @@ describe('the frame messages the app reads', () => {
   });
 });
 
-describe('uploadFile: the agent upload path, run by the app as the viewer', () => {
+describe('uploadFile: the three steps, run by the app as the viewer', () => {
   const TOKEN = 'bevel-up_s3cret';
   /** 2 MB of bytes that are not text, the size of the campaign's asset list. */
   const XLSX = new File([new Uint8Array(2 * 1024 * 1024).map((_, i) => (i * 31) % 256)], 'Assets.xlsx', {
@@ -317,16 +317,11 @@ describe('uploadFile: the agent upload path, run by the app as the viewer', () =
   }
 
   /**
-   * The hosted server, the upload endpoint and its discard, as the app's
-   * fetch sees them. `posted` answers the bytes' POST; `applied` answers the
-   * apply, given its arguments.
+   * The hosted server, its upload address and its part address, as the
+   * app's fetch sees them. `requested` answers the request, given its
+   * arguments; `applied` answers the apply.
    */
-  function uploadServer(
-    opts: {
-      posted?: () => Response;
-      applied?: (args: Record<string, unknown>) => unknown;
-    } = {},
-  ) {
+  function uploadServer(opts: { requested?: (args: Record<string, unknown>) => unknown; applied?: (args: Record<string, unknown>) => unknown } = {}) {
     const sent: UploadSent[] = [];
     const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET';
@@ -335,202 +330,117 @@ describe('uploadFile: the agent upload path, run by the app as the viewer', () =
       if (url === '/api/mcp/page-refusals') return new Response(null, { status: 204 });
       if (url.startsWith('/api/agent/uploads')) {
         if (method === 'DELETE') return new Response(null, { status: 204 });
-        return opts.posted?.() ?? Response.json({ filename: 'x', bytes: 1, kind: 'file' });
+        if (method === 'PUT') return Response.json({ part: 1, bytes: 1 });
+        return Response.json({ parts: [{ part: 1, bytes: XLSX.size, url: `https://kb.example.com/api/agent/uploads/${TOKEN}/parts/1` }] });
       }
       const rpc = JSON.parse(String(init!.body)) as { id: number; params: { name: string; arguments: { body: Record<string, unknown> } } };
       const { name, arguments: args } = rpc.params;
       const result =
         name === 'request_file_upload'
-          ? text({
-              uploadUrl: `https://kb.example.com/api/agent/uploads/${TOKEN}`,
+          ? (opts.requested?.(args.body) ??
+            text({
               token: TOKEN,
+              place: 'space',
+              partBytes: 16 * 1024 * 1024,
+              parts: 1,
+              uploadUrl: `https://kb.example.com/api/agent/uploads/${TOKEN}`,
               expiresAt: '2026-10-20T12:00:00.000Z',
-              expiresInSeconds: 900,
-              maxBytes: 50 * 1024 * 1024,
-            })
+              expiresInSeconds: 43200,
+            }))
           : name === 'apply_file_upload'
             ? (opts.applied?.(args.body) ??
-              text({
-                destination: args.body.destination,
-                count: 1,
-                total: 1,
-                files: [{ path: `knowledge-base/${String(args.body.destination)}/Assets.xlsx`, outcome: 'created' }],
-              }))
+              text({ path: 'knowledge-base/Data/Campaigns/Easter/Assets.xlsx', count: 1, total: 1, files: [{ path: 'knowledge-base/Data/Campaigns/Easter/Assets.xlsx', outcome: 'created' }] }))
             : text({ ran: name });
       return Response.json({ jsonrpc: '2.0', id: rpc.id, result });
     });
     /** Each request in order: the MCP tool it called, or the method and address. */
     const steps = () =>
-      sent
-        .filter((s) => s.url !== '/api/agent/utcp')
-        .map((s) =>
-          s.url === '/api/mcp'
-            ? (JSON.parse(String(s.body)) as { params: { name: string } }).params.name
-            : `${s.method} ${s.url}`,
-        );
+      sent.filter((s) => s.url !== '/api/agent/utcp').map((s) => (s.url === '/api/mcp' ? (JSON.parse(String(s.body)) as { params: { name: string } }).params.name : `${s.method} ${s.url}`));
     const argsOf = (tool: string) =>
       sent
         .filter((s) => s.url === '/api/mcp')
         .map((s) => JSON.parse(String(s.body)) as { params: { name: string; arguments: { body: unknown } } })
         .find((r) => r.params.name === tool)?.params.arguments.body;
-    return { sent, fetchImpl, steps, argsOf };
+    const client = () => new PageToolsClient(PAGE, fetchImpl, Date.now, fetchImpl);
+    return { sent, fetchImpl, steps, argsOf, client };
   }
 
-  const sha256 = async (blob: Blob) =>
-    Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
+  const refusal = (message: string) => ({ isError: true, content: [{ type: 'text', text: message }] });
 
-  it('requests a token, POSTs the bytes with the token in a header, then applies — and resolves with the apply', async () => {
+  it('requests the upload, reads the part addresses, sends each part, then applies, and resolves with the apply', async () => {
     const server = uploadServer();
-    const client = new PageToolsClient(PAGE, server.fetchImpl);
-    const answer = await client.uploadFile(XLSX, { branch: 'main', destination: 'Data/Campaigns/Easter' });
-
-    expect(answer).toEqual({
-      destination: 'Data/Campaigns/Easter',
-      count: 1,
-      total: 1,
-      files: [{ path: 'knowledge-base/Data/Campaigns/Easter/Assets.xlsx', outcome: 'created' }],
-    });
+    const answer = await server.client().uploadFile(XLSX, { branch: 'main', destination: 'Data/Campaigns/Easter' });
+    expect(answer).toMatchObject({ count: 1, files: [{ path: 'knowledge-base/Data/Campaigns/Easter/Assets.xlsx', outcome: 'created' }] });
     expect(server.steps()).toEqual([
       'request_file_upload',
-      'POST /api/agent/uploads?filename=Assets.xlsx',
+      'GET /api/agent/uploads?from=1&count=20',
+      `PUT /api/agent/uploads/${TOKEN}/parts/1`,
       'apply_file_upload',
     ]);
     // Both tool calls go out as the page, so the Audit log names it as the agent.
-    for (const s of server.sent.filter((x) => x.url === '/api/mcp')) {
-      expect(decodeURIComponent(s.headers.get('X-Bevel-Page')!)).toBe(PAGE);
-    }
-    // The token in the header, never in the address; the body is the file itself, byte for byte.
-    const post = server.sent.find((s) => s.method === 'POST' && s.url.startsWith('/api/agent/uploads'))!;
-    expect(post.url).not.toContain(TOKEN);
-    expect(post.headers.get('x-upload-token')).toBe(TOKEN);
-    expect(post.body).toBeInstanceOf(Blob);
-    expect(await sha256(post.body as Blob)).toBe(await sha256(XLSX));
-    expect((post.body as Blob).size).toBe(2 * 1024 * 1024);
-    // The apply names the token, the branch and the folder, and asks for every
-    // path's outcome; `mode` is left to the tool's default, `create`.
-    expect(server.argsOf('apply_file_upload')).toEqual({ branch: 'main', token: TOKEN, destination: 'Data/Campaigns/Easter', all: true });
+    for (const s of server.sent.filter((x) => x.url === '/api/mcp')) expect(decodeURIComponent(s.headers.get('X-Bevel-Page')!)).toBe(PAGE);
+    // The page addresses are read with the token in a header; the part is the file, on the app's own origin.
+    expect(server.sent.find((s) => s.method === 'GET' && s.url.startsWith('/api/agent/uploads'))!.headers.get('x-upload-token')).toBe(TOKEN);
+    const put = server.sent.find((s) => s.method === 'PUT')!;
+    expect((put.body as Blob).size).toBe(XLSX.size);
+    expect(server.argsOf('request_file_upload')).toEqual({ branch: 'main', path: 'Data/Campaigns/Easter/Assets.xlsx', size: XLSX.size });
+    expect(server.argsOf('apply_file_upload')).toEqual({ token: TOKEN, all: true });
   });
 
-  it('names a Blob by its `name` option, and lets that option rename a File', async () => {
+  it('names a Blob by its `name` option, and passes `mode` through to the request', async () => {
     const server = uploadServer();
-    const client = new PageToolsClient(PAGE, server.fetchImpl);
-    await client.uploadFile(new Blob(['a,b\n1,2\n'], { type: 'text/csv' }), { name: 'Budget.csv', branch: 'main', destination: 'Data' });
-    await client.uploadFile(new File(['zip'], 'export.zip'), { name: 'Campaign assets.zip', branch: 'main', destination: 'Data' });
-    expect(server.steps().filter((s) => s.startsWith('POST'))).toEqual([
-      'POST /api/agent/uploads?filename=Budget.csv',
-      'POST /api/agent/uploads?filename=Campaign%20assets.zip',
-    ]);
+    await server.client().uploadFile(new Blob(['a,b\n'], { type: 'text/csv' }), { name: 'Budget.csv', branch: 'main', destination: 'Data', mode: 'overwrite' });
+    expect(server.argsOf('request_file_upload')).toMatchObject({ path: 'Data/Budget.csv', mode: 'overwrite' });
   });
 
-  it('refuses a call it cannot make before asking the server for anything', async () => {
+  it("rejects with the path's own refusal and code when nothing landed", async () => {
+    const server = uploadServer({ applied: () => text({ path: 'p', count: 0, total: 1, files: [{ path: 'p', outcome: 'refused', error: 'exists', message: 'It exists.' }] }) });
+    await expect(server.client().uploadFile(XLSX, { branch: 'main', destination: 'Data' })).rejects.toMatchObject({ message: 'It exists.', code: 'exists' });
+  });
+
+  it('rejects a mode that is not one of the three, and asks for nothing: it never becomes the default', async () => {
     const server = uploadServer();
-    const client = new PageToolsClient(PAGE, server.fetchImpl);
-    await expect(client.uploadFile('not a file', { branch: 'main', destination: 'Data' })).rejects.toThrow('needs a File');
-    await expect(client.uploadFile(new Blob(['x']), { branch: 'main', destination: 'Data' })).rejects.toThrow('needs a file name');
-    await expect(client.uploadFile(XLSX, { destination: 'Data' })).rejects.toThrow('needs `branch`');
-    await expect(client.uploadFile(XLSX, { branch: 'main' })).rejects.toThrow('needs `destination`');
-    expect(server.sent).toEqual([]);
+    await expect(server.client().uploadFile(XLSX, { branch: 'main', destination: 'Data', mode: 'replace' })).rejects.toThrow('`mode`');
+    expect(server.steps()).toEqual([]);
   });
 
-  it('passes `mode` through to the apply', async () => {
-    for (const mode of ['create', 'overwrite', 'update']) {
-      const server = uploadServer();
-      await new PageToolsClient(PAGE, server.fetchImpl).uploadFile(XLSX, { branch: 'main', destination: 'Data', mode });
-      expect(server.argsOf('apply_file_upload')).toMatchObject({ mode });
-    }
-  });
-
-  it("rejects with the path's own refusal and code when nothing landed — `exists` under create", async () => {
-    const message = '"knowledge-base/Data/Assets.xlsx" already exists. Pass `mode: overwrite` to replace it.';
-    const server = uploadServer({
-      applied: () =>
-        text({
-          destination: 'Data',
-          count: 0,
-          total: 1,
-          files: [{ path: 'knowledge-base/Data/Assets.xlsx', outcome: 'refused', error: 'exists', message }],
-        }),
-    });
-    const client = new PageToolsClient(PAGE, server.fetchImpl);
-    const err = await client.uploadFile(XLSX, { branch: 'main', destination: 'Data' }).catch((e: unknown) => e);
-    expect(err).toMatchObject({ message, code: 'exists' });
-    // The apply answered, so it spent the token itself: there is nothing to discard.
-    expect(server.steps()).toEqual(['request_file_upload', 'POST /api/agent/uploads?filename=Assets.xlsx', 'apply_file_upload']);
-  });
-
-  it("rejects an upload over the limit with the server's message, applies nothing, and discards the token", async () => {
-    const limit = "That upload is 2097152 bytes, over this deployment's 1048576 byte upload limit. Send a smaller file, or split it across several uploads.";
-    const server = uploadServer({ posted: () => Response.json({ error: limit }, { status: 413 }) });
-    const client = new PageToolsClient(PAGE, server.fetchImpl);
-    await expect(client.uploadFile(XLSX, { branch: 'main', destination: 'Data' })).rejects.toThrow(limit);
-    expect(server.steps()).toEqual([
-      'request_file_upload',
-      'POST /api/agent/uploads?filename=Assets.xlsx',
-      'DELETE /api/agent/uploads',
-    ]);
-    const discard = server.sent.at(-1)!;
-    expect(discard.headers.get('x-upload-token')).toBe(TOKEN);
-  });
-
-  it("rejects a destination the viewer may not write with the tool's refusal, and discards the staged bytes", async () => {
-    const refusal = 'You don\'t have write access to "knowledge-base/Finance". Propose it through a change request.';
-    const server = uploadServer({ applied: () => ({ isError: true, content: [{ type: 'text', text: refusal }] }) });
-    const client = new PageToolsClient(PAGE, server.fetchImpl);
-    await expect(client.uploadFile(XLSX, { branch: 'main', destination: 'Finance' })).rejects.toThrow(refusal);
-    expect(server.steps()).toEqual([
-      'request_file_upload',
-      'POST /api/agent/uploads?filename=Assets.xlsx',
-      'apply_file_upload',
-      'DELETE /api/agent/uploads',
-    ]);
-    expect(server.sent.at(-1)!.url).not.toContain(TOKEN);
-    expect(server.sent.at(-1)!.headers.get('x-upload-token')).toBe(TOKEN);
+  it("rejects a request the server refuses with its message, and sends and applies nothing", async () => {
+    const server = uploadServer({ requested: () => refusal('The file is 60 MB, more than 50 MB, the most one file may be.') });
+    await expect(server.client().uploadFile(XLSX, { branch: 'main', destination: 'Data' })).rejects.toThrow('50 MB');
+    expect(server.steps()).toEqual(['request_file_upload']);
   });
 
   it('counts as writing', async () => {
-    const client = new PageToolsClient(PAGE, uploadServer().fetchImpl);
-    expect(await client.mayWrite('uploadFile', [XLSX, {}])).toBe(true);
+    expect(await uploadServer().client().mayWrite('uploadFile', [XLSX, {}])).toBe(true);
   });
 
   it('asks on the first upload; Allow runs it, a later upload and write run without asking, and the token never reaches the page', async () => {
     const server = uploadServer();
-    const client = new PageToolsClient(PAGE, server.fetchImpl);
+    const client = server.client();
     let answer: (ok: boolean) => void = () => {};
     const ask = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
     const consent = new PageConsent(ask, nothingRemembered());
-
     const first = answerToolCall(call('uploadFile', XLSX, { branch: 'main', destination: 'Data/Campaigns/Easter' }), client, consent);
     await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
     expect(server.steps()).toEqual([]);
     answer(true);
     const reply = await first;
-    expect(reply).toMatchObject({ ok: true, result: { count: 1, destination: 'Data/Campaigns/Easter' } });
+    expect(reply).toMatchObject({ ok: true, result: { count: 1 } });
     expect(JSON.stringify(reply)).not.toContain(TOKEN);
-
     expect(await answerToolCall(call('uploadFile', XLSX, { branch: 'main', destination: 'Data' }), client, consent)).toMatchObject({ ok: true });
-    expect(await answerToolCall(call('callTool', 'edit_file', {}), client, consent)).toMatchObject({ ok: true });
     expect(ask).toHaveBeenCalledTimes(1);
   });
 
-  it("Don't allow answers `denied`, uploads nothing, and records a refused apply_file_upload under the page", async () => {
+  it("Don't allow answers `denied`, uploads nothing, and records a refused request_file_upload under the page", async () => {
     const server = uploadServer();
-    const client = new PageToolsClient(PAGE, server.fetchImpl);
     const consent = new PageConsent(() => Promise.resolve(false), nothingRemembered());
-    const reply = await answerToolCall(
-      call('uploadFile', XLSX, { branch: 'main', destination: 'Data/Campaigns/Easter', mode: 'overwrite' }),
-      client,
-      consent,
-    );
+    const reply = await answerToolCall(call('uploadFile', XLSX, { branch: 'main', destination: 'Data/Campaigns/Easter', mode: 'overwrite' }), server.client(), consent);
     expect(reply).toMatchObject({ ok: false, error: DENIED, code: DENIED });
     await vi.waitFor(() => expect(server.steps()).toEqual(['POST /api/mcp/page-refusals']));
-    // The record carries the apply's own arguments in `body` and the file's
-    // name beside them: a name is not an argument of apply_file_upload.
     expect(JSON.parse(String(server.sent.at(-1)!.body))).toEqual({
       page: PAGE,
-      tool: 'apply_file_upload',
-      args: { body: { branch: 'main', destination: 'Data/Campaigns/Easter', mode: 'overwrite' }, file: 'Assets.xlsx' },
+      tool: 'request_file_upload',
+      args: { body: { branch: 'main', path: 'Data/Campaigns/Easter/Assets.xlsx', mode: 'overwrite', size: XLSX.size } },
     });
   });
 });

@@ -71,6 +71,14 @@ describe.skipIf(!PG_ADMIN_URL)('DbNodeStore', () => {
     expect(await store.byPath(space, 'Plans/Q4.md')).toBeNull();
   });
 
+  it('keeps the size of a file larger than an integer holds, and reads it back as the number it is', async () => {
+    const space = await newSpace();
+    for (const sizeBytes of [3 * 1024 ** 3, 20_480 * 1024 ** 2]) {
+      await store.upsertFile({ ...file(space, 'Masters/cover.psd'), content: null, sizeBytes });
+      expect((await store.byPath(space, 'Masters/cover.psd'))!.sizeBytes).toBe(sizeBytes);
+    }
+  });
+
   it('keeps one live node per path, and lets a new file take the path of a removed one', async () => {
     const space = await newSpace();
     const { node: old } = await store.upsertFile(file(space, 'Note.md', 'old'));

@@ -4,7 +4,7 @@ import { FOLDER_PLACEHOLDER, isFolderPlaceholder, setFrontmatterField } from '@b
 import type { ChangeAuthor, ChangeQueueItem, IChangeQueue } from '../change-queue/index.js';
 import { gitBlobIdOf } from '../../shared/git-blob-id.js';
 import type { DbExecutor } from '../database/index.js';
-import { storedFileAddress, storedFileOf, storedFileText, type FileStorage } from '../file-storage/index.js';
+import { namedBy, placeFor, storedFileAddress, storedFileOf, storedFileText, type FileStorage, type StoredFile } from '../file-storage/index.js';
 import { FOLDER_NODE_KIND, fileNodeInput, withItsId } from '../node-projection/index.js';
 import {
   NodeRefusedError,
@@ -36,8 +36,8 @@ import {
  * repository's objects, the node names them (`blobId`), and the queue's
  * entry carries that name (`writeBytes`). A space kept in the database has
  * no repository to put them in, and refuses such a file (D52), unless the
- * deployment has a file storage: then the bytes go to its bucket, as those
- * of a large file in a repository do, and the node keeps their address
+ * deployment has a file storage: then every file `placeFor` puts there goes
+ * to its bucket, in either kind of space, and the node keeps its address
  * (`storageUrl`, D15).
  *
  * Who may read or change a space is the caller's to have asked: this is the
@@ -101,7 +101,7 @@ export interface SpaceFilesDeps {
    * file that is not text.
    */
   keepBytes?: (at: SpaceRepository, bytes: Buffer) => Promise<string>;
-  /** The deployment's file storage, when it has one: where a file that is not text goes instead of git (D15, D23). */
+  /** The deployment's file storage, when it has one: where each file `placeFor` puts there goes instead of git (D15, D23). */
   storage?: FileStorage | null;
 }
 
@@ -318,29 +318,47 @@ export class SpaceFiles {
   }
 
   /**
-   * Make the file at `path` hold `bytes`, whatever they are. Bytes that are
-   * text are written as text (`write`), so the node keeps them and a Markdown
-   * file gets its id. Anything else stays in git (D29): the bytes go into the
-   * repository's objects and the node names them. Refused in a space kept in
-   * the database (D52), and above the size limit (D51).
+   * Make the file at `path` hold `bytes`, whatever they are. Its name and
+   * size say whether the bucket keeps it (`placeFor`). In the space, bytes
+   * that are text are written as text (`write`), so the node keeps them and a
+   * Markdown file gets its id. Anything else stays in git (D29): the bytes go
+   * into the repository's objects and the node names them. Refused in a space
+   * kept in the database (D52), and above the size limit (D51).
+   *
+   * One more: the address of a file `apply_file_upload` finished in the
+   * bucket, given as the content it made for this write (`namingContent`).
+   * The node then names that file. An address in any other content is one a
+   * caller wrote, and is refused.
    */
   async writeBytes(spaceId: string, path: string, bytes: Uint8Array, by: string | null, as?: ChangeBy): Promise<SpaceFileWrite> {
-    const text = asText(bytes);
-    if (text !== null) return this.write(spaceId, path, text, by, as);
     assertNodePath(path);
-    const kept = this.keptIn(spaceId, as);
     const storage = this.deps.storage ?? null;
+    const kept = this.keptIn(spaceId, as);
+    const named = namedBy(bytes);
+    // Written by hand, finished for another space, or by a storage this deployment no longer has.
+    if (named ? !storage?.isOf(spaceId, named) : storedFileOf(bytes)) {
+      refuse(`"${path}" would hold the address of a stored file, which only Hexis writes. Copy the file itself.`, 'space-file-is-address');
+    }
+    if (named) return this.writeStored(storage!, spaceId, path, async () => named, by, kept);
+    const inBucket = placeFor(storage, path, bytes.byteLength, kept === null ? SPACE_FILE_MAX_BYTES : undefined) === 'bucket';
+    const text = inBucket ? null : asText(bytes);
+    if (text !== null) return this.write(spaceId, path, text, by, as);
     if (kept === null && !storage) refuse(needsFileStorage(path), 'space-needs-file-storage');
     // The limit of one file: the object storage's own for a file it takes, git's (D51) for one git keeps.
-    const stored = storage?.takes(bytes.byteLength, kept !== null) ?? false;
-    const most = stored ? storage!.maxBytes : SPACE_BINARY_MAX_BYTES;
+    const most = inBucket ? storage!.maxBytes : SPACE_BINARY_MAX_BYTES;
     if (bytes.byteLength > most) {
       refuse(`"${path}" is larger than ${Number((most / (1024 * 1024)).toFixed(2))} MB, the most one file may be.`, 'space-file-too-large', 413);
     }
-    if (stored) return this.writeStored(storage!, spaceId, path, bytes, by, kept);
+    if (inBucket) {
+      const held = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      return this.writeStored(storage!, spaceId, path, (replaces) => storage!.keep(spaceId, held, replaces, true), by, kept);
+    }
+    if (kept === null) {
+      return refuse(`"${path}" is named as text and is not text in UTF-8, the only text this space keeps. Save it as UTF-8.`, 'space-file-not-text');
+    }
     if (!this.deps.keepBytes) throw new Error(`a file that is not text is kept in the repository of the space ${spaceId}, and needs its objects`);
     // Before the transaction: the bytes are in the repository before anything names them.
-    const blobId = await this.deps.keepBytes(kept!.at, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+    const blobId = await this.deps.keepBytes(kept.at, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
     const written = await this.changing(kept, async (tx) => {
       const before = await this.deps.nodes.byPath(spaceId, path, tx);
       if (before?.kind === FOLDER_NODE_KIND) refuse(`"${path}" is a folder.`, 'space-path-is-folder', 409);
@@ -364,20 +382,21 @@ export class SpaceFiles {
    * `writeBytes` of a file the file storage takes (D15, D23): the bytes go
    * to the bucket, and the node keeps their address. In a space kept in a
    * repository git is given the address as the file's one line, so the
-   * repository never holds the bytes.
+   * repository never holds the bytes. `keep` puts them there, told the
+   * stored file the path holds now, or answers the file they already are.
    */
   private async writeStored(
     storage: FileStorage,
     spaceId: string,
     path: string,
-    bytes: Uint8Array,
+    keep: (replaces: StoredFile | null) => Promise<StoredFile>,
     by: string | null,
     kept: { at: SpaceRepository; as: ChangeBy } | null,
   ): Promise<SpaceFileWrite> {
     const now = await this.at(spaceId, path);
     if (now?.kind === FOLDER_NODE_KIND) refuse(`"${path}" is a folder.`, 'space-path-is-folder', 409);
     // Before the transaction: the bytes are in the bucket before anything names them.
-    const file = await storage.keep(spaceId, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), storedFileOf(now?.storageUrl), true);
+    const file = await keep(storedFileOf(now?.storageUrl));
     const address = storedFileAddress(file);
     const line = storedFileText(file);
     // Whether the bytes were put now. Not put: they are the ones the file held when this write began.

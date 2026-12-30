@@ -185,10 +185,7 @@ describe.skipIf(!PG_ADMIN_URL)('a new deployment: every feature in spaces of the
   }, PG_TEST_TIMEOUT);
 
   it('an upload into the Knowledge space, and a download of it', async () => {
-    const issued = ok(await p.admin.tool('request_file_upload', {}));
-    const sent = await fetch(`${String(issued.uploadUrl)}?filename=up.txt`, { method: 'POST', body: new Uint8Array(Buffer.from('uploaded\n')) });
-    expect(sent.status).toBeLessThan(300);
-    const applied = ok(await p.admin.tool('apply_file_upload', { branch: 'main', token: issued.token, destination: D }), 'apply_file_upload');
+    const applied = ok(await p.admin.upload('main', `${D}/up.txt`, Buffer.from('uploaded\n'), 'create'), 'apply_file_upload');
     expect(applied).toMatchObject({ files: [{ path: `${D}/up.txt`, outcome: 'created' }] });
     const first = ok(await p.admin.tool('request_file_download', { branch: 'main', paths: [`${D}/up.txt`] }), 'request_file_download');
     if ((first.files as unknown[]).length === 0) console.log('DOWNLOAD right after the upload was refused:', JSON.stringify(first.refused));
