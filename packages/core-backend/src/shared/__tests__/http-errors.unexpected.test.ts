@@ -1,9 +1,10 @@
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { readFileSync } from 'node:fs';
 import express from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 import { capturingLogger, type CapturedLine } from '../../__tests__/capturing-logger.js';
-import { answerUnexpectedError, forCaller } from '../http-errors.js';
+import { answerUnexpectedError, forCaller, uncaughtErrorHandler } from '../http-errors.js';
 
 /**
  * A failure of ours: what the caller is told, and what is kept of it. The
@@ -104,7 +105,8 @@ describe('answerUnexpectedError', () => {
     expect(JSON.stringify(looping.lines)).not.toContain('jane.doe');
     await new Promise<void>((r) => server!.close(() => r()));
 
-    for (const thrown of [EMAIL, undefined, null]) {
+    const refusing = new Proxy({}, { get: () => { throw new Error(EMAIL); }, getPrototypeOf: () => { throw new Error(EMAIL); } });
+    for (const thrown of [EMAIL, undefined, null, refusing]) {
       const { status, lines } = await failing(thrown);
       expect(status).toBe(500);
       expect(lines[0]!.fields.failure).toEqual({ error: typeof thrown });
@@ -119,6 +121,42 @@ describe('answerUnexpectedError', () => {
     expect(JSON.parse(text)).toMatchObject({ error: 'The person is gone, but their page stayed.' });
     expect(lines[0]).toMatchObject({ message: 'Could not read the person', fields: { failure: { cause: { error: 'QueryError' } } } });
     expect(text + JSON.stringify(lines)).not.toContain('jane.doe');
+  });
+
+  it('is what a failure no route caught is answered with; a 4xx stays its own, and a begun answer is cut', async () => {
+    const { logger, lines } = capturingLogger();
+    const app = express();
+    app.set('env', 'test');
+    app.use(express.json());
+    app.post('/api/uncaught', async () => Promise.reject(databaseError()));
+    app.get('/api/midway', async (_req, res) => {
+      res.write('begun');
+      throw databaseError();
+    });
+    app.use(uncaughtErrorHandler(logger));
+    server = await new Promise<Server>((r) => {
+      const s = app.listen(0, '127.0.0.1', () => r(s));
+    });
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
+    const post = (body: string) => fetch(`${base}/uncaught`, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+
+    expect((await post('{')).status).toBe(400);
+    expect(lines).toEqual([]);
+
+    const res = await post('{}');
+    expect(res.status).toBe(500);
+    const body = (await res.json()) as { requestId: string };
+    expect(body).toEqual({ error: 'Internal server error', requestId: expect.any(String) });
+    expect(lines).toMatchObject([{ fields: { requestId: body.requestId, failure: { error: 'QueryError' } } }]);
+
+    await expect(fetch(`${base}/midway`).then((r) => r.text())).rejects.toThrow();
+    expect(lines).toHaveLength(2);
+    expect(JSON.stringify(lines)).not.toMatch(/insert into|jane\.doe/);
+  });
+
+  it('the server mounts that handler last, after an overlay\'s routes', () => {
+    const source = readFileSync(new URL('../../core/create-core-server.ts', import.meta.url), 'utf8');
+    expect(source).toMatch(/\n {2}app\.use\(uncaughtErrorHandler\(logger\('server'\)\)\);\n {2}return app;\n\}/);
   });
 
   it('once the answer has begun, ends it and still logs', async () => {

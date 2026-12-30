@@ -10,6 +10,8 @@ import { hashPassword } from '../password-hash.js';
 import type { Database } from '../../database/index.js';
 import type { IAdminAccessService } from '../../admin/index.js';
 import { noBotAddresses } from '../../../__tests__/real-auth.js';
+import { capturingLogger } from '../../../__tests__/capturing-logger.js';
+import { setLogger } from '../../../shared/logging.js';
 
 const authService = {
   listAccounts: vi.fn(async () => [
@@ -374,15 +376,22 @@ describe('account routes — admin gate', () => {
     vi.mocked(authService.createAccount).mockRejectedValueOnce(
       new Error('Failed query: insert into "users" ("email") values ($1)\nparams: jane.doe@example.com'),
     );
-    const res = await fetch(`${base}/api/admin/accounts`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'jane.doe@example.com', password: 'long-enough-pw' }),
-    });
-    expect(res.status).toBe(500);
-    const text = await res.text();
-    expect(text).not.toContain('insert into');
-    expect(text).not.toContain('jane.doe');
+    const { logger, lines } = capturingLogger();
+    const restore = setLogger(logger);
+    try {
+      const res = await fetch(`${base}/api/admin/accounts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'jane.doe@example.com', password: 'long-enough-pw' }),
+      });
+      expect(res.status).toBe(500);
+      const body = (await res.json()) as { requestId: string };
+      expect(body).toEqual({ error: 'Internal error.', requestId: expect.any(String) });
+      expect(lines).toMatchObject([{ level: 'error', fields: { requestId: body.requestId, route: 'POST /api/admin/accounts' } }]);
+      expect(JSON.stringify(lines)).not.toMatch(/Failed query|insert into|jane\.doe/);
+    } finally {
+      setLogger(restore);
+    }
   });
 });
 

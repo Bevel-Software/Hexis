@@ -42,7 +42,7 @@ it('a failure of ours keeps the shape a GitHub client reads, and quotes the erro
       expect(body).toEqual({ message, requestId: expect.any(String) });
       expect(lines.filter((l) => l.fields.requestId === body.requestId)).toHaveLength(1);
     }
-    expect(JSON.stringify(lines)).not.toMatch(/select|jane\.doe/);
+    expect(JSON.stringify(lines)).not.toMatch(/Failed query|select|jane\.doe/);
   } finally {
     setLogger(restore);
   }

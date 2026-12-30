@@ -66,7 +66,7 @@ describe('version-control routes: an unexpected failure', () => {
     expect(lines).toMatchObject([
       { message: 'Internal server error', fields: { requestId: body.requestId, route: 'GET /api/workflow/change-requests' } },
     ]);
-    expect(JSON.stringify(lines)).not.toMatch(/select|jane\.doe/);
+    expect(JSON.stringify(lines)).not.toMatch(/Failed query|select|jane\.doe/);
   });
 
   it('an apply that fails after its 202 is reported and logged without the error', async () => {
@@ -86,6 +86,6 @@ describe('version-control routes: an unexpected failure', () => {
     expect(lines.filter((l) => l.level === 'error')).toMatchObject([
       { message: 'Applying a change request failed', fields: { route: 'POST /api/workflow/change-requests/:number/merge' } },
     ]);
-    expect(JSON.stringify([lines, emit.mock.calls])).not.toMatch(/select|jane\.doe/);
+    expect(JSON.stringify([lines, emit.mock.calls])).not.toMatch(/Failed query|select|jane\.doe/);
   });
 });

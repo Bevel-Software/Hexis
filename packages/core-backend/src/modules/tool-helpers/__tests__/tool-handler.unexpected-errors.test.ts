@@ -74,9 +74,9 @@ describe('a tool route: an unexpected failure', () => {
     const body = JSON.parse(text) as { requestId: string };
     expect(body).toEqual({ error: 'Could not run the tool', requestId: expect.any(String) });
     expect(logged.filter((l) => l.level === 'error')).toMatchObject([
-      { message: 'Could not run the tool', fields: { requestId: body.requestId, route: 'POST /api/agent/tools/fails_on_the_database', failure: { error: 'Error' } } },
+      { message: 'Could not run the tool', fields: { requestId: body.requestId, route: 'POST /api/agent/tools/fails_on_the_database', failure: { error: 'Error', frames: expect.any(Array) } } },
     ]);
-    expect(text + JSON.stringify(logged)).not.toMatch(/select|jane\.doe/);
+    expect(text + JSON.stringify(logged)).not.toMatch(/Failed query|select|jane\.doe/);
   });
 
   it('a stream that fails, a refusal with a status included, is ended and logged without the words', async () => {
@@ -86,7 +86,7 @@ describe('a tool route: an unexpected failure', () => {
       expect(res.status).toBe(200);
       expect(await res.text()).toBe('data: "first"\n\n');
       expect(logged.filter((l) => l.level === 'error')).toMatchObject([{ message: 'Could not run the tool' }]);
-      expect(JSON.stringify(logged)).not.toContain('jane.doe');
+      expect(JSON.stringify(logged)).not.toMatch(/Failed query|select|jane\.doe|editing it/);
       await new Promise<void>((r) => server!.close(() => r()));
       server = undefined;
       setLogger(restoreLogger!);

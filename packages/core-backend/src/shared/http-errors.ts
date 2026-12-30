@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Response } from 'express';
+import type { ErrorRequestHandler, Response } from 'express';
 import type { VersionControlDomainError } from './domain-errors.js';
 import type { ILogger } from './logger.contract.js';
 
@@ -82,6 +82,23 @@ export function answerUnexpectedError(
 }
 
 /**
+ * The app's last handler, for a failure no route caught (a rejection outside
+ * its `try`). Express's own writes the whole error to stderr and, outside
+ * production, answers its stack. An error with a 4xx status is the caller's (a
+ * body that does not parse) and stays Express's to answer. Once the answer has
+ * begun it is cut, not ended: nobody may take what was sent for all of it.
+ */
+export function uncaughtErrorHandler(log: ILogger): ErrorRequestHandler {
+  return (err: unknown, _req, res, next) => {
+    const status = read(err, 'status');
+    if (typeof status === 'number' && status >= 400 && status < 500) return next(err);
+    if (!res.headersSent) return answerUnexpectedError(res, log, err, 'Internal server error');
+    logUnexpectedError(res, log, err, 'Internal server error');
+    res.destroy();
+  };
+}
+
+/**
  * The log line of an unexpected failure; returns its `requestId`. On its own
  * only where the answer is already out or is not a JSON body.
  *
@@ -106,7 +123,7 @@ const MAX_CAUSES = 5;
 
 /** `err` without its words: what its class, its code and its frames say. */
 function wordless(err: unknown, depth = 0): Record<string, unknown> {
-  if (!(err instanceof Error)) return { error: typeof err };
+  if (!isError(err)) return { error: typeof err };
   const code = read(err, 'code');
   const status = read(err, 'status');
   const cause = read(err, 'cause');
@@ -149,6 +166,15 @@ function framesOf(err: Error): string[] {
     .split('\n')
     .filter((line) => FRAME.test(line))
     .map((line) => line.trim());
+}
+
+/** `instanceof Error`, for a value whose prototype may refuse to be read. */
+function isError(value: unknown): value is Error {
+  try {
+    return value instanceof Error;
+  } catch {
+    return false;
+  }
 }
 
 /** `value[key]`, or undefined when there is none or reading it throws: describing a failure never fails. */

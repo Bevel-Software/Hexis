@@ -12,6 +12,7 @@ import {
 import { ToolError } from '../../../tool-helpers/index.js';
 import { VersionControlHooks } from '../../version-control-hooks.js';
 import { ToolDescriptionNotes, type AgentAccessGate } from '../../../workspace/index.js';
+import { APPLY_FAILURE_REASON_WITHHELD } from '../change-request-read-shape.js';
 import { registerVersionControlTools } from '../version-control.tools.js';
 import {
   BranchAuthorshipError,
@@ -544,6 +545,8 @@ describe('registerVersionControlTools', () => {
       const base = await start();
       const res = await post(`${base}/api/agent/tools/merge_change_request`, writeTok(), { number: 4 });
       expect(res.status).toBe(503);
+      // As for any bundle that fails: without its words, which may name a file the caller cannot read.
+      expect(await res.json()).toEqual({ error: APPLY_FAILURE_REASON_WITHHELD });
       expect(mergeCalls()).toEqual([]);
     });
 

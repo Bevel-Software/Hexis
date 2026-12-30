@@ -59,9 +59,16 @@ describe('external API key routes: an unexpected failure', () => {
       const body = JSON.parse(text) as { requestId: string };
       expect(body, sentence).toEqual({ error: sentence, requestId: expect.any(String) });
       const line = logged.filter((l) => l.fields.requestId === body.requestId);
-      expect(line, sentence).toMatchObject([{ level: 'error', message: sentence, fields: { route } }]);
+      const frames = expect.any(Array) as unknown;
+      expect(line, sentence).toEqual([
+        {
+          level: 'error',
+          message: sentence,
+          fields: { module: 'mcp', requestId: body.requestId, route, failure: { error: 'Error', frames, cause: { error: 'Error', frames } } },
+        },
+      ]);
       for (const kept of [text, JSON.stringify(line)]) {
-        expect(kept, sentence).not.toContain('delete from');
+        expect(kept, sentence).not.toMatch(/Failed query|delete from/);
         expect(kept, sentence).not.toContain(PARAM);
       }
     }

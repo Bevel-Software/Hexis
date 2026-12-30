@@ -32,7 +32,8 @@ describe('sendError — the shared access-family error shape', () => {
   it('a domain error keeps its status, message, and payload, and is not logged', () => {
     const err = new VersionControlDomainError('groups are being edited', 409, { kind: 'idp-mode' });
     expect(answered(err)).toEqual({ status: 409, body: { error: 'groups are being edited', kind: 'idp-mode' }, logged: '[]' });
-    expect(answered(new VersionControlDomainError('Try again in a moment.', 503)).body).toEqual({ error: 'Try again in a moment.' });
+    const later = new VersionControlDomainError('Try again in a moment.', 503);
+    expect(answered(later)).toEqual({ status: 503, body: { error: 'Try again in a moment.' }, logged: '[]' });
   });
 
   it('a 500-status DOMAIN error, whose message can be a raw one, and a raw error are generic 500s; the log has no word of either', () => {
