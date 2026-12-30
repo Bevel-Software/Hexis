@@ -742,11 +742,15 @@ export function createWorkspaceRoutes(
    * type from the extension, the one table the embed's raw route serves from as
    * well (`file-readers/raw-mime.ts`). SVG can carry <script>, and one saved to
    * disk and opened again runs it under the file:// origin, so a download of it
-   * is forced to octet-stream.
+   * is forced to octet-stream. The object storage cannot send the sandbox this
+   * route puts on an SVG opened in a tab, so its link to one is always an
+   * attachment: an `<img>` and a `fetch` read it all the same, and a tab saves
+   * it instead of running it.
    */
   function rawAnswerOf(filePath: string, download: boolean): { contentType: string; disposition: string } {
-    const contentType = download && rawExtensionOf(filePath) === '.svg' ? OCTET_STREAM : rawMimeFor(filePath);
-    return { contentType, disposition: download ? attachmentDisposition(filePath.split('/').pop() || 'file') : 'inline' };
+    const svg = rawExtensionOf(filePath) === '.svg';
+    const contentType = download && svg ? OCTET_STREAM : rawMimeFor(filePath);
+    return { contentType, disposition: download || svg ? attachmentDisposition(filePath.split('/').pop() || 'file') : 'inline' };
   }
 
   /**

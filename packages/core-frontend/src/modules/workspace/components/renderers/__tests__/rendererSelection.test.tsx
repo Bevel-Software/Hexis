@@ -56,6 +56,10 @@ describe('getFileRenderer: document routing', () => {
     },
   );
 
+  it.each(['art/master.psd', 'art/MASTER.PSB'])('routes the Photoshop %s to the no-preview note, never the text fallback', (path) => {
+    expect(getFileRenderer(path)).toBe(LegacyOfficeRenderer);
+  });
+
   it('keeps the existing routes: unknown extensions fall back to text, images stay images', () => {
     expect(getFileRenderer('notes/scratch.unknown')).toBe(TextRenderer);
     expect(getFileRenderer('pics/logo.png')).toBe(ImageRenderer);
@@ -130,9 +134,9 @@ describe('rendersAsText', () => {
 describe('pickFileRenderer, of a file whose text the page does not hold', () => {
   it('keeps the viewer that reads the file itself, and is the download note for a file without one', () => {
     expect(pickFileRenderer('art/pic.png', [], 'not-text')).toBe(getFileRenderer('art/pic.png'));
-    expect(pickFileRenderer('art/master.psd', [], 'not-text')).toBe(LegacyOfficeRenderer);
+    expect(pickFileRenderer('art/clip.mp4', [], 'not-text')).toBe(LegacyOfficeRenderer);
     // The same name with its text at hand is shown as text, as any file without a viewer.
-    expect(pickFileRenderer('art/master.psd')).toBe(getFileRenderer('notes/a.unknown'));
+    expect(pickFileRenderer('art/clip.mp4')).toBe(getFileRenderer('notes/a.unknown'));
   });
 
   it('is the download note for any file too large to show, a registered viewer or not', () => {

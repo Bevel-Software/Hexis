@@ -42,7 +42,7 @@ describe('readFile, of a file the object storage keeps', () => {
     answers(12 * MB, true);
     storage.mockResolvedValueOnce(new Response('{"a":1}'));
     expect(await readFile('ws-1', 'kb/data.json')).toBe('{"a":1}');
-    expect(storage.mock.calls).toEqual([[URL]]);
+    expect(storage.mock.calls).toEqual([[URL, { credentials: 'omit' }]]);
   });
 
   it.each([

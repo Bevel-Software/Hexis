@@ -42,7 +42,11 @@ export interface NotShown {
 
 /** The most text of a file in the object storage the page shows. 25 MB takes it seconds to lay out. */
 const STORED_TEXT_MAX_BYTES = 25 * 1024 * 1024;
-/** The largest file in the object storage a viewer is given: each holds the whole file in the tab. */
+/**
+ * The largest file in the object storage a viewer is given: each holds the
+ * whole file in the tab. A viewer may stop earlier, and says so itself (a
+ * workbook at 25 MB).
+ */
 const STORED_FILE_MAX_BYTES = 200 * 1024 * 1024;
 
 /**
@@ -162,7 +166,7 @@ export async function readFile(workspaceId: string, relativePath: string): Promi
   }
   if (!text) throw new WorkspaceApiError(415, "This file isn't text. Download it to open it.", undefined, { reason: 'not-text', state });
   // The link is the whole credential: the session is not sent to the storage.
-  const file = await fetch(url);
+  const file = await fetch(url, { credentials: 'omit' });
   // Never the storage's own status: a 403 or 404 here says nothing of the caller's access, nor that the file was deleted.
   if (!file.ok) throw new WorkspaceApiError(502, `The object storage did not give the file (HTTP ${file.status}).`);
   return file.text();

@@ -730,10 +730,18 @@ describe('FileViewer', () => {
   // no editing surface behind an Edit click, so neither Edit nor Propose may
   // be offered, even on a draft branch where editing is otherwise free.
   it('shows a file the object storage keeps, of a kind no viewer shows, as its download: no text and no Edit', async () => {
-    render(<ViewerHarness filePath="knowledge-base/Knowledge/master.psd" initialContent="" notShown={{ reason: 'not-text', state: 'k@' }} />);
+    render(<ViewerHarness filePath="knowledge-base/Knowledge/clip.mp4" initialContent="" notShown={{ reason: 'not-text', state: 'k@' }} />);
     expect(await screen.findByText(/can't be shown here/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Download' })).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Propose changes' })).not.toBeInTheDocument();
+  });
+
+  it('shows a Photoshop file kept in the space as its download too: its bytes are never text to edit', async () => {
+    render(<ViewerHarness filePath="knowledge-base/Knowledge/master.psd" initialContent="8BPS bytes read as text" />);
+    expect(await screen.findByText(/can't be shown here/)).toBeInTheDocument();
+    expect(screen.queryByText(/8BPS/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Propose changes' })).not.toBeInTheDocument();
   });

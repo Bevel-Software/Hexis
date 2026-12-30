@@ -46,6 +46,7 @@ const listen = async (host: string, answer: (req: IncomingMessage, res: ServerRe
 
 const BYTES = randomBytes(3 * 1024 * 1024);
 const TEXT = '{"in":"the bucket"}';
+const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><script>fetch("/ran")</script></svg>';
 let script: string;
 let app: { server: Server; origin: string };
 let bucket: { server: Server; origin: string };
@@ -66,8 +67,9 @@ test.beforeEach(async () => {
     if (req.headers.origin === app.origin) res.setHeader('access-control-allow-origin', app.origin);
     const as = url.searchParams.get('as');
     if (as) res.setHeader('content-disposition', as);
-    res.setHeader('content-type', 'application/octet-stream');
-    res.end(url.pathname === '/kept/data.json' ? TEXT : BYTES);
+    const svg = url.pathname.endsWith('.svg');
+    res.setHeader('content-type', svg ? 'image/svg+xml' : 'application/octet-stream');
+    res.end(svg ? SVG : url.pathname === '/kept/data.json' ? TEXT : BYTES);
   });
   app = await listen('127.0.0.1', (req, res) => {
     const url = new URL(req.url!, 'http://app');
@@ -83,7 +85,7 @@ test.beforeEach(async () => {
     const name = url.searchParams.get('path')?.split('/').pop();
     const link = `${bucket.origin}/kept/${name}?signature=s`;
     if (url.pathname === '/api/workspace/ws/file/raw') {
-      const as = url.searchParams.get('download') === '1' ? `attachment; filename="${name}"` : 'inline';
+      const as = url.searchParams.get('download') === '1' || name?.endsWith('.svg') ? `attachment; filename="${name}"` : 'inline';
       return res.writeHead(302, { location: `${link}&as=${encodeURIComponent(as)}`, 'cache-control': 'no-store' }).end();
     }
     res.setHeader('content-type', 'application/json');
@@ -120,6 +122,25 @@ test('a viewer reads the file through the redirect, and the text of one that is 
   reached = [];
   expect(await page.evaluate(() => (window as unknown as HostWindow).StoredFileHost.readFile('ws', 'kb/data.json'))).toBe(TEXT);
   expect(reached).toEqual(onePlainGet('/kept/data.json'));
+});
+
+test('an SVG is drawn on a page, and opened in a tab it is saved, not run', async ({ page, context }) => {
+  await openApp(page);
+  const src = await page.evaluate(() => (window as unknown as HostWindow).StoredFileHost.rawFileUrl('ws', 'kb/pic.svg'));
+  const width = await page.evaluate(async (url) => {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    return img.naturalWidth;
+  }, src);
+  expect(width).toBe(40);
+
+  const tab = await context.newPage();
+  const downloading = tab.waitForEvent('download');
+  // The navigation ends as a download, which `goto` reports as a failure.
+  await tab.goto(`${app.origin}${src}`).catch(() => undefined);
+  expect((await downloading).suggestedFilename()).toBe('pic.svg');
+  expect(reached.map((r) => r.url)).toEqual(['/kept/pic.svg', '/kept/pic.svg']);
 });
 
 test('a download is the browser\'s own, from the bucket, under the file\'s name', async ({ page }) => {

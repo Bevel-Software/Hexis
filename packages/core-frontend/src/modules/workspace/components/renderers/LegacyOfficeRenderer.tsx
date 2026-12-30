@@ -17,8 +17,9 @@ import type { FileRendererProps } from './types';
  *    So the copy says exactly that and offers Download, WITHOUT a convert
  *    hint that would wrongly imply the file is unusable as-is.
  *
- *  - Any other file the object storage keeps that has no viewer here, or is
- *    too large for the one it has (`pickFileRenderer`): just the Download.
+ *  - A Photoshop file, and any other file the object storage keeps that has no
+ *    viewer here or is too large to be given to one (`pickFileRenderer`): just
+ *    the Download.
  *
  * Either way this beats the old behaviour: the text fallback printing
  * megabytes of undecodable bytes.

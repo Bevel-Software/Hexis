@@ -192,7 +192,9 @@ describe('GET /workspace/:id/file/raw — ?download=1 gated on Download role', (
       expect(shown.status).toBe(302);
       expect(shown.headers.get('location')!.startsWith(`${STORED}?`)).toBe(true);
       expect(shown.headers.get('cache-control')).toBe('no-store');
-      expect(answeredAs(shown)).toEqual({ contentType: 'image/svg+xml', disposition: 'inline', seconds: '900' });
+      // The storage sends no sandbox: opened in a tab, an SVG is saved, never run.
+      expect(answeredAs(shown)).toEqual({ contentType: 'image/svg+xml', disposition: expect.stringMatching(/^attachment; filename="pic\.svg"/), seconds: '900' });
+      expect(answeredAs(await get('Knowledge/pic.png'))).toEqual({ contentType: 'image/png', disposition: 'inline', seconds: '900' });
       // Saved to disk, an SVG would run its scripts: it goes out as bytes.
       const saved = answeredAs(await get('Knowledge/pic.svg', '&download=1'));
       expect(saved.contentType).toBe('application/octet-stream');

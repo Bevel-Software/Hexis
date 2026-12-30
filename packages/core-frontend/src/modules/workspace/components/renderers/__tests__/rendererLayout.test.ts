@@ -104,6 +104,8 @@ describe('isViewOnlyFile', () => {
     'decks/pitch.odp',
     'data/numbers.ods',
     'docs/SPEC.ODT',
+    'Masters/box-front.psd',
+    'Masters/BOX.PSB',
     // A message snapshot has no editing surface either.
     'Inbox/offer.eml',
     'Inbox/thread.msg',
