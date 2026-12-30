@@ -991,7 +991,8 @@ export const nodes = pgTable('nodes', {
   storageUrl: text('storage_url'),
   extractedText: encryptedText('extracted_text'),
   meta: jsonb('meta').notNull().default({}).$type<Record<string, unknown>>(),
-  sizeBytes: integer('size_bytes'),
+  // A file kept in the object storage may be larger than 2,147,483,647 bytes, the most an `integer` holds.
+  sizeBytes: bigint('size_bytes', { mode: 'number' }),
   version: integer('version').notNull().default(1),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),

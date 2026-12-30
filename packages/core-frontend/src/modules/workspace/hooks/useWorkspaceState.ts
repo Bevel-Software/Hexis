@@ -1060,7 +1060,7 @@ export function useWorkspaceState(): UseWorkspaceStateReturn {
         }
       }
       try {
-        await uploadFile(uploadWorkspaceId, path, file, { defer: isBatch });
+        await uploadFile(uploadWorkspaceId, path, file);
         uploaded += 1;
         if (suggestion) {
           suggestedRepoPaths.push(

@@ -710,7 +710,7 @@ describe('every writing tool refuses a tmp ref', () => {
     ['delete_folder', { path: '__tmp__/chat-uploads', confirm: true }],
     ['mkdir', { path: '__tmp__/new' }],
     ['unzip', { path: '__tmp__/archive.zip' }],
-    ['apply_file_upload', { token: 'x', destination: '__tmp__/chat-uploads' }],
+    ['request_file_upload', { path: REF, size: 1 }],
     ['list_files', { path: '__tmp__/chat-uploads' }],
     ['request_file_download', { paths: ['KnowledgeBase/a.md', REF] }],
   ];
@@ -729,11 +729,6 @@ describe('every writing tool refuses a tmp ref', () => {
     expect(await readFile(staged)).toEqual(SPREADSHEET);
     await expect(stat(join(workspaceDir(DRAFT), KB_DIR, '__tmp__'))).rejects.toThrow();
     expect(await readFile(join(workspaceDir(DRAFT), KB_DIR, 'KnowledgeBase/a.md'), 'utf8')).toBe('a');
-  });
-
-  it('request_file_upload takes no path, so it has no ref to refuse', async () => {
-    const base = await start();
-    expect((await call(base, 'request_file_upload', { path: REF })).status).toBe(400);
   });
 });
 

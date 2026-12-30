@@ -124,10 +124,7 @@ describe.skipIf(!PG_ADMIN_URL)('a new deployment: what was written answers befor
   // ("a file just written can be downloaded") and bef2c7c9a.
   it('a file just uploaded is offered for download at once', async () => {
     await busy('up');
-    const issued = ok(await p.admin.tool('request_file_upload', {}));
-    const sent = await fetch(`${String(issued.uploadUrl)}?filename=up.txt`, { method: 'POST', body: new Uint8Array(Buffer.from('uploaded\n')) });
-    expect(sent.status).toBeLessThan(300);
-    ok(await p.admin.tool('apply_file_upload', { branch: 'main', token: issued.token, destination: D }), 'apply_file_upload');
+    ok(await p.admin.upload('main', `${D}/up.txt`, Buffer.from('uploaded\n'), 'create'), 'apply_file_upload');
     const download = ok(await p.admin.tool('request_file_download', { branch: 'main', paths: [`${D}/up.txt`] }), 'request_file_download');
     expect(download).toMatchObject({ files: [expect.objectContaining({ path: `${D}/up.txt` })], refused: [] });
   }, PG_TEST_TIMEOUT);

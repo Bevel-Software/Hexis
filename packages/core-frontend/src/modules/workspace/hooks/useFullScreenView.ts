@@ -17,6 +17,11 @@ import { useLatestRef } from '../../../shared/components';
  */
 export const FULL_SCREEN_PARAM = 'fullscreen';
 
+/** Whether an address asks for the view: what the hook reads, for a screen that only needs to know. */
+export function isFullScreenAddress(search: string): boolean {
+  return new URLSearchParams(search).get(FULL_SCREEN_PARAM) === '1';
+}
+
 export interface FullScreenView {
   fullscreen: boolean;
   enter(): void;
@@ -26,7 +31,7 @@ export interface FullScreenView {
 export function useFullScreenView(): FullScreenView {
   const location = useLocation();
   const navigate = useNavigate();
-  const fullscreen = new URLSearchParams(location.search).get(FULL_SCREEN_PARAM) === '1';
+  const fullscreen = isFullScreenAddress(location.search);
   // Read at the moment of the toggle, so the handlers stay stable.
   const locationRef = useLatestRef(location);
 

@@ -19,7 +19,6 @@ import { BevelIgnoreStack, PathHeldError, WorkspaceMutex, assertRepoRootNameFree
 import type { IKeyedLock, ISignal, JobDeclaration } from '../../contracts/state/index.js';
 import { InvalidationRelay } from '../../shared/invalidation-relay.js';
 import { LOCKS } from '../../contracts/locks.js';
-import { MAX_UPLOAD_BYTES } from './upload-limits.js';
 import {
   DestinationTakenError,
   inspectDestination,
@@ -60,6 +59,9 @@ import { StoreWorkspaceView } from './store-workspace-view.js';
 import {
   STORED_FILE_ADDRESS_MAX_BYTES,
   StoredFileError,
+  contentFitsName,
+  placeFor,
+  type FileStorage,
   type ObjectLinkAnswer,
   type StoredFile,
   type StoredFileReads,
@@ -474,7 +476,7 @@ export interface DefaultBranchContent {
   bytes(place: DefaultBranchPlace): Promise<Buffer | 'absent' | null>;
   /** The stored file the file at the place is, when its node names one the object storage holds; else null. */
   stored(place: DefaultBranchPlace): Promise<StoredFile | null>;
-  /** Write a file whatever its bytes are: text as text, anything else kept in git (D29). Git follows. */
+  /** Write a file whatever its bytes are, kept where its name and size say (`placeFor`). Git follows. */
   writeBytes(place: DefaultBranchPlace, bytes: Uint8Array, author: DraftAuthor): Promise<void>;
   /** Make the folder at the place, and the folders it lies in; nothing when it is there. Git follows. */
   makeFolder(place: DefaultBranchPlace, author: DraftAuthor): Promise<void>;
@@ -506,6 +508,14 @@ export interface DefaultBranchContent {
    * with the folder it shows and its nodes; none for a draft.
    */
   spacesOf(workspaceId: string): readonly WalkedSpace[];
+}
+
+/** What an upload is kept by: the file storage as it is set now, and the space a path of a branch's repository is in. */
+export interface UploadStorage {
+  storage(): FileStorage | null;
+  spaceIdAt(workspaceId: string, repositoryPath: string): string | null;
+  /** The most text the workspace's space itself holds, where that is less than any limit of a file (`placeFor`). */
+  mostTextAt(workspaceId: string): number | undefined;
 }
 
 /** A place in a space: the space, and the path inside it. */
@@ -1325,16 +1335,45 @@ export class WorkspaceService implements IWorkspaceService {
     return this.storedFiles.resolved(workspaceId, rel.slice(this.kbDirName.length + 1), bytes, first);
   }
 
-  private uploadLimit: () => number = () => MAX_UPLOAD_BYTES;
+  private uploads: UploadStorage = { storage: () => null, spaceIdAt: () => null, mostTextAt: () => undefined };
 
-  /** Where the most one uploaded file may be is read from: the object storage's limit, when the deployment has one. */
-  limitUploadsBy(limit: () => number): void {
-    this.uploadLimit = limit;
+  /** The file storage an upload may be kept in, and the space a path is in: set by the composition root. */
+  keepUploadsWith(uploads: UploadStorage): void {
+    this.uploads = uploads;
   }
 
-  /** The most one uploaded file may be, in bytes, as it is now. */
-  maxUploadBytes(): number {
-    return this.uploadLimit();
+  /** The deployment's file storage as it is set now; null without one. */
+  fileStorage(): FileStorage | null {
+    return this.uploads.storage();
+  }
+
+  /**
+   * Where an upload of `size` bytes landing at `wsPath` is kept in the
+   * bucket: the space it is a file of, and the stored file the path holds
+   * now (so every state of one file is kept under one id). Null when it is
+   * kept in the space: the deployment has no file storage, the rule keeps a
+   * file of that kind and size in the space (`placeFor`), the path is in no
+   * space, or the branch is a checkout on disk, whose files are their bytes.
+   */
+  async bucketPlaceAt(
+    workspaceId: string,
+    wsPath: string,
+    size: number,
+  ): Promise<{ storage: FileStorage; spaceId: string; replaces: StoredFile | null } | null> {
+    const storage = this.uploads.storage();
+    const rel = wsPath.replace(/\/+$/, '');
+    if (!storage || !rel.startsWith(`${this.kbDirName}/`)) return null;
+    const repositoryPath = rel.slice(this.kbDirName.length + 1);
+    if (placeFor(storage, repositoryPath, size, this.uploads.mostTextAt(workspaceId)) !== 'bucket') return null;
+    const spaceId = this.uploads.spaceIdAt(workspaceId, repositoryPath);
+    if (spaceId === null) return null;
+    const inNodes = this.defaultContent?.place(workspaceId, rel) ?? null;
+    if (inNodes) return { storage, spaceId, replaces: inNodes.path === '' ? null : await this.defaultContent!.stored(inNodes) };
+    const inStore = await this.storeWriteAt(workspaceId, rel);
+    if (!inStore) return null;
+    const now = await inStore.writer.at(inStore.absolutePath, inStore.relativePath);
+    const replaces = now.bytes === null ? null : (this.storedFiles?.fileAt(workspaceId, repositoryPath, now.bytes) ?? null);
+    return { storage, spaceId, replaces };
   }
 
   setWorkspaceClonedListener(listener: (workspaceId: string) => void): void {
@@ -2760,7 +2799,7 @@ export class WorkspaceService implements IWorkspaceService {
     wsPath: string,
     as: (head: Buffer) => ObjectLinkAnswer,
     seconds: number,
-  ): Promise<{ url: string; bytes: number; sha256: string } | null> {
+  ): Promise<{ url: string; bytes: number; sha256: string | null } | null> {
     const stored = this.storedFiles;
     if (!stored) return null;
     let file: StoredFile | null = null;
@@ -4242,6 +4281,11 @@ export class WorkspaceService implements IWorkspaceService {
       }
 
       if (!(await allowEntry('file'))) continue;
+      // The question an upload is asked (`apply_file_upload`): an archive kept as a file and unzipped later is no way around it.
+      if (!contentFitsName(step.target, step.data)) {
+        skip(step.name, step.target, `Its first bytes are not those of a ${path.posix.extname(step.target)} file, so it was not extracted.`);
+        continue;
+      }
       writes.push({ path: step.target, content: step.data });
       entryNameAt.set(step.target, step.name);
       extracted.push(step.target);

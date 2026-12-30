@@ -67,7 +67,7 @@ function requestPath(value: unknown): string | null {
  * workspace" ownership check.
  *
  * Every file-mutating route on this surface — `PUT /file`, `DELETE /file`,
- * `PATCH /file` (move), `POST /directory`, `POST /upload` — routes its write
+ * `PATCH /file` (move), `POST /directory` — routes its write
  * through `withLock(path, op)`: acquire the per-file version-control lock,
  * perform the op, then release. The release commits the file as a one-file
  * change attributed to the user and pushes it to origin, exactly like the
@@ -1501,66 +1501,6 @@ export function createWorkspaceRoutes(
       }
     } catch (err) {
       sendError(res, err, 'Could not unzip the archive');
-    }
-  });
-
-  router.post('/workspace/:id/upload', async (req, res) => {
-    const id = authenticated(req, res);
-    if (id === null) return;
-    const requested = requestPath(req.query.path);
-    if (requested === null) {
-      res.status(400).json({ error: 'path query parameter is required' });
-      return;
-    }
-    // An upload with no folder lands at the repository ROOT inside the
-    // checkout, not beside it — eight staging test documents sat beside it
-    // because this route took the path as written.
-    const filePath = inRepo(res, requested);
-    if (filePath === null) return;
-    // `?defer=true` is the bulk-upload caller's signal to suppress the
-    // per-file `fs-tree-changed` SSE — the caller emits one combined
-    // refresh at end-of-burst via `POST /flush`. Pushing isn't deferred
-    // anywhere anymore; every successful release enqueues a pending-commit
-    // row and the worker drains commits + pushes out of band.
-    const defer = req.query.defer === 'true';
-    const declaredSize = parseInt(req.headers['content-length'] ?? '', 10);
-    // As it is when the upload starts: an admin may change it under Deployment, Object storage.
-    const MAX_UPLOAD_BYTES = workspaceService.maxUploadBytes();
-    if (declaredSize > MAX_UPLOAD_BYTES) {
-      res.status(413).json({ error: `File exceeds ${MAX_UPLOAD_BYTES} byte limit` });
-      return;
-    }
-    const user = await requireUser(req, res);
-    if (!user) return;
-
-    try {
-      const chunks: Buffer[] = [];
-      let totalBytes = 0;
-      for await (const chunk of req) {
-        const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
-        totalBytes += buf.length;
-        if (totalBytes > MAX_UPLOAD_BYTES) {
-          res.status(413).json({ error: `File exceeds ${MAX_UPLOAD_BYTES} byte limit` });
-          return;
-        }
-        chunks.push(buf);
-      }
-      const data = Buffer.concat(chunks);
-      // The creator's read rule, as in PUT /file: an upload that starts a new
-      // folder at the top of a space gives its creator a read rule first. An upload into
-      // a folder the caller cannot read never gets this far — the lock's read
-      // gate refuses it.
-      await creatorAccess.grantForCreate(id, user, filePath, 'file');
-      await withLock(
-        id,
-        user,
-        filePath,
-        () => workspaceService.writeFileBinary(id, filePath, data, user),
-        defer ? { skipFsTreeEvent: true } : undefined,
-      );
-      res.json({ status: 'uploaded' });
-    } catch (err) {
-      sendError(res, err, 'Could not upload the file');
     }
   });
 

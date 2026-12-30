@@ -144,8 +144,8 @@ describe.skipIf(!PG_ADMIN_URL).each([
   /** Upload bytes to the default branch through the app, and wait for git to hold them. */
   const land = async (files: Record<string, Buffer>, as: Person = p.admin) => {
     for (const [rel, bytes] of Object.entries(files)) {
-      const res = await as.raw('POST', `/workspace/${encodeURIComponent(s.workspaceId)}/upload?path=${encodeURIComponent(`${KB}/${s.prefix}${rel}`)}`, bytes);
-      expect(res.status, `${rel}: ${res.bytes.toString().slice(0, 300)}`).toBe(200);
+      const res = await as.upload('main', `${KB}/${s.name}/${rel}`, bytes);
+      expect(res.status, `${rel}: ${JSON.stringify(res.body).slice(0, 300)}`).toBe(200);
     }
     for (const rel of Object.keys(files)) await eventually(`${rel} in git`, () => committed(rel));
   };

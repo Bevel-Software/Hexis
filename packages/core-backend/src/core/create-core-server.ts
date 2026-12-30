@@ -1066,8 +1066,8 @@ export async function createCoreServer(
       undefined,
       undefined,
       (work) => core.state.locks.run(LOCKS.setupSave, ['deployment'], work),
-      // The check writes where the deployment's files go: under its tenant id.
-      objectStorageCheck(core.config.tenantId),
+      // The check writes where the deployment's files go, under its tenant id, and sets the rules the app's uploads need.
+      objectStorageCheck(core.config.tenantId, new URL(core.config.publicFrontendUrl).origin),
     ),
   );
   // The admin's editor of what every connected agent is told about this

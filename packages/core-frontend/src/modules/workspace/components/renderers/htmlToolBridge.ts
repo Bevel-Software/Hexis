@@ -1,6 +1,8 @@
 import { createContext, useContext } from 'react';
 import { authFetch } from '../../../../lib/api';
 import { AccountChangedError } from '../../../auth';
+import { ToolCallError, callToolOverMcp } from '../../services/tool-call';
+import { UploadRefusedError, uploadInParts } from '../../services/upload-client';
 
 /**
  * The app's half of `window.bevel.tools`: what answers an HTML page's tool
@@ -19,8 +21,8 @@ import { AccountChangedError } from '../../../auth';
  *   toolsInfo(names)          → `tools_info`
  *   callTool(name, args)      → `tools/call`
  *   callToolChain(code)       → `call_tool_chain`
- *   uploadFile(file, options) → `request_file_upload`, the bytes POSTed to the
- *                               upload endpoint, then `apply_file_upload`
+ *   uploadFile(file, options) → `request_file_upload`, every part sent to
+ *                               its address, then `apply_file_upload`
  *
  * A call that only reads runs at once. A call that may write — a tool the
  * deployment's UTCP manual tags `write`, a tool the manual does not list (a
@@ -103,8 +105,6 @@ const PAGE_TOOL_FUNCTIONS: ReadonlySet<string> = new Set([
 const READING_META_TOOLS: ReadonlySet<string> = new Set(['list_tools', 'tools_info']);
 const CHAIN_TOOL = 'call_tool_chain';
 /** The agent upload path a page's `uploadFile` runs: the token, then the bytes, then the landing. */
-const UPLOAD_REQUEST_TOOL = 'request_file_upload';
-const UPLOAD_APPLY_TOOL = 'apply_file_upload';
 
 /** The answer a page gets when its viewer chose Don't allow. */
 export const DENIED = 'denied';
@@ -122,13 +122,6 @@ export class PageToolError extends Error {
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
-/** One MCP `CallToolResult`, as much of it as the bridge reads. */
-interface CallToolResult {
-  isError?: boolean;
-  content?: Array<{ type: string; text?: string }>;
-  structuredContent?: unknown;
-}
-
 /**
  * How long the manual's read of which tools write is trusted. A page stays
  * open for hours; a tool retagged `write` in that time must ask again, not
@@ -141,17 +134,19 @@ export const MANUAL_TTL_MS = 60_000;
  * of which tools write.
  */
 export class PageToolsClient {
-  private seq = 0;
   private writing: Promise<Map<string, boolean> | null> | undefined;
   private writingReadAt = 0;
   private readonly pagePath: string;
   private readonly fetchImpl: Fetch;
   private readonly now: () => number;
+  private readonly sendPart: Fetch;
 
-  constructor(pagePath: string, fetchImpl: Fetch = authFetch, now: () => number = Date.now) {
+  /** `sendPart`: how an upload's part is sent to its address, with no credential of the app (an address carries its own). */
+  constructor(pagePath: string, fetchImpl: Fetch = authFetch, now: () => number = Date.now, sendPart: Fetch = (input, init) => fetch(input, init)) {
     this.pagePath = pagePath;
     this.fetchImpl = fetchImpl;
     this.now = now;
+    this.sendPart = sendPart;
   }
 
   /** `list_tools`' names, narrowed to those containing every word of `query`. */
@@ -178,24 +173,14 @@ export class PageToolsClient {
 
   /**
    * Put a file into the knowledge base the way an agent does, with the
-   * viewer's session: `request_file_upload` for a token, the file's bytes
-   * POSTed as the raw body to the upload endpoint with the token in the
-   * `x-upload-token` header (never in the address, and never back to the
-   * page), then `apply_file_upload` into `destination` on `branch`.
+   * viewer's session, through the app's one upload client
+   * (`uploadInParts`): `request_file_upload` for `destination/name` on
+   * `branch`, every part sent to its address, then `apply_file_upload`.
+   * The token never reaches the page.
    *
-   * Resolves with what `apply_file_upload` answers, every path listed (the
-   * apply is asked with `all: true`). Rejects with the message
-   * of the step that failed: the upload endpoint's own (a file over the
-   * deployment's limit is refused there, naming it, before the apply runs),
-   * or the apply's — thrown whole (a destination the viewer may not write),
-   * or, when the upload landed no path at all, the first path's refusal with
-   * its code (`exists` under `create`, `missing` under `update`).
-   *
-   * The token is this call's alone — the page never sees it, so nobody can
-   * retry with it — so whenever no apply answered, it is given up at once
-   * (`DELETE` on the same endpoint, the token again in the header) and any
-   * bytes staged with it are deleted rather than left until it expires. An
-   * apply that answered has spent the token itself.
+   * Resolves with what `apply_file_upload` answers, every path listed.
+   * Rejects with the message of the step that failed; when no path landed,
+   * with the first path's refusal and its code (`exists` under `create`).
    */
   async uploadFile(file: unknown, options: unknown): Promise<unknown> {
     const opts = (options && typeof options === 'object' ? options : {}) as Record<string, unknown>;
@@ -207,39 +192,25 @@ export class PageToolsClient {
     if (typeof destination !== 'string' || destination === '') {
       throw new PageToolError('uploadFile needs `destination`, the folder the file lands in.');
     }
-
-    const issued = (await this.callTool(UPLOAD_REQUEST_TOOL, { body: {} })) as { uploadUrl?: unknown; token?: unknown };
-    if (typeof issued?.uploadUrl !== 'string' || typeof issued.token !== 'string') {
-      throw new PageToolError('The upload could not start: the server answered no upload address.');
+    if (mode !== undefined && mode !== 'create' && mode !== 'overwrite' && mode !== 'update') {
+      throw new PageToolError('uploadFile\'s `mode` is `create` (the default), `overwrite` or `update`.');
     }
-    const token = issued.token;
-    const address = headerAddress(issued.uploadUrl);
-    let answer: { count?: unknown; files?: unknown };
     try {
-      const sent = await this.fetchImpl(`${address}?filename=${encodeURIComponent(name)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream', 'x-upload-token': token },
-        body: file,
-      });
-      if (!sent.ok) throw new PageToolError(await refusalOf(sent));
-      // `all: true`: the page gets every path's outcome, never the tool's
-      // 25-entry cut with a `truncated` flag it has no way to act on.
-      answer = (await this.callTool(UPLOAD_APPLY_TOOL, {
-        body: { branch, token, destination, all: true, ...(mode !== undefined ? { mode } : {}) },
-      })) as { count?: unknown; files?: unknown };
+      return await uploadInParts(
+        {
+          branch,
+          path: `${destination.replace(/\/+$/, '')}/${name}`,
+          file,
+          ...(mode === undefined ? {} : { mode }),
+        },
+        (tool, args) => this.callTool(tool, args),
+        this.fetchImpl,
+        this.sendPart,
+      );
     } catch (err) {
-      await this.discardUpload(address, token);
+      if (err instanceof UploadRefusedError) throw new PageToolError(err.message, err.code);
       throw err;
     }
-    const files = Array.isArray(answer?.files) ? (answer.files as Array<Record<string, unknown>>) : [];
-    if (answer?.count === 0 && files.length > 0) {
-      const refused = files[0]!;
-      throw new PageToolError(
-        typeof refused.message === 'string' ? refused.message : 'Nothing was written.',
-        typeof refused.error === 'string' ? refused.error : undefined,
-      );
-    }
-    return answer;
   }
 
   /**
@@ -250,8 +221,12 @@ export class PageToolsClient {
    */
   async callTool(name: unknown, args: unknown): Promise<unknown> {
     if (typeof name !== 'string' || name === '') throw new PageToolError('callTool needs a tool name.');
-    const params = { name, arguments: args && typeof args === 'object' && !Array.isArray(args) ? args : {} };
-    return toPageResult((await this.rpc('tools/call', params)) as CallToolResult);
+    try {
+      return await callToolOverMcp(this.fetchImpl, name, args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {}, this.pagePath);
+    } catch (err) {
+      if (err instanceof ToolCallError) throw new PageToolError(err.message);
+      throw err;
+    }
   }
 
   /**
@@ -285,15 +260,6 @@ export class PageToolsClient {
     }
   }
 
-  /** Give an unapplied upload token up, with its staged bytes. Best-effort: the refusal stands either way. */
-  private async discardUpload(address: string, token: string): Promise<void> {
-    try {
-      await this.fetchImpl(address, { method: 'DELETE', headers: { 'x-upload-token': token } });
-    } catch {
-      // Unreached, the token still expires, and its bytes with it.
-    }
-  }
-
   /** The deployment's UTCP manual, read at most once a `MANUAL_TTL_MS`: tool name → whether it is tagged `write`. */
   private writingTools(): Promise<Map<string, boolean> | null> {
     const now = this.now();
@@ -324,88 +290,7 @@ export class PageToolsClient {
     return this.writing;
   }
 
-  /** One JSON-RPC request to the hosted MCP server, as this page. */
-  private async rpc(method: string, params: unknown): Promise<unknown> {
-    this.seq += 1;
-    const id = this.seq;
-    const res = await this.fetchImpl('/api/mcp', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json, text/event-stream',
-        'X-Bevel-Page': encodeURIComponent(this.pagePath),
-      },
-      body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
-    });
-    const messages = await readMessages(res);
-    const answer = messages.find((m) => m.id === id) ?? messages[0];
-    if (!answer) throw new PageToolError(`The tool server answered HTTP ${res.status} with nothing to read.`);
-    if (answer.error) throw new PageToolError(String(answer.error.message ?? 'The tool server refused the call.'));
-    return answer.result;
-  }
-}
 
-/**
- * The upload endpoint's header-token address: `uploadUrl` without its token
- * segment, on this app's own origin — the server builds `uploadUrl` from its
- * public base URL, which the browser may reach under another name.
- */
-function headerAddress(uploadUrl: string): string {
-  return new URL(uploadUrl, 'http://app.invalid').pathname.replace(/\/[^/]*$/, '');
-}
-
-/** The `{ error }` an HTTP refusal carries, or its status when it carries none. */
-async function refusalOf(res: Response): Promise<string> {
-  try {
-    const body = (await res.json()) as { error?: unknown };
-    if (typeof body?.error === 'string' && body.error !== '') return body.error;
-  } catch {
-    // Not JSON: say what the status says.
-  }
-  return `The upload was refused (HTTP ${res.status}).`;
-}
-
-interface RpcMessage {
-  id?: unknown;
-  result?: unknown;
-  error?: { message?: unknown };
-}
-
-/** The JSON-RPC messages in a response, whether it came back as one JSON body or as a stream of events. */
-async function readMessages(res: Response): Promise<RpcMessage[]> {
-  const text = await res.text();
-  if ((res.headers.get('content-type') ?? '').includes('text/event-stream')) {
-    return text
-      .split('\n')
-      .filter((line) => line.startsWith('data:'))
-      .flatMap((line) => {
-        try {
-          return [JSON.parse(line.slice('data:'.length)) as RpcMessage];
-        } catch {
-          return [];
-        }
-      });
-  }
-  try {
-    return [JSON.parse(text) as RpcMessage];
-  } catch {
-    return [];
-  }
-}
-
-/** A tool result as a page reads it. */
-function toPageResult(result: CallToolResult | undefined): unknown {
-  const text = (result?.content ?? [])
-    .filter((c) => c.type === 'text' && typeof c.text === 'string')
-    .map((c) => c.text!)
-    .join('\n');
-  if (result?.isError) throw new PageToolError(text || 'The tool failed.');
-  if (result?.structuredContent !== undefined) return result.structuredContent;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return text;
-  }
 }
 
 /**
@@ -582,10 +467,8 @@ export async function answerToolCall(
 /**
  * A refused call as the Audit log names it: the tool the page asked for, with
  * the arguments it would have run with. An upload is refused as the
- * `apply_file_upload` it would have ended in: its `body` holds only what that
- * tool takes (no token, since none was asked for), and the file's name — not
- * an argument of the tool, it travels with the bytes — sits beside it as
- * `file`, so the record says what was refused without inventing an argument.
+ * `request_file_upload` it would have started with: the branch, the path the
+ * file would land at, the mode and the size.
  */
 function refusedCall(msg: ToolCallMessage): { name: string; args: unknown } {
   const [a, b] = msg.args;
@@ -593,9 +476,10 @@ function refusedCall(msg: ToolCallMessage): { name: string; args: unknown } {
   if (msg.fn === 'uploadFile') {
     const opts = (b && typeof b === 'object' ? b : {}) as Record<string, unknown>;
     const file = typeof opts.name === 'string' ? opts.name : a instanceof File ? a.name : undefined;
+    const path = typeof opts.destination === 'string' && file !== undefined ? `${opts.destination.replace(/\/+$/, '')}/${file}` : undefined;
     return {
-      name: UPLOAD_APPLY_TOOL,
-      args: { body: { branch: opts.branch, destination: opts.destination, mode: opts.mode }, file },
+      name: 'request_file_upload',
+      args: { body: { branch: opts.branch, path, mode: opts.mode, size: a instanceof Blob ? a.size : undefined } },
     };
   }
   return { name: String(a ?? ''), args: b };

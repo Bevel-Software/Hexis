@@ -252,15 +252,16 @@ describe('an upload from the file page', () => {
           return new Response(null, { status: 204 });
         }
         if (url.startsWith('/api/agent/uploads')) {
-          requests.push({ step: `${init?.method} ${url}`, headers, body: init?.body });
-          return Response.json({ filename: 'Assets.xlsx', bytes: 4, kind: 'file' });
+          requests.push({ step: `${init?.method ?? 'GET'} ${url}`, headers, body: init?.body });
+          if (init?.method === 'PUT') return Response.json({ part: 1, bytes: 4 });
+          return Response.json({ parts: [{ part: 1, bytes: 4, url: `https://kb.example.com/api/agent/uploads/${TOKEN}/parts/1` }] });
         }
         const rpc = JSON.parse(String(init!.body)) as { id: number; params: { name: string; arguments: { body: Record<string, unknown> } } };
         requests.push({ step: rpc.params.name, headers, body: rpc.params.arguments });
         const answer =
           rpc.params.name === 'request_file_upload'
-            ? { uploadUrl: `https://kb.example.com/api/agent/uploads/${TOKEN}`, token: TOKEN, maxBytes: 1024 }
-            : { destination: 'Data/Campaigns/Easter', count: 1, total: 1, files: [{ path: 'knowledge-base/Data/Campaigns/Easter/Assets.xlsx', outcome: 'created' }] };
+            ? { uploadUrl: `https://kb.example.com/api/agent/uploads/${TOKEN}`, token: TOKEN, place: 'space', partBytes: 16 * 1024 * 1024, parts: 1 }
+            : { path: 'knowledge-base/Data/Campaigns/Easter/Assets.xlsx', count: 1, total: 1, files: [{ path: 'knowledge-base/Data/Campaigns/Easter/Assets.xlsx', outcome: 'created' }] };
         return Response.json({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: JSON.stringify(answer) }] } });
       }),
     );
@@ -280,18 +281,21 @@ describe('an upload from the file page', () => {
       expect(server.requests).toEqual([]);
 
       fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
-      await waitFor(() => expect(frame.replies.at(-1)).toMatchObject({ requestId: 'u1', ok: true, result: { count: 1, destination: 'Data/Campaigns/Easter' } }));
+      await waitFor(() => expect(frame.replies.at(-1)).toMatchObject({ requestId: 'u1', ok: true, result: { count: 1 } }));
       expect(server.requests.map((r) => r.step)).toEqual([
         'request_file_upload',
-        'POST /api/agent/uploads?filename=Assets.xlsx',
+        'GET /api/agent/uploads?from=1&count=20',
+        `PUT /api/agent/uploads/${TOKEN}/parts/1`,
         'apply_file_upload',
       ]);
-      for (const r of server.requests) expect(r.headers.get('Authorization')).toBe(`Bearer ${VIEWER_SESSION}`);
+      // With the viewer's session, all but the part: its address carries its own authority.
+      for (const r of server.requests.filter((x) => !x.step.startsWith('PUT'))) expect(r.headers.get('Authorization')).toBe(`Bearer ${VIEWER_SESSION}`);
+      expect(server.requests[2]!.headers.get('Authorization')).toBeNull();
       for (const r of server.requests.filter((x) => x.step.endsWith('_upload'))) {
         expect(decodeURIComponent(r.headers.get('X-Bevel-Page')!)).toBe(PAGE);
       }
       expect(server.requests[1]!.headers.get('x-upload-token')).toBe(TOKEN);
-      // The token went to the server and nowhere else: not into an address, not back to the frame.
+      // The token went to the server and nowhere else: not back to the frame.
       expect(server.requests[1]!.step).not.toContain(TOKEN);
       expect(JSON.stringify(frame.replies)).not.toContain(TOKEN);
 
@@ -304,7 +308,7 @@ describe('an upload from the file page', () => {
     }
   });
 
-  it("Don't allow answers denied, uploads nothing, and reports a refused apply_file_upload under the page", async () => {
+  it("Don't allow answers denied, uploads nothing, and reports a refused request_file_upload under the page", async () => {
     const server = stubUploadServer();
     const { container } = onFilePage();
     const frame = frameChannel(await frameOf(container));
@@ -312,7 +316,7 @@ describe('an upload from the file page', () => {
     fireEvent.click(await screen.findByRole('button', { name: "Don't allow" }));
     await waitFor(() => expect(frame.replies.at(-1)).toEqual({ type: 'bevel.tool.response', requestId: 'u1', ok: false, error: 'denied', code: 'denied' }));
     await waitFor(() => expect(server.requests.map((r) => r.step)).toEqual(['refusal']));
-    expect(server.requests[0]!.body).toMatchObject({ page: PAGE, tool: 'apply_file_upload' });
+    expect(server.requests[0]!.body).toMatchObject({ page: PAGE, tool: 'request_file_upload' });
   });
 });
 

@@ -1151,7 +1151,8 @@ export function FileTreeNode({
   absent?: boolean;
   /**
    * This row IS the tree — the folder everything below it hangs off. It gets
-   * the root's affordances (the Add files / Add folder pickers) and none of
+   * the root's affordances (the Add files / Add folder pickers, which a
+   * space's row, the one with a `mark`, gets too) and none of
    * the ones that would move the tree out from under itself (drag, rename,
    * delete, Copy path). Defaults to the `.` workspace-root node, which is
    * what a tree rooted at the literal root hands down; the Knowledge
@@ -1663,7 +1664,8 @@ export function FileTreeNode({
             {createButtons}
           </div>
           {actions !== undefined && <span className="flex shrink-0 items-center gap-0.5">{actions}</span>}
-          {isRoot && pickerButtons}
+          {/* The top of a tree takes files from the person's disk: the root, and a space's row (the one with a mark). */}
+          {(isRoot || mark !== undefined) && pickerButtons}
         </div>
         {downloadNotice}
         {moveNotice}
