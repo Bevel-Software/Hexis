@@ -27,6 +27,11 @@ export {
   type ToolSurfaceCtx,
 } from './core/create-core-server.js';
 export type { AppRole } from './modules/access/index.js';
+// The real access service and its write side, over the caller's own stores: the
+// call the composition root makes, and what a consumer's database tests build
+// theirs with. Here and not in the access module's entry, which would then
+// load the access service into every module that imports it.
+export { createAccessServices, type AccessServicesDeps } from './modules/access/access-services.js';
 export type { BotDirectoryCollaborators, CorePorts } from './core/core-ports.js';
 // Logging: the contract, the slot a shell installs its sink into, and the
 // tagged-logger lookup every module logs through. See shared/logging.ts.

@@ -45,8 +45,8 @@ describe('the bot check the composition root wires', () => {
     const source = await fs.readFile(compositionRoot, 'utf8');
 
     // Access takes one object of what it needs: the book is its `bots`.
-    const access = source.slice(source.indexOf('new AccessControlService({'));
-    expect(source.match(/new AccessControlService\(/g) ?? [], 'AccessControlService is constructed once in the root').toHaveLength(1);
+    const access = source.slice(source.indexOf('createAccessServices({'));
+    expect(source.match(/createAccessServices\(/g) ?? [], 'the access services are built once in the root').toHaveLength(1);
     expect(access.slice(0, access.indexOf('\n  });'))).toMatch(/\n {4}bots: botAddresses,/);
     expect(lastArgument(constructionOf(source, 'AuthService'))).toBe('botAddresses');
     // Version control asks the access module, which holds the same book.

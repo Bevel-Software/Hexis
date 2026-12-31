@@ -23,6 +23,12 @@ export { CoreAppShell, AuthGate } from './core/CoreAppShell';
 // The Knowledge surface; with `roots`, the folder surface an app mounts for
 // the root folders it claims (`AppDef.roots`).
 export { KnowledgeSurface } from './core/KnowledgeSurface';
+// Components of core's modules that an app mounts, or wraps its own screens in
+// (its tests too). A module's index never re-exports components, so they are
+// exported here, which no file of the package imports.
+export { SpacesProvider } from './modules/spaces/components/SpacesProvider';
+export { FileRoute } from './modules/workspace/components/FileRoute';
+export { KbMarkdownView } from './modules/workspace/components/renderers/KbMarkdownView';
 // The embed, mounted OUTSIDE the app: what a deployment's `embed` entry calls
 // when the MCP App view loads it into a chat host's sandbox (see
 // `modules/embed/mount.tsx`).

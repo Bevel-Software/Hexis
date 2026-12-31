@@ -7,7 +7,7 @@ export type { IAccessControl } from './access-control.interface.js';
 export type { AppRole, Capability } from './capability-registry.js';
 export { CREATE_SPACES_ROLE } from './capability-registry.js';
 // Reached by other modules; exported here so they stop importing the files.
-export type { AccessDecisionSource, AccessTargetKind, HolderChange, HolderChanges } from './access-control.interface.js';
+export type { AccessDecisionSource, AccessTargetKind, HolderChange, HolderChanges, HolderList } from './access-control.interface.js';
 export type { AccessMutationService, IAccessMutation, TargetKind } from './access-mutation.service.js';
 // Who may change the rules of a path: the one rule every surface asks.
 export { mayChangeRules } from './access-mutation.service.js';

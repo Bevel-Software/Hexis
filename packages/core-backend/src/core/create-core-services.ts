@@ -172,8 +172,9 @@ import { AccountHooks, type IAccountHooks } from '../modules/auth/account-hooks.
 import { AccountErasureService } from '../modules/auth/account-erasure.service.js';
 import { OidcAuthProvider, oidcSettingsFrom } from '../modules/auth/oidc-auth-provider.js';
 import { authCookieSecure, createAuthMiddleware, readAuthCookie } from '../modules/auth/auth.middleware.js';
-import { AccessControlService } from '../modules/access/access-control.service.js';
-import { AccessMutationService } from '../modules/access/access-mutation.service.js';
+import type { AccessControlService } from '../modules/access/access-control.service.js';
+import type { AccessMutationService } from '../modules/access/access-mutation.service.js';
+import { createAccessServices } from '../modules/access/access-services.js';
 import { AccessRequestsService } from '../modules/access/access-requests.service.js';
 import { AccessImporter } from '../modules/access/access-importer.js';
 import { CreatorAccessService } from '../modules/access/creator-access.js';
@@ -1345,7 +1346,9 @@ async function buildCoreServices(
   const botAddresses = new BotAddressBook();
   // The spaces are read once the directory below is built; nothing asks before.
   const liveSpaces = (): readonly SpaceView[] => spaceDirectory.spaces();
-  const accessControl = new AccessControlService({
+  // `accessMutation` is the write side: the Share dialog's grants, revokes and
+  // restrictions, and every other module that changes a rule.
+  const { accessControl, accessMutation } = createAccessServices({
     rules: accessRules,
     principals: rolesGroups,
     spaces: liveSpaces,
@@ -1354,9 +1357,6 @@ async function buildCoreServices(
     signal: state.signal,
     bots: botAddresses,
   });
-  // The write side: the Share dialog's grants, revokes and restrictions, and
-  // every other module that changes a rule.
-  const accessMutation = new AccessMutationService({ rules: accessRules, accessControl, spaces: liveSpaces, principals: rolesGroups });
   // Requests for access, of every kind: rows, answered by whoever may change the rules.
   const accessRequests = new AccessRequestsService({ store: accessRequestStore, rules: accessRules, accessControl, spaces: liveSpaces });
   /** Whether something is at a path of a workspace's repository, a draft's saves included. */
