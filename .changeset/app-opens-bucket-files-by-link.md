@@ -1,0 +1,6 @@
+---
+'@bevel-software/platform-core-backend': patch
+'@bevel-software/platform-core-frontend': patch
+---
+
+The app opens, shows and downloads a file kept in the bucket through the bucket's own signed link, too. `GET /api/workspace/:id/file/raw` answers such a file with a redirect (302) to it, after the same read and download checks, and `GET /api/workspace/:id/file` answers `{ content: null, stored: { url, bytes, state, text } }` in place of its text; an earlier version (`?ref=`) is still read through Hexis. A download is the browser's own, so its size does not matter to the page. A stored file with no viewer in the app, stored text of more than 25 MB, and any other stored file of more than 200 MB open as a note with the Download button, not as bytes shown as text; a viewer with a lower limit of its own, such as the 25 MB of a workbook, still says so itself. A `.psd` or `.psb` opens as that note wherever it is kept, with no Edit. A stored SVG is shown in the app as before, and its link opened in a tab of its own saves the file instead of showing it. The app reads the bucket from its own address, so a bucket set up before this release needs the CORS rule: save the object storage settings once after updating, or stored PDFs, images opened on their own and documents do not open.
