@@ -10,8 +10,8 @@ import { build, type Rollup } from 'vite';
  * A full-screen link (`?fullscreen=1`) on a slow server, in a real browser.
  *
  * What the unit suite's happy-dom cannot answer: what is painted between two
- * waits, what lies on top of what, and what `inert` keeps the keyboard out
- * of. So the REAL app shell is opened at the link in Chromium, with its own
+ * waits, what lies on top of what, and what a modal cover keeps the keyboard
+ * out of. So the REAL app shell is opened at the link in Chromium, with its own
  * stylesheet, and every answer the way to the page waits on is held back and
  * let go one at a time, at the network (Round-Trip Through the Real
  * Intermediary).
@@ -88,7 +88,7 @@ const space = (id: string, name: string, app: string) => ({
 });
 
 /** What the server answers at `url`; undefined is a 404. */
-function answer(url: URL): unknown {
+function answer(method: string, url: URL): unknown {
   const { pathname, searchParams } = url;
   switch (pathname) {
     case '/api/config':
@@ -107,6 +107,9 @@ function answer(url: URL): unknown {
       return { branch: 'main', hasUpstream: true, unmergedFromUpstream: false };
     case '/api/workspace/main/workflow/branches':
       return [];
+    // Nobody is editing, so whoever asks for a page gets it.
+    case '/api/workspace/main/workflow/locks':
+      return method === 'GET' ? { lock: null } : { acquired: true, lock: { holderUserId: 'u-ada', holderName: 'Ada', acquiredAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 600_000).toISOString() } };
     case '/api/workspace/main/file': {
       const content = TEXT[searchParams.get('path') ?? ''];
       return content === undefined ? undefined : { content };
@@ -133,8 +136,10 @@ declare global {
   interface Window {
     /** What the watcher saw of the app, in the frames before the page was there. Empty is what a full-screen link promises. */
     seenOfTheApp: string[];
-    /** The app's controls that can be reached now, and what of it lies on top at a point of the window, `inert` or not. */
+    /** The app's controls that can be reached now, and what of it lies on top at a point of the window. */
     showsOfTheApp(): string[];
+    /** What had the focus the moment the cover or the page last came or went, before the browser could paint. */
+    focusOnceChanged: Element | null;
   }
 }
 
@@ -156,14 +161,11 @@ async function open(page: Page, at: string, held: readonly string[] = []) {
     const OURS = '[data-full-screen-loading], [data-full-screen]';
     window.showsOfTheApp = () => {
       const name = (el: Element) => `${el.tagName.toLowerCase()} ${el.getAttribute('aria-label') ?? el.textContent?.trim().slice(0, 40) ?? ''}`;
+      // A modal dialog makes everything outside it inert, and lies above it all.
+      const modal = document.querySelector(':modal');
       const reachable = [...document.querySelectorAll('a[href], button, input, select, textarea, iframe, [tabindex]')]
-        .filter((el) => !el.closest(OURS) && !el.closest('[inert]') && el.checkVisibility({ visibilityProperty: true }))
+        .filter((el) => !el.closest(OURS) && !el.closest('[inert]') && (!modal || modal.contains(el)) && el.checkVisibility({ visibilityProperty: true }))
         .map((el) => `reachable: ${name(el)}`);
-      // `elementFromPoint` passes over what is inert, however plainly it is
-      // painted. So nothing is inert while it looks: lifted and put back in one
-      // go, before the browser moves the focus or paints.
-      const inert = [...document.querySelectorAll('[inert]')];
-      for (const el of inert) el.removeAttribute('inert');
       const onTop: string[] = [];
       // From the very edge: a closed drawer is one pixel wide there.
       for (let x = 0; x < innerWidth; x += innerWidth / 8) {
@@ -172,7 +174,6 @@ async function open(page: Page, at: string, held: readonly string[] = []) {
           if (el && !el.closest(OURS)) onTop.push(`on top: ${name(el)}`);
         }
       }
-      for (const el of inert) el.setAttribute('inert', '');
       return [...reachable, ...onTop];
     };
     window.seenOfTheApp = [];
@@ -183,6 +184,14 @@ async function open(page: Page, at: string, held: readonly string[] = []) {
       requestAnimationFrame(watch);
     };
     requestAnimationFrame(watch);
+    window.focusOnceChanged = null;
+    let filledBy: Element | null = null;
+    // Called as soon as a change to the page is done, ahead of the next frame.
+    new MutationObserver(() => {
+      const now = document.querySelector('[data-full-screen-loading]') ?? document.querySelector('[data-full-screen]');
+      if (now !== filledBy) window.focusOnceChanged = document.activeElement;
+      filledBy = now;
+    }).observe(document, { childList: true, subtree: true, attributeFilter: ['data-full-screen'] });
   });
   await page.route(`${ORIGIN}/**`, async (route) => {
     const url = new URL(route.request().url());
@@ -198,7 +207,7 @@ async function open(page: Page, at: string, held: readonly string[] = []) {
       gate.ask();
       await gate.go;
     }
-    const body = answer(url);
+    const body = answer(route.request().method(), url);
     return route.fulfill({ status: body === undefined ? 404 : 200, contentType: 'application/json', body: JSON.stringify(body ?? {}) });
   });
   await page.goto(`${ORIGIN}${at}`);
@@ -213,6 +222,14 @@ const cover = (page: Page) => page.locator('[data-full-screen-loading]');
 const view = (page: Page) => page.locator('[data-full-screen]');
 const exit = (page: Page) => page.getByRole('button', { name: 'Exit full screen' });
 const address = (page: Page) => page.evaluate(() => location.pathname + location.search);
+/** The focus went to where it is now together with that change: no frame between had it on nothing. */
+const focusCameAtOnce = (page: Page) => page.evaluate(() => window.focusOnceChanged === document.activeElement);
+/** Go to a full-screen link inside the running app, as Back does. */
+const follow = (page: Page, link: string) =>
+  page.evaluate((to) => {
+    history.pushState(null, '', to);
+    dispatchEvent(new PopStateEvent('popstate'));
+  }, link);
 
 /** Takes everything but the cover out of the picture. */
 const COVER_ALONE = `
@@ -303,6 +320,7 @@ for (const { by, at, waits, says } of LINKS) {
     await expect(cover(page)).toHaveCount(0);
     // The page has the focus the cover had, and no frame on the way showed the app.
     await expect(exit(page)).toBeFocused();
+    expect(await focusCameAtOnce(page)).toBe(true);
     expect(await page.evaluate(() => window.seenOfTheApp)).toEqual([]);
   });
 
@@ -326,20 +344,54 @@ for (const { by, at, waits, says } of LINKS) {
   });
 }
 
-test('leaving the cover gives the focus back to where it was in the app', async ({ page }) => {
+for (const { how, leave } of [
+  { how: 'Escape', leave: (page: Page) => page.keyboard.press('Escape') },
+  { how: 'its Exit button', leave: (page: Page) => exit(page).click() },
+]) test(`leaving the cover by ${how} gives the focus back to where it was in the app`, async ({ page }) => {
   const server = await open(page, '/knowledge/KnowledgeBase', [READ]);
   const control = page.getByRole('banner').getByRole('button').first();
   await control.focus();
-  // A full-screen link followed inside the app.
-  await page.evaluate(() => {
-    history.pushState(null, '', '/knowledge/KnowledgeBase/roadmap-page?fullscreen=1');
-    dispatchEvent(new PopStateEvent('popstate'));
-  });
+  await follow(page, '/knowledge/KnowledgeBase/roadmap-page?fullscreen=1');
   await server.asked(READ);
   await expectOnlyTheCover(page);
-  await page.keyboard.press('Escape');
+  await leave(page);
   await expect(cover(page)).toHaveCount(0);
   await expect(control).toBeFocused();
+  expect(await focusCameAtOnce(page)).toBe(true);
+});
+
+test('leaving the page gives the focus to the way back in', async ({ page }) => {
+  await open(page, '/knowledge/KnowledgeBase/roadmap-page?fullscreen=1');
+  await expect(view(page)).toContainText('The plan for the year.');
+  await exit(page).click();
+  await expect(page.getByRole('button', { name: 'Full screen', exact: true })).toBeFocused();
+  expect(await focusCameAtOnce(page)).toBe(true);
+});
+
+test('a question the app has put on the body goes under the cover, and out of reach', async ({ page }) => {
+  const read = `${READ}path=${encodeURIComponent(NOTES)}`;
+  const server = await open(page, '/knowledge/KnowledgeBase/roadmap-page', [read]);
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.locator('textarea').fill('Not saved yet.');
+  await page.getByRole('button', { name: /^Close / }).first().click();
+  const question = page.locator('body > div', { hasText: 'Unsaved changes' }).last();
+  await expect(question).toBeVisible();
+  expect(await question.evaluate((el) => el.closest('#root') === null)).toBe(true);
+  await follow(page, '/skills-and-tools/Plugins/plugin-notes?fullscreen=1');
+  await server.asked(read);
+  await expect(question).toBeAttached();
+  await expectOnlyTheCover(page);
+});
+
+for (const { by, at } of LINKS.slice(0, 2)) test(`a file that could not be opened does not stay on screen while a full-screen link by ${by} loads`, async ({ page }) => {
+  const read = `${READ}path=${encodeURIComponent(PAGE)}`;
+  const server = await open(page, '/knowledge/KnowledgeBase/Reports/Gone.md', [read]);
+  await expect(page.getByText('File not found')).toBeVisible();
+  await follow(page, `${at}?fullscreen=1`);
+  await server.asked(read);
+  await expectOnlyTheCover(page);
+  server.release(read);
+  await expect(view(page)).toContainText('The plan for the year.');
 });
 
 test('a sidebar open on a phone goes away under the cover', async ({ page }) => {

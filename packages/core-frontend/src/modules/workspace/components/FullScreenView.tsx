@@ -121,13 +121,6 @@ export const FULL_SCREEN_SURFACE = 'fixed inset-0 z-40 overflow-auto bg-canvas';
  * cover is up while any does. It stands here, above all of them, so it is one
  * element from the first wait to the last. A wait that ends as the next one
  * begins changes nothing on screen, nor where the focus is.
- *
- * `inert` keeps the focus and assistive technology out of everything drawn
- * inside, and `isolate` keeps every layer in there below the cover: the
- * sidebar is a drawer at z-50 on a phone. Only while the cover is up, since at
- * other times those layers are ordered against what is on the body. What a part
- * of the app puts on the body (a menu, a panel) is outside both, and opens only
- * by a press on a control that is inside.
  */
 export function FullScreenCover({ children }: { children: ReactNode }) {
   const { search } = useLocation();
@@ -140,9 +133,7 @@ export function FullScreenCover({ children }: { children: ReactNode }) {
   const value = useMemo(() => ({ covered, hold }), [covered, hold]);
   return (
     <FullScreenCoverContext.Provider value={value}>
-      <div className={covered ? 'isolate h-full' : 'h-full'} inert={covered}>
-        {children}
-      </div>
+      {children}
       {covered && <FullScreenLoading />}
     </FullScreenCoverContext.Provider>
   );
@@ -163,42 +154,39 @@ export function FullScreenWait() {
  * The cover: the window, and one quiet word.
  *
  * The same surface as the view itself, so nothing moves when the file takes
- * its place, and modal like it. And the same way out, in the same corner: the
- * cover hides the toolbar, so a read that never answers would otherwise leave
- * nothing to press. Leaving drops `?fullscreen=1`, and the wait goes on where
- * it used to be, in the app.
+ * its place. And the same way out, in the same corner: the cover hides the
+ * toolbar, so a read that never answers would otherwise leave nothing to
+ * press. Leaving drops `?fullscreen=1`, and the wait goes on where it used to
+ * be, in the app.
  *
- * Focus goes to the way out, and back to where it was when the cover goes,
- * unless something has taken it by then. The view that follows the cover
- * takes it for itself (`FileViewer`).
+ * The browser's own modal dialog, not the app's `Dialog`: it lies above every
+ * layer of the page and makes the rest of the document inert, a question the
+ * app has put on the body included. It gives the focus to the way out, and back
+ * to where it was when it closes. The view that follows the cover takes it for
+ * itself (`FileViewer`).
  */
 function FullScreenLoading() {
   const { leave } = useFullScreenView();
-  const surface = useRef<HTMLDivElement>(null);
-  const exit = useRef<HTMLButtonElement>(null);
-  // Read while rendering: once the app is inert, its focus is gone.
-  const [before] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null));
-  useLayoutEffect(() => exit.current?.focus({ preventScroll: true }), []);
-  // Not in a layout effect: the app is still inert when those are cleaned up.
-  useEffect(
-    () => () => {
-      if (document.activeElement === document.body) before?.focus({ preventScroll: true });
-    },
-    [before],
-  );
+  const surface = useRef<HTMLDialogElement>(null);
+  // Before the browser paints, both ways.
+  useLayoutEffect(() => {
+    const dialog = surface.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
   return (
-    <div
+    <dialog
       ref={surface}
       data-full-screen-loading=""
-      role="dialog"
-      aria-modal
       aria-label="Loading, full screen"
-      className={`${FULL_SCREEN_SURFACE} flex items-center justify-center text-sm text-ink-muted`}
+      // The browser's own way to close it is the person leaving, too.
+      onCancel={leave}
+      className={`${FULL_SCREEN_SURFACE} flex h-full max-h-none w-full max-w-none items-center justify-center text-sm text-ink-muted`}
     >
       <span role="status" aria-live="polite">
         Loading…
       </span>
-      <ExitFullScreenButton ref={exit} onExit={leave} surface={surface} />
-    </div>
+      <ExitFullScreenButton onExit={leave} surface={surface} />
+    </dialog>
   );
 }

@@ -28,8 +28,7 @@ type SyncError =
   /** The branch itself is gone from the repository (deleted on the host). */
   | { kind: 'branch-gone'; branch: string }
   | { kind: 'file-denied'; path: string }
-  | { kind: 'file-load-failed'; path: string; message: string }
-  | null;
+  | { kind: 'file-load-failed'; path: string; message: string };
 
 /** Goes on to where `path` is now, when the distribution knows it as a node in no space (`AppRegistry.outsideSpaces`). Draws nothing. */
 function LeadElsewhere({ path }: { path: string }) {
@@ -83,7 +82,14 @@ export function FileRoute() {
   const workspace = useWorkspace();
   const git = useGit();
   const { openWorkspacePath } = useFileNav();
-  const [error, setError] = useState<SyncError>(null);
+  // What went wrong, and the address it went wrong at.
+  const at = `${branchFromUrl}\n${pathFromUrl}`;
+  const [failure, setFailure] = useState<{ at: string; error: SyncError } | null>(null);
+  const error = failure?.error ?? null;
+  const setError = (next: SyncError | null) => setFailure(next && { at, error: next });
+  // It stands until the next address is read. A full-screen link shows nothing
+  // of the app until then, so there it goes with the address it was about.
+  if (failure !== null && failure.at !== at && isFullScreenAddress(location.search)) setFailure(null);
   // True while a manual Retry is re-fetching, so the button can disable itself
   // and avoid stacking concurrent reads on a double-click.
   const [retrying, setRetrying] = useState(false);

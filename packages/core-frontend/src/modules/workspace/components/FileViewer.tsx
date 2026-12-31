@@ -1025,10 +1025,11 @@ export function FileViewer() {
   // never was one (opened by URL), the way back in, else the read pane.
   // `preventScroll`, so the reading offset carried above is not undone.
   // Run again when the loading cover goes (`covered`): until then the page is
-  // inert under it, and a focus given to it lands nowhere.
+  // inert under it, and a focus given to it lands nowhere. In a layout effect,
+  // so no frame is painted with the focus on nothing.
   const covered = useFullScreenCovered();
   const wasFillingRef = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const pane = readPaneRef.current;
     const keepsFocus = (el: Element | null) => !!pane && !!el && pane.contains(el) && el !== pane;
     if (filling) {
