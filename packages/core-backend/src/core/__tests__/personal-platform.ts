@@ -49,8 +49,8 @@ export interface Person {
   toolAt(url: string, body: unknown): Promise<Answer>;
   /** Any route under `/api`, with this person's connection key. */
   withKey(method: string, url: string, body?: unknown): Promise<Answer>;
-  /** An app route under `/api` with this person's session, sending and answering raw bytes. */
-  raw(method: string, url: string, body?: Buffer): Promise<{ status: number; bytes: Buffer }>;
+  /** An app route under `/api` with this person's session, sending and answering raw bytes. A redirect is not followed: `location` is where it leads. */
+  raw(method: string, url: string, body?: Buffer): Promise<{ status: number; bytes: Buffer; location: string | null }>;
   /**
    * Upload `bytes` to `path` on `branch` as the app does (`mode`: `overwrite` unless given; a `.zip` kept as a file unless `unzip`):
    * `request_file_upload`, every part to its address, `apply_file_upload`. Answers the apply, or the
@@ -170,10 +170,11 @@ export async function startPersonalPlatform(opts: {
       raw: async (method, url, body) => {
         const res = await fetch(`${baseUrl}/api${url}`, {
           method,
+          redirect: 'manual',
           headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream' },
           ...(body === undefined ? {} : { body: new Uint8Array(body) }),
         });
-        return { status: res.status, bytes: Buffer.from(await res.arrayBuffer()) };
+        return { status: res.status, bytes: Buffer.from(await res.arrayBuffer()), location: res.headers.get('location') };
       },
       withKey: async (method, url, body) =>
         answerOf(

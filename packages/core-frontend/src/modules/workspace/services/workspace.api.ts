@@ -22,13 +22,32 @@ export class WorkspaceApiError extends Error {
    * or renamed in a draft). The message is the server's own sentence.
    */
   readonly kind?: string;
-  constructor(status: number, message?: string, kind?: string) {
+  /** Set by `readFile` on a file that is there, and whose text is not had. */
+  readonly notShown?: NotShown;
+  constructor(status: number, message?: string, kind?: string, notShown?: NotShown) {
     super(message ?? `HTTP ${status}`);
     this.name = 'WorkspaceApiError';
     this.status = status;
     this.kind = kind;
+    this.notShown = notShown;
   }
 }
+
+/** Why no text is had of a file the object storage keeps, and which state of the file that is about. */
+export interface NotShown {
+  reason: 'not-text' | 'too-large';
+  /** Another one for other bytes at the path. */
+  state: string;
+}
+
+/** The most text of a file in the object storage the page shows. 25 MB takes it seconds to lay out. */
+const STORED_TEXT_MAX_BYTES = 25 * 1024 * 1024;
+/**
+ * The largest file in the object storage a viewer is given: each holds the
+ * whole file in the tab. A viewer may stop earlier, and says so itself (a
+ * workbook at 25 MB).
+ */
+const STORED_FILE_MAX_BYTES = 200 * 1024 * 1024;
 
 /**
  * Get-or-create the workspace for a branch. Workspaces are per-branch
@@ -121,6 +140,11 @@ export function rawFileUrl(
   return url;
 }
 
+/**
+ * The text of a file. One the object storage keeps is read from its signed
+ * link, never through Hexis. When it is not text, or too large to show, it is
+ * refused with `notShown` and none of it is fetched.
+ */
 export async function readFile(workspaceId: string, relativePath: string): Promise<string> {
   // `_` cache-bust query parameter. The backend already sends
   // `Cache-Control: no-store` on this route, but intermediate CDNs /
@@ -132,8 +156,20 @@ export async function readFile(workspaceId: string, relativePath: string): Promi
   const bust = `_=${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const res = await authFetch(`/api/workspace/${workspaceId}/file?path=${encodeURIComponent(relativePath)}&${bust}`);
   if (!res.ok) throw new WorkspaceApiError(res.status);
-  const data = await res.json();
-  return data.content;
+  const data = (await res.json()) as
+    | { content: string }
+    | { content: null; stored: { url: string; bytes: number; state: string; text: boolean } };
+  if (data.content !== null) return data.content;
+  const { url, bytes, state, text } = data.stored;
+  if (bytes > (text ? STORED_TEXT_MAX_BYTES : STORED_FILE_MAX_BYTES)) {
+    throw new WorkspaceApiError(413, 'This file is too large to show here. Download it to open it.', undefined, { reason: 'too-large', state });
+  }
+  if (!text) throw new WorkspaceApiError(415, "This file isn't text. Download it to open it.", undefined, { reason: 'not-text', state });
+  // The link is the whole credential: the session is not sent to the storage.
+  const file = await fetch(url, { credentials: 'omit' });
+  // Never the storage's own status: a 403 or 404 here says nothing of the caller's access, nor that the file was deleted.
+  if (!file.ok) throw new WorkspaceApiError(502, `The object storage did not give the file (HTTP ${file.status}).`);
+  return file.text();
 }
 
 /**

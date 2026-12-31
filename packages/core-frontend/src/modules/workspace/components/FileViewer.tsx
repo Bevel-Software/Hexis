@@ -101,6 +101,7 @@ export function FileViewer() {
     openFilePath,
     openFileContent,
     openFileSavedContent,
+    openTabs,
     setHasUnsavedFileChanges,
     setActiveTabContent,
     pendingFileContent,
@@ -177,10 +178,17 @@ export function FileViewer() {
   // Registry renderer overrides win over the built-in extension map — the
   // enterprise registry swaps in its own `.html` renderer (vendored d3/mermaid
   // + KB graph client) this way.
+  const notShown = openTabs.find((t) => t.path === openFilePath)?.notShown;
   const Renderer = useMemo(
-    () => (openFilePath ? pickFileRenderer(openFilePath, renderers) : null),
-    [openFilePath, renderers],
+    () => (openFilePath ? pickFileRenderer(openFilePath, renderers, notShown?.reason) : null),
+    [openFilePath, renderers, notShown?.reason],
   );
+  // No-preview routes (legacy Office, ODF), and a file whose text the page
+  // does not hold, have no editing surface at all: offering Edit/Propose there
+  // would acquire a lock for a mode the renderer ignores, and imply text can be
+  // saved over a binary document. Suppresses both write-action homes (the pane
+  // bar and the header), the command menu's Edit and an address asking for it.
+  const viewOnly = openFilePath !== null && (notShown !== undefined || isViewOnlyFile(openFilePath));
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [activeTab, setActiveTab] = useState<'content' | 'history' | 'compare'>('content');
@@ -629,7 +637,7 @@ export function FileViewer() {
       { pathname: location.pathname, search: location.search, hash: location.hash },
       { replace: true, state: Object.keys(rest).length > 0 ? rest : null },
     );
-    if (!isViewOnlyFile(openFilePath)) {
+    if (!viewOnly) {
       // A one-shot reaction to the router's state, not derived state: this is
       // the Edit click the navigation asked for, made once its file is ready.
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -643,6 +651,7 @@ export function FileViewer() {
     openFilePath,
     openFileContent,
     Renderer,
+    viewOnly,
     currentBranch,
     access.canWrite,
     enterEditMode,
@@ -658,7 +667,7 @@ export function FileViewer() {
     openFilePath !== null &&
     openFileContent !== null &&
     !!Renderer &&
-    !isViewOnlyFile(openFilePath) &&
+    !viewOnly &&
     activeTab === 'content' &&
     !editMode &&
     !isEnteringEdit &&
@@ -1080,7 +1089,7 @@ export function FileViewer() {
   // "Copy page as Markdown" is the document's own source. It is offered only
   // when there IS markdown to copy — a PDF or an image has none, and copying
   // a blob's bytes as text is nonsense rather than a feature.
-  const canCopyPage = !!openFilePath && /\.(md|markdown)$/i.test(openFilePath);
+  const canCopyPage = !!openFilePath && notShown === undefined && /\.(md|markdown)$/i.test(openFilePath);
   const handleCopyPage = useCallback(async () => {
     if (openFileContent === null) return false;
     try {
@@ -1314,12 +1323,6 @@ export function FileViewer() {
   const shellVariant =
     activeTab === 'content' ? getRendererLayout(openFilePath) : 'panel';
 
-  // No-preview routes (legacy Office, ODF) have no editing surface at all —
-  // offering Edit/Propose there would acquire a lock for a mode the renderer
-  // ignores, and imply text can be saved over a binary document. Suppresses
-  // BOTH write-action homes (the pane bar and the header) below.
-  const viewOnly = isViewOnlyFile(openFilePath);
-
   // What the pane card's bar names — extension kept, unlike the `<h1>` above,
   // because the bar is the technical label (`SKILL.md`, `How to get
   // started.md`) exactly as the skill page's file bar renders it. A platform
@@ -1373,8 +1376,10 @@ export function FileViewer() {
       // edits (where `value` diverges from `savedContent`) don't
       // trigger a remount that would discard their typing —
       // savedContent stays stable through an edit until the save
-      // commits, then advances once.
-      key={editMode || proposeMode ? `${openFilePath}|edit` : `${openFilePath}|${openFileSavedContent?.length ?? 0}|${openFileSavedContent?.slice(0, 64) ?? ''}|${openFileSavedContent?.slice(-64) ?? ''}`}
+      // commits, then advances once. A file with no text here is told
+      // apart by the state of it the object storage keeps: its viewer
+      // reads the new bytes when that changes.
+      key={editMode || proposeMode ? `${openFilePath}|edit` : `${openFilePath}|${openFileSavedContent?.length ?? 0}|${openFileSavedContent?.slice(0, 64) ?? ''}|${openFileSavedContent?.slice(-64) ?? ''}|${notShown?.state ?? ''}`}
       // In propose mode with an open proposal, the buffer AND the dirty
       // baseline are the PROPOSED text (the seed) — the editor continues the
       // pending change, and "dirty" means "differs from what I already

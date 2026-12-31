@@ -27,7 +27,7 @@ import type { ICreatorAccess, IChangeReadGate } from '../access-model/index.js';
 import type { VersionControlEventBus } from '../version-control/index.js';
 import { PathTraversalError, PushNeedsAgentResolutionError, VersionControlDomainError } from '../../shared/domain-errors.js';
 import { domainErrorBody } from '../../shared/http-errors.js';
-import { StoredFileError } from '../file-storage/index.js';
+import { StoredFileError, isTextPath } from '../file-storage/index.js';
 import { assertWithinDirectory } from '../../shared/path-containment.js';
 import { AccessFileNotEditedError, isAccessFile, normalizeWorkspacePath } from '../kb-fs/index.js';
 import { RuledMoveInDraftError, ruledMoveInDraft } from './ruled-move.js';
@@ -36,6 +36,8 @@ import { createGitInternalsRouteGuard } from './git-internals.middleware.js';
 import { removeEmptyDirs } from './empty-dirs.js';
 import '../auth/index.js'; // Express Request augmentation
 import { archiveEntryJudge, type SkillSaveCheck } from './workspace.tools.js';
+import { attachmentDisposition } from './agent-download.routes.js';
+import { DOWNLOAD_TOKEN_TTL_MS } from './agent-download.store.js';
 import { OCTET_STREAM, rawExtensionOf, rawMimeFor } from './file-readers/raw-mime.js';
 
 /**
@@ -736,6 +738,31 @@ export function createWorkspaceRoutes(
   }
 
   /**
+   * What a file's bytes are answered as, by Hexis or by the object storage: the
+   * type from the extension, the one table the embed's raw route serves from as
+   * well (`file-readers/raw-mime.ts`). SVG can carry <script>, and one saved to
+   * disk and opened again runs it under the file:// origin, so a download of it
+   * is forced to octet-stream. The object storage cannot send the sandbox this
+   * route puts on an SVG opened in a tab, so its link to one is always an
+   * attachment: an `<img>` and a `fetch` read it all the same, and a tab saves
+   * it instead of running it.
+   */
+  function rawAnswerOf(filePath: string, download: boolean): { contentType: string; disposition: string } {
+    const svg = rawExtensionOf(filePath) === '.svg';
+    const contentType = download && svg ? OCTET_STREAM : rawMimeFor(filePath);
+    return { contentType, disposition: download || svg ? attachmentDisposition(filePath.split('/').pop() || 'file') : 'inline' };
+  }
+
+  /**
+   * The object storage's own link to a file it keeps, signed for as long as
+   * `request_file_download` signs one; null for a file kept anywhere else.
+   * Whoever holds it has the bytes: asked only once the caller's read, and
+   * for `download` their download, of the file has passed.
+   */
+  const storedLinkTo = (id: string, filePath: string, download: boolean) =>
+    workspaceService.storedFileLinkAt(id, filePath, () => rawAnswerOf(filePath, download), DOWNLOAD_TOKEN_TTL_MS / 1000);
+
+  /**
    * GET /workspace/:id/file/raw?path=<file>[&download=1][&v=<n>][&ref=<sha>[&side=before]]
    *
    * The bytes of one workspace file: for the document renderers' fetches, the
@@ -747,6 +774,8 @@ export function createWorkspaceRoutes(
    *   request ──▶ auth: Bearer, else the cookie
    *           ──▶ read gate on the path             403 if the caller may not read it
    *           ──▶ download gate, if ?download=1     403 without the download: verb
+   *           ──▶ without ?ref, a file the object   302 to the storage's own signed
+   *               storage keeps                     link: its bytes do not pass here
    *           ──▶ readFileBinary, or the bytes at   404 missing, 403 traversal
    *               ?ref when one is named
    *           ──▶ Content-Type from the extension, nosniff, a CSP sandbox for
@@ -830,6 +859,13 @@ export function createWorkspaceRoutes(
     try {
       let buffer: Buffer;
       if (ref === null) {
+        const stored = await storedLinkTo(id, filePath, wantsDownload);
+        if (stored) {
+          // The link stops working after minutes, so a browser asks for a new one each time.
+          res.setHeader('Cache-Control', 'no-store');
+          res.redirect(302, stored.url);
+          return;
+        }
         buffer = await workspaceService.readFileBinary(id, filePath);
       } else {
         const at = await versionControlService.fileBytesAtChange(id, filePath, ref, side);
@@ -850,38 +886,23 @@ export function createWorkspaceRoutes(
         // its own weak ETag and answers a matching If-None-Match with a 304.
         res.setHeader('ETag', `"${at.blobId}"`);
       }
-      // The type from the extension, the one table the embed's raw route
-      // serves from as well (`file-readers/raw-mime.ts`).
-      const ext = rawExtensionOf(filePath);
-      const inlineMime = rawMimeFor(filePath);
-      // SVG is active web content (it can carry <script>), and it is active in
-      // BOTH directions: a saved-to-disk SVG re-opened later runs its scripts
-      // under the file:// origin, so a download is forced to octet-stream.
-      const downloadMime = ext === '.svg' ? OCTET_STREAM : inlineMime;
-      res.setHeader('Content-Type', wantsDownload ? downloadMime : inlineMime);
+      const answered = rawAnswerOf(filePath, wantsDownload);
+      res.setHeader('Content-Type', answered.contentType);
       // Block MIME-sniffing so a misdeclared file can't be promoted to
       // active content by the browser.
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      // …and inline is a DOCUMENT the moment somebody opens this URL in a tab
-      // directly, where those scripts would run under THIS
+      // An inline SVG is a DOCUMENT the moment somebody opens this URL in a tab
+      // directly, where its scripts would run under THIS
       // origin with this user's session — stored XSS for anyone who can write
       // a file into the workspace. `sandbox` drops the document into a unique
       // origin with scripting off. It applies to documents only, so the
       // renderers' fetch → blob → <img> path is untouched, and that path is
       // why the type stays `image/svg+xml`: browsers do not sniff SVG, and an
       // octet-stream blob would simply not render.
-      if (!wantsDownload && ext === '.svg') {
+      if (!wantsDownload && rawExtensionOf(filePath) === '.svg') {
         res.setHeader('Content-Security-Policy', 'sandbox');
       }
-      if (wantsDownload) {
-        // RFC 5987 UTF-8 filename encoding so unicode + spaces round-trip;
-        // CR/LF stripped to block header injection via a crafted path.
-        const basename = (filePath.split('/').pop() || 'file').replace(/[\r\n]/g, '');
-        res.setHeader(
-          'Content-Disposition',
-          `attachment; filename*=UTF-8''${encodeURIComponent(basename)}`,
-        );
-      }
+      if (wantsDownload) res.setHeader('Content-Disposition', answered.disposition);
       // `private`: this is one person's authenticated file, and a shared cache
       // (a CDN, a corporate proxy) must not hand it to the next person.
       // `no-cache`: the browser may keep it but asks before reusing it, which
@@ -1031,6 +1052,10 @@ export function createWorkspaceRoutes(
     }
   });
 
+  // The text of a file, as `{ content }`. A file the object storage keeps is not
+  // read here: `{ content: null, stored: { url, bytes, state, text } }` gives its
+  // signed link, its size, which state of it this is, and whether its name is a
+  // text file's.
   router.get('/workspace/:id/file', async (req, res) => {
     const id = authenticated(req, res);
     if (id === null) return;
@@ -1043,12 +1068,15 @@ export function createWorkspaceRoutes(
     if (filePath === null) return;
     if (!(await requireReadPermission(req, res, id, filePath))) return;
     try {
-      const content = await workspaceService.readFile(id, filePath);
+      const stored = await storedLinkTo(id, filePath, false);
+      const answer = stored
+        ? { content: null, stored: { url: stored.url, bytes: stored.bytes, state: stored.state, text: isTextPath(filePath) } }
+        : { content: await workspaceService.readFile(id, filePath) };
       // No-store: this endpoint is used by the live-refresh path after a
       // teammate's save (file-changed SSE → refetch). A cached response
       // would yield stale bytes and silently defeat the auto-refresh.
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-      res.json({ content });
+      res.json(answer);
     } catch (error) {
       // 404 means ONE thing here: there is no file at this path. That is
       // ENOENT, a parent that is not a directory (ENOTDIR), and a directory

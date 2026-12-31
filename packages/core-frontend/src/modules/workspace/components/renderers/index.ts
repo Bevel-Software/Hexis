@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react';
+import type { NotShown } from '../../services/workspace.api';
 import type { FileRendererProps } from './types';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { TextRenderer } from './TextRenderer';
@@ -92,6 +93,9 @@ const renderersByExtension: Record<string, ComponentType<FileRendererProps>> = {
   '.odt': LegacyOfficeRenderer,
   '.odp': LegacyOfficeRenderer,
   '.ods': LegacyOfficeRenderer,
+  // Photoshop masters: bytes no text editor may save over, wherever they are kept.
+  '.psd': LegacyOfficeRenderer,
+  '.psb': LegacyOfficeRenderer,
   // Email files: headers + plain-text body + attachment names, parsed
   // client-side — never the text fallback (a .msg is binary CFB, and a raw
   // .eml is MIME plumbing nobody wants to scroll).
@@ -119,6 +123,9 @@ function mappedRenderer(filePath: string): ComponentType<FileRendererProps> | un
   const ext = filePath.slice(filePath.lastIndexOf('.')).toLowerCase();
   return renderersByExtension[ext];
 }
+
+/** Whether the registry gives this file the no-preview note: neither its text nor an edit of it is ever offered. */
+const hasNoPreview = (filePath: string): boolean => mappedRenderer(filePath) === LegacyOfficeRenderer;
 
 export function getFileRenderer(filePath: string): ComponentType<FileRendererProps> {
   return mappedRenderer(filePath) ?? fallbackRenderer;
@@ -221,24 +228,25 @@ export function getRendererLayout(filePath: string): RendererLayout {
  */
 // `.eml` IS here for the `.svg` reason: its bytes happen to be text, but the
 // renderer fetches the raw endpoint and parses the MIME itself — the text
-// buffer a character count would come from is never displayed.
+// buffer a character count would come from is never displayed. A file with a
+// no-preview note is binary too, and is not listed again (`hasNoPreview`).
 const BINARY_EXTENSIONS = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.ico',
-  '.pdf', '.docx', '.xlsx', '.pptx', '.doc', '.ppt', '.xls', '.zip',
-  '.odt', '.odp', '.ods', '.eml', '.msg',
+  '.pdf', '.docx', '.xlsx', '.pptx', '.zip', '.eml', '.msg',
 ]);
 
 export function isBinaryFile(filePath: string): boolean {
-  return BINARY_EXTENSIONS.has(filePath.slice(filePath.lastIndexOf('.')).toLowerCase());
+  return hasNoPreview(filePath) || BINARY_EXTENSIONS.has(filePath.slice(filePath.lastIndexOf('.')).toLowerCase());
 }
 
 /**
  * Files whose page must not offer the WRITE action (Edit / Propose changes).
  *
- * These routes render a no-preview note (`LegacyOfficeRenderer`), a read-only
- * parsed view (`EmailRenderer`), or a rendered-but-not-editable one (a docx as
- * HTML, a workbook as a grid, a deck as an outline, a PDF as pages, an image
- * as a picture). There is no editing surface behind
+ * Beside every file with a no-preview note (`hasNoPreview`), which is not
+ * listed again here. These routes render a read-only parsed view
+ * (`EmailRenderer`), or a rendered-but-not-editable one (a docx as HTML, a
+ * workbook as a grid, a deck as an outline, a PDF as pages, an image as a
+ * picture). There is no editing surface behind
  * the button, so clicking Edit would acquire the file lock, flip the page
  * into an edit mode the renderer ignores, and — worst — imply that saving
  * text over a binary document (or a message snapshot) is a thing that can be
@@ -246,8 +254,8 @@ export function isBinaryFile(filePath: string): boolean {
  * header's for these extensions.
  */
 const VIEW_ONLY_EXTENSIONS = new Set([
-  // No preview at all (LegacyOfficeRenderer) or a read-only parsed view.
-  '.doc', '.ppt', '.xls', '.odt', '.odp', '.ods', '.eml', '.msg',
+  // A read-only parsed view.
+  '.eml', '.msg',
   // No dedicated route: a .zip lands on the TEXT FALLBACK, whose buffer is
   // undecodable archive bytes. The surface can technically edit, but saving
   // that buffer back would corrupt the archive — no lock, no write action.
@@ -265,7 +273,7 @@ export function isViewOnlyFile(filePath: string): boolean {
   // a person: no Edit and no Propose, on any surface.
   const name = filePath.slice(filePath.lastIndexOf('/') + 1).toLowerCase();
   if (name === ACCESS_RULES_FILE) return true;
-  return VIEW_ONLY_EXTENSIONS.has(filePath.slice(filePath.lastIndexOf('.')).toLowerCase());
+  return hasNoPreview(filePath) || VIEW_ONLY_EXTENSIONS.has(filePath.slice(filePath.lastIndexOf('.')).toLowerCase());
 }
 
 /**
@@ -279,11 +287,17 @@ export function isViewOnlyFile(filePath: string): boolean {
  * of the page-in-chat is that it renders with the app's renderer for the
  * type, a registered one included, so a second spelling here would be a
  * second answer and the embed would be the one that lagged.
+ *
+ * `notShown`: why the open tab holds no text of the file (`OpenTab.notShown`).
+ * One that is not text still has the viewer that reads its own bytes; without
+ * one, and for one too large to show at all, it is a note and the download.
  */
 export function pickFileRenderer(
   filePath: string,
   overrides: readonly { extensions: string[]; Component: ComponentType<FileRendererProps> }[] = [],
+  notShown?: NotShown['reason'],
 ): ComponentType<FileRendererProps> {
+  if (notShown === 'too-large') return LegacyOfficeRenderer;
   // The access rules file is plain text on every surface, whatever a
   // deployment registered for `.md`: rules rendered as a page could hide or
   // misstate what they grant.
@@ -291,5 +305,6 @@ export function pickFileRenderer(
   if (name === ACCESS_RULES_FILE) return TextRenderer;
   const ext = filePath.slice(filePath.lastIndexOf('.')).toLowerCase();
   const override = overrides.find((r) => r.extensions.includes(ext));
-  return override?.Component ?? getFileRenderer(filePath);
+  const noViewer = notShown ? LegacyOfficeRenderer : fallbackRenderer;
+  return override?.Component ?? mappedRenderer(filePath) ?? noViewer;
 }

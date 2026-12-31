@@ -13,6 +13,7 @@ import { VersionControlDomainError } from '../../../shared/domain-errors.js';
 import type { IAdminAccessService } from '../../admin/admin.interface.js';
 import { createWorkspaceRoutes } from '../workspace.routes.js';
 import { createAuthMiddleware, AUTH_COOKIE_NAME } from '../../auth/auth.middleware.js';
+import type { ObjectLinkAnswer } from '../../file-storage/index.js';
 import type { ICreatorAccess } from '../../access-model/creator.js';
 import { FolderTooLargeError, type WorkspaceService } from '../workspace.service.js';
 
@@ -49,11 +50,14 @@ interface Harness {
   canDownloadBatch: ReturnType<typeof vi.fn>;
   canWrite: ReturnType<typeof vi.fn>;
   createFolderZip: ReturnType<typeof vi.fn>;
+  storedFileLinkAt: ReturnType<typeof vi.fn>;
 }
 
 async function makeHarness(opts: {
   canDownload: boolean;
   folderZip?: () => Promise<Buffer> | Buffer;
+  /** The object storage's link to the file, when it keeps it. */
+  storedAt?: string;
   /** When set, canDownload rejects with this error instead of returning a bool. */
   canDownloadError?: Error;
   /**
@@ -101,7 +105,13 @@ async function makeHarness(opts: {
   // Partial<WorkspaceService> + final cast keeps the contract typed at the
   // call site (createWorkspaceRoutes wants a full WorkspaceService) while
   // letting us stub only the two methods these tests exercise.
+  const storedFileLinkAt = vi.fn(async (_id: string, _path: string, as: (head: Buffer) => ObjectLinkAnswer, seconds: number) => {
+    if (opts.storedAt === undefined) return null;
+    const { contentType, disposition } = as(Buffer.alloc(0));
+    return { url: `${opts.storedAt}?${new URLSearchParams({ contentType, disposition, seconds: String(seconds) })}`, bytes: 11, sha256: null, state: 'key@v1' };
+  });
   const workspaceServiceMock: Partial<WorkspaceService> = {
+    storedFileLinkAt,
     readFileBinary: vi.fn(async () => FILE_BYTES),
     createFolderZip,
   };
@@ -157,7 +167,7 @@ async function makeHarness(opts: {
     throw new Error(`Unexpected server.address() shape: ${JSON.stringify(addr)}`);
   }
   const port = (addr as AddressInfo).port;
-  return { server, baseUrl: `http://127.0.0.1:${port}`, canDownload, canReadBatch, canDownloadBatch, canWrite, createFolderZip };
+  return { server, baseUrl: `http://127.0.0.1:${port}`, canDownload, canReadBatch, canDownloadBatch, canWrite, createFolderZip, storedFileLinkAt };
 }
 
 async function closeServer(server: Server): Promise<void> {
@@ -169,6 +179,42 @@ async function closeServer(server: Server): Promise<void> {
 describe('GET /workspace/:id/file/raw — ?download=1 gated on Download role', () => {
   let h: Harness | null = null;
   afterEach(async () => { if (h) await closeServer(h.server); h = null; });
+
+  describe('a file the object storage keeps', () => {
+    const STORED = 'https://bucket.test/kept/key';
+    const get = (path: string, more = '') =>
+      fetch(`${h!.baseUrl}/api/workspace/${WORKSPACE_ID}/file/raw?path=${encodeURIComponent(path)}${more}`, { redirect: 'manual' });
+    const answeredAs = (res: Response) => Object.fromEntries(new URL(res.headers.get('location')!).searchParams);
+
+    it('is answered with its signed link, as an image to show and as a file to save', async () => {
+      h = await makeHarness({ canDownload: true, storedAt: STORED });
+      const shown = await get('Knowledge/pic.svg');
+      expect(shown.status).toBe(302);
+      expect(shown.headers.get('location')!.startsWith(`${STORED}?`)).toBe(true);
+      expect(shown.headers.get('cache-control')).toBe('no-store');
+      // The storage sends no sandbox: opened in a tab, an SVG is saved, never run.
+      expect(answeredAs(shown)).toEqual({ contentType: 'image/svg+xml', disposition: expect.stringMatching(/^attachment; filename="pic\.svg"/), seconds: '900' });
+      expect(answeredAs(await get('Knowledge/pic.png'))).toEqual({ contentType: 'image/png', disposition: 'inline', seconds: '900' });
+      // Saved to disk, an SVG would run its scripts: it goes out as bytes.
+      const saved = answeredAs(await get('Knowledge/pic.svg', '&download=1'));
+      expect(saved.contentType).toBe('application/octet-stream');
+      expect(saved.disposition).toContain("attachment; filename=\"pic.svg\"");
+    });
+
+    it('gives no link to a download the caller may not make', async () => {
+      h = await makeHarness({ canDownload: false, storedAt: STORED });
+      const res = await get('Knowledge/master.psd', '&download=1');
+      expect(res.status).toBe(403);
+      expect(res.headers.get('location')).toBeNull();
+      expect(h.storedFileLinkAt).not.toHaveBeenCalled();
+    });
+
+    it('is not linked to in place of an earlier version', async () => {
+      h = await makeHarness({ canDownload: true, storedAt: STORED });
+      expect((await get('Knowledge/master.psd', `&ref=${'a'.repeat(40)}`)).status).not.toBe(302);
+      expect(h.storedFileLinkAt).not.toHaveBeenCalled();
+    });
+  });
 
   it('user with Download role gets 200 + attachment disposition + bytes', async () => {
     h = await makeHarness({ canDownload: true });
