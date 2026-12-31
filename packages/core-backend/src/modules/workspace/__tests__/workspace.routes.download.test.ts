@@ -38,6 +38,7 @@ const USER = { id: USER_ID, email: 'alice@example.com', name: 'Alice' };
 const WORKSPACE_ID = 'target-company-state';
 const KB = 'knowledge-base';
 const FILE_BYTES = Buffer.from('hello world');
+const EARLIER_BYTES = Buffer.from([0x38, 0x42, 0x50, 0x53, 0x00, 0xff]);
 const ZIP_BYTES = Buffer.from('PK\x03\x04 fake-zip-bytes');
 /** The one token the stubbed auth service accepts, for the real-middleware cases. */
 const COOKIE_TOKEN = 'cookie-session-token';
@@ -51,6 +52,7 @@ interface Harness {
   canWrite: ReturnType<typeof vi.fn>;
   createFolderZip: ReturnType<typeof vi.fn>;
   storedFileLinkAt: ReturnType<typeof vi.fn>;
+  fileBytesAtChange: ReturnType<typeof vi.fn>;
 }
 
 async function makeHarness(opts: {
@@ -128,7 +130,8 @@ async function makeHarness(opts: {
   authServiceMock.resolveSession = vi.fn(async (token: string) => authServiceMock.verifyToken!(token));
   const authService = authServiceMock as AuthService;
 
-  const versionControlService = {} as unknown as IVersionControlService;
+  const fileBytesAtChange = vi.fn(async () => ({ bytes: EARLIER_BYTES, blobId: 'b'.repeat(40) }));
+  const versionControlService = { fileBytesAtChange } as unknown as IVersionControlService;
   const eventBus = {} as unknown as VersionControlEventBus;
 
   const app = express();
@@ -167,7 +170,7 @@ async function makeHarness(opts: {
     throw new Error(`Unexpected server.address() shape: ${JSON.stringify(addr)}`);
   }
   const port = (addr as AddressInfo).port;
-  return { server, baseUrl: `http://127.0.0.1:${port}`, canDownload, canReadBatch, canDownloadBatch, canWrite, createFolderZip, storedFileLinkAt };
+  return { server, baseUrl: `http://127.0.0.1:${port}`, canDownload, canReadBatch, canDownloadBatch, canWrite, createFolderZip, storedFileLinkAt, fileBytesAtChange };
 }
 
 async function closeServer(server: Server): Promise<void> {
@@ -211,7 +214,11 @@ describe('GET /workspace/:id/file/raw — ?download=1 gated on Download role', (
 
     it('is not linked to in place of an earlier version', async () => {
       h = await makeHarness({ canDownload: true, storedAt: STORED });
-      expect((await get('Knowledge/master.psd', `&ref=${'a'.repeat(40)}`)).status).not.toBe(302);
+      const ref = 'a'.repeat(40);
+      const res = await get('Knowledge/master.psd', `&ref=${ref}`);
+      expect(res.status).toBe(200);
+      expect(Buffer.from(await res.arrayBuffer()).equals(EARLIER_BYTES)).toBe(true);
+      expect(h.fileBytesAtChange).toHaveBeenCalledWith(WORKSPACE_ID, `${KB}/Knowledge/master.psd`, ref, 'after');
       expect(h.storedFileLinkAt).not.toHaveBeenCalled();
     });
   });

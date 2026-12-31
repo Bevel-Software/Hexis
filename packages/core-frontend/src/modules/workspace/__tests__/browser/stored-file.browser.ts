@@ -12,9 +12,10 @@ import type { StoredFileHost } from './fixtures/stored-file-host';
  * A file the object storage keeps, opened and downloaded by the app's own code
  * in a real browser: two servers on two origins, the app's answering with a
  * redirect to the bucket's link, as `GET /workspace/:id/file/raw` does. What
- * only a browser can answer: that the session never reaches the bucket, that
- * the redirect is a request the bucket's CORS rule lets the page read, and that
- * a download is the browser's own, with none of the file in the page.
+ * only a browser can answer: that the app's own reads send the bucket no
+ * session, that the redirect is a request the bucket's CORS rule lets the page
+ * read, and that a download is the browser's own, with none of the file in the
+ * page.
  */
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -110,7 +111,14 @@ async function openApp(page: Page): Promise<void> {
 const onePlainGet = (url: string) => [{ method: 'GET', url, authorization: undefined, cookie: undefined }];
 
 test('a viewer reads the file through the redirect, and the text of one that is text from its link', async ({ page }) => {
+  // On the app's own host, whose cookie goes to every port of it: only how the app asks keeps the session from this bucket.
+  bucket.origin = bucket.origin.replace('localhost', '127.0.0.1');
   await openApp(page);
+  // A request that takes the cookie along is seen with it here.
+  await page.evaluate((url) => fetch(url, { credentials: 'include' }).catch(() => undefined), `${bucket.origin}/kept/pic.png`);
+  expect(reached.map((r) => r.cookie)).toEqual(['bevel_token=session']);
+
+  reached = [];
   const bytes = await page.evaluate(async () => {
     const { authFetch, rawFileUrl } = (window as unknown as HostWindow).StoredFileHost;
     const res = await authFetch(rawFileUrl('ws', 'kb/pic.png'));

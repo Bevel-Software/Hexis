@@ -46,9 +46,21 @@ describe('readFile, of a file the object storage keeps', () => {
   });
 
   it.each([
-    ['a file that is not text', 60 * MB, false, 'not-text'],
-    ['a file that is not text and larger than a viewer shows', 1024 * MB, false, 'too-large'],
-    ['text larger than the page shows', 2048 * MB, true, 'too-large'],
+    ['just under', 25 * MB - 1],
+    ['of exactly', 25 * MB],
+  ])('reads text %s 25 MB', async (_what, bytes) => {
+    answers(bytes, true);
+    storage.mockResolvedValueOnce(new Response('{"a":1}'));
+    expect(await readFile('ws-1', 'kb/data.json')).toBe('{"a":1}');
+    expect(storage).toHaveBeenCalledTimes(1);
+  });
+
+  // `not-text` is what leaves the file to its viewer; `too-large` leaves it a download.
+  it.each([
+    ['a file just under 200 MB that is not text', 200 * MB - 1, false, 'not-text'],
+    ['a file of exactly 200 MB that is not text', 200 * MB, false, 'not-text'],
+    ['a file just over 200 MB that is not text', 200 * MB + 1, false, 'too-large'],
+    ['text just over 25 MB', 25 * MB + 1, true, 'too-large'],
   ])('fetches none of %s, and says so', async (_what, bytes, text, reason) => {
     answers(bytes, text);
     await expect(readFile('ws-1', 'kb/master')).rejects.toMatchObject({ name: 'WorkspaceApiError', notShown: { reason, state: 'key@v1' } });

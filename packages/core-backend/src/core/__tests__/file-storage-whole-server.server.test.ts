@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { eventually } from '../../__tests__/eventually.js';
 import { MemoryObjectStore } from '../../__tests__/memory-object-store.js';
 import { PG_ADMIN_URL, PG_TEST_TIMEOUT, dropScratchDatabases } from '../../__tests__/pg-scratch.js';
+import { partBytesOf, partCountOf } from '../../modules/file-storage/index.js';
 import { startPersonalPlatform, type Answer, type Person, type PersonalPlatform } from './personal-platform.js';
 
 const run = promisify(execFile);
@@ -27,7 +28,7 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
     // A little over 1,000 bytes.
     p = await startPersonalPlatform({
       objectStore: bucket,
-      env: { S3_MIN_FILE_MB: '0.001' },
+      env: { S3_MIN_FILE_MB: '0.001', S3_MAX_FILE_MB: '3000' },
       // An existing deployment's root access.md, as the old template seeded it: Admin may download (the zip route).
       seeded: { 'access.md': '---\n# The access a new knowledge base starts with.\n---\nwrite:\n  - role/Admin\ndownload:\n  - role/Admin\n' },
     });
@@ -322,5 +323,41 @@ describe.skipIf(!PG_ADMIN_URL)('the file storage, on a whole server', () => {
     }
     // Nothing else was put there: not the .zip itself, nor a second object of a file.
     expect(bucket.keys()).toHaveLength(before + 6);
+  }, PG_TEST_TIMEOUT);
+
+  it('reads an earlier version from the bucket: one above the 64 MiB a git command may answer with, and none above 2,048 MB', async () => {
+    const MASTER = 'KnowledgeBase/Files/master.bin';
+    const MiB = 1024 * 1024;
+    const master = Buffer.alloc(65 * MiB);
+    randomBytes(MiB).copy(master, master.byteLength - MiB);
+    await upload(p.admin, main, MASTER, master);
+
+    // One byte more than is read through Hexis: the bucket says it holds every part, and only its first bytes are made.
+    const size = 2048 * MiB + 1;
+    const parts = vi.spyOn(bucket, 'listParts').mockResolvedValue(
+      Array.from({ length: partCountOf(size) }, (_, i) => ({ part: i + 1, bytes: partBytesOf(size, i + 1), etag: `"e${i + 1}"` })),
+    );
+    const complete = vi.spyOn(bucket, 'completeUpload').mockImplementation((key) => bucket.put(key, large()));
+    try {
+      const { token } = ok(await p.admin.tool('request_file_upload', { branch: 'main', path: `${KB}/${MASTER}`, size, mode: 'overwrite' }));
+      expect(ok(await p.admin.tool('apply_file_upload', { token }))).toMatchObject({ count: 1 });
+    } finally {
+      parts.mockRestore();
+      complete.mockRestore();
+    }
+    await upload(p.admin, main, MASTER, large());
+
+    let changes: Array<{ sha: string }> = [];
+    await eventually('the three saves in the history', async () => {
+      changes = ok(await p.admin.call('GET', `${main}/workflow/changes?${at(MASTER)}`)).changes as Array<{ sha: string }>;
+      return changes.length === 3;
+    });
+    const [, over, earliest] = changes.map(({ sha }) => `${main}/file/raw?${at(MASTER)}&ref=${sha}`);
+    const read = await p.admin.raw('GET', earliest!);
+    expect(read.status).toBe(200);
+    expect(read.bytes.equals(master)).toBe(true);
+    const refused = await p.admin.raw('GET', over!);
+    expect(refused.status).toBe(413);
+    expect(JSON.parse(refused.bytes.toString('utf-8'))).toMatchObject({ kind: 'stored-file-too-large-to-read', error: expect.stringContaining('2,048 MB') });
   }, PG_TEST_TIMEOUT);
 });
