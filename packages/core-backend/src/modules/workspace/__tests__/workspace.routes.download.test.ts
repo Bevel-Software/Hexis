@@ -3,18 +3,18 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
-import { NodeFs } from '../../kb-fs/node-fs.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
+import { createAuthMiddleware } from '../../../__tests__/tool-wiring.js';
 import { PathTraversalError } from '../../../shared/domain-errors.js';
 import type { IVersionControlService } from '@bevel-software/platform-shared';
-import type { IAccessControl } from '../../access/access-control.interface.js';
-import type { VersionControlEventBus } from '../../version-control/event-bus.js';
-import type { AuthService } from '../../auth/auth.service.js';
+import type { IAccessControl } from '../../access/index.js';
+import type { VersionControlEventBus } from '../../version-control/index.js';
+import type { AuthService } from '../../auth/index.js';
 import { VersionControlDomainError } from '../../../shared/domain-errors.js';
-import type { IAdminAccessService } from '../../admin/admin.interface.js';
+import type { IAdminAccessService } from '../../admin/index.js';
 import { createWorkspaceRoutes } from '../workspace.routes.js';
-import { createAuthMiddleware, AUTH_COOKIE_NAME } from '../../auth/auth.middleware.js';
 import type { ObjectLinkAnswer } from '../../file-storage/index.js';
-import type { ICreatorAccess } from '../../access-model/creator.js';
+import type { ICreatorAccess } from '../../access-model/index.js';
 import { FolderTooLargeError, type WorkspaceService } from '../workspace.service.js';
 
 const stubCreatorAccess: ICreatorAccess = { grantForCreate: async () => {} };
@@ -154,7 +154,7 @@ async function makeHarness(opts: {
     stubCreatorAccess,
     // Not exercised here — only `.bevelignore`'s tree visibility consults it.
     { isAdmin: async () => false } as unknown as IAdminAccessService,
-    new NodeFs(),
+    realDisk(),
   ));
 
   const server = await new Promise<Server>((resolve) => {
@@ -367,7 +367,7 @@ describe('GET /workspace/:id/file/raw — caching and cookie auth, for the <img>
   it('serves a request that carries only the bevel_token cookie, the way an <img> asks', async () => {
     h = await makeHarness({ canDownload: false, realAuth: true });
     const res = await fetch(inlineUrl(h.baseUrl), {
-      headers: { cookie: `${AUTH_COOKIE_NAME}=${COOKIE_TOKEN}` },
+      headers: { cookie: `bevel_token=${COOKIE_TOKEN}` },
     });
     expect(res.status).toBe(200);
     expect(Buffer.from(await res.arrayBuffer()).equals(FILE_BYTES)).toBe(true);

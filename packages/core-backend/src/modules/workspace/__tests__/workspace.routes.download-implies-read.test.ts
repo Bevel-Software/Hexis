@@ -6,15 +6,13 @@ import os from 'node:os';
 import express from 'express';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { testKbContext } from '../../../__tests__/kb-context.js';
-
-import { NodeFs } from '../../kb-fs/node-fs.js';
+import { realDisk } from '../../../__tests__/real-disk.js';
+import { AccessControlService, createAuthMiddleware } from '../../../__tests__/tool-wiring.js';
 import type { IVersionControlService } from '@bevel-software/platform-shared';
-import type { ICreatorAccess } from '../../access-model/creator.js';
-import type { IAdminAccessService } from '../../admin/admin.interface.js';
-import type { VersionControlEventBus } from '../../version-control/event-bus.js';
-import type { AuthService } from '../../auth/auth.service.js';
-import { AUTH_COOKIE_NAME, createAuthMiddleware } from '../../auth/auth.middleware.js';
-import { FixtureAccessControlService as AccessControlService } from '../../../__tests__/real-access.js';
+import type { ICreatorAccess } from '../../access-model/index.js';
+import type { IAdminAccessService } from '../../admin/index.js';
+import type { VersionControlEventBus } from '../../version-control/index.js';
+import type { AuthService } from '../../auth/index.js';
 import { createWorkspaceRoutes } from '../workspace.routes.js';
 import type { WorkspaceService } from '../workspace.service.js';
 
@@ -86,7 +84,7 @@ describe('GET /file/raw on a download-only path (real resolver)', () => {
       storedFileLinkAt: async () => (link === undefined ? null : { url: link, bytes: 11, sha256: null, state: 'key@v1' }),
     } as unknown as WorkspaceService;
 
-    const accessControl = new AccessControlService(workspaceService, KB, new NodeFs());
+    const accessControl = new AccessControlService(workspaceService, KB);
     const authService = {
       resolveSession: async (token: string) => ({ userId: token, email: token }),
       getUserById: async (id: string) => ({ id, email: id, name: id }),
@@ -106,7 +104,7 @@ describe('GET /file/raw on a download-only path (real resolver)', () => {
         testKbContext({ kbDirName: KB }),
         stubCreatorAccess,
         { isAdmin: async () => false } as unknown as IAdminAccessService,
-        new NodeFs(),
+        realDisk(),
       ),
     );
     const server = await new Promise<Server>((resolve) => {
@@ -165,7 +163,7 @@ describe('GET /file/raw on a download-only path (real resolver)', () => {
     h = await makeHarness({ 'Knowledge/access.md': '---\n---\nread:\n  - Ben <ben@x.io>\ndownload:\n  - Ana <ana@x.io>\n' }, LINK);
     const asked = (headers: Record<string, string>) =>
       fetch(`${h!.baseUrl}/api/workspace/${WORKSPACE_ID}/file/raw?path=${encodeURIComponent(FILE)}&download=1`, { headers, redirect: 'manual' });
-    const cookieOf = (account: string) => ({ cookie: `${AUTH_COOKIE_NAME}=${encodeURIComponent(account)}` });
+    const cookieOf = (account: string) => ({ cookie: `bevel_token=${encodeURIComponent(account)}` });
 
     // The app asks as Ana; the browser then asks for the same address with the cookie alone.
     for (const headers of [{ authorization: 'Bearer ana@x.io', ...cookieOf('ben@x.io') }, cookieOf('ana@x.io')]) {
