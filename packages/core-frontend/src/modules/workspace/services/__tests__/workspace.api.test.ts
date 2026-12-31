@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 
 // Mock the shared auth fetch so we can drive arbitrary responses without a
 // real network call. The module under test binds to this import at load.
@@ -6,7 +6,7 @@ vi.mock('../../../../lib/api', () => ({
   authFetch: vi.fn(),
 }));
 
-import { uploadFile, createDirectory, moveEntry, openBranch, rawFileUrl, writeFile, WorkspaceApiError } from '../workspace.api';
+import { uploadFile, createDirectory, moveEntry, openBranch, rawFileUrl, readFile, writeFile, WorkspaceApiError } from '../workspace.api';
 import { authFetch } from '../../../../lib/api';
 
 const mockedFetch = vi.mocked(authFetch);
@@ -23,6 +23,44 @@ describe('openBranch', () => {
   it('keeps the status of a branch that cannot be opened', async () => {
     mockedFetch.mockResolvedValueOnce(notOk(410, {}));
     await expect(openBranch('alice/draft')).rejects.toMatchObject({ name: 'WorkspaceApiError', status: 410 });
+  });
+});
+
+describe('readFile, of a file the object storage keeps', () => {
+  const MB = 1024 * 1024;
+  const URL = 'https://bucket.test/key?signature=s';
+  const storage = vi.fn();
+  beforeEach(() => {
+    storage.mockReset();
+    vi.stubGlobal('fetch', storage);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const answers = (bytes: number, text: boolean) =>
+    mockedFetch.mockResolvedValueOnce(Response.json({ content: null, stored: { url: URL, bytes, state: 'key@v1', text } }));
+
+  it('reads its text from the signed link, and sends the storage no session', async () => {
+    answers(12 * MB, true);
+    storage.mockResolvedValueOnce(new Response('{"a":1}'));
+    expect(await readFile('ws-1', 'kb/data.json')).toBe('{"a":1}');
+    expect(storage.mock.calls).toEqual([[URL, { credentials: 'omit' }]]);
+  });
+
+  it.each([
+    ['a file that is not text', 60 * MB, false, 'not-text'],
+    ['a file that is not text and larger than a viewer shows', 1024 * MB, false, 'too-large'],
+    ['text larger than the page shows', 2048 * MB, true, 'too-large'],
+  ])('fetches none of %s, and says so', async (_what, bytes, text, reason) => {
+    answers(bytes, text);
+    await expect(readFile('ws-1', 'kb/master')).rejects.toMatchObject({ name: 'WorkspaceApiError', notShown: { reason, state: 'key@v1' } });
+    expect(storage).not.toHaveBeenCalled();
+  });
+
+  it("never passes the storage's refusal on as the file being gone or closed to the caller", async () => {
+    for (const status of [403, 404]) {
+      answers(MB, true);
+      storage.mockResolvedValueOnce(new Response('', { status }));
+      await expect(readFile('ws-1', 'kb/data.json')).rejects.toMatchObject({ status: 502 });
+    }
   });
 });
 

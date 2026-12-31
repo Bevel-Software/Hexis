@@ -27,6 +27,13 @@ export class MemoryObjectStore implements ObjectStore {
     this.linkBase = async () => linksAt;
   }
 
+  /** What a `GET` of a link this bucket gave answers with. */
+  async follow(link: string): Promise<Buffer | null> {
+    const url = new URL(link);
+    const base = new URL((await this.linkBase?.()) ?? 'memory://none/');
+    return this.get(url.pathname.slice(base.pathname.length), url.searchParams.get('version') || null);
+  }
+
   async put(key: string, bytes: Buffer): Promise<{ version: string | null }> {
     const version = this.keepsVersions ? `v${++this.made}` : null;
     const kept = { version, bytes: Buffer.from(bytes) };

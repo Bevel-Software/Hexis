@@ -69,6 +69,7 @@ async function makeHarness(opts: {
     })),
     readFile: vi.fn(async () => 'CONTENT'),
     readFileBinary: vi.fn(async () => Buffer.from('BYTES')),
+    storedFileLinkAt: vi.fn(async () => null),
     readAllKbFiles: vi.fn(async () => opts.kbFiles ?? {}),
     listFiles: vi.fn(async (_id: string, filter?: ReadTreeFilter) => {
       captured = filter;
