@@ -123,8 +123,11 @@ export const FULL_SCREEN_SURFACE = 'fixed inset-0 z-40 overflow-auto bg-canvas';
  * begins changes nothing on screen, nor where the focus is.
  *
  * `inert` keeps the focus and assistive technology out of everything drawn
- * inside. What a part of the app puts on the body instead (a menu, a drawer)
- * is outside it, and opens only by a press on a control that is inside.
+ * inside, and `isolate` keeps every layer in there below the cover: the
+ * sidebar is a drawer at z-50 on a phone. Only while the cover is up, since at
+ * other times those layers are ordered against what is on the body. What a part
+ * of the app puts on the body (a menu, a panel) is outside both, and opens only
+ * by a press on a control that is inside.
  */
 export function FullScreenCover({ children }: { children: ReactNode }) {
   const { search } = useLocation();
@@ -137,7 +140,7 @@ export function FullScreenCover({ children }: { children: ReactNode }) {
   const value = useMemo(() => ({ covered, hold }), [covered, hold]);
   return (
     <FullScreenCoverContext.Provider value={value}>
-      <div className="h-full" inert={covered}>
+      <div className={covered ? 'isolate h-full' : 'h-full'} inert={covered}>
         {children}
       </div>
       {covered && <FullScreenLoading />}

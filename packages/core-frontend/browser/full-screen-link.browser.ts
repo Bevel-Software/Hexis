@@ -133,7 +133,7 @@ declare global {
   interface Window {
     /** What the watcher saw of the app, in the frames before the page was there. Empty is what a full-screen link promises. */
     seenOfTheApp: string[];
-    /** The app's controls that can be reached now, and what of it lies on top at a point of the window. */
+    /** The app's controls that can be reached now, and what of it lies on top at a point of the window, `inert` or not. */
     showsOfTheApp(): string[];
   }
 }
@@ -159,13 +159,20 @@ async function open(page: Page, at: string, held: readonly string[] = []) {
       const reachable = [...document.querySelectorAll('a[href], button, input, select, textarea, iframe, [tabindex]')]
         .filter((el) => !el.closest(OURS) && !el.closest('[inert]') && el.checkVisibility({ visibilityProperty: true }))
         .map((el) => `reachable: ${name(el)}`);
+      // `elementFromPoint` passes over what is inert, however plainly it is
+      // painted. So nothing is inert while it looks: lifted and put back in one
+      // go, before the browser moves the focus or paints.
+      const inert = [...document.querySelectorAll('[inert]')];
+      for (const el of inert) el.removeAttribute('inert');
       const onTop: string[] = [];
-      for (let x = 5; x < innerWidth; x += innerWidth / 8) {
-        for (let y = 5; y < innerHeight; y += innerHeight / 8) {
+      // From the very edge: a closed drawer is one pixel wide there.
+      for (let x = 0; x < innerWidth; x += innerWidth / 8) {
+        for (let y = 0; y < innerHeight; y += innerHeight / 8) {
           const el = document.elementFromPoint(x, y);
           if (el && !el.closest(OURS)) onTop.push(`on top: ${name(el)}`);
         }
       }
+      for (const el of inert) el.setAttribute('inert', '');
       return [...reachable, ...onTop];
     };
     window.seenOfTheApp = [];
@@ -207,11 +214,49 @@ const view = (page: Page) => page.locator('[data-full-screen]');
 const exit = (page: Page) => page.getByRole('button', { name: 'Exit full screen' });
 const address = (page: Page) => page.evaluate(() => location.pathname + location.search);
 
-/** The cover is up, alone: nothing of the app shows or can be reached, and Tab finds only the way out. */
+/** Takes everything but the cover out of the picture. */
+const COVER_ALONE = `
+  body * { visibility: hidden !important; }
+  [data-full-screen-loading], [data-full-screen-loading] * { visibility: visible !important; }
+`;
+
+/**
+ * How many pixels differ between two pictures of the window. Up to 4 of 255 in
+ * a channel is none: the corner of a focus ring comes out 2 apart from one shot
+ * to the next. The faintest thing of the app, a closed drawer's edge on the
+ * canvas, is 11.
+ */
+function pixelsApart(page: Page, one: Buffer, other: Buffer): Promise<number> {
+  return page.evaluate(async (shots) => {
+    const [a, b] = await Promise.all(
+      shots.map(async (shot) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${shot}`;
+        await image.decode();
+        const context = new OffscreenCanvas(image.width, image.height).getContext('2d')!;
+        context.drawImage(image, 0, 0);
+        return context.getImageData(0, 0, image.width, image.height).data;
+      }),
+    );
+    if (a.length !== b.length) throw new Error('the two pictures are not the same size');
+    const apart = new Set<number>();
+    a.forEach((value, i) => Math.abs(value - b[i]) > 4 && apart.add(i >> 2));
+    return apart.size;
+  }, [one.toString('base64'), other.toString('base64')]);
+}
+
+/**
+ * The cover is up, alone: nothing of the app shows or can be reached, and Tab
+ * finds only the way out. What shows is asked of the pixels too, since a cover
+ * can lie on top of the app and still let it through.
+ */
 async function expectOnlyTheCover(page: Page) {
   await expect(cover(page)).toBeVisible();
   await expect(exit(page)).toBeFocused();
   expect(await page.evaluate(() => window.showsOfTheApp())).toEqual([]);
+  const painted = await page.screenshot({ animations: 'disabled' });
+  const alone = await page.screenshot({ animations: 'disabled', style: COVER_ALONE });
+  expect(await pixelsApart(page, painted, alone), 'pixels that are not the cover').toBe(0);
   for (const key of ['Tab', 'Tab', 'Shift+Tab']) {
     await page.keyboard.press(key);
     expect(await page.evaluate(() => document.activeElement === document.body || document.activeElement?.closest('[data-full-screen-loading]') !== null)).toBe(true);
@@ -234,8 +279,16 @@ const LINKS = [
   { by: 'its id, in Skills & Tools', at: '/skills-and-tools/Plugins/plugin-notes', waits: [SIGN_IN, SETUP, SPACES, ID, READ], says: 'The plan for the plugins.' },
 ];
 
+/** At this width the sidebar is a drawer, on a layer of its own above the page. */
+const PHONE = { width: 390, height: 844 };
+const WINDOWS = [
+  { on: 'a desktop', size: { width: 1280, height: 720 } },
+  { on: 'a phone', size: PHONE },
+];
+
 for (const { by, at, waits, says } of LINKS) {
-  test(`a full-screen link to a page by ${by} shows nothing of the app on the way to the page`, async ({ page }) => {
+  for (const { on, size } of WINDOWS) test(`a full-screen link to a page by ${by} shows nothing of the app on the way to the page, on ${on}`, async ({ page }) => {
+    await page.setViewportSize(size);
     const server = await open(page, `${at}?fullscreen=1`, waits);
     await expect(cover(page)).toBeVisible();
     // One cover from the first wait to the last: the element is never another one.
@@ -287,6 +340,26 @@ test('leaving the cover gives the focus back to where it was in the app', async 
   await page.keyboard.press('Escape');
   await expect(cover(page)).toHaveCount(0);
   await expect(control).toBeFocused();
+});
+
+test('a sidebar open on a phone goes away under the cover', async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  const server = await open(page, '/knowledge/KnowledgeBase', [READ]);
+  await page.getByRole('button', { name: 'Show sidebar' }).click();
+  await expect(page.locator('[data-sidebar-backdrop]')).toBeVisible();
+  // Every frame while the drawer slides shut, from the first one with the cover.
+  const seen = await page.evaluate(async () => {
+    const frame = () => new Promise((next) => requestAnimationFrame(next));
+    history.pushState(null, '', '/knowledge/KnowledgeBase/roadmap-page?fullscreen=1');
+    dispatchEvent(new PopStateEvent('popstate'));
+    while (!document.querySelector('[data-full-screen-loading]')) await frame();
+    const shown: string[] = [];
+    for (const end = performance.now() + 500; performance.now() < end; await frame()) shown.push(...window.showsOfTheApp());
+    return shown;
+  });
+  expect(seen).toEqual([]);
+  await server.asked(READ);
+  await expectOnlyTheCover(page);
 });
 
 test('a link that does not ask for full screen waits in the app, as it did', async ({ page }) => {
