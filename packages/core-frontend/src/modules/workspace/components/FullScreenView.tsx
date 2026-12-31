@@ -1,8 +1,21 @@
-import { useEffect, useRef, type Ref, type RefObject } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+} from 'react';
+import { useLocation } from 'react-router-dom';
 import { Maximize2, Minimize2 } from 'lucide-react';
 import { IconButton, useModalLayer, useLatestRef } from '../../../shared/components';
 import { isFrameEscape } from '../utils/frameEscape';
-import { useFullScreenView } from '../hooks/useFullScreenView';
+import { isFullScreenAddress, useFullScreenView } from '../hooks/useFullScreenView';
+import { FullScreenCoverContext } from '../state/full-screen-cover';
 
 /**
  * Names the way in, so leaving the view can hand focus back to it: the
@@ -94,36 +107,86 @@ export function ExitFullScreenButton({
 export const FULL_SCREEN_SURFACE = 'fixed inset-0 z-40 overflow-auto bg-canvas';
 
 /**
- * What a link that opens a file filling the window (`?fullscreen=1`) shows
- * until the file is there: the window, covered, and one quiet word.
+ * The app, and the one cover over it while a link that opens a file filling
+ * the window (`?fullscreen=1`) is on its way to the file.
  *
  * The app is drawn around a file on every address: the toolbar, the file
  * tree, the pane that names the file and its branch. The view covers all of
- * that once the file is in, but it used to be on show for the whole wait. A
- * person sent the link to read one page saw a product they were never meant
- * to use, and then the page.
+ * that once the file is in. A person sent the link to read one page should
+ * not see it before that either.
+ *
+ * The way to the file is several waits, each known to a different part of the
+ * app: who is signed in, the list of spaces, which file an id is, the file
+ * itself. Each draws {@link FullScreenWait} for as long as it lasts, and the
+ * cover is up while any does. It stands here, above all of them, so it is one
+ * element from the first wait to the last. A wait that ends as the next one
+ * begins changes nothing on screen, nor where the focus is.
+ */
+export function FullScreenCover({ children }: { children: ReactNode }) {
+  const { search } = useLocation();
+  const [waits, setWaits] = useState(0);
+  const hold = useCallback(() => {
+    setWaits((n) => n + 1);
+    return () => setWaits((n) => n - 1);
+  }, []);
+  const covered = waits > 0 && isFullScreenAddress(search);
+  const value = useMemo(() => ({ covered, hold }), [covered, hold]);
+  return (
+    <FullScreenCoverContext.Provider value={value}>
+      {children}
+      {covered && <FullScreenLoading />}
+    </FullScreenCoverContext.Provider>
+  );
+}
+
+/**
+ * Drawn by whatever stands between an address and its file, beside what it
+ * shows in the app meanwhile. Draws nothing itself. In a layout effect, so
+ * the cover is up before the browser paints the wait.
+ */
+export function FullScreenWait() {
+  const { hold } = useContext(FullScreenCoverContext);
+  useLayoutEffect(() => hold(), [hold]);
+  return null;
+}
+
+/**
+ * The cover: the window, and one quiet word.
  *
  * The same surface as the view itself, so nothing moves when the file takes
- * its place. The same word, in the same place, as the waits before it (the
- * sign-in check, the list of spaces), so the way in reads as one screen.
+ * its place. And the same way out, in the same corner: the cover hides the
+ * toolbar, so a read that never answers would otherwise leave nothing to
+ * press. Leaving drops `?fullscreen=1`, and the wait goes on where it used to
+ * be, in the app.
  *
- * And the same way out, in the same corner: the cover hides the toolbar, so
- * a read that never answers would otherwise leave nothing to press. Leaving
- * drops `?fullscreen=1`, and the wait goes on where it used to be, in the app.
+ * The browser's own modal dialog, not the app's `Dialog`: it lies above every
+ * layer of the page and makes the rest of the document inert, a question the
+ * app has put on the body included. It gives the focus to the way out, and back
+ * to where it was when it closes. The view that follows the cover takes it for
+ * itself (`FileViewer`).
  */
-export function FullScreenLoading() {
+function FullScreenLoading() {
   const { leave } = useFullScreenView();
-  const surface = useRef<HTMLDivElement>(null);
+  const surface = useRef<HTMLDialogElement>(null);
+  // Before the browser paints, both ways.
+  useLayoutEffect(() => {
+    const dialog = surface.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
   return (
-    <div
+    <dialog
       ref={surface}
       data-full-screen-loading=""
-      className={`${FULL_SCREEN_SURFACE} flex items-center justify-center text-sm text-ink-muted`}
+      aria-label="Loading, full screen"
+      // The browser's own way to close it is the person leaving, too.
+      onCancel={leave}
+      className={`${FULL_SCREEN_SURFACE} flex h-full max-h-none w-full max-w-none items-center justify-center text-sm text-ink-muted`}
     >
       <span role="status" aria-live="polite">
         Loading…
       </span>
       <ExitFullScreenButton onExit={leave} surface={surface} />
-    </div>
+    </dialog>
   );
 }

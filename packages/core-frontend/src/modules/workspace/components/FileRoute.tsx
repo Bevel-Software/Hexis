@@ -17,7 +17,7 @@ import { Banner, Button, Surface, useLatestRef } from '../../../shared/component
 import { FileViewer } from './FileViewer';
 import { appHostingPath, useAppRegistry, useRootClaims } from '../../../core/registry';
 import { ErrorScreen } from './ErrorScreen';
-import { FullScreenLoading } from './FullScreenView';
+import { FullScreenWait } from './FullScreenView';
 import { isFullScreenAddress } from '../hooks/useFullScreenView';
 import { DeletedFileNotice } from './DeletedFileNotice';
 import { addressInSpace, branchLabel, isIdSegment, useSpaceLocation } from '../../spaces';
@@ -28,8 +28,7 @@ type SyncError =
   /** The branch itself is gone from the repository (deleted on the host). */
   | { kind: 'branch-gone'; branch: string }
   | { kind: 'file-denied'; path: string }
-  | { kind: 'file-load-failed'; path: string; message: string }
-  | null;
+  | { kind: 'file-load-failed'; path: string; message: string };
 
 /** Goes on to where `path` is now, when the distribution knows it as a node in no space (`AppRegistry.outsideSpaces`). Draws nothing. */
 function LeadElsewhere({ path }: { path: string }) {
@@ -83,7 +82,14 @@ export function FileRoute() {
   const workspace = useWorkspace();
   const git = useGit();
   const { openWorkspacePath } = useFileNav();
-  const [error, setError] = useState<SyncError>(null);
+  // What went wrong, and the address it went wrong at.
+  const at = `${branchFromUrl}\n${pathFromUrl}`;
+  const [failure, setFailure] = useState<{ at: string; error: SyncError } | null>(null);
+  const error = failure?.error ?? null;
+  const setError = (next: SyncError | null) => setFailure(next && { at, error: next });
+  // It stands until the next address is read. A full-screen link shows nothing
+  // of the app until then, so there it goes with the address it was about.
+  if (failure !== null && failure.at !== at && isFullScreenAddress(location.search)) setFailure(null);
   // True while a manual Retry is re-fetching, so the button can disable itself
   // and avoid stacking concurrent reads on a double-click.
   const [retrying, setRetrying] = useState(false);
@@ -528,9 +534,11 @@ export function FileRoute() {
    * An id whose file is not known yet: `pathFromUrl` is empty, so there is no
    * path to compare and `viewerShowsTarget` is false by construction. A file
    * already on screen must not be covered by a loading screen for that, so
-   * while an id resolves, only true blankness counts as loading.
+   * while an id resolves, only true blankness counts as loading. Not on a
+   * full-screen link: there the file on screen is one the person had open
+   * before, and it would fill the window in place of the one the link names.
    */
-  const resolvingId = addressed.resolving;
+  const keepsWhatIsOpen = addressed.resolving && !isFullScreenAddress(location.search);
 
   /**
    * Someone else deleted the file on screen (`OpenTab.deletedBy`): its tab
@@ -552,7 +560,7 @@ export function FileRoute() {
     !bootstrapFailure &&
     !statusUnknown &&
     namesAFile &&
-    (resolvingId ? viewerIsBlank : !viewerShowsTarget)
+    (keepsWhatIsOpen ? viewerIsBlank : !viewerShowsTarget)
       ? pathFromUrl || (here?.inside ?? '')
       : null;
 
@@ -759,11 +767,9 @@ export function FileRoute() {
   // coming. The viewer's "Open a page to start reading." is for a URL that
   // names NO file; showing it here is what made a working page look empty.
   if (loadingFile) {
-    // A link that opens the file filling the window waits filling the window:
-    // the app around the file stays covered from the first paint to the page.
-    if (isFullScreenAddress(location.search)) return <FullScreenLoading />;
     return (
       <div className="flex h-full w-full items-center justify-center bg-canvas px-6">
+        <FullScreenWait />
         <div role="status" aria-live="polite" className="max-w-md space-y-3 text-center">
           <h2 className="text-head text-ink">Opening {basename(loadingFile)}…</h2>
           <p className="text-ui text-ink-muted">

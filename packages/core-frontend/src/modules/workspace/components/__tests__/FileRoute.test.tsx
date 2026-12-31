@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, act, within } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, useLocation, useNavigate } from 'react-router-dom';
 import type { ReactNode } from 'react';
 
@@ -14,6 +14,7 @@ import type { WorkingTreeStatus } from '@bevel-software/platform-shared';
 import { nodeRoutes } from '../../../../__tests__/node-ids';
 import { AppRegistryContext, makeRegistry, type AppDef, type OutsideSpaces } from '../../../../core/registry';
 import { FileRoute } from '../FileRoute';
+import { FullScreenCover } from '../FullScreenView';
 import { WorkspaceApiError } from '../../services/workspace.api';
 import { GitContext, type GitContextValue } from '../../../git';
 import {
@@ -157,6 +158,11 @@ function SameBranchClickProbe() {
         aria-label="click-baz"
         onClick={() => navigate(at('alice/draft', 'Baz.md'))}
       />
+      <button
+        type="button"
+        aria-label="click-baz-full-screen"
+        onClick={() => navigate(at('alice/draft', 'Baz.md', 'fullscreen=1'))}
+      />
     </>
   );
 }
@@ -227,11 +233,14 @@ function renderAt(
       ]}
     >
       <Tree>
-        <Routes>
-          <Route path="/knowledge/:space/*" element={<FileRoute />} />
-          <Route path="/skills-and-tools/:space/*" element={<FileRoute />} />
-          <Route path="/knowledge" element={<div>Knowledge home</div>} />
-        </Routes>
+        {/* The app under the cover, as the shell has it. */}
+        <FullScreenCover>
+          <Routes>
+            <Route path="/knowledge/:space/*" element={<FileRoute />} />
+            <Route path="/skills-and-tools/:space/*" element={<FileRoute />} />
+            <Route path="/knowledge" element={<div>Knowledge home</div>} />
+          </Routes>
+        </FullScreenCover>
         <LocationProbe />
         <BackProbe />
         <TreeClickProbe />
@@ -1094,6 +1103,7 @@ describe('FileRoute: nothing waits silently', () => {
  */
 describe('FileRoute: the wait on a full-screen link', () => {
   const never = () => vi.fn<WorkspaceContextValue['hydrateTabs']>(() => new Promise(() => {}));
+  const cover = () => document.querySelector<HTMLElement>('[data-full-screen-loading]');
 
   it('covers the window with one word while the file is read, and names neither the file nor its branch', async () => {
     renderAt(at('alice/draft', 'Dashboards/Roadmap.html', 'fullscreen=1'), {
@@ -1101,13 +1111,11 @@ describe('FileRoute: the wait on a full-screen link', () => {
       workspace: makeWorkspace({ hydrateTabs: never() }),
     });
 
-    expect(await screen.findByRole('status')).toHaveTextContent(/^Loading…$/);
-    const cover = document.querySelector('[data-full-screen-loading]');
-    expect(cover).toHaveTextContent(/^Loading…$/);
-    // Over the app's chrome and under its dialogs: the view's own surface.
-    expect(cover).toHaveClass('fixed', 'inset-0', 'z-40', 'bg-canvas');
-    expect(screen.queryByText(/Opening/)).not.toBeInTheDocument();
-    expect(screen.queryByText('alice/draft')).not.toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: 'Loading, full screen' })).toBe(cover());
+    expect(cover()).toHaveTextContent(/^Loading…$/);
+    // The view's own surface. What lies under it, and out of reach, only a
+    // browser can say: `browser/full-screen-link.browser.ts`.
+    expect(cover()).toHaveClass('fixed', 'inset-0', 'bg-canvas');
   });
 
   it('covers the window from the first paint, before there is a workspace or a branch', () => {
@@ -1117,8 +1125,9 @@ describe('FileRoute: the wait on a full-screen link', () => {
     });
 
     // Synchronously: no frame of the app before the cover.
-    expect(screen.getByRole('status')).toHaveTextContent(/^Loading…$/);
-    expect(screen.queryByText(/Opening/)).not.toBeInTheDocument();
+    expect(cover()).toHaveTextContent(/^Loading…$/);
+    expect(cover()).toHaveAttribute('open');
+    expect(within(cover()!).getByRole('button', { name: 'Exit full screen' })).toBeInTheDocument();
   });
 
   it('covers the window while an id is still being matched to its file', async () => {
@@ -1129,8 +1138,25 @@ describe('FileRoute: the wait on a full-screen link', () => {
       workspace: makeWorkspace({ hydrateTabs: never() }),
     });
 
-    expect(await screen.findByRole('status')).toHaveTextContent(/^Loading…$/);
-    expect(screen.queryByText(/Opening/)).not.toBeInTheDocument();
+    await waitFor(() => expect(cover()).toHaveTextContent(/^Loading…$/));
+  });
+
+  // The tabs of the last visit are restored while the id is asked: the file
+  // that was open then is not the one the link names.
+  it.each([
+    ['is not shown in place of the page a full-screen link names', 'fullscreen=1', true],
+    ['stays on screen on any other link', '', false],
+  ])('a file that was open before %s', async (_what, query, covered) => {
+    apiMock.authFetch.mockImplementation(() => new Promise(() => {}));
+    const tab = makeTab({ path: 'knowledge-base/KnowledgeBase/Before.md' });
+    renderAt(at('main', `page-to-come${covered ? '-full' : ''}`, query), {
+      git: makeGit({ status: makeStatus('main') }),
+      workspace: makeWorkspace({ openTabs: [tab], activeTab: tab, hydrateTabs: never() }),
+    });
+    await settle();
+    expect(cover() !== null).toBe(covered);
+    expect(document.querySelector('[data-full-screen]')).toBeNull();
+    expect(screen.queryByText(/Opening/) !== null).toBe(covered);
   });
 
   it('gives way to what went wrong: a file that is not there is said in the app, not hidden', async () => {
@@ -1146,21 +1172,71 @@ describe('FileRoute: the wait on a full-screen link', () => {
     expect(document.querySelector('[data-full-screen-loading]')).toBeNull();
   });
 
+  // What went wrong stands until the next address is read, in the app.
+  it.each([
+    ['a full-screen link covers it at once', 'click-baz-full-screen', true],
+    ['any other link leaves it as it was', 'click-baz', false],
+  ])('after a file that is not there, %s', async (_what, link, covered) => {
+    renderAt(at('alice/draft', 'Gone.html'), {
+      git: makeGit({ status: makeStatus('alice/draft') }),
+      workspace: makeWorkspace({
+        hydrateTabs: async () => makeHydrateResult({ dropped: ['knowledge-base/KnowledgeBase/Gone.html'] }),
+        addTab: vi.fn<WorkspaceContextValue['addTab']>(() => new Promise(() => {})),
+      }),
+    });
+    await screen.findByText(/File not found/i);
+
+    fireEvent.click(screen.getByLabelText(link));
+    expect(cover() !== null).toBe(covered);
+    expect(screen.queryByText(/File not found/i) === null).toBe(covered);
+    if (!covered) return;
+
+    // Leaving does not bring it back: it is not what this address waits on.
+    fireEvent.click(screen.getByRole('button', { name: 'Exit full screen' }));
+    await waitFor(() => expect(cover()).toBeNull());
+    expect(screen.getByText(/Opening Baz\.md/)).toBeInTheDocument();
+  });
+
   // The cover hides the toolbar, so a read that never answers needs a way out of its own.
   it.each([
     ['Escape', () => fireEvent.keyDown(document, { key: 'Escape' })],
     ['its Exit button', () => fireEvent.click(screen.getByRole('button', { name: 'Exit full screen' }))],
+    ['the browser closing it', () => fireEvent(cover()!, new Event('cancel', { cancelable: true }))],
   ])('has the way out the view has: %s leaves the cover, and the wait goes on in the app', async (_how, leave) => {
     renderAt(at('alice/draft', 'Dashboards/Roadmap.html', 'fullscreen=1'), {
       git: makeGit({ status: makeStatus('alice/draft') }),
       workspace: makeWorkspace({ hydrateTabs: never() }),
     });
-    await screen.findByRole('status');
+    await waitFor(() => expect(cover()).not.toBeNull());
 
     leave();
 
-    expect(await screen.findByText(/Opening Roadmap\.html/)).toBeInTheDocument();
-    expect(document.querySelector('[data-full-screen-loading]')).toBeNull();
+    await waitFor(() => expect(cover()).toBeNull());
+    expect(screen.getByText(/Opening Roadmap\.html/)).toBeInTheDocument();
+  });
+
+  // The way out of a link by id: the id is answered after the person left.
+  it.each([
+    ['in its own space', '/knowledge/KnowledgeBase/left-here?fullscreen=1', 'left-here', 'knowledge-base/KnowledgeBase/Left.md', '/knowledge/KnowledgeBase/left-here'],
+    ['in another space', '/knowledge/KnowledgeBase/left-there?fullscreen=1', 'left-there', 'knowledge-base/Plugins/Left.md', '/skills-and-tools/Plugins/left-there'],
+  ])('stays left when the id of the link is then found %s', async (_where, link, id, path, end) => {
+    const { authFetch } = nodeRoutes({ main: { [id]: path } });
+    let answer = () => {};
+    const asked = new Promise<void>((resolve) => (answer = resolve));
+    apiMock.authFetch.mockImplementation(async (...args: Parameters<typeof authFetch>) => {
+      await asked;
+      return authFetch(...args);
+    });
+    renderAt(link, { git: makeGit({ status: makeStatus('main') }), workspace: makeWorkspace({ hydrateTabs: never() }) });
+    await waitFor(() => expect(cover()).not.toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Exit full screen' }));
+    await waitFor(() => expect(cover()).toBeNull());
+    answer();
+    await settle();
+
+    expect(address()).toBe(end);
+    expect(cover()).toBeNull();
   });
 
   it('leaves the wait on any other link as it was: in the pane, naming the file', async () => {

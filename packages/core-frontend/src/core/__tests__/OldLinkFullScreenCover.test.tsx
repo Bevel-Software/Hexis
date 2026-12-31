@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { ShellRoutes } from '../CoreAppShell';
+import { FullScreenCover } from '../../modules/workspace/components/FullScreenView';
 import { nodeRoutes } from '../../__tests__/node-ids';
 
 /**
@@ -33,7 +34,9 @@ function open(address: string) {
   );
   return render(
     <MemoryRouter initialEntries={[address]}>
-      <ShellRoutes apps={[]} />
+      <FullScreenCover>
+        <ShellRoutes apps={[]} />
+      </FullScreenCover>
     </MemoryRouter>,
   );
 }

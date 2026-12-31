@@ -57,6 +57,7 @@ import {
   FullScreenButton,
 } from './FullScreenView';
 import { useFullScreenView } from '../hooks/useFullScreenView';
+import { useFullScreenCovered } from '../state/full-screen-cover';
 import { carryReadingOffset, readingAnchorIn, readingOffset, readingWidthOf } from './readingCarry';
 import { DOCUMENT_COLUMN_CONTENT, documentSideGutters } from '../../../shared/theme/measure';
 import { StarterPackCard } from '../../onboarding/components/StarterPackCard';
@@ -1023,8 +1024,12 @@ export function FileViewer() {
   // out, the element that had focus before, or, when that is gone or there
   // never was one (opened by URL), the way back in, else the read pane.
   // `preventScroll`, so the reading offset carried above is not undone.
+  // Run again when the loading cover goes (`covered`): until then the page is
+  // inert under it, and a focus given to it lands nowhere. In a layout effect,
+  // so no frame is painted with the focus on nothing.
+  const covered = useFullScreenCovered();
   const wasFillingRef = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const pane = readPaneRef.current;
     const keepsFocus = (el: Element | null) => !!pane && !!el && pane.contains(el) && el !== pane;
     if (filling) {
@@ -1042,7 +1047,7 @@ export function FileViewer() {
       pageRef.current?.querySelector<HTMLElement>(FULL_SCREEN_ENTRY_SELECTOR) ??
       pane;
     target?.focus({ preventScroll: true });
-  }, [filling]);
+  }, [filling, covered]);
 
   // A page opened for writing (the `startEditing` request above) gets the
   // caret at its END — under the title it was created with — rather than
