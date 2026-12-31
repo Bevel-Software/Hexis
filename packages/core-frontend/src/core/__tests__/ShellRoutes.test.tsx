@@ -4,6 +4,7 @@ import { MemoryRouter, createRoutesFromChildren, useLocation, useNavigationType,
 import { DEFAULT_BRANCH } from '@bevel-software/platform-shared';
 import { ShellRoutes } from '../CoreAppShell';
 import { registrySettingsPages } from '../../modules/settings';
+import { FullScreenCover } from '../../modules/workspace/components/FullScreenView';
 import { AppRegistryContext, makeRegistry, type AdminMenuItem, type AppDef } from '../registry';
 import { nodeRoutes } from '../../__tests__/node-ids';
 import { PERSONAL_SPACE_ROUTE } from '../../modules/spaces';
@@ -183,7 +184,9 @@ function AddressProbe() {
 function renderConnect(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
-      <ShellRoutes apps={apps} />
+      <FullScreenCover>
+        <ShellRoutes apps={apps} />
+      </FullScreenCover>
       <AddressProbe />
     </MemoryRouter>,
   );

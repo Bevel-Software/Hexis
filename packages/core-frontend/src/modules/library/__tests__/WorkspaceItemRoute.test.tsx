@@ -8,6 +8,7 @@ import { WorkspaceContext, type WorkspaceContextValue } from '../../workspace';
 import { makeWorkspaceFixture } from '../../../__tests__/workspace-fixture';
 import { configureSpaces, firstSpaces, spaceFixture } from '../../../__tests__/space-addresses';
 import { nodeRoutes } from '../../../__tests__/node-ids';
+import { FullScreenCover } from '../../workspace/components/FullScreenView';
 import { AdminContext } from '../../admin';
 import type { LibraryData } from '../hooks/useLibraryData';
 
@@ -186,12 +187,14 @@ function renderAt(url: string, fileTree: FileTreeEntry | null = null) {
   // The mount the shell gives this surface.
   return render(
     <MemoryRouter initialEntries={[url]}>
-      {wrap(
-        <Routes>
-          <Route path="/skills-and-tools/*" element={<LibraryRoutes />} />
-        </Routes>,
-        fileTree,
-      )}
+      <FullScreenCover>
+        {wrap(
+          <Routes>
+            <Route path="/skills-and-tools/*" element={<LibraryRoutes />} />
+          </Routes>,
+          fileTree,
+        )}
+      </FullScreenCover>
       <LocationProbe />
     </MemoryRouter>,
   );
@@ -246,6 +249,22 @@ describe('WorkspaceItemRoute', () => {
     );
     // …inside the library surface, never the Knowledge view.
     expect(screen.getByRole('button', { name: /^Everything/ })).toBeInTheDocument();
+  });
+
+  // Both waits end in a file that can fill the window, which a link may ask for.
+  it.each([
+    ['the file an id is', 'Plugins/never-said', '?fullscreen=1', true],
+    ['the file an id is, on any other link', 'Plugins/never-said-either', '', false],
+    ['what the catalog knows of a path', 'Plugins/Ops/notes.md', '?fullscreen=1', true],
+    ['what the catalog knows of a path, on any other link', 'Plugins/Ops/notes.md', '', false],
+  ])('waiting on %s, the window is covered only for a full-screen link', async (_what, path, query, covered) => {
+    apiMock.authFetch.mockImplementation(() => new Promise(() => {}));
+    dataMock.useLibraryData.mockReturnValue({ ...CATALOG, loading: true, skills: [], tools: [] });
+    renderAt(`${itemUrl(path)}${query}`);
+    expect(await screen.findByRole('button', { name: /^Everything/ })).toBeInTheDocument();
+    expect(document.querySelector('[data-full-screen-loading]') !== null).toBe(covered);
+    expect(screen.queryByLabelText('file-view')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('skill-page')).not.toBeInTheDocument();
   });
 
   it("a `.tool` URL falls back to the filename slug when the catalog hasn't loaded", async () => {
