@@ -122,8 +122,9 @@ export const FULL_SCREEN_SURFACE = 'fixed inset-0 z-40 overflow-auto bg-canvas';
  * element from the first wait to the last. A wait that ends as the next one
  * begins changes nothing on screen, nor where the focus is.
  *
- * `inert` keeps the focus and assistive technology out of what is covered.
- * It holds for everything in the app, whichever part draws it.
+ * `inert` keeps the focus and assistive technology out of everything drawn
+ * inside. What a part of the app puts on the body instead (a menu, a drawer)
+ * is outside it, and opens only by a press on a control that is inside.
  */
 export function FullScreenCover({ children }: { children: ReactNode }) {
   const { search } = useLocation();
