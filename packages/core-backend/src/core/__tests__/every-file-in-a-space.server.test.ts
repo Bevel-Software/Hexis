@@ -118,11 +118,8 @@ describe.skipIf(!PG_ADMIN_URL)('every file is in a space, through the whole serv
     }
 
     it('an upload into a place in no space', async () => {
-      const issued = ok(await p.admin.tool('request_file_upload', {}));
-      const sent = await fetch(`${String(issued.uploadUrl)}?filename=up.txt`, { method: 'POST', body: new Uint8Array(Buffer.from('uploaded\n')) });
-      expect(sent.status).toBeLessThan(300);
       for (const branch of ['main', draft]) {
-        expect(await p.admin.tool('apply_file_upload', { branch, token: issued.token, destination: `${KB}/Archive` })).toMatchObject(noSpace('Archive'));
+        expect(await p.admin.tool('request_file_upload', { branch, path: `${KB}/Archive/up.txt`, size: 9 })).toMatchObject(noSpace('Archive'));
       }
       expect(await committed('Archive/up.txt')).toBeNull();
     }, PG_TEST_TIMEOUT);

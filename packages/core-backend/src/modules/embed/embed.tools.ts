@@ -173,7 +173,7 @@ export function registerEmbedTools(
       // below this line.
       // `placeOf` has refused a path in no space: what is left is a page of a
       // space's default branch.
-      const result = await deps.readForTool(branch, wsPath, ctx);
+      const result = await deps.readForTool(branch, wsPath, ctx, `${kbDirName}/${repoRelative}`);
       const content =
         result.kind === 'text' ? result.text : result.kind === 'image' ? result.note : result.message;
 

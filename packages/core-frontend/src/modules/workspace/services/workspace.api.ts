@@ -1,5 +1,9 @@
 import type { WorkspaceInfo, FileTreeEntry } from '@bevel-software/platform-shared';
 import { authFetch } from '../../../lib/api';
+import { spacePathOf } from '../../spaces';
+import { canonicalizeWorkspaceId } from '../../version-control';
+import { ToolCallError, callToolAsMe } from './tool-call';
+import { UploadRefusedError, uploadInParts } from './upload-client';
 
 /**
  * Thrown by the workspace HTTP surface so callers can discriminate between
@@ -209,28 +213,48 @@ export async function createDirectory(
   if (!res.ok) throw await toApiError(res);
 }
 
+/**
+ * Upload `file` to `relativePath` on the workspace's branch, over what is
+ * there, in the three steps every client takes (`uploadInParts`): its parts
+ * go to the object storage itself, or to Hexis, and never through one
+ * request. A refusal is thrown as a `WorkspaceApiError` carrying the
+ * server's own sentence.
+ */
 export async function uploadFile(
   workspaceId: string,
   relativePath: string,
   file: File,
-  options?: { defer?: boolean },
+  options?: { onProgress?: (sent: number, total: number) => void },
 ): Promise<void> {
-  // `defer=true` opts into the batch path: the server commits but skips
-  // the per-file push + fs-tree event. The caller is responsible for
-  // following up with `flushBatch` once at the end of the burst.
-  const qs = `path=${encodeURIComponent(relativePath)}${options?.defer ? '&defer=true' : ''}`;
-  const res = await authFetch(`/api/workspace/${workspaceId}/upload?${qs}`, {
-    method: 'POST',
-    body: file,
-  });
-  if (!res.ok) throw await toApiError(res);
+  // The id is the branch, URI-encoded.
+  const branch = canonicalizeWorkspaceId(workspaceId);
+  try {
+    await uploadInParts(
+      {
+        branch,
+        // The tools name a file by its space, as people do; a path in no space is the repository's own.
+        path: spacePathOf(branch, relativePath) ?? relativePath,
+        mode: 'overwrite',
+        // A `.zip` stays a file, as the app has always kept one: Unzip here lands its entries.
+        unzip: false,
+        file,
+        onProgress: options?.onProgress,
+      },
+      callToolAsMe,
+      authFetch,
+    );
+  } catch (err) {
+    // A tool's refusal is the caller's to fix (400); an answer the server itself refused keeps its status.
+    if (err instanceof UploadRefusedError) throw new WorkspaceApiError(400, err.message, err.code);
+    if (err instanceof ToolCallError) throw new WorkspaceApiError(err.status ?? 400, err.message);
+    throw err;
+  }
 }
 
 /**
  * End-of-batch checkpoint for folder-upload bursts. Pushes all locally
  * accumulated commits to origin in one round-trip and triggers a single
- * `fs-tree-changed` event server-side. Pair with N `uploadFile(...,
- * { defer: true })` (and any `createDirectory(..., { defer: true })`)
+ * `fs-tree-changed` event server-side. Pair with N uploads (and any `createDirectory(..., { defer: true })`)
  * calls. The HTTP response carries the same `PushNeedsAgentResolutionError`
  * payload as a failed single-file save when the push hits a
  * non-fast-forward / conflict path, so callers can surface the

@@ -191,20 +191,6 @@ describe('every workspace route places an unprefixed path inside the repository'
     expect(h.locked).toEqual([`${KB}/KnowledgeBase/Reports/.gitkeep`]);
   });
 
-  it('POST /upload — a file with no folder lands at the repository root, not beside it', async () => {
-    h = await makeHarness();
-    const res = await fetch(`${h.baseUrl}/api/workspace/${h.workspaceId}/upload?path=${q('TestDocx.docx')}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/octet-stream' },
-      body: Buffer.from('document bytes'),
-    });
-    expect(res.status).toBe(200);
-
-    expect(await fs.readFile(path.join(h.repoDir, 'TestDocx.docx'), 'utf-8')).toBe('document bytes');
-    expect(await besideCheckout()).toEqual([]);
-    expect(h.locked).toEqual([`${KB}/TestDocx.docx`]);
-  });
-
   it('PUT /file — an unprefixed save is written inside the repository', async () => {
     h = await makeHarness();
     const res = await call('PUT', `/file?path=${q('KnowledgeBase/Report.md')}`, { content: '# Report' });
@@ -310,16 +296,6 @@ describe('the paths no spelling can rescue are refused, not written', () => {
       expect((await call('PATCH', '/file', { oldPath: p, newPath: `${KB}/x.md` })).status, `PATCH src ${p}`).toBe(400);
       expect((await call('PATCH', '/file', { oldPath: `${KB}/x.md`, newPath: p })).status, `PATCH dest ${p}`).toBe(400);
       expect((await call('POST', '/unzip', { path: p })).status, `unzip ${p}`).toBe(400);
-      expect(
-        (
-          await fetch(`${h.baseUrl}/api/workspace/${h.workspaceId}/upload?path=${q(p)}`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/octet-stream' },
-            body: Buffer.from('x'),
-          })
-        ).status,
-        `upload ${p}`,
-      ).toBe(400);
     }
     // Not one of them reached the access rules, a lock, or the disk.
     expect(h.asked).toEqual([]);

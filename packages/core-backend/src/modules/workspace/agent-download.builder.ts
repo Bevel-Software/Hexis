@@ -46,7 +46,7 @@ export interface DownloadBuildDeps {
    * size and hash, when the object storage holds the file: such a file is
    * not read here. Null for any other file. Absent: every file is read.
    */
-  linkOf?(wsPath: string): Promise<{ url: string; bytes: number; sha256: string } | null>;
+  linkOf?(wsPath: string): Promise<{ url: string; bytes: number; sha256: string | null } | null>;
   /**
    * The name a file (repository-relative) gets inside a folder's zip: the
    * path the caller would pass for it, without the repository's folder.
@@ -59,7 +59,8 @@ export interface IncludedFile {
   /** Workspace path (`knowledge-base/…`), the form every tool speaks. */
   path: string;
   bytes: number;
-  sha256: string;
+  /** Of the bytes. Absent for a file the object storage holds that Hexis never hashed: one sent there in parts. */
+  sha256?: string;
   /** The object storage's own link to the file, for one it holds: such a file has no artifact. */
   downloadUrl?: string;
 }
@@ -253,7 +254,7 @@ export async function buildDownload(requested: string[], deps: DownloadBuildDeps
   // own link: its bytes are not read here, and it counts toward no limit.
   const inFolders = new Set(folders.flatMap((f) => f.files));
   const namedFiles = new Set(direct);
-  const links =new Map<string, { url: string; bytes: number; sha256: string }>();
+  const links =new Map<string, { url: string; bytes: number; sha256: string | null }>();
   const passed: string[] = [];
   for (const rel of allowed) {
     try {
@@ -294,7 +295,7 @@ export async function buildDownload(requested: string[], deps: DownloadBuildDeps
   for (const rel of passed) {
     const wsPath = toWs(rel);
     const link = links.get(rel);
-    if (link) files.push({ path: wsPath, bytes: link.bytes, sha256: link.sha256, downloadUrl: link.url });
+    if (link) files.push({ path: wsPath, bytes: link.bytes, ...(link.sha256 === null ? {} : { sha256: link.sha256 }), downloadUrl: link.url });
     if (link && !inFolders.has(rel)) continue;
     let data: Buffer;
     try {

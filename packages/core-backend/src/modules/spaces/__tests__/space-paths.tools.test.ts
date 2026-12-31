@@ -186,6 +186,21 @@ describe('agent tools over a space in its own repository', () => {
     expect(res.body.content).toBe('# Guide\n');
   });
 
+  it('names a picture and a file it cannot show by the space path it was asked', async () => {
+    const policies = join(wsDir(HANDBOOK), KB, 'Policies');
+    await writeFile(join(policies, 'logo.png'), 'a picture');
+    await writeFile(join(policies, 'old.doc'), Buffer.from([0xd0, 0xcf, 0x00]));
+    try {
+      const picture = await call('read_file', { branch: MAIN, path: `${KB}/Handbook/Policies/logo.png` });
+      expect(picture.body.note).toContain(`[image: ${KB}/Handbook/Policies/logo.png`);
+      const old = await call('read_file', { branch: MAIN, path: `${KB}/Handbook/Policies/old.doc` });
+      expect(old.body.content).toContain(`[${KB}/Handbook/Policies/old.doc is a legacy office format`);
+    } finally {
+      await rm(join(policies, 'logo.png'));
+      await rm(join(policies, 'old.doc'));
+    }
+  });
+
   it('still reads a file of a first space exactly as before', async () => {
     const res = await call('read_file', { branch: MAIN, path: `${KB}/KnowledgeBase/Welcome.md` });
     expect(res.status, JSON.stringify(res.body)).toBe(200);

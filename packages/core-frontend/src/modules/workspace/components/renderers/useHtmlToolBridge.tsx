@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AuthContext, accountFetch } from '../../../auth';
 import { useFileNav } from '../../routing/kb-routes';
 import { useRendererSurface } from './rendererSurface';
@@ -172,8 +172,10 @@ export function useHtmlToolBridge({ iframeRef, filePath, viewKey, source }: Html
 
   // A page's `window.bevel.tools` calls and its `requireTools()`, posted by
   // the runtime in the frame (see `htmlSandbox.ts`), answered here with the
-  // viewer's session.
-  useEffect(() => {
+  // viewer's session. Listening from a layout effect, in the commit that puts
+  // the frame in the page: a passive effect can run after the frame's script
+  // has posted its first call, and a message nobody listens for is lost.
+  useLayoutEffect(() => {
     function onToolMessage(event: MessageEvent) {
       const iframeWin = iframeRef.current?.contentWindow;
       if (!iframeWin || event.source !== iframeWin) return;

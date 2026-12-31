@@ -123,6 +123,8 @@ export interface AccessMutationDeps {
 export interface AccessMutationResult {
   changed: boolean;
   nodeId: string;
+  /** A grant asked to keep a denial found one of its verb there, and wrote nothing beside it. */
+  denied?: true;
 }
 
 /** One change of a principal's rules on a target, made. */
@@ -258,8 +260,13 @@ export class AccessMutationService {
   }
 
   /**
-   * Grant `principal` `verb` on the target. Adds exactly this verb. A no-op
-   * when the principal already holds it.
+   * Grant `principal` `verb` on the target. Adds exactly this verb, and takes
+   * away a denial of it here: left beside the grant, a `deny read` would still
+   * stop the download that a folder above grants. `keepDenial` leaves it,
+   * and then writes no grant beside it (`denied`): for a grant the platform
+   * writes by itself, where a denial is a person's decision it must not undo,
+   * and a grant beside a denial of the same principal wins (`access-resolver.ts`).
+   * A no-op when nothing here changes.
    */
   async grant(
     workspaceId: string,
@@ -268,13 +275,18 @@ export class AccessMutationService {
     verb: Verb,
     principal: Principal,
     by: RuleChangeBy,
+    { keepDenial = false }: { keepDenial?: boolean } = {},
   ): Promise<AccessMutationResult> {
     const { target } = this.targetOf(workspaceId, repoRelTarget);
     const word: RuleWord = { verb, deny: false };
-    const done = await this.edit(by, target, await this.principalOf(principal), 'grant', verb, (now) =>
-      now.some((held) => sameWord(held, word)) ? now : [...now, word],
-    );
-    return { changed: done.changed, nodeId: done.nodeId };
+    let denied = false;
+    const done = await this.edit(by, target, await this.principalOf(principal), 'grant', verb, (now) => {
+      denied = keepDenial && now.some((held) => held.verb === verb && held.deny);
+      if (denied) return now;
+      const kept = now.filter((held) => held.verb !== verb || !held.deny);
+      return kept.some((held) => sameWord(held, word)) ? kept : [...kept, word];
+    });
+    return { changed: done.changed, nodeId: done.nodeId, ...(denied ? { denied: true as const } : {}) };
   }
 
   /**

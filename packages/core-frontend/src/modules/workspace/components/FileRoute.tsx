@@ -17,6 +17,8 @@ import { Banner, Button, Surface, useLatestRef } from '../../../shared/component
 import { FileViewer } from './FileViewer';
 import { appHostingPath, useAppRegistry, useRootClaims } from '../../../core/registry';
 import { ErrorScreen } from './ErrorScreen';
+import { FullScreenLoading } from './FullScreenView';
+import { isFullScreenAddress } from '../hooks/useFullScreenView';
 import { DeletedFileNotice } from './DeletedFileNotice';
 import { addressInSpace, branchLabel, isIdSegment, useSpaceLocation } from '../../spaces';
 
@@ -757,6 +759,9 @@ export function FileRoute() {
   // coming. The viewer's "Open a page to start reading." is for a URL that
   // names NO file; showing it here is what made a working page look empty.
   if (loadingFile) {
+    // A link that opens the file filling the window waits filling the window:
+    // the app around the file stays covered from the first paint to the page.
+    if (isFullScreenAddress(location.search)) return <FullScreenLoading />;
     return (
       <div className="flex h-full w-full items-center justify-center bg-canvas px-6">
         <div role="status" aria-live="polite" className="max-w-md space-y-3 text-center">

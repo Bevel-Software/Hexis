@@ -47,7 +47,7 @@ const proposeMocks = vi.hoisted(() => ({
 vi.mock('../../../change-requests/services/propose.api', () => proposeMocks);
 
 import type { ReactNode } from 'react';
-import { AuthContext } from '../../../auth/state/auth.context';
+import { AuthContext } from '../../../auth';
 import { PR_STALE_EVENT, SUGGESTIONS_OPTIMISTIC_EVENT } from '../../../../core/events';
 import { useWorkspaceState } from '../useWorkspaceState';
 import {
@@ -814,7 +814,6 @@ describe('dispatchUpload: suggestion routing', () => {
         encodeURIComponent(primaryBranch('suggestions/reader/knowledge')),
         'knowledge-base/KnowledgeBase/Ops/note.md',
         file,
-        { defer: false },
       );
       // The change request exists, listeners were told, and the user was
       // told where the files went — silence would read as a failed upload.
@@ -907,7 +906,6 @@ describe('dispatchUpload: suggestion routing', () => {
       primaryBranch('target-company-state'),
       'knowledge-base/KnowledgeBase/Ops/note.md',
       file,
-      { defer: false },
     );
     expect(proposeMocks.ensureKnowledgeSuggestionWorkspace).not.toHaveBeenCalled();
     expect(noticeIn(result.current)).toBeNull();
@@ -933,7 +931,6 @@ describe('dispatchUpload: suggestion routing', () => {
       encodeURIComponent(primaryBranch('alice/draft')),
       'knowledge-base/KnowledgeBase/Ops/note.md',
       file,
-      { defer: false },
     );
   });
 });

@@ -94,7 +94,7 @@ export function createNodeAddressTools(deps: NodeAddressToolsDeps): NodeAddressT
 
   /** What a write's answer says, whatever branch the call named: a node has no copy on a draft (D117). */
   const appliedAtOnce = (kind: AddressableKind): string =>
-    `${kind.plural} are not part of any draft: the change applies at once, for everyone, whatever branch you named.`;
+    `${kind.plural} are not part of any draft: the change applies at once, for everyone who may see it, whatever branch you named.`;
 
   const listRoot = async (caller: NodeCaller): Promise<Array<{ name: string; type: 'directory'; canWrite: boolean }>> => {
     const entries = [];

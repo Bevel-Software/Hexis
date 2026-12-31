@@ -6,9 +6,6 @@
     ],
     "arguments": [
       "body.all",
-      "body.branch (required)",
-      "body.destination (required)",
-      "body.mode: create | overwrite | update",
       "body.sessionId",
       "body.token (required)"
     ]
@@ -452,7 +449,14 @@
       "MCP",
       "in-app agent"
     ],
-    "arguments": []
+    "arguments": [
+      "body.branch (required)",
+      "body.mode: create | overwrite | update",
+      "body.path (required)",
+      "body.sessionId",
+      "body.size (required)",
+      "body.unzip"
+    ]
   },
   "save_file": {
     "servedTo": [

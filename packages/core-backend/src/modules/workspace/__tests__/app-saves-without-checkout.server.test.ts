@@ -192,7 +192,18 @@ async function startPlatform(opts: { mirror?: boolean; spaces?: boolean } = {}) 
   };
   /** The server's own repository, which every branch is read from. */
   const shared = repositoryDirFor(workspacesRoot, KB, config.backupsRoot);
-  return { call, ok, tool, checkedOut, published, repository, core, mainMovesOn, pushedElsewhere, shared };
+  /** Upload as the app does, a `.zip` kept as a file: `request_file_upload`, every part, `apply_file_upload`. */
+  const upload = async (branch: string, path: string, bytes: Buffer) => {
+    const issued = (await tool('request_file_upload', { branch, path, size: bytes.byteLength, mode: 'overwrite', unzip: false })) as { token: string; partBytes: number; uploadUrl: string };
+    const page = (await (await fetch(`${issued.uploadUrl}?from=1&count=1000`)).json()) as { parts: Array<{ part: number; bytes: number; url: string }> };
+    for (const part of page.parts) {
+      const at = (part.part - 1) * issued.partBytes;
+      const sent = await fetch(part.url, { method: 'PUT', body: new Uint8Array(bytes.subarray(at, at + part.bytes)) });
+      if (!sent.ok) throw new Error(`part ${part.part} answered ${sent.status}`);
+    }
+    return tool('apply_file_upload', { token: issued.token });
+  };
+  return { call, ok, tool, upload, checkedOut, published, repository, core, mainMovesOn, pushedElsewhere, shared };
 }
 
 const git = (repository: string, ...args: string[]) =>
@@ -232,9 +243,9 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       // An exclusive create over a file there is refused.
       expect((await p.call('PUT', file('KnowledgeBase/New.md'), { content: 'again', ifAbsent: true })).status).toBe(409);
 
-      // A folder, an upload into it, a rename, a delete.
+      // A folder, a file in it, a rename, a delete. (An upload takes the agent's three steps: `agent-uploads.test.ts`.)
       await p.ok('POST', `/workspace/${ws}/directory`, { path: `${KB}/KnowledgeBase/Folder` });
-      await p.ok('POST', `/workspace/${ws}/upload?path=${encodeURIComponent(`${KB}/KnowledgeBase/Folder/pic.bin`)}`, undefined, Buffer.from([0, 1, 2, 255]));
+      await p.ok('PUT', file('KnowledgeBase/Folder/pic.bin'), { content: 'pic' });
       await p.ok('PATCH', `/workspace/${ws}/file`, { oldPath: `${KB}/KnowledgeBase/Old.md`, newPath: `${KB}/KnowledgeBase/Renamed.md` });
       expect(await read('KnowledgeBase/Old.md')).toBeNull();
       expect(await read('KnowledgeBase/Renamed.md')).toBe('# Old\n');
@@ -865,7 +876,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
   it(
     'branches a new draft from one with no checkout and unzips into it, all with no checkout made',
     async () => {
-      const p = await startPlatform();
+      const p = await startPlatform({ spaces: true });
       const draft = 'admin/more-writers';
       await p.tool('create_branch', { branch: 'main', name: draft });
       const ws = primaryWorkspaceId(draft);
@@ -878,7 +889,7 @@ describe.skipIf(!PG_ADMIN_URL)("a person's saves through the app to a draft with
       zip.addFile('inner/deeper/b.md', Buffer.from('# B\n'));
       zip.addFile('empty/', Buffer.alloc(0));
       const zipPath = `${KB}/KnowledgeBase/Team/bundle.zip`;
-      await p.ok('POST', `/workspace/${ws}/upload?path=${encodeURIComponent(zipPath)}`, undefined, zip.toBuffer());
+      await p.upload(draft, zipPath, zip.toBuffer());
       const unzipped = await p.ok('POST', `/workspace/${ws}/unzip`, { path: zipPath });
       expect(unzipped.extracted).toEqual(expect.arrayContaining([`${KB}/KnowledgeBase/Team/inner/a.md`, `${KB}/KnowledgeBase/Team/inner/deeper/b.md`]));
       expect((await p.call('GET', file('KnowledgeBase/Team/inner/deeper/b.md'))).body.content).toBe('# B\n');

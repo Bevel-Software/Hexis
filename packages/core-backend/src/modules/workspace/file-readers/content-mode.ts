@@ -16,11 +16,12 @@ export type ContentMode = 'text' | 'document' | 'binary';
  * The content mode of a file read by `reader`. `bytes` is the file's current
  * content, consulted only when the reader's answer depends on it (a text-
  * editable reader holding binary content is `binary`); pass undefined when
- * there is nothing there yet.
+ * there is nothing there yet. `readable` false: the file is larger than
+ * Hexis reads at once, so no text tool takes it, whatever its extension.
  */
-export function contentModeOf(reader: FileReader, bytes: Buffer | undefined): ContentMode {
+export function contentModeOf(reader: FileReader, bytes: Buffer | undefined, readable = true): ContentMode {
   if (reader instanceof DocumentReader) return 'document';
-  if (!reader.textEditable) return 'binary';
+  if (!reader.textEditable || !readable) return 'binary';
   if (reader.editRefusalForExisting === undefined || bytes === undefined) return 'text';
   return isTextBytes(bytes) ? 'text' : 'binary';
 }
@@ -62,10 +63,11 @@ export const OCTET_STREAM_FALLBACK_NOTE =
  * `file_stat`'s classification, decided by the SAME reader `read_file`, `grep`
  * and the write gates dispatch to — there is no second table. `bytes` follows
  * `contentModeOf`: pass the content when `needsContent(reader)`, so the stat
- * judges exactly what the read and the write gate judge.
+ * judges exactly what the read and the write gate judge; `readable` as
+ * `contentModeOf` takes it.
  */
-export function fileTypeOf(reader: FileReader, path: string, bytes: Buffer | undefined): FileType {
-  const contentMode = contentModeOf(reader, bytes);
+export function fileTypeOf(reader: FileReader, path: string, bytes: Buffer | undefined, readable = true): FileType {
+  const contentMode = contentModeOf(reader, bytes, readable);
   const kind: StatKind =
     contentMode === 'text'
       ? 'text'

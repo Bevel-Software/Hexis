@@ -456,6 +456,26 @@ describe.each(doors)('an archive extracted through %s into a new folder directly
     // The rule is a row: no rules file is written beside the files.
     expect(await filesOfHead()).toEqual(['KnowledgeBase/Fresh/a.md']);
   });
+
+  it('skips an entry whose first bytes are not of the kind its name says, as an upload of it is refused, and lands the rest', async () => {
+    const unzip = await start();
+    const zip = new AdmZip();
+    zip.addFile('page.png', Buffer.from('<!doctype html><script>alert(1)</script>'));
+    zip.addFile('page.bin', Buffer.from('<html><body>hi</body></html>'));
+    zip.addFile('real.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    zip.addFile('a.md', Buffer.from('# A\n'));
+    await fs.writeFile(path.join(repoDir, 'kinds.zip'), zip.toBuffer());
+
+    const res = await unzip({ path: `${KB}/kinds.zip`, destination: `${KB}/KnowledgeBase/Kinds` });
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { extracted: string[]; skipped: { path: string; reason: string }[] };
+    expect(body.skipped).toEqual([
+      { path: 'page.bin', reason: 'Its first bytes are not those of a .bin file, so it was not extracted.' },
+      { path: 'page.png', reason: 'Its first bytes are not those of a .png file, so it was not extracted.' },
+    ]);
+    expect(await filesOfHead()).toEqual(['KnowledgeBase/Kinds/a.md', 'KnowledgeBase/Kinds/real.png']);
+  });
 });
 
 describe.each(doors)('an archive extracted through %s into a folder the person cannot read', (_door, start) => {

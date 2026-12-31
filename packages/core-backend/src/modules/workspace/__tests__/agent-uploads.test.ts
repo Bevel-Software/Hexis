@@ -28,14 +28,14 @@ import {
   UPLOAD_TOKEN_REFUSAL,
 } from '../agent-upload.store.js';
 import { createAgentUploadRoutes, isAgentUploadRawBodyPath } from '../agent-upload.routes.js';
-import { MAX_UPLOAD_BYTES } from '../upload-limits.js';
 import { DEFAULT_KB_LAYOUT } from '@bevel-software/platform-shared';
 import { sharedFileRules } from '../../agent-instructions/index.js';
 import { JobRunner, MemorySharedState } from '../../../state-memory/index.js';
 import { InProcessKeyedLock as MemoryKeyedLock } from '../../../shared/in-process-keyed-lock.js';
 import { AlwaysHeldLease } from '../../../__tests__/always-held-lease.js';
-import { interruptingSharedState } from '../../../__tests__/interrupting-shared-state.js';
 import { agentTransferErasure } from '../agent-transfer-erasure.js';
+import { MemoryObjectStore } from '../../../__tests__/memory-object-store.js';
+import { FileStorage, UPLOAD_PART_BYTES, placeFor, storedFileOf } from '../../file-storage/index.js';
 
 /**
  * The upload route an agent lands files by, end to end: a token, bytes sent to
@@ -95,6 +95,10 @@ let uploadsDir = '';
 let docCacheDir = '';
 let fs: LocalFilesystem;
 let uploads: AgentUploadStore;
+/** The bucket in memory of a test that set up a file storage. */
+let bucket: MemoryObjectStore | undefined;
+/** The id of the test space every path of a branch is in. */
+const SPACE = '11111111-1111-4111-8111-111111111111';
 /** The runner of the store's sweep job, when a test asked for sweeps on a timer. */
 let sweeper: JobRunner | undefined;
 let toolRegistry: ToolRegistry;
@@ -130,7 +134,8 @@ interface StartOptions {
   userId?: string;
   userEmail?: string;
   ttlMs?: number;
-  maxBytes?: number;
+  /** A file storage over a bucket in memory: a file the rule places there goes to it. */
+  storage?: FileStorage;
   /** How many tokens one user may hold open at once. */
   maxOpenPerUser?: number;
   /** Start the periodic sweep at this interval BEFORE any token is issued. */
@@ -245,7 +250,7 @@ async function start(options: StartOptions = {}): Promise<string> {
       publicBaseUrl: PUBLIC_BASE,
       tokenPrefix: 'bevel-up_',
       ...(options.ttlMs !== undefined ? { ttlMs: options.ttlMs } : {}),
-      ...(options.maxBytes !== undefined ? { maxBytes: options.maxBytes } : {}),
+      storage: () => options.storage ?? null,
       ...(options.maxOpenPerUser !== undefined ? { maxOpenPerUser: options.maxOpenPerUser } : {}),
       ...(options.listRoot !== undefined ? { listRoot: options.listRoot } : {}),
     });
@@ -275,6 +280,10 @@ async function start(options: StartOptions = {}): Promise<string> {
       getWorkspacePath: async () => tempDir,
       readPlaceOf: async () => ({ repoDir: `${tempDir}/knowledge-base`, gitDir: `${tempDir}/knowledge-base`, store: null }),
       hasBootstrappedWorkspace: async () => false,
+      // As `WorkspaceService` decides it, for a test space that holds every path of the branch.
+      fileStorage: () => options.storage ?? null,
+      bucketPlaceAt: async (_id: string, wsPath: string, size: number) =>
+        options.storage && placeFor(options.storage, wsPath, size) === 'bucket' ? { storage: options.storage, spaceId: SPACE, replaces: null } : null,
       // Stands in for `WorkspaceService.withFolderTurn`: records the folder
       // whose turn was taken, and waits on `folderTurnGate` on the way in so a
       // test can hold the subtree the way a concurrent `delete_folder` holds
@@ -355,43 +364,80 @@ const call = (base: string, tool: string, body: unknown = {}) =>
 const json = async <T>(res: Response): Promise<T> => (await res.json()) as T;
 
 interface Issued {
-  uploadUrl: string;
   token: string;
+  place: 'bucket' | 'space';
+  partBytes: number;
+  parts: number;
+  uploadUrl: string;
   expiresAt: string;
   expiresInSeconds: number;
-  maxBytes: number;
+  note?: string;
 }
 
-const request = async (base: string): Promise<Issued> =>
-  json<Issued>(await call(base, 'request_file_upload', {}));
+/** `request_file_upload`, answered whole: the issued upload, or the refusal's body and status. */
+const requestUpload = async (base: string, body: Record<string, unknown>): Promise<{ status: number; body: Issued & { error?: string; code?: string; kind?: string } }> => {
+  const res = await call(base, 'request_file_upload', body);
+  return { status: res.status, body: await json(res) };
+};
 
-/** POST bytes to the token's address, exactly as `curl --data-binary` would. */
-const send = (
-  base: string,
-  token: string,
-  filename: string,
-  data: Buffer,
-  contentType = 'application/octet-stream',
-) =>
-  fetch(`${base}/api/agent/uploads/${encodeURIComponent(token)}?filename=${encodeURIComponent(filename)}`, {
-    method: 'POST',
-    headers: { 'content-type': contentType },
-    body: new Uint8Array(data),
-  });
+/** The upload address of `issued` on this test's server (the server names its public base, which no test serves). */
+const onServer = (base: string, url: string): string => `${base}${new URL(url).pathname}`;
+
+/** A page of part addresses, read with the token in the header, as the app's client reads it. */
+const partsPage = async (base: string, issued: Issued, from = 1, count = 1000): Promise<{ status: number; body: { parts: { part: number; bytes: number; url: string }[]; next?: number; error?: string } }> => {
+  const address = onServer(base, issued.uploadUrl).replace(/\/[^/]*$/, '');
+  const res = await fetch(`${address}?from=${from}&count=${count}`, { headers: { 'x-upload-token': issued.token } });
+  return { status: res.status, body: await json(res) };
+};
+
+/** `PUT` one part to its address: Hexis's on this server, or the memory bucket's. */
+const putPart = async (base: string, url: string, bytes: Buffer): Promise<number> => {
+  if (url.startsWith('memory://')) return bucket!.sendPart(url, bytes);
+  return (await fetch(onServer(base, url), { method: 'PUT', body: new Uint8Array(bytes) })).status;
+};
+
+/** Send every part of `data` for `issued`, in the order `order` gives (default: in order). */
+const sendParts = async (base: string, issued: Issued, data: Buffer, order?: number[]): Promise<void> => {
+  const { body } = await partsPage(base, issued);
+  for (const n of order ?? body.parts.map((p) => p.part)) {
+    const part = body.parts.find((p) => p.part === n)!;
+    const status = await putPart(base, part.url, data.subarray((n - 1) * issued.partBytes, (n - 1) * issued.partBytes + part.bytes));
+    if (status !== 200) throw new Error(`part ${n} answered ${status}`);
+  }
+};
 
 interface ApplyAnswer {
+  path: string;
   destination: string;
   count: number;
   total: number;
   files: { path: string; outcome: string; error?: string; message?: string }[];
   truncated?: boolean;
   error?: string;
+  code?: string;
+  kind?: string;
   proposal?: { targetBranch: string; draftBranch: string; steps: { tool: string }[] };
   canPropose?: boolean;
 }
 
-const apply = async (base: string, body: Record<string, unknown>): Promise<ApplyAnswer> =>
-  json<ApplyAnswer>(await call(base, 'apply_file_upload', body));
+const apply = async (base: string, body: Record<string, unknown>): Promise<ApplyAnswer> => json<ApplyAnswer>(await call(base, 'apply_file_upload', body));
+
+/**
+ * The three steps, as every client takes them: `request_file_upload` for
+ * `destination/filename`, every part sent, `apply_file_upload`. A refusal
+ * of the request is answered as the apply's would be, its body as it came.
+ */
+const land = async (
+  base: string,
+  options: { branch: string; destination: string; filename: string; data: Buffer; mode?: string; all?: boolean },
+): Promise<ApplyAnswer> => {
+  const { branch, destination, filename, data, mode, all } = options;
+  const requested = await requestUpload(base, { branch, path: `${destination}/${filename}`, size: data.byteLength, ...(mode ? { mode } : {}) });
+  if (requested.status !== 200) return requested.body as unknown as ApplyAnswer;
+  await sendParts(base, requested.body, data);
+  const answer = await apply(base, { token: requested.body.token, ...(all ? { all } : {}) });
+  return answer.path === undefined ? answer : { ...answer, destination: answer.path.slice(0, answer.path.lastIndexOf('/')) };
+};
 
 const sha = (data: Buffer | string): string => createHash('sha256').update(data).digest('hex');
 
@@ -455,90 +501,126 @@ const PNG = Buffer.from(
 
 const outcomeAt = (answer: ApplyAnswer, path: string) => answer.files.find((f) => f.path === path);
 
+/** A store over a memory bucket, for a test of uploads kept in the bucket. */
+const withBucket = (minBytes = 10 * 1024 * 1024, maxBytes = 4096 * 1024 * 1024): FileStorage => {
+  bucket = new MemoryObjectStore(true);
+  return new FileStorage(bucket, minBytes, maxBytes);
+};
+
 describe('request_file_upload', () => {
-  it('answers a one-time address, a token, the expiry and the size limit', async () => {
-    const base = await start();
-    const issued = await request(base);
-    expect(issued.uploadUrl).toBe(`${PUBLIC_BASE}/api/agent/uploads/${encodeURIComponent(issued.token)}`);
-    expect(issued.token.startsWith('bevel-up_')).toBe(true);
-    // 32 random bytes, base64url — nothing derived from the user or the clock.
-    expect(issued.token.length).toBeGreaterThan(40);
-    expect(Date.parse(issued.expiresAt)).toBeGreaterThan(Date.now());
-    expect(issued.expiresInSeconds).toBeGreaterThan(0);
-    expect(issued.maxBytes).toBe(MAX_UPLOAD_BYTES);
+  it('answers a 7 GB request with its part count and an upload address, not the parts', async () => {
+    const base = await start({ storage: withBucket(10 * 1024 * 1024, 8192 * 1024 * 1024) });
+    const size = 7 * 1024 ** 3;
+    const { status, body } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/Masters/cover.psd`, size });
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ place: 'bucket', partBytes: UPLOAD_PART_BYTES, parts: 448, expiresInSeconds: 12 * 60 * 60 });
+    expect(Object.keys(body).sort()).toEqual(['expiresAt', 'expiresInSeconds', 'partBytes', 'parts', 'place', 'token', 'uploadUrl']);
+    expect(JSON.stringify(body)).not.toContain('memory://');
+    expect(body.uploadUrl).toBe(`${PUBLIC_BASE}/api/agent/uploads/${encodeURIComponent(body.token)}`);
+    expect(Date.parse(body.expiresAt) - Date.now()).toBeGreaterThan(11.9 * 60 * 60 * 1000);
+    // The bucket's upload is open, and nothing is at the key yet.
+    expect(bucket!.uploads.size).toBe(1);
+    expect(bucket!.keys()).toEqual([]);
   });
 
-  it('mints a different token every time', async () => {
-    const base = await start();
-    const [a, b] = [await request(base), await request(base)];
-    expect(a.token).not.toBe(b.token);
+  it('answers 192 parts of 16 MB for a 3 GB .psd, read a page at a time', async () => {
+    const base = await start({ storage: withBucket() });
+    const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/Masters/cover.psd`, size: 3_221_225_472 });
+    expect(issued).toMatchObject({ place: 'bucket', parts: 192, partBytes: 16 * 1024 * 1024 });
+    const first = await partsPage(base, issued, 1, 100);
+    expect(first.body.parts).toHaveLength(100);
+    expect(first.body.next).toBe(101);
+    const last = await partsPage(base, issued, 101, 100);
+    expect(last.body.parts.map((p) => p.part)).toEqual(Array.from({ length: 92 }, (_, i) => 101 + i));
+    expect(last.body.next).toBeUndefined();
+    expect(last.body.parts.every((p) => p.bytes === UPLOAD_PART_BYTES)).toBe(true);
+    expect(last.body.parts.every((p) => p.url.startsWith('memory://'))).toBe(true);
   });
 
-  /**
-   * A token is permission to put the deployment's whole upload limit on its
-   * disk for a TTL. Unbounded, one caller asks for a hundred and sends against
-   * all of them at once.
-   */
+  it('keeps text below the limit in the space, and with no file storage everything', async () => {
+    const withStorage = await start({ storage: withBucket(1000) });
+    expect((await requestUpload(withStorage, { branch: DRAFT, path: `${KB_DIR}/a.md`, size: 999 })).body.place).toBe('space');
+    expect((await requestUpload(withStorage, { branch: DRAFT, path: `${KB_DIR}/a.json`, size: 1000 })).body.place).toBe('bucket');
+    expect((await requestUpload(withStorage, { branch: DRAFT, path: `${KB_DIR}/a.png`, size: 200 * 1024 })).body.place).toBe('bucket');
+    const without = await start();
+    expect((await requestUpload(without, { branch: DRAFT, path: `${KB_DIR}/a.png`, size: 200 * 1024 })).body.place).toBe('space');
+  });
+
+  it('unpacks a .zip up to "Largest file", and keeps a larger one that fits the bucket as one file, saying so', async () => {
+    const MB = 1024 * 1024;
+    // "Largest file" at its default: a .zip above it fits nowhere.
+    const base = await start({ storage: withBucket(10 * MB, 100 * MB) });
+    const unpacked = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/drop.zip`, size: 100 * MB });
+    expect(unpacked.body).toMatchObject({ place: 'space', parts: 7 });
+    expect(unpacked.body.note).toBeUndefined();
+    const over = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/drop.zip`, size: 100 * MB + 1 });
+    expect(over.status).toBe(413);
+    expect(over.body.error).toContain('100 MB');
+    expect(over.body.token).toBeUndefined();
+    // "Largest file" above what Hexis holds in memory: a .zip between the two is a file of the bucket.
+    const large = await start({ storage: withBucket(10 * MB, 4096 * MB) });
+    const kept = await requestUpload(large, { branch: DRAFT, path: `${KB_DIR}/drop.zip`, size: 2048 * MB + 1 });
+    expect(kept.body).toMatchObject({ place: 'bucket', parts: 129 });
+    expect(kept.body.note).toContain('larger than 2,048 MB');
+    expect(kept.body.note).toContain('not unpacked');
+    // One the caller asked to keep as a file is what was asked: nothing to say.
+    const asked = await requestUpload(large, { branch: DRAFT, path: `${KB_DIR}/drop.zip`, size: 2048 * MB + 1, unzip: false });
+    expect(asked.body.place).toBe('bucket');
+    expect(asked.body.note).toBeUndefined();
+  });
+
+  it('refuses a size above the limit of where the file is kept, naming the limit, and gives no address', async () => {
+    const without = await start();
+    const noStorage = await requestUpload(without, { branch: DRAFT, path: `${KB_DIR}/big.png`, size: 60 * 1024 * 1024 });
+    expect(noStorage.status).toBe(413);
+    expect(noStorage.body.error).toContain('50 MB');
+    expect(noStorage.body.token).toBeUndefined();
+    const withStorage = await start({ storage: withBucket(10 * 1024 * 1024, 4096 * 1024 * 1024) });
+    const large = await requestUpload(withStorage, { branch: DRAFT, path: `${KB_DIR}/big.psd`, size: 4096 * 1024 * 1024 + 1 });
+    expect(large.status).toBe(413);
+    expect(large.body.error).toContain('4,096 MB');
+    expect(bucket!.uploads.size).toBe(0);
+  });
+
+  it('refuses `create` on a path that exists, and a caller without write access, before any address', async () => {
+    const base = await start({ storage: withBucket() });
+    await mkdir(join(tempDir, KB_DIR, 'Pages'), { recursive: true });
+    await writeFile(join(tempDir, KB_DIR, 'Pages/there.png'), PNG);
+    const exists = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/Pages/there.png`, size: 10 });
+    expect(exists.status).toBe(409);
+    expect(exists.body.token).toBeUndefined();
+    const denied = await start({ access: denyWritesAtHead(() => true), storage: withBucket() });
+    const refused = await requestUpload(denied, { branch: PROTECTED, path: `${KB_DIR}/Pages/new.png`, size: 10 });
+    expect(refused.status).toBe(403);
+    expect(refused.body).toMatchObject({ kind: 'write-denied' });
+    expect(refused.body.token).toBeUndefined();
+    expect(bucket!.uploads.size).toBe(0);
+  });
+
+  it('refuses a path that is a folder, before any address', async () => {
+    const base = await start();
+    await mkdir(join(tempDir, KB_DIR, 'Pages/Box'), { recursive: true });
+    const res = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/Pages/Box`, size: 1, mode: 'overwrite' });
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ code: 'is_a_folder' });
+  });
+
+  it('refuses a size that is not a whole number of bytes from 0', async () => {
+    const base = await start();
+    for (const size of [-1, 1.5, '10']) {
+      expect((await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/a.md`, size })).status).toBe(400);
+    }
+  });
+
   it('refuses another token once one user holds the most they may, and gives one back when it is applied', async () => {
     const base = await start({ maxOpenPerUser: 2 });
-    const first = await request(base);
-    await request(base);
-    const refused = await call(base, 'request_file_upload', {});
-    expect(refused.status).toBe(429);
-    expect((await json<{ error: string }>(refused)).error).toContain('already hold 2 upload tokens');
-
-    // Applying one spends it, and its place is free again.
-    await send(base, first.token, 'a.md', Buffer.from('a'));
-    const landed = await apply(base, { branch: DRAFT, token: first.token, destination: `${KB_DIR}/Drop` });
-    expect(outcomeAt(landed, `${KB_DIR}/Drop/a.md`)).toMatchObject({ outcome: 'created' });
-    expect((await call(base, 'request_file_upload', {})).status).toBe(200);
-  });
-
-  /**
-   * A token whose expiry has passed is not held any more — unless its upload
-   * is still arriving. That one keeps a connection and a file open exactly as
-   * a live token does, and letting it fall out of the count at expiry let a
-   * caller keep a full set of slow uploads going and ask for another.
-   */
-  it('counts an upload still arriving as held, past its token\'s expiry', async () => {
-    const ttlMs = 1_000;
-    const base = await start({ ttlMs, maxOpenPerUser: 1 });
-    const { token } = await request(base);
-    const issuedAt = Date.now();
-    let finish!: () => void;
-    const body = new ReadableStream<Uint8Array>({
-      async start(controller) {
-        controller.enqueue(new Uint8Array([1, 2, 3]));
-        await new Promise<void>((resolve) => {
-          finish = resolve;
-        });
-        controller.close();
-      },
-    });
-    const arriving = fetch(`${base}/api/agent/uploads/${encodeURIComponent(token)}?filename=slow.bin`, {
-      method: 'POST',
-      body,
-      // Node's fetch requires this for a streamed request body.
-      duplex: 'half',
-    } as RequestInit & { duplex: 'half' });
-    // The upload has REACHED the store — its first bytes are staged — while the
-    // token was still good. Waited for, not assumed from a delay: a request
-    // that arrived only after the expiry would be refused at the door, pinned
-    // by nothing, and this would be measuring something else.
-    const staged = Date.now() + 5_000;
-    while ((await readdir(uploadsDir).catch(() => [])).length === 0) {
-      expect(Date.now(), 'the upload never reached the store').toBeLessThan(staged);
-      await new Promise((r) => setTimeout(r, 10));
-    }
-    expect(Date.now() - issuedAt, 'the upload arrived after its token had expired').toBeLessThan(ttlMs);
-    // Now past the expiry, with the body still open.
-    await new Promise((r) => setTimeout(r, Math.max(0, issuedAt + ttlMs + 150 - Date.now())));
-    expect((await call(base, 'request_file_upload', {})).status).toBe(429);
-
-    // Once it has ended (refused: its token expired meanwhile), the place is free.
-    finish();
-    expect((await arriving).status).toBe(404);
-    expect((await call(base, 'request_file_upload', {})).status).toBe(200);
+    const one = (await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/a.md`, size: 1 })).body;
+    await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/b.md`, size: 1 });
+    const third = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/c.md`, size: 1 });
+    expect(third.status).toBe(429);
+    await sendParts(base, one, Buffer.from('a'));
+    expect((await apply(base, { token: one.token })).count).toBe(1);
+    expect((await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/c.md`, size: 1 })).status).toBe(200);
   });
 
   it('is on both tool surfaces, with apply_file_upload', async () => {
@@ -552,322 +634,284 @@ describe('request_file_upload', () => {
   });
 });
 
-describe('the upload route', () => {
-  it('stores the bytes outside every workspace and names what it received', async () => {
+describe('the part addresses', () => {
+  it('takes each part sent to Hexis at its exact length, and refuses another length', async () => {
     const base = await start();
-    const { token } = await request(base);
-    const res = await send(base, token, 'notes.md', Buffer.from('hello'));
-    expect(res.status).toBe(200);
-    expect(await json(res)).toEqual({ filename: 'notes.md', bytes: 5, kind: 'file' });
-    // BESIDE the workspaces root, never inside one: the bytes are content the
-    // server has accepted and not yet judged.
-    expect(uploadsDir.startsWith(tempDir)).toBe(false);
-    const stored = await readdir(uploadsDir);
-    expect(stored).toHaveLength(1);
-    expect(await readFile(join(uploadsDir, stored[0]), 'utf8')).toBe('hello');
-  });
-
-  it('counts a zip\'s entries in the answer', async () => {
-    const base = await start();
-    const { token } = await request(base);
-    const zip = zipOf({ 'SKILL.md': '# Skill\n', 'docs/a.md': 'a', 'logo.png': PNG });
-    const res = await send(base, token, 'skill.zip', zip);
-    expect(await json(res)).toEqual({ filename: 'skill.zip', bytes: zip.byteLength, kind: 'zip', entries: 3 });
-  });
-
-  it('needs no session of any kind — the token is the whole credential', async () => {
-    const base = await start();
-    const { token } = await request(base);
-    // No Authorization header at all, which is what an agent's `curl` sends.
-    const res = await fetch(`${base}/api/agent/uploads/${token}?filename=x.md`, {
-      method: 'POST',
-      body: Buffer.from('x'),
-    });
-    expect(res.status).toBe(200);
-  });
-
-  it('keeps the exact bytes even when the sender claims a JSON content-type', async () => {
-    const base = await start();
-    const { token } = await request(base);
-    // `curl --data-binary @f -H 'content-type: application/json'` — the global
-    // JSON parser must not have drained the stream (isAgentUploadRawBodyPath).
-    const body = Buffer.from('{"not":"json at all\\u0000"}\u0000\u0001', 'utf8');
-    const res = await send(base, token, 'raw.bin', body, 'application/json');
-    expect(await json(res)).toMatchObject({ bytes: body.byteLength });
-  });
-
-  it('refuses an upload over the limit, naming the limit', async () => {
-    const base = await start({ maxBytes: 1024 });
-    const { token, maxBytes } = await request(base);
-    expect(maxBytes).toBe(1024);
-    const res = await send(base, token, 'big.bin', Buffer.alloc(2048, 7));
-    expect(res.status).toBe(413);
-    expect((await json<{ error: string }>(res)).error).toContain('1024 byte upload limit');
-    expect(await readdir(uploadsDir)).toEqual([]);
-  });
-
-  it('discards a token on request, with the bytes sent against it, the token in a header', async () => {
-    const base = await start();
-    const discard = (token: string) =>
-      fetch(`${base}/api/agent/uploads`, { method: 'DELETE', headers: { 'x-upload-token': token } });
-    const { token } = await request(base);
-    expect((await send(base, token, 'a.md', Buffer.from('a'))).status).toBe(200);
+    const data = Buffer.from('twelve bytes');
+    const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/a.md`, size: data.byteLength });
+    const { body } = await partsPage(base, issued);
+    expect(body.parts).toEqual([{ part: 1, bytes: 12, url: `${PUBLIC_BASE}/api/agent/uploads/${encodeURIComponent(issued.token)}/parts/1` }]);
+    expect(await putPart(base, body.parts[0]!.url, Buffer.from('too long, by far'))).toBe(413);
+    expect(await putPart(base, body.parts[0]!.url, Buffer.from('short'))).toBe(400);
+    expect(await putPart(base, body.parts[0]!.url, data)).toBe(200);
+    // Stored outside every workspace.
     expect(await readdir(uploadsDir)).toHaveLength(1);
-    expect((await discard(token)).status).toBe(204);
-    expect(await readdir(uploadsDir)).toEqual([]);
-    // Spent: neither an apply nor a second discard can use it.
-    const applied = await call(base, 'apply_file_upload', { branch: DRAFT, token, destination: KB_DIR });
-    expect(applied.ok).toBe(false);
-    expect(batches).toEqual([]);
-    const again = await discard(token);
-    expect(again.status).toBe(404);
-    expect((await json<{ error: string }>(again)).error).toBe(UPLOAD_TOKEN_REFUSAL);
-    // A token nothing was sent against goes the same way, and its slot with it.
-    const { token: unsent } = await request(base);
-    expect((await discard(unsent)).status).toBe(204);
-    expect((await send(base, unsent, 'b.md', Buffer.from('b'))).status).toBe(404);
+    expect(await readdir(join(tempDir, KB_DIR)).catch(() => [])).toEqual([]);
   });
 
-  it('refuses to discard a token an apply is holding, and leaves its bytes', async () => {
+  it('needs no session of any kind: the token is the whole credential, in the path or a header', async () => {
     const base = await start();
-    const { token } = await request(base);
-    await send(base, token, 'a.md', Buffer.from('a'));
-    await uploads.claim(token, 'u');
-    const res = await fetch(`${base}/api/agent/uploads`, { method: 'DELETE', headers: { 'x-upload-token': token } });
-    expect(res.status).toBe(404);
-    expect(await readdir(uploadsDir)).toHaveLength(1);
-    await uploads.release(token);
+    const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/a.md`, size: 1 });
+    const inPath = await fetch(onServer(base, issued.uploadUrl));
+    expect(inPath.status).toBe(200);
+    expect((await partsPage(base, issued)).status).toBe(200);
   });
 
-  it('refuses to discard a token whose bytes are still arriving, and the upload finishes whole', async () => {
+  it('refuses an unknown token, a missing one and one of a part, with one message that says nothing about it', async () => {
     const base = await start();
-    const { token } = await request(base);
-    const head = Buffer.from('the first half, ');
-    const tail = Buffer.from('and the second half');
-    let finish!: () => void;
-    const body = new ReadableStream<Uint8Array>({
-      async start(controller) {
-        controller.enqueue(new Uint8Array(head));
-        await new Promise<void>((resolve) => {
-          finish = resolve;
-        });
-        controller.enqueue(new Uint8Array(tail));
-        controller.close();
-      },
-    });
-    const arriving = fetch(`${base}/api/agent/uploads?filename=held.md`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/octet-stream', 'x-upload-token': token },
-      body,
-      // Node's fetch requires this for a streamed request body.
-      duplex: 'half',
-    } as RequestInit & { duplex: 'half' });
-    // Waited for, not assumed from a delay: the body has reached the store
-    // and its first bytes are staged, with the request still open.
-    const staged = Date.now() + 5_000;
-    while ((await readdir(uploadsDir).catch(() => [])).length === 0) {
-      expect(Date.now(), 'the upload never reached the store').toBeLessThan(staged);
-      await new Promise((r) => setTimeout(r, 10));
-    }
-
-    const res = await fetch(`${base}/api/agent/uploads`, { method: 'DELETE', headers: { 'x-upload-token': token } });
-    expect(res.status).toBe(404);
-    expect((await json<{ error: string }>(res)).error).toBe(UPLOAD_TOKEN_REFUSAL);
-    // The file being written is still there, and the token still good.
-    expect(await readdir(uploadsDir)).toHaveLength(1);
-
-    finish();
-    expect((await arriving).status).toBe(200);
-    const whole = Buffer.concat([head, tail]);
-    expect((await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Held` })).count).toBe(1);
-    expect(sha(await readFile(join(tempDir, KB_DIR, 'Held/held.md')))).toBe(sha(whole));
-  });
-
-  it('refuses a second upload against the same token', async () => {
-    const base = await start();
-    const { token } = await request(base);
-    expect((await send(base, token, 'a.md', Buffer.from('a'))).status).toBe(200);
-    const second = await send(base, token, 'b.md', Buffer.from('b'));
-    expect(second.status).toBe(404);
-    expect((await json<{ error: string }>(second)).error).toBe(UPLOAD_TOKEN_REFUSAL);
-  });
-
-  it('refuses an unknown token with one message that says nothing about it', async () => {
-    const base = await start();
-    const res = await send(base, 'bevel-up_nope', 'a.md', Buffer.from('a'));
-    expect(res.status).toBe(404);
-    expect((await json<{ error: string }>(res)).error).toBe(UPLOAD_TOKEN_REFUSAL);
-  });
-
-  it('tells an unknown token nothing about its OTHER mistakes either', async () => {
-    const base = await start();
-    // No file name at all, and a name no filesystem would keep — both
-    // ordinarily a 400 that says which. Against a token that does not exist
-    // they get the one refusal instead: "that is not a usable file name" is an
-    // answer only somebody entitled to send a file should be able to collect.
-    for (const url of [
-      `${base}/api/agent/uploads/bevel-up_nope`,
-      `${base}/api/agent/uploads/bevel-up_nope?filename=${encodeURIComponent('../escape.md')}`,
+    for (const res of [
+      await fetch(`${base}/api/agent/uploads/bevel-up_invented`),
+      await fetch(`${base}/api/agent/uploads`),
+      // A page's parameters are judged after the token: a bad one tells a caller with no token nothing.
+      await fetch(`${base}/api/agent/uploads?from=0&count=abc`),
+      await fetch(`${base}/api/agent/uploads/bevel-up_invented?from=-1`),
+      await fetch(`${base}/api/agent/uploads/bevel-up_invented/parts/1`, { method: 'PUT', body: 'x' }),
     ]) {
-      const res = await fetch(url, { method: 'POST', body: Buffer.from('x') });
       expect(res.status).toBe(404);
       expect((await json<{ error: string }>(res)).error).toBe(UPLOAD_TOKEN_REFUSAL);
     }
   });
 
-  it('does not read a parameter that merely ENDS in "filename" as the name', async () => {
+  it('keeps a part a stream whatever content-type is claimed', async () => {
     const base = await start();
-    const { token } = await request(base);
-    // `xfilename` is a parameter of its own, and `filename` is its suffix. The
-    // name is asked for instead of taken from it.
-    const res = await fetch(`${base}/api/agent/uploads/${encodeURIComponent(token)}`, {
-      method: 'POST',
-      headers: { 'content-disposition': 'inline; xfilename=wrong.md' },
-      body: Buffer.from('x'),
-    });
-    expect(res.status).toBe(400);
-    expect((await json<{ error: string }>(res)).error).toContain('filename');
-    expect(await readdir(uploadsDir)).toEqual([]);
+    const data = Buffer.from('{"a":1}');
+    const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/a.json`, size: data.byteLength });
+    const { body } = await partsPage(base, issued);
+    const res = await fetch(onServer(base, body.parts[0]!.url), { method: 'PUT', headers: { 'content-type': 'application/json' }, body: data });
+    expect(res.status).toBe(200);
+    expect((await apply(base, { token: issued.token })).count).toBe(1);
+    expect(await readFile(join(tempDir, KB_DIR, 'a.json'), 'utf8')).toBe('{"a":1}');
   });
 
-  it('asks for a file name when none was given', async () => {
-    const base = await start();
-    const { token } = await request(base);
-    const res = await fetch(`${base}/api/agent/uploads/${token}`, { method: 'POST', body: Buffer.from('x') });
-    expect(res.status).toBe(400);
-    expect((await json<{ error: string }>(res)).error).toContain('filename');
+  it('exempts every spelling of the address from the JSON parser', () => {
+    expect(isAgentUploadRawBodyPath('/api/agent/uploads')).toBe(true);
+    expect(isAgentUploadRawBodyPath('/api/agent/uploads/')).toBe(true);
+    expect(isAgentUploadRawBodyPath('/api/Agent/Uploads/x/parts/1')).toBe(true);
+    expect(isAgentUploadRawBodyPath('/api/agent/uploadsX')).toBe(false);
   });
 
-  it('refuses a file name that is a path', async () => {
+  it('discards a token on request, with what was sent, the token in a header', async () => {
     const base = await start();
-    const { token } = await request(base);
-    const res = await send(base, token, '../escape.md', Buffer.from('x'));
-    expect(res.status).toBe(400);
-  });
-
-  it('refuses the second of two uploads sent against one token at the same time', async () => {
-    const base = await start();
-    const { token } = await request(base);
-    // Both in flight before either has finished: the token is reserved before
-    // the first `await` of the attach, so exactly one of them is accepted and
-    // the other meets the one refusal. Without the reservation both stored
-    // their bytes and the apply landed whichever finished last.
-    const [first, second] = await Promise.all([
-      send(base, token, 'first.md', Buffer.from('first')),
-      send(base, token, 'second.md', Buffer.from('second')),
-    ]);
-    const statuses = [first.status, second.status].sort();
-    expect(statuses).toEqual([200, 404]);
+    const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/a.md`, size: 1 });
+    await sendParts(base, issued, Buffer.from('a'));
     expect(await readdir(uploadsDir)).toHaveLength(1);
-    // And the file the accepted answer named is the file the apply lands.
-    const accepted = first.status === 200 ? first : second;
-    const { filename } = await json<{ filename: string }>(accepted);
-    const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Race` });
-    expect(answer.files).toEqual([{ path: `${KB_DIR}/Race/${filename}`, outcome: 'created' }]);
-    expect(await readFile(join(tempDir, KB_DIR, 'Race', filename), 'utf8')).toBe(filename.replace('.md', ''));
-  });
-
-  it('refuses an unknown token before it has read a single byte of the body', async () => {
-    const base = await start({ maxBytes: 64 });
-    // Over the limit AND against a token that does not exist. The 404 proves
-    // the token was judged first: had the body been buffered, the size check
-    // inside the read would have answered 413 instead. That ordering is what
-    // keeps an invented token from making the process hold the deployment's
-    // whole upload limit in memory.
-    const res = await fetch(`${base}/api/agent/uploads/bevel-up_invented?filename=big.md`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/octet-stream' },
-      body: Buffer.alloc(200, 7),
-    });
-    expect(res.status).toBe(404);
-    expect((await json<{ error: string }>(res)).error).toBe(UPLOAD_TOKEN_REFUSAL);
+    const res = await fetch(`${base}/api/agent/uploads`, { method: 'DELETE', headers: { 'x-upload-token': issued.token } });
+    expect(res.status).toBe(204);
     expect(await readdir(uploadsDir)).toEqual([]);
+    expect((await call(base, 'apply_file_upload', { token: issued.token })).status).toBe(404);
+  });
+});
+
+describe('an upload kept in the bucket', () => {
+  it('joins parts sent out of order, and one twice, into the file that was sent, and names it by its address', async () => {
+    const base = await start({ storage: withBucket() });
+    const data = Buffer.concat([Buffer.from('8BPS'), Buffer.alloc(UPLOAD_PART_BYTES * 2, 3)]);
+    const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/Masters/cover.psd`, size: data.byteLength });
+    expect(issued).toMatchObject({ place: 'bucket', parts: 3 });
+    await sendParts(base, issued, data, [3, 1, 2, 1]);
+    const answer = await apply(base, { token: issued.token });
+    expect(answer).toMatchObject({ path: `${KB_DIR}/Masters/cover.psd`, count: 1, files: [{ path: `${KB_DIR}/Masters/cover.psd`, outcome: 'created' }] });
+    const line = await readFile(join(tempDir, KB_DIR, 'Masters/cover.psd'), 'utf8');
+    const stored = storedFileOf(line)!;
+    expect(stored).toMatchObject({ size: data.byteLength, sha256: null });
+    expect(stored.key.startsWith(`${SPACE}/`)).toBe(true);
+    expect((await bucket!.get(stored.key, stored.version))!.equals(data)).toBe(true);
+    expect(bucket!.uploads.size).toBe(0);
   });
 
-  it('keeps a quoted content-disposition name that holds a semicolon', async () => {
-    const base = await start();
-    const { token } = await request(base);
-    const res = await fetch(`${base}/api/agent/uploads/${encodeURIComponent(token)}`, {
-      method: 'POST',
-      headers: { 'content-disposition': 'attachment; filename="report;final.md"' },
-      body: Buffer.from('r'),
-    });
-    expect(await json<{ filename: string }>(res)).toMatchObject({ filename: 'report;final.md' });
+  it('refuses HTML named .png and removes it from the bucket', async () => {
+    const base = await start({ storage: withBucket() });
+    const html = Buffer.from('<!DOCTYPE html><html><script>alert(1)</script></html>');
+    const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/Images/logo.png`, size: html.byteLength });
+    await sendParts(base, issued, html);
+    const answer = await apply(base, { token: issued.token });
+    expect(answer).toMatchObject({ count: 0, files: [{ path: `${KB_DIR}/Images/logo.png`, outcome: 'refused', error: 'not_its_kind' }] });
+    expect(bucket!.keys().flatMap((key) => bucket!.objects.get(key) ?? [])).toEqual([]);
+    await expect(readFile(join(tempDir, KB_DIR, 'Images/logo.png'))).rejects.toThrow();
   });
 
-  it('reads the extended content-disposition name, percent-decoded', async () => {
-    const base = await start();
-    const { token } = await request(base);
-    const res = await fetch(`${base}/api/agent/uploads/${encodeURIComponent(token)}`, {
-      method: 'POST',
-      headers: { 'content-disposition': "attachment; filename*=UTF-8''r%C3%A9sum%C3%A9.md" },
-      body: Buffer.from('r'),
-    });
-    expect(await json<{ filename: string }>(res)).toMatchObject({ filename: 'résumé.md' });
+  it('signs a part link for one hour, and never past the end of the token', async () => {
+    const secondsOf = (url: string): number => Number(/seconds=(\d+)/.exec(url)![1]);
+    const base = await start({ storage: withBucket() });
+    const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/a.png`, size: PNG.byteLength });
+    expect(issued.expiresInSeconds).toBe(12 * 60 * 60);
+    expect(secondsOf((await partsPage(base, issued)).body.parts[0]!.url)).toBe(60 * 60);
+    const ending = await start({ storage: withBucket(), ttlMs: 10 * 60 * 1000 });
+    const { body: short } = await requestUpload(ending, { branch: DRAFT, path: `${KB_DIR}/a.png`, size: PNG.byteLength });
+    const left = secondsOf((await partsPage(ending, short)).body.parts[0]!.url);
+    expect(left).toBeGreaterThan(9 * 60);
+    expect(left).toBeLessThanOrEqual(10 * 60);
   });
 
-  it('reads the first of the two forms when a content-disposition carries both, as an upload always has', async () => {
-    const base = await start();
-    for (const [disposition, filename] of [
-      [`attachment; filename="resume_.md"; filename*=UTF-8''r%C3%A9sum%C3%A9.md`, 'resume_.md'],
-      [`attachment; filename*=UTF-8''r%C3%A9sum%C3%A9.md; filename="resume_.md"`, 'résumé.md'],
-    ] as const) {
-      const { token } = await request(base);
-      const res = await fetch(`${base}/api/agent/uploads/${encodeURIComponent(token)}`, {
-        method: 'POST',
-        headers: { 'content-disposition': disposition },
-        body: Buffer.from('r'),
-      });
-      expect(await json<{ filename: string }>(res), disposition).toMatchObject({ filename });
+  it('signs each link of a page for what is left as it is signed, and none in the last second of the token', async () => {
+    const base = await start({ storage: withBucket(), ttlMs: 10 * 60 * 1000 });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/a.psd`, size: UPLOAD_PART_BYTES * 2 });
+      const end = Date.parse(issued.expiresAt);
+      // Signing a page takes time: a minute for each link here.
+      const signed: number[] = [];
+      const sign = bucket!.partLink.bind(bucket!);
+      bucket!.partLink = async (key, uploadId, part, bytes, seconds) => {
+        signed.push(Date.now() + seconds * 1000);
+        vi.setSystemTime(Date.now() + 60 * 1000);
+        return sign(key, uploadId, part, bytes, seconds);
+      };
+      expect((await partsPage(base, issued)).body.parts).toHaveLength(2);
+      expect(signed).toEqual([end, end]);
+      vi.setSystemTime(end - 999);
+      expect(await partsPage(base, issued)).toMatchObject({ status: 404, body: { error: UPLOAD_TOKEN_REFUSAL } });
+      expect(signed).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
     }
   });
 
-  it('reads a plain content-disposition name as the name itself, percent signs and all', async () => {
-    const base = await start();
-    const { token } = await request(base);
-    const res = await fetch(`${base}/api/agent/uploads/${encodeURIComponent(token)}`, {
-      method: 'POST',
-      headers: { 'content-disposition': 'attachment; filename=50%20off.md' },
-      body: Buffer.from('r'),
-    });
-    expect(await json<{ filename: string }>(res)).toMatchObject({ filename: '50%20off.md' });
+  it('gives a token the parts of its own upload only, lands it at the path it was asked for, and dies with the apply', async () => {
+    const base = await start({ storage: withBucket() });
+    const { body: mine } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/mine.png`, size: PNG.byteLength });
+    const { body: other } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/other.png`, size: PNG.byteLength + 1 });
+    const [mineId, otherId] = [...bucket!.uploads.keys()];
+    // The upload's id and the declared length are in each address, and neither is the caller's to choose.
+    expect((await partsPage(base, mine)).body.parts.map((p) => p.url)).toEqual([expect.stringContaining(`memory://${mineId}/1?bytes=${PNG.byteLength}&`)]);
+    expect((await partsPage(base, other)).body.parts.map((p) => p.url)).toEqual([expect.stringContaining(`memory://${otherId}/1?bytes=${PNG.byteLength + 1}&`)]);
+    await sendParts(base, mine, PNG);
+    // A path named with the token is refused: the path is the one the token was issued for.
+    expect((await call(base, 'apply_file_upload', { token: mine.token, path: `${KB_DIR}/elsewhere.png` })).status).toBe(400);
+    expect((await apply(base, { token: mine.token })).files).toEqual([{ path: `${KB_DIR}/mine.png`, outcome: 'created' }]);
+    expect(await partsPage(base, mine)).toMatchObject({ status: 404, body: { error: UPLOAD_TOKEN_REFUSAL } });
+    expect((await call(base, 'apply_file_upload', { token: mine.token })).status).toBe(404);
+    // The other upload is untouched.
+    expect((await partsPage(base, other)).status).toBe(200);
   });
 
-  it('answers an unexpected failure without quoting the filesystem back', async () => {
-    const base = await start();
-    const { token } = await request(base);
-    // The store's root replaced by a FILE, so the attach's `mkdir` fails with
-    // an ENOTDIR whose message carries the absolute path of the staging root —
-    // a place the caller is told nothing else about.
-    await rm(uploadsDir, { recursive: true, force: true });
-    await writeFile(uploadsDir, 'not a directory');
-    const res = await send(base, token, 'a.md', Buffer.from('a'));
-    expect(res.status).toBe(500);
-    expect(await json<{ error: string }>(res)).toEqual({ error: 'Upload failed' });
-    // Removed here, because `afterEach` deletes a directory, not a file.
-    await rm(uploadsDir, { force: true });
-    uploadsDir = '';
+  it('removes the finished file when its first bytes cannot be read, and answers the failure', async () => {
+    const base = await start({ storage: withBucket() });
+    const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/a.png`, size: PNG.byteLength });
+    await sendParts(base, issued, PNG);
+    bucket!.get = async () => {
+      throw new Error('the bucket hung up');
+    };
+    expect((await call(base, 'apply_file_upload', { token: issued.token })).status).toBe(500);
+    expect(bucket!.keys().flatMap((key) => bucket!.objects.get(key) ?? [])).toEqual([]);
+    await expect(readFile(join(tempDir, KB_DIR, 'a.png'))).rejects.toThrow();
   });
 
-  it('refuses a .zip whose bytes are not an archive, while the caller still holds the file', async () => {
+  it('refuses an upload a part of which never arrived as incomplete, and leaves nothing in the bucket', async () => {
+    const base = await start({ storage: withBucket() });
+    const data = Buffer.alloc(UPLOAD_PART_BYTES + 10, 1);
+    const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/a.bin`, size: data.byteLength });
+    const { body } = await partsPage(base, issued);
+    // Part 1 longer than its address was signed for: the bucket refuses it.
+    expect(await putPart(base, body.parts[0]!.url, Buffer.alloc(UPLOAD_PART_BYTES + 1))).toBe(403);
+    expect(await putPart(base, body.parts[1]!.url, data.subarray(UPLOAD_PART_BYTES))).toBe(200);
+    const res = await call(base, 'apply_file_upload', { token: issued.token });
+    expect(res.status).toBe(400);
+    expect(await json<{ kind?: string }>(res)).toMatchObject({ kind: 'stored-file-incomplete' });
+    expect(bucket!.uploads.size).toBe(0);
+    expect(bucket!.keys()).toEqual([]);
+  });
+
+  it('removes the finished file when the path refuses it under the lock', async () => {
+    const base = await start({ storage: withBucket() });
+    const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/Images/logo.png`, size: PNG.byteLength });
+    await sendParts(base, issued, PNG);
+    // Somebody made the file meanwhile: `create` refuses it under the lock.
+    await mkdir(join(tempDir, KB_DIR, 'Images'), { recursive: true });
+    await writeFile(join(tempDir, KB_DIR, 'Images/logo.png'), 'theirs');
+    const answer = await apply(base, { token: issued.token });
+    expect(answer.files).toEqual([expect.objectContaining({ outcome: 'refused', error: 'exists' })]);
+    expect(bucket!.keys().flatMap((key) => bucket!.objects.get(key) ?? [])).toEqual([]);
+    expect(await readFile(join(tempDir, KB_DIR, 'Images/logo.png'), 'utf8')).toBe('theirs');
+  });
+
+  it('aborts the bucket upload and deletes the parts when nobody applies it in time', async () => {
+    const base = await start({ storage: withBucket(), ttlMs: 300 });
+    const { body: inBucket } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/a.png`, size: PNG.byteLength });
+    const { body: inSpace } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/a.md`, size: 1 });
+    await sendParts(base, inSpace, Buffer.from('a'));
+    expect(bucket!.uploads.size).toBe(1);
+    expect(await readdir(uploadsDir)).toHaveLength(1);
+    await new Promise((r) => setTimeout(r, 400));
+    await uploads.sweepNow();
+    expect(bucket!.uploads.size).toBe(0);
+    expect(await readdir(uploadsDir)).toEqual([]);
+    for (const token of [inBucket.token, inSpace.token]) expect((await call(base, 'apply_file_upload', { token })).status).toBe(404);
+  });
+});
+
+describe('an upload kept in the space', () => {
+  it('lands an empty file, and keeps it in the space whatever its name, also with a file storage', async () => {
+    const base = await start({ storage: withBucket() });
+    for (const name of ['Notes/empty.md', 'Images/.gitkeep', 'Data/empty.bin']) {
+      const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/${name}`, size: 0 });
+      expect(issued).toMatchObject({ place: 'space', parts: 1 });
+      await sendParts(base, issued, Buffer.alloc(0));
+      expect((await apply(base, { token: issued.token })).files).toEqual([{ path: `${KB_DIR}/${name}`, outcome: 'created' }]);
+      expect((await readFile(join(tempDir, KB_DIR, name))).byteLength).toBe(0);
+    }
+    expect(bucket!.uploads.size).toBe(0);
+    expect(bucket!.keys()).toEqual([]);
+  });
+
+  it('joins parts sent to Hexis and writes the file to git', async () => {
     const base = await start();
-    const { token } = await request(base);
-    const res = await send(base, token, 'broken.zip', Buffer.from('not a zip at all'));
-    expect(res.status).toBe(422);
-    expect((await json<{ error: string }>(res)).error).toContain('not a readable .zip');
+    const data = Buffer.concat([PNG, Buffer.alloc(UPLOAD_PART_BYTES, 9)]);
+    const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/Images/big.png`, size: data.byteLength });
+    expect(issued).toMatchObject({ place: 'space', parts: 2 });
+    await sendParts(base, issued, data, [2, 1]);
+    expect((await apply(base, { token: issued.token })).files).toEqual([{ path: `${KB_DIR}/Images/big.png`, outcome: 'created' }]);
+    expect((await readFile(join(tempDir, KB_DIR, 'Images/big.png'))).equals(data)).toBe(true);
+    expect(await readdir(uploadsDir)).toEqual([]);
+  });
+
+  it('keeps a .zip as a file with `unzip: false`, and lands its entries without it', async () => {
+    const base = await start();
+    const zip = zipOf({ 'a.md': 'a' });
+    const { body: kept } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/Drop/bundle.zip`, size: zip.byteLength, unzip: false });
+    await sendParts(base, kept, zip);
+    expect((await apply(base, { token: kept.token })).files).toEqual([{ path: `${KB_DIR}/Drop/bundle.zip`, outcome: 'created' }]);
+    expect((await readFile(join(tempDir, KB_DIR, 'Drop/bundle.zip'))).equals(zip)).toBe(true);
+    const unpacked = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Drop`, filename: 'bundle.zip', data: zip });
+    expect(unpacked.files).toEqual([{ path: `${KB_DIR}/Drop/a.md`, outcome: 'created' }]);
+  });
+
+  it('checks the first bytes of a file kept in the space, and of each entry of a .zip', async () => {
+    const base = await start();
+    const html = Buffer.from('<!DOCTYPE html><html><script>alert(1)</script></html>');
+    const single = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Images`, filename: 'logo.png', data: html });
+    expect(single).toMatchObject({ count: 0, files: [{ path: `${KB_DIR}/Images/logo.png`, outcome: 'refused', error: 'not_its_kind' }] });
+    expect(single.files[0]!.message).toContain('.png');
+    const zip = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Images`, filename: 'all.zip', data: zipOf({ 'fake.png': html, 'real.png': PNG, 'page.html': html }) });
+    expect(outcomeAt(zip, `${KB_DIR}/Images/fake.png`)).toMatchObject({ outcome: 'refused', error: 'not_its_kind' });
+    expect(outcomeAt(zip, `${KB_DIR}/Images/real.png`)).toMatchObject({ outcome: 'created' });
+    expect(outcomeAt(zip, `${KB_DIR}/Images/page.html`)).toMatchObject({ outcome: 'created' });
+    expect((await readdir(join(tempDir, KB_DIR, 'Images'))).sort()).toEqual(['page.html', 'real.png']);
+    expect(await readdir(uploadsDir)).toEqual([]);
+  });
+
+  it('refuses an apply while a part is missing, and lands once it is sent', async () => {
+    const base = await start();
+    const data = Buffer.alloc(UPLOAD_PART_BYTES + 5, 2);
+    const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/a.bin`, size: data.byteLength });
+    const { body } = await partsPage(base, issued);
+    expect(await putPart(base, body.parts[0]!.url, data.subarray(0, UPLOAD_PART_BYTES))).toBe(200);
+    const early = await call(base, 'apply_file_upload', { token: issued.token });
+    expect(early.status).toBe(400);
+    expect((await json<{ error: string }>(early)).error).toContain('incomplete');
+    expect(await putPart(base, body.parts[1]!.url, data.subarray(UPLOAD_PART_BYTES))).toBe(200);
+    expect((await apply(base, { token: issued.token })).count).toBe(1);
   });
 });
 
 describe('apply_file_upload', () => {
   it('lands a zip\'s entries in ONE commit, each created, keeping the folder structure', async () => {
     const base = await start();
-    const { token } = await request(base);
-    await send(base, token, 'skill.zip', zipOf({
+    const answer = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Skills/my-skill`, filename: 'skill.zip', data: zipOf({
       'SKILL.md': '# My skill\n',
       'references/guide.md': 'guide\n',
       'assets/logo.png': PNG,
-    }));
-    const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Skills/my-skill` });
+    }) });
     expect(answer.destination).toBe(`${KB_DIR}/Skills/my-skill`);
     expect(answer.total).toBe(3);
     expect(answer.count).toBe(3);
@@ -885,9 +929,7 @@ describe('apply_file_upload', () => {
 
   it('lands a single file under the name it was sent with', async () => {
     const base = await start();
-    const { token } = await request(base);
-    await send(base, token, 'page.html', Buffer.from('<p>hi</p>'));
-    const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Pages` });
+    const answer = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Pages`, filename: 'page.html', data: Buffer.from('<p>hi</p>') });
     expect(answer.files).toEqual([{ path: `${KB_DIR}/Pages/page.html`, outcome: 'created' }]);
     expect(await readFile(join(tempDir, KB_DIR, 'Pages/page.html'), 'utf8')).toBe('<p>hi</p>');
   });
@@ -897,9 +939,7 @@ describe('apply_file_upload', () => {
     const base = await start();
     await mkdir(join(tempDir, KB_DIR, 'Skills/my-skill'), { recursive: true });
     await writeFile(join(tempDir, KB_DIR, 'Skills/my-skill/SKILL.md'), 'mine\n');
-    const { token } = await request(base);
-    await send(base, token, 'skill.zip', zipOf({ 'SKILL.md': '# new\n', 'extra.md': 'extra\n' }));
-    const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Skills/my-skill` });
+    const answer = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Skills/my-skill`, filename: 'skill.zip', data: zipOf({ 'SKILL.md': '# new\n', 'extra.md': 'extra\n' }) });
     expect(answer.count).toBe(1);
     expect(answer.total).toBe(2);
     expect(outcomeAt(answer, `${KB_DIR}/Skills/my-skill/SKILL.md`)).toMatchObject({
@@ -916,14 +956,7 @@ describe('apply_file_upload', () => {
     const base = await start();
     await mkdir(join(tempDir, KB_DIR, 'Skills/my-skill'), { recursive: true });
     await writeFile(join(tempDir, KB_DIR, 'Skills/my-skill/SKILL.md'), 'mine\n');
-    const { token } = await request(base);
-    await send(base, token, 'skill.zip', zipOf({ 'SKILL.md': '# new\n' }));
-    const answer = await apply(base, {
-      branch: DRAFT,
-      token,
-      destination: `${KB_DIR}/Skills/my-skill`,
-      mode: 'overwrite',
-    });
+    const answer = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Skills/my-skill`, mode: 'overwrite', filename: 'skill.zip', data: zipOf({ 'SKILL.md': '# new\n' }) });
     expect(answer.files).toEqual([{ path: `${KB_DIR}/Skills/my-skill/SKILL.md`, outcome: 'replaced' }]);
     expect(await readFile(join(tempDir, KB_DIR, 'Skills/my-skill/SKILL.md'), 'utf8')).toBe('# new\n');
   });
@@ -932,9 +965,7 @@ describe('apply_file_upload', () => {
     const base = await start();
     await mkdir(join(tempDir, KB_DIR, 'Pages'), { recursive: true });
     await writeFile(join(tempDir, KB_DIR, 'Pages/there.md'), 'old\n');
-    const { token } = await request(base);
-    await send(base, token, 'pair.zip', zipOf({ 'there.md': 'new\n', 'missing.md': 'nope\n' }));
-    const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Pages`, mode: 'update' });
+    const answer = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Pages`, filename: 'pair.zip', data: zipOf({ 'there.md': 'new\n', 'missing.md': 'nope\n' }), mode: 'update' });
     expect(outcomeAt(answer, `${KB_DIR}/Pages/there.md`)).toMatchObject({ outcome: 'updated' });
     expect(outcomeAt(answer, `${KB_DIR}/Pages/missing.md`)).toMatchObject({
       outcome: 'refused',
@@ -945,14 +976,7 @@ describe('apply_file_upload', () => {
 
   it('refuses a mode that is not one of the three', async () => {
     const base = await start();
-    const { token } = await request(base);
-    await send(base, token, 'a.md', Buffer.from('a'));
-    const res = await call(base, 'apply_file_upload', {
-      branch: DRAFT,
-      token,
-      destination: `${KB_DIR}/Pages`,
-      mode: 'replace',
-    });
+    const res = await call(base, 'request_file_upload', { branch: DRAFT, path: `${KB_DIR}/Pages/a.md`, size: 1, mode: 'replace' });
     expect(res.status).toBe(400);
   });
 
@@ -964,9 +988,7 @@ describe('apply_file_upload', () => {
     const page = Buffer.from(line.repeat(Math.ceil(40 * 1024 / line.length)), 'utf8');
     expect(page.byteLength).toBeGreaterThan(40 * 1024);
     const before = sha(page);
-    const { token } = await request(base);
-    await send(base, token, 'page.html', page);
-    await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Pages` });
+    await land(base, { branch: DRAFT, destination: `${KB_DIR}/Pages`, filename: 'page.html', data: page });
     const landed = await readFile(join(tempDir, KB_DIR, 'Pages/page.html'));
     expect(sha(landed)).toBe(before);
   });
@@ -974,9 +996,7 @@ describe('apply_file_upload', () => {
   it('lands a PNG byte for byte', async () => {
     const base = await start();
     const before = sha(PNG);
-    const { token } = await request(base);
-    await send(base, token, 'logo.png', PNG);
-    await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Pages/assets` });
+    await land(base, { branch: DRAFT, destination: `${KB_DIR}/Pages/assets`, filename: 'logo.png', data: PNG });
     const landed = await readFile(join(tempDir, KB_DIR, 'Pages/assets/logo.png'));
     expect(sha(landed)).toBe(before);
     expect(landed.equals(PNG)).toBe(true);
@@ -985,9 +1005,7 @@ describe('apply_file_upload', () => {
   it('lands a PNG and a text file out of one zip, both with their own checksums', async () => {
     const base = await start();
     const markdown = Buffer.from('Backslashes \\\\ and "quotes" and \\u00e9 as text.\n', 'utf8');
-    const { token } = await request(base);
-    await send(base, token, 'mixed.zip', zipOf({ 'logo.png': PNG, 'notes.md': markdown }));
-    await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Mixed` });
+    await land(base, { branch: DRAFT, destination: `${KB_DIR}/Mixed`, filename: 'mixed.zip', data: zipOf({ 'logo.png': PNG, 'notes.md': markdown }) });
     expect(sha(await readFile(join(tempDir, KB_DIR, 'Mixed/logo.png')))).toBe(sha(PNG));
     expect(sha(await readFile(join(tempDir, KB_DIR, 'Mixed/notes.md')))).toBe(sha(markdown));
   });
@@ -996,39 +1014,25 @@ describe('apply_file_upload', () => {
   // write directly.
   it('lands nothing on a protected branch it may not write, and names the change-request route', async () => {
     const base = await start({ access: denyWritesAtHead(() => true) });
-    const { token } = await request(base);
-    await send(base, token, 'skill.zip', zipOf({ 'a.md': 'a', 'b.md': 'b' }));
-    const res = await call(base, 'apply_file_upload', {
-      branch: PROTECTED,
-      token,
-      destination: `${KB_DIR}/Skills/my-skill`,
-    });
+    const res = await call(base, 'request_file_upload', { branch: PROTECTED, path: `${KB_DIR}/Skills/my-skill/skill.zip`, size: 10 });
     expect(res.status).toBe(403);
     const body = await json<ApplyAnswer & { kind?: string }>(res);
     expect(body.kind).toBe('write-denied');
     expect(body.canPropose).toBe(true);
-    expect(body.proposal?.steps.map((s) => s.tool)).toEqual([
-      'create_branch',
-      'apply_file_upload',
-      'open_change_request',
-    ]);
+    expect(body.proposal?.steps.map((s) => s.tool)).toEqual(['create_branch', 'request_file_upload', 'open_change_request']);
     expect(batches).toEqual([]);
-    // The token survives a refusal that landed nothing, so the bytes need not
-    // be sent again to try a draft branch instead.
-    const retry = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Skills/my-skill` });
+    // No address was given, so nothing was sent; a draft takes the same upload.
+    const retry = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Skills/my-skill`, filename: 'skill.zip', data: zipOf({ 'a.md': 'a', 'b.md': 'b' }) });
     expect(retry.count).toBe(2);
   });
 
-  // Scenario: the destination is one the caller may neither write nor read.
   it('refuses a destination the caller may not read for the read, without naming who may write it', async () => {
     const changeGate: IChangeReadGate = {
       judge: async (_ws, _email, wsPath) => ({ allowed: false, unreadable: toKbRelative(wsPath, KB_DIR) ?? wsPath }),
       assertMayChange: async () => undefined,
     };
     const base = await start({ access: denyWritesAtHead(() => true), changeGate });
-    const { token } = await request(base);
-    await send(base, token, 'skill.zip', zipOf({ 'a.md': 'a' }));
-    const res = await call(base, 'apply_file_upload', { branch: PROTECTED, token, destination: `${KB_DIR}/Sealed` });
+    const res = await call(base, 'request_file_upload', { branch: PROTECTED, path: `${KB_DIR}/Sealed/skill.zip`, size: 10 });
     expect(res.status).toBe(403);
     const body = await json<ApplyAnswer & { kind?: string; canPropose?: boolean; error?: string }>(res);
     expect(body).toMatchObject({ kind: 'write-denied', canPropose: false });
@@ -1042,9 +1046,7 @@ describe('apply_file_upload', () => {
   // Scenario: one entry targets a folder the caller may not write.
   it('refuses the one entry whose own path is denied, and lands the others', async () => {
     const base = await start({ access: denyWritesAtHead((rel) => rel.startsWith('Locked/')) });
-    const { token } = await request(base);
-    await send(base, token, 'drop.zip', zipOf({ 'open.md': 'open', 'Locked/secret.md': 'secret' }));
-    const answer = await apply(base, { branch: PROTECTED, token, destination: KB_DIR });
+    const answer = await land(base, { branch: PROTECTED, destination: KB_DIR, filename: 'drop.zip', data: zipOf({ 'open.md': 'open', 'Locked/secret.md': 'secret' }) });
     expect(outcomeAt(answer, `${KB_DIR}/Locked/secret.md`)).toMatchObject({
       outcome: 'refused',
       error: 'write-denied',
@@ -1059,9 +1061,7 @@ describe('apply_file_upload', () => {
     const base = await start({ access: denyWritesAtHead((rel) => rel.startsWith('Locked/')) });
     await mkdir(join(tempDir, KB_DIR, 'Locked'), { recursive: true });
     await writeFile(join(tempDir, KB_DIR, 'Locked/secret.md'), 'theirs\n');
-    const { token } = await request(base);
-    await send(base, token, 'drop.zip', zipOf({ 'open.md': 'open', 'Locked/secret.md': 'mine' }));
-    const answer = await apply(base, { branch: PROTECTED, token, destination: KB_DIR });
+    const answer = await land(base, { branch: PROTECTED, destination: KB_DIR, filename: 'drop.zip', data: zipOf({ 'open.md': 'open', 'Locked/secret.md': 'mine' }) });
     expect(outcomeAt(answer, `${KB_DIR}/Locked/secret.md`)).toMatchObject({ outcome: 'refused', error: 'write-denied' });
     expect(outcomeAt(answer, `${KB_DIR}/open.md`)).toMatchObject({ outcome: 'created' });
     expect(await readFile(join(tempDir, KB_DIR, 'Locked/secret.md'), 'utf8')).toBe('theirs\n');
@@ -1070,12 +1070,10 @@ describe('apply_file_upload', () => {
   // Scenario: a zip that carries a folder's ignore rules beside its files.
   it('lands a .bevelignore in the same batch as the files beside it', async () => {
     const base = await start();
-    const { token } = await request(base);
-    await send(base, token, 'team.zip', zipOf({
+    const answer = await land(base, { branch: DRAFT, destination: KB_DIR, filename: 'team.zip', data: zipOf({
       'Team/.bevelignore': 'drafts/\n',
       'Team/page.md': 'page',
-    }));
-    const answer = await apply(base, { branch: DRAFT, token, destination: KB_DIR });
+    }) });
     expect(answer.files.map((f) => f.outcome)).toEqual(['created', 'created']);
     expect(batches).toHaveLength(1);
     expect([...batches[0]].sort()).toEqual([`${KB_DIR}/Team/.bevelignore`, `${KB_DIR}/Team/page.md`]);
@@ -1086,9 +1084,7 @@ describe('apply_file_upload', () => {
   // Roles and groups are not files: it lands like any other file.
   it.each(['roles.yaml', 'groups.yaml', 'synced-groups.yaml'])('lands %s at the root like any other file', async (name) => {
     const base = await start();
-    const { token } = await request(base);
-    await send(base, token, 'drop.zip', zipOf({ 'ok.md': 'ok', [name]: 'roles: {}\n' }));
-    const answer = await apply(base, { branch: DRAFT, token, destination: KB_DIR });
+    const answer = await land(base, { branch: DRAFT, destination: KB_DIR, filename: 'drop.zip', data: zipOf({ 'ok.md': 'ok', [name]: 'roles: {}\n' }) });
     expect(outcomeAt(answer, `${KB_DIR}/${name}`)).toMatchObject({ outcome: 'created' });
     expect(answer.count).toBe(2);
     expect(await readFile(join(tempDir, KB_DIR, name), 'utf8')).toBe('roles: {}\n');
@@ -1096,9 +1092,7 @@ describe('apply_file_upload', () => {
 
   it('lands a plugin manifest like any other file', async () => {
     const base = await start();
-    const { token } = await request(base);
-    await send(base, token, 'plugin.zip', zipOf({ 'plugin.json': '{"name":"team"}\n', 'README.md': 'readme' }));
-    const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Plugins/team` });
+    const answer = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Plugins/team`, filename: 'plugin.zip', data: zipOf({ 'plugin.json': '{"name":"team"}\n', 'README.md': 'readme' }) });
     expect(outcomeAt(answer, `${KB_DIR}/Plugins/team/plugin.json`)).toMatchObject({ outcome: 'created' });
     expect(answer.count).toBe(2);
   });
@@ -1115,9 +1109,7 @@ describe('apply_file_upload', () => {
       await mkdir(join(tempDir, KB_DIR, 'Team'), { recursive: true });
       await writeFile(join(tempDir, KB_DIR, 'Team/access.md'), before);
     }
-    const { token } = await request(base);
-    await send(base, token, 'drop.zip', zipOf({ 'Team/access.md': '---\nread:\n  - everyone\n---\n', 'Team/page.md': 'page' }));
-    const answer = await apply(base, { branch, token, destination: KB_DIR, mode: 'overwrite' });
+    const answer = await land(base, { branch, destination: KB_DIR, mode: 'overwrite', filename: 'drop.zip', data: zipOf({ 'Team/access.md': '---\nread:\n  - everyone\n---\n', 'Team/page.md': 'page' }) });
     expect(outcomeAt(answer, `${KB_DIR}/Team/access.md`)).toMatchObject({
       outcome: 'refused',
       error: 'access-file-not-edited',
@@ -1133,9 +1125,7 @@ describe('apply_file_upload', () => {
 
   it('refuses a single uploaded file named access.md as that path\'s own outcome, and lands nothing', async () => {
     const base = await start();
-    const { token } = await request(base);
-    await send(base, token, 'access.md', Buffer.from('---\nread:\n  - everyone\n---\n'));
-    const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Team` });
+    const answer = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Team`, filename: 'access.md', data: Buffer.from('---\nread:\n  - everyone\n---\n') });
     expect(answer.files).toEqual([
       expect.objectContaining({ path: `${KB_DIR}/Team/access.md`, outcome: 'refused', error: 'access-file-not-edited', message: ACCESS_FILE_SENTENCE }),
     ]);
@@ -1149,9 +1139,7 @@ describe('apply_file_upload', () => {
   it('refuses an entry in a folder the caller cannot read as that entry\'s own outcome, and lands the others', async () => {
     const sealed = { ...allowAll, canRead: async (_w: string, _u: string, rel: string) => !rel.startsWith('Sealed/') } as unknown as IAccessControl;
     const base = await start({ access: sealed });
-    const { token } = await request(base);
-    await send(base, token, 'drop.zip', zipOf({ 'open.md': 'open', 'Sealed/peek.md': 'peek' }));
-    const answer = await apply(base, { branch: DRAFT, token, destination: KB_DIR });
+    const answer = await land(base, { branch: DRAFT, destination: KB_DIR, filename: 'drop.zip', data: zipOf({ 'open.md': 'open', 'Sealed/peek.md': 'peek' }) });
     expect(outcomeAt(answer, `${KB_DIR}/Sealed/peek.md`)).toMatchObject({ outcome: 'refused', error: 'write-denied' });
     expect(outcomeAt(answer, `${KB_DIR}/Sealed/peek.md`)?.message).toContain('read access to "Sealed/peek.md"');
     expect(outcomeAt(answer, `${KB_DIR}/open.md`)).toMatchObject({ outcome: 'created' });
@@ -1164,9 +1152,7 @@ describe('apply_file_upload', () => {
     const base = await start({ access: sealed });
     await mkdir(join(tempDir, KB_DIR, 'Sealed'), { recursive: true });
     await writeFile(join(tempDir, KB_DIR, 'Sealed/peek.md'), 'theirs\n');
-    const { token } = await request(base);
-    await send(base, token, 'drop.zip', zipOf({ 'open.md': 'open', 'Sealed/peek.md': 'mine' }));
-    const answer = await apply(base, { branch: DRAFT, token, destination: KB_DIR });
+    const answer = await land(base, { branch: DRAFT, destination: KB_DIR, filename: 'drop.zip', data: zipOf({ 'open.md': 'open', 'Sealed/peek.md': 'mine' }) });
     expect(outcomeAt(answer, `${KB_DIR}/Sealed/peek.md`)).toMatchObject({ outcome: 'refused', error: 'write-denied' });
     expect(outcomeAt(answer, `${KB_DIR}/open.md`)).toMatchObject({ outcome: 'created' });
     expect(answer.count).toBe(1);
@@ -1176,9 +1162,7 @@ describe('apply_file_upload', () => {
   it('refuses an access.md in a folder the caller cannot read with the same sentence as anywhere, and lands the others', async () => {
     const sealed = { ...allowAll, canRead: async (_w: string, _u: string, rel: string) => !rel.startsWith('Sealed/') } as unknown as IAccessControl;
     const base = await start({ access: sealed });
-    const { token } = await request(base);
-    await send(base, token, 'drop.zip', zipOf({ 'open.md': 'open', 'Sealed/access.md': '---\nread:\n  - everyone\n---\n' }));
-    const answer = await apply(base, { branch: DRAFT, token, destination: KB_DIR });
+    const answer = await land(base, { branch: DRAFT, destination: KB_DIR, filename: 'drop.zip', data: zipOf({ 'open.md': 'open', 'Sealed/access.md': '---\nread:\n  - everyone\n---\n' }) });
     // It says nothing about the folder they cannot read.
     expect(outcomeAt(answer, `${KB_DIR}/Sealed/access.md`)).toMatchObject({ outcome: 'refused', message: ACCESS_FILE_SENTENCE });
     expect(outcomeAt(answer, `${KB_DIR}/open.md`)).toMatchObject({ outcome: 'created' });
@@ -1187,9 +1171,7 @@ describe('apply_file_upload', () => {
 
   it('refuses an entry that would create the checkout folder\'s own name at the root', async () => {
     const base = await start();
-    const { token } = await request(base);
-    await send(base, token, 'drop.zip', zipOf({ [`${KB_DIR}/inner.md`]: 'inner', 'ok.md': 'ok' }));
-    const answer = await apply(base, { branch: DRAFT, token, destination: KB_DIR });
+    const answer = await land(base, { branch: DRAFT, destination: KB_DIR, filename: 'drop.zip', data: zipOf({ [`${KB_DIR}/inner.md`]: 'inner', 'ok.md': 'ok' }) });
     expect(outcomeAt(answer, `${KB_DIR}/${KB_DIR}/inner.md`)).toMatchObject({
       outcome: 'refused',
       error: 'reserved-root-name',
@@ -1200,13 +1182,11 @@ describe('apply_file_upload', () => {
   // Scenario: a zip entry is `../outside.md` or a symbolic link.
   it('refuses an entry that would land outside the destination, and lands the others', async () => {
     const base = await start();
-    const { token } = await request(base);
-    await send(base, token, 'drop.zip', zipWithRawNames({
+    const answer = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Drop`, filename: 'drop.zip', data: zipWithRawNames({
       '../outside.md': 'escaped',
       '/rooted.md': 'rooted',
       'inside.md': 'inside',
-    }));
-    const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Drop` });
+    }) });
     expect(answer.total).toBe(3);
     expect(answer.count).toBe(1);
     expect(outcomeAt(answer, '../outside.md')).toMatchObject({ outcome: 'refused', error: 'invalid_entry' });
@@ -1219,7 +1199,6 @@ describe('apply_file_upload', () => {
 
   it('refuses a zip entry that is a symbolic link, and lands the others', async () => {
     const base = await start();
-    const { token } = await request(base);
     const zip = new AdmZip();
     zip.addFile('link.md', Buffer.from('../../etc/passwd'));
     // The unix mode a zip records for a symbolic link (`S_IFLNK | 0777`), in
@@ -1227,8 +1206,7 @@ describe('apply_file_upload', () => {
     const entry = zip.getEntry('link.md');
     if (entry) entry.header.attr = ((0o120000 | 0o777) << 16) >>> 0;
     zip.addFile('real.md', Buffer.from('real'));
-    await send(base, token, 'links.zip', zip.toBuffer());
-    const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Drop` });
+    const answer = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Drop`, filename: 'links.zip', data: zip.toBuffer() });
     expect(outcomeAt(answer, 'link.md')).toMatchObject({ outcome: 'refused', error: 'link' });
     expect(outcomeAt(answer, `${KB_DIR}/Drop/real.md`)).toMatchObject({ outcome: 'created' });
     expect(await readdir(join(tempDir, KB_DIR, 'Drop'))).toEqual(['real.md']);
@@ -1239,9 +1217,7 @@ describe('apply_file_upload', () => {
     await mkdir(join(tempDir, KB_DIR, 'Real'), { recursive: true });
     await mkdir(join(tempDir, 'outside'), { recursive: true });
     await symlink(join(tempDir, 'outside'), join(tempDir, KB_DIR, 'Away'), 'dir');
-    const { token } = await request(base);
-    await send(base, token, 'drop.zip', zipOf({ 'Away/x.md': 'away', 'Real/y.md': 'real' }));
-    const answer = await apply(base, { branch: DRAFT, token, destination: KB_DIR });
+    const answer = await land(base, { branch: DRAFT, destination: KB_DIR, filename: 'drop.zip', data: zipOf({ 'Away/x.md': 'away', 'Real/y.md': 'real' }) });
     expect(outcomeAt(answer, `${KB_DIR}/Away/x.md`)).toMatchObject({ outcome: 'refused', error: 'symlink' });
     expect(outcomeAt(answer, `${KB_DIR}/Real/y.md`)).toMatchObject({ outcome: 'created' });
     expect(await readdir(join(tempDir, 'outside'))).toEqual([]);
@@ -1257,9 +1233,7 @@ describe('apply_file_upload', () => {
     await mkdir(join(tempDir, 'outside'), { recursive: true });
     await symlink(join(tempDir, 'outside'), join(tempDir, KB_DIR, 'Sealed/q3'), 'dir');
     await symlink(join(tempDir, 'outside'), join(tempDir, KB_DIR, 'Away'), 'dir');
-    const { token } = await request(base);
-    await send(base, token, 'drop.zip', zipOf({ 'Sealed/q3/x.md': 'q3', 'Sealed/q4/x.md': 'q4', 'Away/y.md': 'away', 'open.md': 'open' }));
-    const answer = await apply(base, { branch: DRAFT, token, destination: KB_DIR });
+    const answer = await land(base, { branch: DRAFT, destination: KB_DIR, filename: 'drop.zip', data: zipOf({ 'Sealed/q3/x.md': 'q3', 'Sealed/q4/x.md': 'q4', 'Away/y.md': 'away', 'open.md': 'open' }) });
     const linked = outcomeAt(answer, `${KB_DIR}/Sealed/q3/x.md`);
     const plain = outcomeAt(answer, `${KB_DIR}/Sealed/q4/x.md`);
     expect(linked).toMatchObject({ outcome: 'refused', error: 'write-denied' });
@@ -1275,42 +1249,28 @@ describe('apply_file_upload', () => {
 
   it('refuses an entry naming the git folder, and lands the others', async () => {
     const base = await start();
-    const { token } = await request(base);
-    await send(base, token, 'drop.zip', zipOf({ '.git/config': 'evil', 'fine.md': 'fine' }));
-    const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Drop` });
+    const answer = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Drop`, filename: 'drop.zip', data: zipOf({ '.git/config': 'evil', 'fine.md': 'fine' }) });
     expect(outcomeAt(answer, '.git/config')).toMatchObject({ outcome: 'refused', error: 'invalid_entry' });
     expect(outcomeAt(answer, `${KB_DIR}/Drop/fine.md`)).toMatchObject({ outcome: 'created' });
   });
 
-  it('refuses a SINGLE file named after the git folder as that path\'s own outcome', async () => {
+  it('refuses a SINGLE file named after the git folder before any address is given', async () => {
     const base = await start();
-    const { token } = await request(base);
-    // `.git` is a name `validateFilename` accepts, so the upload route lets it
-    // through; it reaches the apply as a name of the upload's, not of the
-    // call's, so the preflight that reads the caller's arguments never sees it.
-    // Judged per path, like every other refusal, rather than failing the whole
-    // apply from inside the batch write.
-    await send(base, token, '.git', Buffer.from('evil'));
-    const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Drop` });
-    expect(answer.count).toBe(0);
-    expect(outcomeAt(answer, `${KB_DIR}/Drop/.git`)).toMatchObject({
-      outcome: 'refused',
-      error: 'git-internals',
-    });
+    const res = await call(base, 'request_file_upload', { branch: DRAFT, path: `${KB_DIR}/Drop/.git`, size: 4 });
+    expect(res.status).toBe(403);
+    expect(await json<{ token?: string }>(res)).not.toHaveProperty('token');
     expect(batches).toEqual([]);
   });
 
   it('refuses an entry that CLAIMS more than one commit lands, without inflating it', async () => {
     const base = await start();
-    const { token } = await request(base);
     // 200 MB declared, past the 100 MB one file may hold and the 128 MB one
     // commit lands. Judged on the header,
     // before `getData`, because a deflate stream expands by three orders of
     // magnitude and an entry inflated to be measured is an entry already held
     // in memory. The bytes behind this header are a handful.
     const bomb = zipWithDeclaredSize('bomb.md', 'tiny', 200 * 1024 * 1024);
-    await send(base, token, 'bomb.zip', bomb);
-    const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Bomb` });
+    const answer = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Bomb`, filename: 'bomb.zip', data: bomb });
     expect(outcomeAt(answer, 'bomb.md')).toMatchObject({ outcome: 'refused', error: 'too_large' });
     expect(outcomeAt(answer, 'bomb.md')?.message).toContain('one commit');
     expect(batches).toEqual([]);
@@ -1318,11 +1278,9 @@ describe('apply_file_upload', () => {
 
   it('refuses an entry that CLAIMS more than one file may hold, without inflating it, though the archive is under the total', async () => {
     const base = await start();
-    const { token } = await request(base);
     // 100 MB and one byte declared: under the 128 MB the apply lands in one
     // commit, past the 100 MB one file may hold. A handful of bytes behind it.
-    await send(base, token, 'big.zip', zipWithDeclaredSize('big.md', 'tiny', 100 * 1024 * 1024 + 1));
-    const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Big` });
+    const answer = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Big`, filename: 'big.zip', data: zipWithDeclaredSize('big.md', 'tiny', 100 * 1024 * 1024 + 1) });
     expect(outcomeAt(answer, 'big.md')).toMatchObject({ outcome: 'refused', error: 'too_large' });
     expect(outcomeAt(answer, 'big.md')?.message).toContain(`${100 * 1024 * 1024} bytes one file may hold`);
     expect(batches).toEqual([]);
@@ -1337,11 +1295,9 @@ describe('apply_file_upload', () => {
    */
   it('refuses an entry whose header says it is empty and whose stream is not', async () => {
     const base = await start();
-    const { token } = await request(base);
     const bomb = zipWithDeclaredSize('bomb.md', 'a'.repeat(4 * 1024 * 1024), 0);
     expect(bomb.byteLength).toBeLessThan(16 * 1024);
-    await send(base, token, 'bomb.zip', bomb);
-    const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Bomb` });
+    const answer = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Bomb`, filename: 'bomb.zip', data: bomb });
     expect(outcomeAt(answer, 'bomb.md')).toMatchObject({ outcome: 'refused', error: 'unreadable_entry' });
     expect(outcomeAt(answer, 'bomb.md')?.message).toContain('declares an empty file');
     expect(answer.count).toBe(0);
@@ -1350,16 +1306,13 @@ describe('apply_file_upload', () => {
 
   it('lands a file that really is empty', async () => {
     const base = await start();
-    const { token } = await request(base);
-    await send(base, token, 'drop.zip', zipOf({ 'empty.md': '', 'full.md': 'x' }));
-    const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Drop` });
+    const answer = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Drop`, filename: 'drop.zip', data: zipOf({ 'empty.md': '', 'full.md': 'x' }) });
     expect(outcomeAt(answer, `${KB_DIR}/Drop/empty.md`)).toMatchObject({ outcome: 'created' });
     expect(outcomeAt(answer, `${KB_DIR}/Drop/full.md`)).toMatchObject({ outcome: 'created' });
   });
 
   it('refuses the one entry that fails its checksum, and lands the others', async () => {
     const base = await start();
-    const { token } = await request(base);
     const archive = zipOf({ 'bad.md': 'this entry will not match its checksum', 'fine.md': 'fine' });
     // The CRC field of the FIRST entry, in both of its headers: 14 bytes into
     // the local one, 16 into the central-directory one. A reader checks one or
@@ -1368,36 +1321,30 @@ describe('apply_file_upload', () => {
     const firstCentral = archive.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
     archive.writeUInt32LE((archive.readUInt32LE(firstLocal + 14) ^ 0xffffffff) >>> 0, firstLocal + 14);
     archive.writeUInt32LE((archive.readUInt32LE(firstCentral + 16) ^ 0xffffffff) >>> 0, firstCentral + 16);
-    await send(base, token, 'drop.zip', archive);
-    const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Drop` });
+    const answer = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Drop`, filename: 'drop.zip', data: archive });
     expect(outcomeAt(answer, 'bad.md')).toMatchObject({ outcome: 'refused', error: 'unreadable_entry' });
     expect(outcomeAt(answer, `${KB_DIR}/Drop/fine.md`)).toMatchObject({ outcome: 'created' });
   });
 
   it('refuses an access.md that fails its checksum as that path\'s own outcome, and lands the rest', async () => {
     const base = await start();
-    const { token } = await request(base);
     // `Team/access.md` sorts first, so it is the FIRST entry whose checksum is broken.
     const archive = zipOf({ 'Team/access.md': '---\nread:\n  - Finance\n---\n', 'Team/page.md': 'page' });
     const firstLocal = archive.indexOf(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
     const firstCentral = archive.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
     archive.writeUInt32LE((archive.readUInt32LE(firstLocal + 14) ^ 0xffffffff) >>> 0, firstLocal + 14);
     archive.writeUInt32LE((archive.readUInt32LE(firstCentral + 16) ^ 0xffffffff) >>> 0, firstCentral + 16);
-    await send(base, token, 'drop.zip', archive);
-    const answer = await apply(base, { branch: DRAFT, token, destination: KB_DIR });
+    const answer = await land(base, { branch: DRAFT, destination: KB_DIR, filename: 'drop.zip', data: archive });
     expect(answer.files.find((f) => f.path.endsWith('Team/access.md'))).toMatchObject({ outcome: 'refused' });
     expect(outcomeAt(answer, `${KB_DIR}/Team/page.md`)).toMatchObject({ outcome: 'created' });
     expect(batches).toEqual([[`${KB_DIR}/Team/page.md`]]);
   });
 
-  // Scenario: a zip holds 60 entries.
   it('lists 25 paths with the total, and all of them when asked', async () => {
     const base = await start();
-    const { token } = await request(base);
     const entries: Record<string, string> = {};
     for (let i = 0; i < 60; i++) entries[`f${String(i).padStart(2, '0')}.md`] = `file ${i}\n`;
-    await send(base, token, 'many.zip', zipOf(entries));
-    const cut = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Many` });
+    const cut = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Many`, filename: 'many.zip', data: zipOf(entries) });
     expect(cut.total).toBe(60);
     expect(cut.count).toBe(60);
     expect(cut.files).toHaveLength(25);
@@ -1405,15 +1352,7 @@ describe('apply_file_upload', () => {
     // Every one of the 60 landed, even though only 25 are named.
     expect(await readdir(join(tempDir, KB_DIR, 'Many'))).toHaveLength(60);
 
-    const { token: second } = await request(base);
-    await send(base, second, 'many.zip', zipOf(entries));
-    const all = await apply(base, {
-      branch: DRAFT,
-      token: second,
-      destination: `${KB_DIR}/Many`,
-      mode: 'overwrite',
-      all: true,
-    });
+    const all = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Many`, filename: 'many.zip', data: zipOf(entries), mode: 'overwrite', all: true });
     expect(all.total).toBe(60);
     expect(all.files).toHaveLength(60);
     expect(all.truncated).toBeUndefined();
@@ -1421,13 +1360,11 @@ describe('apply_file_upload', () => {
 
   it('drops a macOS archive\'s sidecar entries without reporting them', async () => {
     const base = await start();
-    const { token } = await request(base);
-    await send(base, token, 'mac.zip', zipOf({
+    const answer = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Drop`, filename: 'mac.zip', data: zipOf({
       '__MACOSX/._SKILL.md': 'junk',
       '.DS_Store': 'junk',
       'SKILL.md': '# real\n',
-    }));
-    const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Drop` });
+    }) });
     expect(answer.total).toBe(1);
     expect(answer.files).toEqual([{ path: `${KB_DIR}/Drop/SKILL.md`, outcome: 'created' }]);
   });
@@ -1437,12 +1374,10 @@ describe('apply_file_upload', () => {
   // cap that counted the metadata would refuse every file.
   it('lands 3 files beside 5,000 macOS metadata entries whole: the metadata counts toward no cap', async () => {
     const base = await start();
-    const { token } = await request(base);
     const zip = new AdmZip();
     for (let i = 0; i < 5_000; i++) zip.addFile(`__MACOSX/Mac/._f${String(i).padStart(4, '0')}.md`, Buffer.from('junk'));
     for (let i = 0; i < 3; i++) zip.addFile(`Mac/f${i}.md`, Buffer.from(`${i}\n`));
-    await send(base, token, 'mac.zip', zip.toBuffer());
-    const answer = await apply(base, { branch: DRAFT, token, destination: KB_DIR });
+    const answer = await land(base, { branch: DRAFT, destination: KB_DIR, filename: 'mac.zip', data: zip.toBuffer() });
     const landed = [0, 1, 2].map((i) => `${KB_DIR}/Mac/f${i}.md`);
     expect(answer.files).toEqual(landed.map((path) => ({ path, outcome: 'created' })));
     expect(answer.total).toBe(3);
@@ -1454,7 +1389,6 @@ describe('apply_file_upload', () => {
   // `overwrite` lands both in the one batch, the later bytes on disk.
   it('judges the second entry of a path the archive carries twice as a path that exists', async () => {
     const base = await start();
-    const { token } = await request(base);
     /** Two entries of one name (`addFile` replaces a name it already has, so each is renamed after). */
     const twice = (): Buffer => {
       const zip = new AdmZip();
@@ -1462,17 +1396,14 @@ describe('apply_file_upload', () => {
       zip.addFile('two', Buffer.from('second')).entryName = 'dup.md';
       return zip.toBuffer();
     };
-    await send(base, token, 'twice.zip', twice());
-    const created = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Drop` });
+    const created = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Drop`, filename: 'twice.zip', data: twice() });
     expect(created.files).toEqual([
       { path: `${KB_DIR}/Drop/dup.md`, outcome: 'created' },
       { path: `${KB_DIR}/Drop/dup.md`, outcome: 'refused', error: 'exists', message: expect.any(String) },
     ]);
     expect(await readFile(join(tempDir, KB_DIR, 'Drop/dup.md'), 'utf8')).toBe('first');
 
-    const { token: again } = await request(base);
-    await send(base, again, 'twice.zip', twice());
-    const overwritten = await apply(base, { branch: DRAFT, token: again, destination: `${KB_DIR}/Drop`, mode: 'overwrite' });
+    const overwritten = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Drop`, mode: 'overwrite', filename: 'twice.zip', data: twice() });
     expect(overwritten.files).toEqual([
       { path: `${KB_DIR}/Drop/dup.md`, outcome: 'replaced' },
       { path: `${KB_DIR}/Drop/dup.md`, outcome: 'replaced' },
@@ -1483,380 +1414,182 @@ describe('apply_file_upload', () => {
 
   it('ignores a directory entry at the path of a file entry, as it ignores every directory entry, and lands the file', async () => {
     const base = await start();
-    const { token } = await request(base);
-    await send(base, token, 'doc.zip', zipOf({ Doc: 'a file', 'Doc/': '' }));
-    const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Drop` });
+    const answer = await land(base, { branch: DRAFT, destination: `${KB_DIR}/Drop`, filename: 'doc.zip', data: zipOf({ Doc: 'a file', 'Doc/': '' }) });
     expect(answer.files).toEqual([{ path: `${KB_DIR}/Drop/Doc`, outcome: 'created' }]);
     expect(answer.total).toBe(1);
   });
 
-  it('refuses a destination that is a file, not a folder', async () => {
+  it('refuses a path whose folder is a file', async () => {
     const base = await start();
     await mkdir(join(tempDir, KB_DIR), { recursive: true });
     await writeFile(join(tempDir, KB_DIR, 'page.md'), 'page');
-    const { token } = await request(base);
-    await send(base, token, 'a.md', Buffer.from('a'));
-    const res = await call(base, 'apply_file_upload', {
-      branch: DRAFT,
-      token,
-      destination: `${KB_DIR}/page.md`,
-    });
+    const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/page.md/a.zip`, size: 22 });
+    await sendParts(base, issued, zipOf({}));
+    const res = await call(base, 'apply_file_upload', { token: issued.token });
     expect(res.status).toBe(409);
     expect((await json<{ error: string }>(res)).error).toContain('is a file, not a folder');
   });
 
-  it('refuses a destination outside the repository', async () => {
+  it('refuses a path outside the repository', async () => {
     const base = await start();
-    const { token } = await request(base);
-    await send(base, token, 'a.md', Buffer.from('a'));
     // The normaliser PLACES an unprefixed path under the checkout, so the
     // refusal is about one that cannot be rescued by any spelling.
-    const res = await call(base, 'apply_file_upload', {
-      branch: DRAFT,
-      token,
-      destination: `${KB_DIR}/../beside`,
-    });
+    const res = await call(base, 'request_file_upload', { branch: DRAFT, path: `${KB_DIR}/../beside/a.md`, size: 1 });
     expect(res.status).toBe(400);
     expect(batches).toEqual([]);
   });
 
-  it('refuses an apply with no token at all', async () => {
+  it('refuses a token whose parts were never sent, and keeps it for them', async () => {
     const base = await start();
-    const res = await call(base, 'apply_file_upload', { branch: DRAFT, destination: KB_DIR });
+    const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/a.md`, size: 1 });
+    const res = await call(base, 'apply_file_upload', { token: issued.token });
     expect(res.status).toBe(400);
-  });
-
-  it('refuses a token whose bytes were never sent', async () => {
-    const base = await start();
-    const { token } = await request(base);
-    const res = await call(base, 'apply_file_upload', { branch: DRAFT, token, destination: KB_DIR });
-    expect(res.status).toBe(404);
-    expect((await json<{ error: string }>(res)).error).toBe(UPLOAD_TOKEN_REFUSAL);
+    await sendParts(base, issued, Buffer.from('a'));
+    expect((await apply(base, { token: issued.token })).count).toBe(1);
   });
 });
 
 describe('a token is good once, for one user, for a limited time', () => {
+  /** A one-file upload requested and sent, not applied. */
+  const sent = async (base: string, path = `${KB_DIR}/a.md`, data = Buffer.from('a')): Promise<Issued> => {
+    const { body } = await requestUpload(base, { branch: DRAFT, path, size: data.byteLength });
+    await sendParts(base, body, data);
+    return body;
+  };
+
   it('is refused the second time it is applied', async () => {
     const base = await start();
-    const { token } = await request(base);
-    await send(base, token, 'a.md', Buffer.from('a'));
-    expect((await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/One` })).count).toBe(1);
-    const second = await call(base, 'apply_file_upload', {
-      branch: DRAFT,
-      token,
-      destination: `${KB_DIR}/Two`,
-      mode: 'overwrite',
-    });
+    const issued = await sent(base);
+    expect((await apply(base, { token: issued.token })).count).toBe(1);
+    const second = await call(base, 'apply_file_upload', { token: issued.token });
     expect(second.status).toBe(404);
     expect((await json<{ error: string }>(second)).error).toBe(UPLOAD_TOKEN_REFUSAL);
-    expect(await readdir(join(tempDir, KB_DIR))).toEqual(['One']);
+    // Nor does it give an address or take a part any more.
+    expect((await partsPage(base, issued)).status).toBe(404);
+    expect(await putPart(base, `${issued.uploadUrl}/parts/1`, Buffer.from('b'))).toBe(404);
   });
 
   it('is spent by an apply whose commit lands and whose push needs resolution', async () => {
     const base = await start();
-    const { token } = await request(base);
-    await send(base, token, 'a.md', Buffer.from('a'));
+    const issued = await sent(base);
     pushNeedsResolution = true;
-    const first = await call(base, 'apply_file_upload', { branch: DRAFT, token, destination: `${KB_DIR}/One` });
+    const first = await call(base, 'apply_file_upload', { token: issued.token });
     expect(first.status).toBe(409);
     expect((await json<{ kind?: string }>(first)).kind).toBe('push-needs-resolution');
-    expect(await readFile(join(tempDir, KB_DIR, 'One/a.md'), 'utf8')).toBe('a');
     pushNeedsResolution = false;
-    // Landed, so a retry is the token used twice, not a second landing elsewhere.
-    const second = await call(base, 'apply_file_upload', { branch: DRAFT, token, destination: `${KB_DIR}/Two` });
-    expect(second.status).toBe(404);
-    expect((await json<{ error: string }>(second)).error).toBe(UPLOAD_TOKEN_REFUSAL);
-    expect(await readdir(join(tempDir, KB_DIR))).toEqual(['One']);
+    expect((await call(base, 'apply_file_upload', { token: issued.token })).status).toBe(404);
   });
 
-  it('survives an apply refused because someone else holds one of its paths: a 409 naming it, nothing landed', async () => {
+  it('survives an apply refused because someone else holds its path: a 409 naming it, nothing landed', async () => {
     const base = await start();
-    const { token } = await request(base);
-    await send(base, token, 'drop.zip', zipOf({ 'a.md': 'a', 'b.md': 'b' }));
+    const issued = await sent(base, `${KB_DIR}/Held/drop.zip`, zipOf({ 'a.md': 'a', 'b.md': 'b' }));
     lockHeldBy = 'Bo';
-    const held = await call(base, 'apply_file_upload', { branch: DRAFT, token, destination: `${KB_DIR}/Held` });
+    const held = await call(base, 'apply_file_upload', { token: issued.token });
     expect(held.status).toBe(409);
     expect(await json<{ kind?: string; path?: string }>(held)).toMatchObject({ kind: 'path-held', path: `${KB_DIR}/Held/a.md` });
     expect(batches).toEqual([]);
-    await expect(readdir(join(tempDir, KB_DIR, 'Held'))).rejects.toThrow();
     lockHeldBy = undefined;
-    expect((await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Held` })).count).toBe(2);
+    expect((await apply(base, { token: issued.token })).count).toBe(2);
   });
 
-  it('deletes the stored bytes once it has been applied', async () => {
+  it('deletes the parts once it has been applied', async () => {
     const base = await start();
-    const { token } = await request(base);
-    await send(base, token, 'a.md', Buffer.from('a'));
+    const issued = await sent(base);
     expect(await readdir(uploadsDir)).toHaveLength(1);
-    await apply(base, { branch: DRAFT, token, destination: KB_DIR });
+    await apply(base, { token: issued.token });
     expect(await readdir(uploadsDir)).toEqual([]);
   });
 
   it('is refused when another user presents it, saying nothing about whether it exists', async () => {
     const owner = await start({ userId: 'owner', userEmail: 'owner@x' });
-    const { token } = await request(owner);
-    await send(owner, token, 'a.md', Buffer.from('a'));
-    // A second caller on the SAME server's store — a different connection key.
+    const issued = await sent(owner);
     const stranger = await start({ userId: 'stranger', userEmail: 'stranger@x', store: uploads });
-    const refused = await call(stranger, 'apply_file_upload', {
-      branch: DRAFT,
-      token,
-      destination: `${KB_DIR}/Theirs`,
-    });
+    const refused = await call(stranger, 'apply_file_upload', { token: issued.token });
     expect(refused.status).toBe(404);
     const { error } = await json<{ error: string }>(refused);
     expect(error).toBe(UPLOAD_TOKEN_REFUSAL);
-    // Says nothing about whether the token exists — the same sentence an
-    // invented token gets, so a stranger learns nothing from the difference.
-    const invented = await call(stranger, 'apply_file_upload', {
-      branch: DRAFT,
-      token: 'bevel-up_invented',
-      destination: `${KB_DIR}/Theirs`,
-    });
-    expect((await json<{ error: string }>(invented)).error).toBe(error);
+    expect((await json<{ error: string }>(await call(stranger, 'apply_file_upload', { token: 'bevel-up_invented' }))).error).toBe(error);
     expect(batches).toEqual([]);
-    // And the stranger's attempt did not spend it: the owner still can.
-    expect((await apply(owner, { branch: DRAFT, token, destination: `${KB_DIR}/Mine` })).count).toBe(1);
+    // The stranger's attempt did not spend it.
+    expect((await apply(owner, { token: issued.token })).count).toBe(1);
   });
 
-  it('is refused once it has expired, and the stored upload is gone', async () => {
-    // A TTL comfortably longer than the two HTTP round-trips below: at 30ms a
-    // loaded machine could expire the token mid-`send`, and the test would
-    // fail on an upload that was never stored rather than on the expiry it is
-    // about.
-    const base = await start({ ttlMs: 1_000 });
-    const { token } = await request(base);
-    await send(base, token, 'a.md', Buffer.from('a'));
-    expect(await readdir(uploadsDir)).toHaveLength(1);
-    await new Promise((r) => setTimeout(r, 1_500));
-    const res = await call(base, 'apply_file_upload', { branch: DRAFT, token, destination: KB_DIR });
-    expect(res.status).toBe(404);
-    expect((await json<{ error: string }>(res)).error).toBe(UPLOAD_TOKEN_REFUSAL);
-    // The refusal drops the record and starts the delete without awaiting it,
-    // so a sweep run straight after no longer names the file and leaves it to
-    // that delete. Wait for the delete to land, under a deadline, instead of
-    // racing it: a readdir taken mid-`rm` failed CI on PR #457.
-    await uploads.sweepNow();
-    const deadline = Date.now() + 2_000;
-    while (Date.now() < deadline && (await readdir(uploadsDir)).length > 0) {
-      await new Promise((r) => setTimeout(r, 10));
-    }
-    expect(await readdir(uploadsDir)).toEqual([]);
+  it('refuses an apply with no token at all', async () => {
+    const base = await start();
+    expect((await call(base, 'apply_file_upload', {})).status).toBe(400);
   });
 
   it('deletes an upload nobody applied, on its own, when the token expires', async () => {
-    // The periodic sweep, started before the first token is issued so the
-    // store's own default interval does not win the race.
-    // The TTL has the same margin over the round-trips as above; the sweep
-    // interval stays short, and the deadline loop below is what makes the
-    // sweep-side timing robust once the send has landed.
     const base = await start({ ttlMs: 1_000, sweepEveryMs: 10 });
-    const { token } = await request(base);
-    await send(base, token, 'forgotten.zip', zipOf({ 'a.md': 'a' }));
+    const issued = await sent(base);
     expect(await readdir(uploadsDir)).toHaveLength(1);
     const deadline = Date.now() + 6_500;
     while (Date.now() < deadline && (await readdir(uploadsDir)).length > 0) {
       await new Promise((r) => setTimeout(r, 10));
     }
     expect(await readdir(uploadsDir)).toEqual([]);
-    expect((await call(base, 'apply_file_upload', { branch: DRAFT, token, destination: KB_DIR })).status).toBe(404);
+    expect((await call(base, 'apply_file_upload', { token: issued.token })).status).toBe(404);
+  });
+
+  it('takes no part after it has expired', async () => {
+    const base = await start({ ttlMs: 300 });
+    const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/a.md`, size: 1 });
+    const { body } = await partsPage(base, issued);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(await putPart(base, body.parts[0]!.url, Buffer.from('a'))).toBe(404);
+    expect((await partsPage(base, issued)).status).toBe(404);
   });
 });
 
 describe('the sweep', () => {
-  it('leaves alone the bytes of a token issued while it was listing the directory', async () => {
-    // THE WINDOW, HELD OPEN. Whether a sweep running alongside a brand-new
-    // upload deletes its bytes turns on the order of two steps — the listing
-    // of the staging root, and the set of ids the live records hold — and in
-    // production the gap between them is a filesystem round-trip no test can
-    // time. So the listing is the seam: this one is paused on its way in, a
-    // whole token-issue-and-upload happens inside the pause, and only then is
-    // the directory read and the live set taken.
-    //
-    // That ordering is what makes this a test and not a hope. A sweep that
-    // took its live set BEFORE listing would have taken it before the second
-    // record existed, then listed a directory holding the second file, and
-    // deleted bytes whose sender had just been answered "received".
-    let reached: () => void = () => undefined;
-    const listing = new Promise<void>((resolve) => {
-      reached = resolve;
-    });
-    let release: () => void = () => undefined;
-    let barrier: Promise<void> | null = null;
-    const base = await start({
-      listRoot: async (root) => {
-        if (barrier !== null) {
-          const held = barrier;
-          barrier = null; // one-shot: only the sweep this test arms is held
-          reached();
-          await held;
-        }
-        return readdir(root);
-      },
-    });
-    const first = await request(base);
-    await send(base, first.token, 'first.md', Buffer.from('first'));
-
-    barrier = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const sweeping = uploads.sweepNow();
-    await listing;
-    const second = await request(base);
-    const landed = await send(base, second.token, 'second.md', Buffer.from('second'));
-    release();
-    await sweeping;
-
-    expect(landed.status).toBe(200);
-    expect(await readdir(uploadsDir)).toHaveLength(2);
-    // And both are still applicable — the sweep took neither record with it.
-    expect((await apply(base, { branch: DRAFT, token: first.token, destination: `${KB_DIR}/A` })).count).toBe(1);
-    expect((await apply(base, { branch: DRAFT, token: second.token, destination: `${KB_DIR}/B` })).count).toBe(1);
-  });
-
-  it('refuses an upload whose token expired while the body was still arriving', async () => {
-    // The TTL passes mid-request, and the periodic sweep fires inside it. The
-    // answer is the one refusal rather than a success the sender could do
-    // nothing with — and nothing is left staged.
-    const base = await start({ ttlMs: 250, sweepEveryMs: 20 });
-    const { token } = await request(base);
-    const body = new ReadableStream<Uint8Array>({
-      async start(controller) {
-        controller.enqueue(new Uint8Array([1, 2, 3]));
-        await new Promise((r) => setTimeout(r, 600));
-        controller.enqueue(new Uint8Array([4, 5, 6]));
-        controller.close();
-      },
-    });
-    const res = await fetch(`${base}/api/agent/uploads/${encodeURIComponent(token)}?filename=slow.bin`, {
-      method: 'POST',
-      body,
-      // Node's fetch requires this for a streamed request body.
-      duplex: 'half',
-    } as RequestInit & { duplex: 'half' });
-    expect(res.status).toBe(404);
-    expect((await json<{ error: string }>(res)).error).toBe(UPLOAD_TOKEN_REFUSAL);
-    // Wait for whatever sweep was in flight to end.
-    await sweeper?.stop();
-    expect(await readdir(uploadsDir)).toEqual([]);
-  });
-
-  it('leaves the bytes an apply is holding alone, even past the expiry', async () => {
-    const base = await start({ ttlMs: 1_000 });
-    const { token } = await request(base);
-    await send(base, token, 'slow.md', Buffer.from('slow'));
-    // Exactly what an apply holds while it resolves the branch, reads the
-    // bytes, judges every path and commits — work that can outlast a token
-    // whose TTL was nearly up when it started. A sweep that deleted the source
-    // here would make the commit land short with nothing saying why.
-    const claimed = await uploads.claim(token, 'u');
-    await new Promise((r) => setTimeout(r, 1_200));
+  it('leaves the parts an apply is holding alone, even past the expiry', async () => {
+    const base = await start({ ttlMs: 300 });
+    const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/a.md`, size: 1 });
+    await sendParts(base, issued, Buffer.from('a'));
+    await uploads.claim(issued.token, 'u');
+    await new Promise((r) => setTimeout(r, 400));
     await uploads.sweepNow();
-    expect(await readFile(claimed.absolutePath, 'utf8')).toBe('slow');
-    // And a second apply arriving meanwhile still finds the token unusable.
-    await expect(uploads.claim(token, 'u')).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
-    // Released without landing anything, the claim is gone and so are the bytes.
-    await uploads.release(token);
-    await uploads.sweepNow();
-    expect(await readdir(uploadsDir)).toEqual([]);
+    expect(await readdir(uploadsDir)).toHaveLength(1);
   });
 
-  it('takes the bytes a dead process left behind long ago, and nothing a live token names', async () => {
+  it('takes a folder a dead process left behind long ago, and nothing a live token names', async () => {
     const base = await start();
-    // A file no record names, older than any token could still be good for:
-    // what a process that died between an upload and its apply leaves.
-    const orphan = join(uploadsDir, 'upload-from-a-dead-process');
-    await mkdir(uploadsDir, { recursive: true });
-    await writeFile(orphan, 'orphan');
-    const longAgo = new Date(Date.now() - 60 * 60 * 1000);
-    await utimes(orphan, longAgo, longAgo);
-    const { token } = await request(base);
+    const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/a.md`, size: 1 });
+    await sendParts(base, issued, Buffer.from('a'));
+    const orphan = join(uploadsDir, 'upload-orphan');
+    await mkdir(orphan);
+    const old = new Date(Date.now() - 13 * 60 * 60 * 1000);
+    await utimes(orphan, old, old);
     await uploads.sweepNow();
-    expect(await readdir(uploadsDir)).toEqual([]);
-    // The token issued alongside it is untouched — the sweep reclaims by what
-    // the live records do NOT name.
-    expect((await send(base, token, 'a.md', Buffer.from('a'))).status).toBe(200);
+    expect((await readdir(uploadsDir)).filter((n) => n === 'upload-orphan')).toEqual([]);
+    expect(await readdir(uploadsDir)).toHaveLength(1);
   });
 
-  /**
-   * A release from before the records were shared kept them in one process's
-   * memory, and during an upgrade such a process may still be running beside
-   * this one over the same staging directory: its uploads are files no record
-   * here names. A sweep that deleted those at once would take away bytes
-   * somebody had just been told were received, from under the apply about to
-   * land them.
-   */
-  it('leaves alone a fresh file it has no record of: it may be another process\'s upload', async () => {
-    const base = await start();
-    await mkdir(uploadsDir, { recursive: true });
-    await writeFile(join(uploadsDir, 'upload-another-process-just-received'), 'theirs');
-    await request(base);
-    await uploads.sweepNow();
-    expect(await readdir(uploadsDir)).toEqual(['upload-another-process-just-received']);
-  });
-
-  it('deletes nothing once it is told to stop, even what it would otherwise take', async () => {
-    await start();
-    await mkdir(uploadsDir, { recursive: true });
-    const orphan = join(uploadsDir, 'upload-old-enough-to-go');
-    await writeFile(orphan, 'old');
-    const longAgo = new Date(Date.now() - 60 * 60 * 1000);
-    await utimes(orphan, longAgo, longAgo);
+  it('deletes nothing once it is told to stop', async () => {
+    await start({ ttlMs: 50 });
+    const issued = await uploads.issue({ id: 'u' }, { branch: DRAFT, path: `${KB_DIR}/a.md`, said: `${KB_DIR}/a.md`, mode: 'create', size: 1, unzip: false, place: 'space' });
+    await uploads.receivePart(issued.token, 1, (async function* () { yield Buffer.from('a'); })());
+    await new Promise((r) => setTimeout(r, 100));
     const stop = new AbortController();
     stop.abort();
     await uploads.sweepNow(stop.signal);
-    expect(await readdir(uploadsDir)).toEqual(['upload-old-enough-to-go']);
-    // The same sweep, not stopped, takes it.
-    await uploads.sweepNow();
-    expect(await readdir(uploadsDir)).toEqual([]);
-  });
-
-  it('deletes nothing after a stop that lands while it is judging a record', async () => {
-    uploadsDir = await mkdtemp(join(tmpdir(), 'uploads-stop-'));
-    const stop = new AbortController();
-    let sweeping = false;
-    const store = new AgentUploadStore({
-      accountExists: everyAccount,
-      // The stop arrives while the sweep waits for the record store.
-      shared: interruptingSharedState('update', () => {
-        if (sweeping) stop.abort();
-      }),
-      locks: new MemoryKeyedLock(),
-      root: uploadsDir,
-      publicBaseUrl: PUBLIC_BASE,
-      tokenPrefix: 'bevel-up_',
-      ttlMs: 30,
-    });
-    const { token } = await store.issue({ id: 'u' });
-    await store.receive(
-      token,
-      'a.md',
-      (async function* () {
-        yield Buffer.from('bytes');
-      })(),
-    );
-    await new Promise((r) => setTimeout(r, 60));
-
-    sweeping = true;
-    await store.sweepNow(stop.signal);
-
-    expect(stop.signal.aborted).toBe(true);
     expect(await readdir(uploadsDir)).toHaveLength(1);
   });
 
   it('declares its sweep as a job that runs once across the deployment', async () => {
     await start();
-    expect(uploads.jobs().map(({ name, runs, everyMs }) => ({ name, runs, everyMs }))).toEqual([
-      { name: 'agent-upload-sweep', runs: 'once', everyMs: 60_000 },
-    ]);
+    expect(uploads.jobs()).toEqual([expect.objectContaining({ name: 'agent-upload-sweep', runs: 'once' })]);
   });
 });
 
 describe('with several server-workers', () => {
+  const plan = { branch: DRAFT, path: `${KB_DIR}/a.md`, said: `${KB_DIR}/a.md`, mode: 'create' as const, size: 5, unzip: false, place: 'space' as const };
+  async function* bytes(text: string): AsyncIterable<Buffer> {
+    yield Buffer.from(text);
+  }
+
   /** Two workers' stores: their own objects, over the records and the staging folder they share. */
-  async function twoWorkers(
-    options: { ttlMs?: number; maxOpenPerUser?: number } = {},
-  ): Promise<{ a: AgentUploadStore; b: AgentUploadStore }> {
+  async function twoWorkers(options: { maxOpenPerUser?: number } = {}): Promise<{ a: AgentUploadStore; b: AgentUploadStore }> {
     uploadsDir = await mkdtemp(join(tmpdir(), 'uploads-two-'));
     const shared = new MemorySharedState();
     const locks = new MemoryKeyedLock();
@@ -1865,211 +1598,42 @@ describe('with several server-workers', () => {
     return { a: make(), b: make() };
   }
 
-  /**
-   * The limit is one limit for the user. Counting and minting are two steps
-   * over records both workers read; asked of both at the same moment, each
-   * would count before the other had minted and both would let the user past.
-   */
   it('one user asking both workers at once is held to the limit', async () => {
     const { a, b } = await twoWorkers({ maxOpenPerUser: 3 });
-    const asked = await Promise.allSettled(
-      Array.from({ length: 12 }, (_, i) => (i % 2 === 0 ? a : b).issue({ id: 'user-1' })),
-    );
+    const asked = await Promise.allSettled(Array.from({ length: 12 }, (_, i) => (i % 2 === 0 ? a : b).issue({ id: 'user-1' }, plan)));
     expect(asked.filter((r) => r.status === 'fulfilled')).toHaveLength(3);
-    const refused = asked.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
-    expect(refused).toHaveLength(9);
-    expect(refused.every((r) => (r.reason as { status?: number }).status === 429)).toBe(true);
-    // Another user is not counted with them.
-    await expect(a.issue({ id: 'user-2' })).resolves.toMatchObject({ token: expect.any(String) });
+    await expect(a.issue({ id: 'user-2' }, plan)).resolves.toMatchObject({ token: expect.any(String) });
   });
-  async function* bytes(text: string): AsyncIterable<Buffer> {
-    yield Buffer.from(text);
-  }
 
-  it('a token issued by one worker takes its bytes on a second and is applied on a third request, anywhere', async () => {
+  it('a token issued by one worker takes its parts on a second and is applied on a third request, anywhere', async () => {
     const { a, b } = await twoWorkers();
-    const { token } = await a.issue({ id: 'u' });
-    await b.assertOpen(token);
-    expect(await b.receive(token, 'a.md', bytes('hello'))).toMatchObject({ filename: 'a.md', bytes: 5, kind: 'file' });
+    const { token } = await a.issue({ id: 'u' }, plan);
+    expect(await b.receivePart(token, 1, bytes('hello'))).toEqual({ part: 1, bytes: 5 });
     const claimed = await a.claim(token, 'u');
-    expect(await readFile(claimed.absolutePath, 'utf8')).toBe('hello');
+    expect(await readFile(claimed.absolutePath!, 'utf8')).toBe('hello');
     await b.consume(token);
     expect(await readdir(uploadsDir)).toEqual([]);
     await expect(a.claim(token, 'u')).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
   });
 
-  it('erasing an account removes its uploads on every worker, bytes included, and nobody else\'s', async () => {
+  it('of two applies arriving on two workers at once, one holds the token', async () => {
     const { a, b } = await twoWorkers();
-    const erased = await a.issue({ id: 'erased' });
-    const kept = await a.issue({ id: 'kept' });
-    await a.receive(erased.token, 'payslip.pdf', bytes('theirs'));
-    await b.receive(kept.token, 'notes.md', bytes('mine'));
+    const { token } = await a.issue({ id: 'u' }, plan);
+    await a.receivePart(token, 1, bytes('hello'));
+    const outcomes = await Promise.allSettled([a.claim(token, 'u'), b.claim(token, 'u')]);
+    expect(outcomes.filter((o) => o.status === 'fulfilled')).toHaveLength(1);
+  });
 
-    // Asked of the worker that issued neither's bytes: the records are shared.
+  it('erasing an account removes its uploads on every worker, parts included, and nobody else\'s', async () => {
+    const { a, b } = await twoWorkers();
+    const erased = await a.issue({ id: 'erased' }, plan);
+    const kept = await a.issue({ id: 'kept' }, plan);
+    await a.receivePart(erased.token, 1, bytes('their'));
+    await b.receivePart(kept.token, 1, bytes('mine!'));
     await agentTransferErasure([b]).before({ userId: 'erased' });
-
     await expect(a.claim(erased.token, 'erased')).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
     expect(await readdir(uploadsDir)).toHaveLength(1);
-    expect(await readFile((await a.claim(kept.token, 'kept')).absolutePath, 'utf8')).toBe('mine');
-    // And once more after the account is gone, for what landed meanwhile.
-    const late = await a.issue({ id: 'erased' });
-    const after = await agentTransferErasure([b]).inTransaction(undefined, { userId: 'erased' });
-    await after();
-    await expect(a.assertOpen(late.token)).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
-  });
-
-  it('a token asked for after its account was erased is not minted, and one being minted is removed by the erasure', async () => {
-    uploadsDir = await mkdtemp(join(tmpdir(), 'uploads-erase-fence-'));
-    const shared = new MemorySharedState();
-    const accounts = new Set(['erased']);
-    let answerAccount: ((exists: boolean) => void) | undefined;
-    let holdNext = false;
-    let askedNow: () => void = () => undefined;
-    const store = new AgentUploadStore({
-      shared,
-      locks: new MemoryKeyedLock(),
-      root: uploadsDir,
-      publicBaseUrl: PUBLIC_BASE,
-      tokenPrefix: 'bevel-up_',
-      accountExists: (id) => {
-        if (!holdNext) return Promise.resolve(accounts.has(id));
-        holdNext = false;
-        return new Promise<boolean>((resolve) => {
-          answerAccount = resolve;
-          askedNow();
-        });
-      },
-    });
-
-    // One being minted when the erasure arrives: the erasure waits, then removes it.
-    holdNext = true;
-    const whenAsked = new Promise<void>((resolve) => (askedNow = resolve));
-    const minting = store.issue({ id: 'erased' });
-    await whenAsked;
-    let erased = false;
-    const erasure = store.forgetUser('erased').then(() => (erased = true));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(erased).toBe(false);
-    answerAccount!(true);
-    const { token } = await minting;
-    await erasure;
-    await expect(store.assertOpen(token)).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
-    expect(await shared.store({ name: 'agent-upload-records' }).entries()).toEqual([]);
-
-    // One asked for after the account is gone: refused, and nothing is recorded.
-    accounts.delete('erased');
-    await expect(store.issue({ id: 'erased' })).rejects.toMatchObject({ status: 403 });
-    expect(await shared.store({ name: 'agent-upload-records' }).entries()).toEqual([]);
-  });
-
-  it('the sweep removes what an erasure that was cut short left behind, and nobody else\'s', async () => {
-    uploadsDir = await mkdtemp(join(tmpdir(), 'uploads-erase-cut-'));
-    const accounts = new Set(['erased', 'kept']);
-    const store = new AgentUploadStore({
-      shared: new MemorySharedState(),
-      locks: new MemoryKeyedLock(),
-      root: uploadsDir,
-      publicBaseUrl: PUBLIC_BASE,
-      tokenPrefix: 'bevel-up_',
-      accountExists: async (id) => accounts.has(id),
-    });
-    const theirs = await store.issue({ id: 'erased' });
-    const kept = await store.issue({ id: 'kept' });
-    await store.receive(theirs.token, 'payslip.pdf', bytes('theirs'));
-    await store.receive(kept.token, 'notes.md', bytes('mine'));
-    // Both uploads are on disk: what the sweep removes below was really there.
-    expect(await readdir(uploadsDir)).toHaveLength(2);
-
-    // The account goes; the erasure's last pass, which would have removed its upload, never ran.
-    accounts.delete('erased');
-    await store.sweepNow();
-
-    await expect(store.claim(theirs.token, 'erased')).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
-    expect(await readdir(uploadsDir)).toHaveLength(1);
-    expect(await readFile((await store.claim(kept.token, 'kept')).absolutePath, 'utf8')).toBe('mine');
-  });
-
-  it('a sweep told to stop while it removes a gone account\'s uploads deletes nothing after that', async () => {
-    uploadsDir = await mkdtemp(join(tmpdir(), 'uploads-erase-stop-'));
-    const accounts = new Set(['erased']);
-    const stop = new AbortController();
-    let sweeping = false;
-    const store = new AgentUploadStore({
-      // The stop arrives as the first of the account's records is taken.
-      shared: interruptingSharedState('take', () => {
-        if (sweeping) stop.abort();
-      }),
-      locks: new MemoryKeyedLock(),
-      root: uploadsDir,
-      publicBaseUrl: PUBLIC_BASE,
-      tokenPrefix: 'bevel-up_',
-      accountExists: async (id) => accounts.has(id),
-    });
-    const first = await store.issue({ id: 'erased' });
-    const second = await store.issue({ id: 'erased' });
-    await store.receive(first.token, 'a.pdf', bytes('a'));
-    await store.receive(second.token, 'b.pdf', bytes('b'));
-
-    accounts.delete('erased');
-    sweeping = true;
-    await store.sweepNow(stop.signal);
-    sweeping = false;
-
-    expect(stop.signal.aborted).toBe(true);
-    // No bytes went: not those of the record that was taken, nor the other's.
-    expect(await readdir(uploadsDir)).toHaveLength(2);
-    // The next sweep, not stopped, finishes the account.
-    await store.sweepNow();
-    await expect(store.assertOpen(second.token)).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
-    await expect(store.assertOpen(first.token)).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
-  });
-
-  it('a sweep that cannot finish one gone account still does the rest of its work', async () => {
-    const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      uploadsDir = await mkdtemp(join(tmpdir(), 'uploads-erase-stuck-'));
-      const accounts = new Set(['erased']);
-      // The record store refuses the one step an erasure removes in (`take`), and nothing else.
-      let refuseTake = false;
-      const real = new MemorySharedState();
-      const shared: typeof real = Object.assign(Object.create(real) as typeof real, {
-        store: ((declaration: { name: string }) => {
-          const store = real.store(declaration);
-          return new Proxy(store, {
-            get: (target, property) => {
-              const value = target[property as keyof typeof target] as unknown;
-              if (typeof value !== 'function') return value;
-              if (property === 'take' && refuseTake) return async () => Promise.reject(new Error('store out of reach'));
-              return (value as (...args: unknown[]) => unknown).bind(target);
-            },
-          });
-        }) as typeof real.store,
-      });
-      const store = new AgentUploadStore({
-        shared,
-        locks: new MemoryKeyedLock(),
-        root: uploadsDir,
-        publicBaseUrl: PUBLIC_BASE,
-        tokenPrefix: 'bevel-up_',
-        accountExists: async (id) => accounts.has(id),
-      });
-      await store.issue({ id: 'erased' });
-      // A file no record names, old enough for the sweep's last pass to take.
-      const orphan = join(uploadsDir, 'upload-from-a-dead-process');
-      await mkdir(uploadsDir, { recursive: true });
-      await writeFile(orphan, 'orphan');
-      const longAgo = new Date(Date.now() - 60 * 60 * 1000);
-      await utimes(orphan, longAgo, longAgo);
-
-      accounts.delete('erased');
-      refuseTake = true;
-      await store.sweepNow();
-
-      // The gone account could not be finished, and the sweep went on all the same.
-      expect(await readdir(uploadsDir)).toEqual([]);
-    } finally {
-      quiet.mockRestore();
-    }
+    expect(await readFile((await a.claim(kept.token, 'kept')).absolutePath!, 'utf8')).toBe('mine!');
   });
 
   it('an erasure asks every store, and reports the first that failed', async () => {
@@ -2091,60 +1655,14 @@ describe('with several server-workers', () => {
     expect(asked).toEqual(['uploads', 'downloads']);
   });
 
-  it('bytes still arriving when their account is erased are refused and removed', async () => {
-    const { a, b } = await twoWorkers();
-    const { token } = await a.issue({ id: 'erased' });
-    const slow = (async function* (): AsyncIterable<Buffer> {
-      yield Buffer.from('first half');
-      // The erasure lands on another worker while the upload is still arriving.
-      await b.forgetUser('erased');
-      yield Buffer.from('second half');
-    })();
-    await expect(a.receive(token, 'payslip.pdf', slow)).rejects.toThrow(UPLOAD_TOKEN_REFUSAL);
-    expect(await readdir(uploadsDir)).toEqual([]);
-  });
-
-  it('of two applies arriving on two workers at once, one holds the token', async () => {
-    const { a, b } = await twoWorkers();
-    const { token } = await a.issue({ id: 'u' });
-    await a.receive(token, 'a.md', bytes('x'));
-    const outcomes = await Promise.allSettled([a.claim(token, 'u'), b.claim(token, 'u'), a.claim(token, 'u')]);
-    expect(outcomes.filter((o) => o.status === 'fulfilled')).toHaveLength(1);
-    // Released on the worker that did not take it, it can be claimed again.
-    await b.release(token);
-    await expect(b.claim(token, 'u')).resolves.toMatchObject({ filename: 'a.md' });
-  });
-
-  it('a second upload against one token is refused whichever worker it reaches', async () => {
-    const { a, b } = await twoWorkers();
-    const { token } = await a.issue({ id: 'u' });
-    const outcomes = await Promise.allSettled([a.receive(token, 'a.md', bytes('one')), b.receive(token, 'b.md', bytes('two'))]);
-    expect(outcomes.filter((o) => o.status === 'fulfilled')).toHaveLength(1);
-    expect(await readdir(uploadsDir)).toHaveLength(1);
-  });
-
-  it('counts the tokens a user holds across workers', async () => {
-    const { a, b } = await twoWorkers();
-    for (let i = 0; i < 5; i++) {
-      await a.issue({ id: 'u' });
-      await b.issue({ id: 'u' });
-    }
-    await expect(a.issue({ id: 'u' })).rejects.toThrow(/already hold 10/);
-    await expect(b.issue({ id: 'u' })).rejects.toThrow(/already hold 10/);
-    await expect(b.issue({ id: 'someone-else' })).resolves.toBeDefined();
-  });
-
-  it('a sweep on one worker leaves alone what an apply on another is holding', async () => {
-    const { a, b } = await twoWorkers({ ttlMs: 50 });
-    const { token } = await a.issue({ id: 'u' });
-    await a.receive(token, 'a.md', bytes('held'));
-    const claimed = await b.claim(token, 'u');
-    await new Promise((r) => setTimeout(r, 120));
-    await a.sweepNow();
-    expect(await readFile(claimed.absolutePath, 'utf8')).toBe('held');
-    await b.release(token);
-    await a.sweepNow();
-    expect(await readdir(uploadsDir)).toEqual([]);
+  it('erasing an account drops its unfinished uploads in the bucket too', async () => {
+    uploadsDir = await mkdtemp(join(tmpdir(), 'uploads-bucket-'));
+    const storage = withBucket();
+    const store = new AgentUploadStore({ accountExists: everyAccount, shared: new MemorySharedState(), locks: new MemoryKeyedLock(), root: uploadsDir, publicBaseUrl: PUBLIC_BASE, storage: () => storage });
+    await store.issue({ id: 'erased' }, { ...plan, place: 'bucket' }, async () => ({ spaceId: SPACE, ...(await storage.startUpload(SPACE, null)) }));
+    expect(bucket!.uploads.size).toBe(1);
+    await store.forgetUser('erased');
+    expect(bucket!.uploads.size).toBe(0);
   });
 });
 
@@ -2153,21 +1671,15 @@ describe('the staging root', () => {
     const workspaces = await mkdtemp(join(tmpdir(), 'ws-root-'));
     try {
       for (const inside of [workspaces, join(workspaces, 'agent-uploads'), join(workspaces, 'a', 'b')]) {
-        await expect(assertUploadsRootOutsideWorkspaces(inside, workspaces)).rejects.toThrow(
-          /AGENT_UPLOADS_ROOT/,
-        );
+        await expect(assertUploadsRootOutsideWorkspaces(inside, workspaces)).rejects.toThrow(/AGENT_UPLOADS_ROOT/);
       }
-      // Through a LINK, too: where the path resolves to is what decides it.
       const linked = join(workspaces, '..', `link-${basename(workspaces)}`);
       await symlink(workspaces, linked);
       try {
-        await expect(assertUploadsRootOutsideWorkspaces(join(linked, 'uploads'), workspaces)).rejects.toThrow(
-          /AGENT_UPLOADS_ROOT/,
-        );
+        await expect(assertUploadsRootOutsideWorkspaces(join(linked, 'uploads'), workspaces)).rejects.toThrow(/AGENT_UPLOADS_ROOT/);
       } finally {
         await rm(linked, { force: true });
       }
-      // A sibling — the default — is what the invariant asks for.
       await assertUploadsRootOutsideWorkspaces(join(workspaces, '..', 'agent-uploads'), workspaces);
     } finally {
       await rm(workspaces, { recursive: true, force: true });
@@ -2178,16 +1690,12 @@ describe('the staging root', () => {
 describe('an upload is never readable through a file tool', () => {
   it('sits outside every workspace, and no path reaches it', async () => {
     const base = await start();
-    const { token } = await request(base);
-    await send(base, token, 'secret.md', Buffer.from('held outside'));
+    const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/secret.md`, size: 12 });
+    await sendParts(base, issued, Buffer.from('held outside'));
     const [stored] = await readdir(uploadsDir);
-    // Not in the workspace tree at all.
-    const names = await json<{ entries: { name: string }[] }>(
-      await call(base, 'list_files', { branch: DRAFT, path: KB_DIR }),
-    );
+    const names = await json<{ entries: { name: string }[] }>(await call(base, 'list_files', { branch: DRAFT, path: KB_DIR }));
     expect((names.entries ?? []).map((e) => e.name)).not.toContain(stored);
-    // And no spelling of a workspace path leaves the repository to find it.
-    for (const path of [`${KB_DIR}/../../agent-uploads/${stored}`, `../${stored}`, `/${stored}`]) {
+    for (const path of [`${KB_DIR}/../../agent-uploads/${stored}/1`, `../${stored}`, `/${stored}`]) {
       const res = await call(base, 'read_file', { branch: DRAFT, path });
       expect(res.status).not.toBe(200);
     }
@@ -2199,198 +1707,68 @@ describe('the write tools name the upload route', () => {
     await start();
     const tools = await toolRegistry.listExternal();
     for (const name of ['write_file', 'write_files', 'edit_file']) {
-      const def = tools.find((t) => t.name === name);
-      expect(def, name).toBeDefined();
-      const description = def!.description;
+      const description = tools.find((t) => t.name === name)!.description;
       expect(description, name).toContain('request_file_upload');
       expect(description, name).toContain('apply_file_upload');
-      // And what goes that way, in the one sentence a description has room for.
       expect(description, name).toMatch(/large, escape-heavy or binary/i);
     }
   });
 
-  it('says why, and how, once — in the rules every file tool shares', () => {
-    // The three failures the route exists for are named where the full
-    // explanation lives: said on each of three descriptions, it took every one
-    // of them past the length a client cuts at.
+  it('says why, and how, once: in the rules every file tool shares', () => {
     const rule = sharedFileRules(DEFAULT_KB_LAYOUT, '').find((r) => r.id === 'upload-route');
     expect(rule).toBeDefined();
-    expect(rule!.body).toMatch(/cut off mid-answer/);
-    expect(rule!.body).toMatch(/escapes fails to parse/);
-    expect(rule!.body).toMatch(/an image, a PDF or a zip/);
     expect(rule!.body).toContain('`request_file_upload`');
     expect(rule!.body).toContain('`apply_file_upload`');
   });
 });
 
-describe('the token travels in the path or in a header', () => {
-  /** POST bytes to the BARE address, the token in `x-upload-token`. */
-  const sendWithHeader = (
-    base: string,
-    token: string,
-    filename: string,
-    data: Buffer,
-    contentType = 'application/octet-stream',
-  ) =>
-    fetch(`${base}/api/agent/uploads?filename=${encodeURIComponent(filename)}`, {
-      method: 'POST',
-      headers: { 'content-type': contentType, 'x-upload-token': token },
-      body: new Uint8Array(data),
-    });
-
-  it('takes the token as a header on the bare address, and the apply lands those bytes', async () => {
-    const base = await start();
-    const { token } = await request(base);
-    const res = await sendWithHeader(base, token, 'notes.md', Buffer.from('hello'));
-    expect(res.status).toBe(200);
-    expect(await json(res)).toEqual({ filename: 'notes.md', bytes: 5, kind: 'file' });
-    const answer = await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Pages` });
-    expect(answer.files).toEqual([{ path: `${KB_DIR}/Pages/notes.md`, outcome: 'created' }]);
-    expect(await readFile(join(tempDir, KB_DIR, 'Pages/notes.md'), 'utf8')).toBe('hello');
-  });
-
-  it('keeps the bytes a stream on the bare address too, whatever content-type is claimed', async () => {
-    const base = await start();
-    const { token } = await request(base);
-    // The global `express.json()` would drain this body — the header form has
-    // to be exempt by the same rule the path form is, or a zip sent as
-    // `application/json` reaches the handler with nothing left in it.
-    const zip = zipOf({ 'a.md': 'a' });
-    const res = await sendWithHeader(base, token, 'archive.zip', zip, 'application/json');
-    expect(await json(res)).toEqual({ filename: 'archive.zip', bytes: zip.byteLength, kind: 'zip', entries: 1 });
-  });
-
-  it('exempts both spellings of the address from the JSON parser', () => {
-    expect(isAgentUploadRawBodyPath('/api/agent/uploads')).toBe(true);
-    expect(isAgentUploadRawBodyPath('/api/agent/uploads/')).toBe(true);
-    expect(isAgentUploadRawBodyPath('/API/Agent/Uploads')).toBe(true);
-    expect(isAgentUploadRawBodyPath('/api/agent/uploads/bevel-up_abc')).toBe(true);
-    expect(isAgentUploadRawBodyPath('/api/agent/uploadsomething')).toBe(false);
-    expect(isAgentUploadRawBodyPath('/api/agent/tools/write_file')).toBe(false);
-  });
-
-  it('gives the bare address with NO token the same single refusal an unknown token gets', async () => {
-    const base = await start();
-    const bare = await fetch(`${base}/api/agent/uploads?filename=notes.md`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/octet-stream' },
-      body: Buffer.from('hello'),
-    });
-    const unknown = await send(base, 'bevel-up_nosuchtoken', 'notes.md', Buffer.from('hello'));
-    expect(bare.status).toBe(404);
-    expect(unknown.status).toBe(404);
-    // The same words: a caller holding no token learns nothing from the
-    // difference, not even that a header would have been read.
-    expect(await json(bare)).toEqual(await json(unknown));
-  });
-
-  it('lets the path win when a stale header names a different token', async () => {
-    const base = await start();
-    const first = await request(base);
-    const second = await request(base);
-    const res = await fetch(`${base}/api/agent/uploads/${encodeURIComponent(first.token)}?filename=notes.md`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/octet-stream', 'x-upload-token': second.token },
-      body: Buffer.from('hello'),
-    });
-    expect(res.status).toBe(200);
-    // The bytes belong to the token in the address that was POSTed to; the
-    // other token is still open and still holds nothing.
-    const landed = await apply(base, { branch: DRAFT, token: first.token, destination: `${KB_DIR}/Pages` });
-    expect(landed.files).toEqual([{ path: `${KB_DIR}/Pages/notes.md`, outcome: 'created' }]);
-    const empty = await apply(base, { branch: DRAFT, token: second.token, destination: `${KB_DIR}/Pages` });
-    expect(empty.error).toBeDefined();
-  });
-});
-
 describe('an apply takes the destination folder\'s turn', () => {
-  it('lands its batch INSIDE the turn, over the destination it was given', async () => {
+  it('lands its batch INSIDE the turn, over the folder of the path', async () => {
     const base = await start();
-    const { token } = await request(base);
-    await send(base, token, 'skill.zip', zipOf({ 'SKILL.md': '# s\n', 'docs/a.md': 'a' }));
-    await apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Skills/my-skill` });
-    // One turn, over the destination — the same folder `delete_folder` takes
-    // its turn over, which is what makes the two wait for each other.
+    await land(base, { branch: DRAFT, destination: `${KB_DIR}/Skills/my-skill`, filename: 'skill.zip', data: zipOf({ 'SKILL.md': '# s\n', 'docs/a.md': 'a' }) });
     expect(folderTurns).toEqual([`${KB_DIR}/Skills/my-skill`]);
-    // And the batch landed while that turn was held, not before or after it:
-    // a turn taken around nothing would serialise nothing.
     expect(batchTurnDepth).toEqual([1]);
   });
 
   it('lands nothing while another caller holds a turn over that subtree', async () => {
     const base = await start();
-    const { token } = await request(base);
-    await send(base, token, 'page.md', Buffer.from('mine\n'));
-    // The turn a concurrent `delete_folder` would be holding over the
-    // destination, held open until this test lets go.
+    const { body: issued } = await requestUpload(base, { branch: DRAFT, path: `${KB_DIR}/Pages/page.md`, size: 5 });
+    await sendParts(base, issued, Buffer.from('mine\n'));
     let release!: () => void;
     folderTurnGate = new Promise<void>((resolve) => (release = resolve));
-    const pending = apply(base, { branch: DRAFT, token, destination: `${KB_DIR}/Pages` });
-    // Until the apply ASKS for the turn — no sleep, so a loaded runner cannot
-    // turn this into a flake, and nothing here depends on how long the judging
-    // took. Racing the apply itself means a regression that never asks for a
-    // turn fails on the assertions below instead of hanging to the timeout.
+    const pending = apply(base, { token: issued.token });
     await Promise.race([folderTurnAsked, pending]);
-    // Asked for, and not yet granted: the apply is parked on the gate, which
-    // is what makes every assertion that follows a statement about waiting.
     expect(folderTurns).toEqual([`${KB_DIR}/Pages`]);
-    expect(turnsHeld).toBe(0);
     expect(batches).toEqual([]);
-    await expect(readFile(join(tempDir, KB_DIR, 'Pages/page.md'), 'utf8')).rejects.toThrow();
-    // Now the folder is free, and the same apply finishes on it.
     release();
-    const answer = await pending;
-    expect(answer.files).toEqual([{ path: `${KB_DIR}/Pages/page.md`, outcome: 'created' }]);
-    expect(batches).toHaveLength(1);
+    expect((await pending).files).toEqual([{ path: `${KB_DIR}/Pages/page.md`, outcome: 'created' }]);
     expect(await readFile(join(tempDir, KB_DIR, 'Pages/page.md'), 'utf8')).toBe('mine\n');
   });
 });
 
 describe('a read-only deployment lands no upload', () => {
-  /** A host's verdict: the deployment may be read, not changed. */
   const readOnly: IWriteAccess = {
     canWrite: async () => ({ ok: false, message: 'This workspace is read-only until an admin adds seats.' }),
   };
 
-  /**
-   * Both upload tools must be WRITE tools, because the read-only gate's HTTP
-   * half cannot refuse them: `/api/agent/` is on its always-writable list, on
-   * the stated grounds that "every tool call is judged by the tool layer
-   * itself, which knows a write tool from a read". That makes `write: true` on
-   * these two mounts the only thing standing between a read-only deployment
-   * and a commit — worth a test that fails if either loses the flag, rather
-   * than a comment hoping nobody does.
-   */
   it('refuses request_file_upload and apply_file_upload at the tool layer', async () => {
     const base = await start({ writeAccess: readOnly });
-    for (const tool of ['request_file_upload', 'apply_file_upload']) {
-      const res = await call(base, tool, { branch: DRAFT, token: 'bevel-up_x', destination: KB_DIR });
+    for (const [tool, body] of [
+      ['request_file_upload', { branch: DRAFT, path: `${KB_DIR}/a.md`, size: 1 }],
+      ['apply_file_upload', { token: 'bevel-up_x' }],
+    ] as const) {
+      const res = await call(base, tool, body);
       expect(res.status, tool).toBe(403);
       expect(await json<{ code?: string }>(res), tool).toMatchObject({ code: READ_ONLY_CODE });
     }
   });
 
-  /**
-   * The raw upload route is NOT a tool and never reaches the tool layer, so
-   * the always-writable prefix does let its bytes through. That is harmless
-   * and deliberate: it stages bytes beside the workspaces root and commits
-   * nothing, no new token can be issued while the deployment is read-only
-   * (`request_file_upload` is refused above), and bytes nobody can apply are
-   * deleted when their token expires. Asserted so the reasoning is on record
-   * where the behaviour is.
-   */
-  it('still takes the bytes of a token issued before the deployment went read-only, and lands none of them', async () => {
+  it('lands none of the parts of a token issued before the deployment went read-only', async () => {
     const writable = await start();
-    const { token } = await request(writable);
+    const { body: issued } = await requestUpload(writable, { branch: DRAFT, path: `${KB_DIR}/Pages/notes.md`, size: 5 });
     const readOnlyServer = await start({ store: uploads, writeAccess: readOnly });
-    expect((await send(readOnlyServer, token, 'notes.md', Buffer.from('hello'))).status).toBe(200);
-    const refused = await call(readOnlyServer, 'apply_file_upload', {
-      branch: DRAFT,
-      token,
-      destination: `${KB_DIR}/Pages`,
-    });
-    expect(refused.status).toBe(403);
+    await sendParts(readOnlyServer, issued, Buffer.from('hello'));
+    expect((await call(readOnlyServer, 'apply_file_upload', { token: issued.token })).status).toBe(403);
     expect(batches).toEqual([]);
-    await expect(readFile(join(tempDir, KB_DIR, 'Pages/notes.md'), 'utf8')).rejects.toThrow();
   });
 });

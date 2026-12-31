@@ -227,6 +227,25 @@ describe('get_access and set_access', () => {
     expect(await t.world.access.canWrite(primaryBranch('main'), BOB_EMAIL, 'Sales')).toBe(false);
   });
 
+  it('a grant takes away the denial of the same verb on the same item, so what a folder above grants counts again', async () => {
+    t = await toolWorld();
+    const deal = `${KB}/Sales/Deal.md`;
+    const mayDownload = () => t!.world.access.canDownload(primaryBranch('main'), BOB_EMAIL, 'Sales/Deal.md');
+    await set(OLIVE, `${KB}/Sales`, 'grant', 'download', BOB);
+    await set(OLIVE, deal, 'deny', 'read', BOB);
+    expect(await mayDownload()).toBe(false);
+
+    const granted = await set(OLIVE, deal, 'grant', 'read', BOB);
+    expect(granted.status, JSON.stringify(granted.body)).toBe(200);
+    expect(granted.body).toMatchObject({ changed: true, denied: [] });
+    expect(await mayDownload()).toBe(true);
+
+    // A denial of another verb is its own, and stays.
+    await set(OLIVE, deal, 'deny', 'download', BOB);
+    expect((await set(OLIVE, deal, 'grant', 'read', BOB)).body.denied).toEqual([`deny ${BOB}`]);
+    expect(await mayDownload()).toBe(false);
+  });
+
   it('spells a person as an access.md does: by the name they were granted under, in the holders and the denials', async () => {
     t = await toolWorld();
     await set(OLIVE, `${KB}/Sales`, 'grant', 'write', BOB);

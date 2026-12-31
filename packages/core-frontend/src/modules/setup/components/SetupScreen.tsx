@@ -161,7 +161,7 @@ const FIELDS: Record<
   },
   objectStorageBucket: {
     label: 'Bucket',
-    help: 'The name of the bucket the files are kept in. With no bucket there is no object storage. Do not remove it while files are kept there: they can no longer be opened until it is set again.',
+    help: 'The name of the bucket the files are kept in. With no bucket there is no object storage. Saving sets the bucket’s rules for uploads from this app; the first upload from a browser works a few minutes after saving. Do not remove it while files are kept there: they can no longer be opened until it is set again.',
     placeholder: 'my-company-files',
   },
   objectStorageEndpoint: {
@@ -184,13 +184,13 @@ const FIELDS: Record<
   },
   objectStorageMaxFileMb: {
     label: 'Largest file (MB)',
-    help: 'The most one file kept in the object storage may be, in megabytes. It is also the most one upload may be. A file is held in memory while it is saved, so keep this well below the server’s memory.',
+    help: 'The most one file kept in the object storage may be, in megabytes, up to 20480 (20 GB). Its parts go to the object storage straight, not through the server. A .zip that is unpacked as it is uploaded is held in the server’s memory: it is unpacked up to this size and at most 2048 MB, and a larger one is kept as one file.',
     placeholder: '100',
   },
   objectStorageMinFileMb: {
     label: 'Smallest file kept there (MB)',
-    help: 'In a space kept in git, a file that is not text goes to the object storage from this size, in megabytes, and stays in git below it. A personal space keeps every such file there.',
-    placeholder: '1',
+    help: 'A text file goes to the object storage from this size, in megabytes, and stays in the space below it, where it is searched. Every file that is not text goes there, however small.',
+    placeholder: '10',
     advanced: true,
   },
   objectStoragePathStyle: {
