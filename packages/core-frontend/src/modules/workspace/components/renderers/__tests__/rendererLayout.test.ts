@@ -62,6 +62,7 @@ describe('isBinaryFile', () => {
     'docs/spec.odt',
     'decks/pitch.odp',
     'data/numbers.ods',
+    'Masters/box-front.psd',
     // .msg is binary CFB; .eml is the .svg case — its bytes are text, but the
     // viewer fetches raw bytes and parses the MIME, so the text buffer a
     // character count would describe is never shown.
@@ -103,6 +104,8 @@ describe('isViewOnlyFile', () => {
     'decks/pitch.odp',
     'data/numbers.ods',
     'docs/SPEC.ODT',
+    'Masters/box-front.psd',
+    'Masters/BOX.PSB',
     // A message snapshot has no editing surface either.
     'Inbox/offer.eml',
     'Inbox/thread.msg',

@@ -5,6 +5,7 @@ import { render, screen, waitFor, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route, useLocation, useNavigationType } from 'react-router-dom';
 import { useContext, useEffect, useState } from 'react';
+import type { NotShown } from '../../services/workspace.api';
 import { PAGE_HEADER_TESTID } from '../../../../shared/theme/header';
 import type {
   BranchInfo,
@@ -254,6 +255,7 @@ function ViewerHarness({
   onSaveFile,
   routeSearch,
   renderers,
+  notShown,
   spacesState,
   addressSpaces,
 }: {
@@ -299,6 +301,8 @@ function ViewerHarness({
   onSaveFile?: (relativePath: string, content: string) => void;
   /** The query the entry opens with, e.g. `?fullscreen=1`. */
   routeSearch?: string;
+  /** Why the open tab holds no text of its file. */
+  notShown?: NotShown;
   /** Renderers a deployment registers, as the enterprise overlay's `.html` one. */
   renderers?: FileRendererDef[];
   /** The spaces as the provider says them; with none given, no provider (the list not known). */
@@ -331,6 +335,7 @@ function ViewerHarness({
         savedContent: effectiveSaved,
         isDirty: false,
         pendingFileContent,
+        notShown,
       }
     : null;
   const workspace: WorkspaceContextValue = {
@@ -734,6 +739,19 @@ describe('FileViewer', () => {
   it('offers no Edit or Propose on an OpenDocument file — same view-only route, ODF-honest copy', async () => {
     render(<ViewerHarness initialContent="" filePath="knowledge-base/docs/spec.odt" />);
     expect(await screen.findByText(/No preview for OpenDocument files yet/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Propose changes' })).not.toBeInTheDocument();
+  });
+
+  it.each<[string, string, string, NotShown | undefined]>([
+    ['a file the object storage keeps, of a kind no viewer shows', 'clip.mp4', '', { reason: 'not-text', state: 'k@' }],
+    ['a Photoshop file kept in the space', 'master.psd', '8BPS bytes read as text', undefined],
+  ])('shows %s as its download: no text and no Edit', async (_what, name, content, notShown) => {
+    render(<ViewerHarness filePath={`knowledge-base/Knowledge/${name}`} initialContent={content} notShown={notShown} />);
+    expect(await screen.findByText(/can't be shown here/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download' })).toBeInTheDocument();
+    expect(screen.queryByText(/8BPS/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Propose changes' })).not.toBeInTheDocument();
   });

@@ -2781,25 +2781,26 @@ export class WorkspaceService implements IWorkspaceService {
     return at.view ? at.view.readHead(at.absolutePath, n) : headOnDisk(at.absolutePath, n);
   }
 
+  /** What every link `storedFileLinkAt` gives starts with; null when the deployment's object storage gives none. */
+  async storedFileLinkBase(): Promise<string | null> {
+    return (await this.storedFiles?.linkBase()) ?? null;
+  }
+
   /**
    * A link the object storage itself answers the file at `wsPath` at for
    * `seconds`, with the file's size and hash, when the object storage holds
    * the file and gives links: a download of it then takes none of its bytes
    * through this server. Null for any other file. `as` says what the link is
    * answered as, from the file's first bytes. A stored file that can no
-   * longer be had is said so, as a read of it says.
+   * longer be had is said so, as a read of it says. `state` is the same for as
+   * long as the path names the same bytes in the storage.
    */
-  /** What every link `storedFileLinkAt` gives starts with; null when the deployment's object storage gives none. */
-  async storedFileLinkBase(): Promise<string | null> {
-    return (await this.storedFiles?.linkBase()) ?? null;
-  }
-
   async storedFileLinkAt(
     workspaceId: string,
     wsPath: string,
     as: (head: Buffer) => ObjectLinkAnswer,
     seconds: number,
-  ): Promise<{ url: string; bytes: number; sha256: string | null } | null> {
+  ): Promise<{ url: string; bytes: number; sha256: string | null; state: string } | null> {
     const stored = this.storedFiles;
     if (!stored) return null;
     let file: StoredFile | null = null;
@@ -2819,7 +2820,7 @@ export class WorkspaceService implements IWorkspaceService {
     }
     if (file === null) return null;
     const url = await stored.linkTo(file, as, seconds);
-    return url === null ? null : { url, bytes: file.size, sha256: file.sha256 };
+    return url === null ? null : { url, bytes: file.size, sha256: file.sha256, state: `${file.key}@${file.version ?? ''}` };
   }
 
   async readFileBinary(workspaceId: string, wsPath: string): Promise<Buffer> {

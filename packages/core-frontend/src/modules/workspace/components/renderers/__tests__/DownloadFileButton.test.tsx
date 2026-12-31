@@ -93,4 +93,29 @@ describe('DownloadFileButton — the URL it fetches', () => {
       '/api/workspace/ws-1/file/raw?path=knowledge-base%2FPlugins%2FGTM%2Fdeck.pptx&download=1',
     );
   });
+
+  it('leaves a file the object storage keeps to the browser, at the same address, and holds none of it', async () => {
+    const createObjectURL = vi.fn();
+    (globalThis.URL as unknown as { createObjectURL: unknown }).createObjectURL = createObjectURL;
+    const clicked: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      clicked.push(this.getAttribute('href')!);
+    });
+    // What a fetch answers for the redirect to the storage's link.
+    apiMock.authFetch.mockResolvedValue({ type: 'opaqueredirect', ok: false, status: 0 });
+    render(
+      withWorkspace(
+        <CanDownloadContext.Provider value={true}>
+          <DownloadFileButton filePath="knowledge-base/GTM/master.psd" />
+        </CanDownloadContext.Provider>,
+      ),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    await waitFor(() =>
+      expect(clicked).toEqual(['/api/workspace/ws-1/file/raw?path=knowledge-base%2FGTM%2Fmaster.psd&download=1']),
+    );
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).toBeNull();
+    click.mockRestore();
+  });
 });

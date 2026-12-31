@@ -81,6 +81,7 @@ describe('GET /file/raw on a download-only path (real resolver)', () => {
       },
       ensureRemotesFetched: async () => undefined,
       readFileBinary: async () => Buffer.from(BYTES),
+      storedFileLinkAt: async () => null,
     } as unknown as WorkspaceService;
 
     const accessControl = new AccessControlService(workspaceService, KB, new NodeFs());

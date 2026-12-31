@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { FileTreeEntry } from '@bevel-software/platform-shared';
+import type { NotShown } from '../services/workspace.api';
 
 /**
  * Which tree a drop landed in, so its banners can be shown THERE and only
@@ -111,6 +112,8 @@ export interface OpenTab {
    * which closes the tabs it takes.
    */
   deletedBy?: DeletedBy;
+  /** Set when this tab holds no text of its file (`content` is then ''), and why. */
+  notShown?: NotShown;
 }
 
 /** Who deleted an open file, and when this page learned of it. */

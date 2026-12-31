@@ -98,6 +98,7 @@ async function makeHarness(opts: { canRead?: boolean; skillSaveCheck?: SkillSave
   const moveEntryMock = vi.fn(async () => undefined);
   const workspaceService = {
     readFile: readFileMock,
+    storedFileLinkAt: async () => null,
     writeFile: writeFileMock,
     assertContentMatches: assertContentMatchesMock,
     withPathTurn: withPathTurnMock,
