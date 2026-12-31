@@ -1,0 +1,5 @@
+---
+'@bevel-software/platform-core-frontend': patch
+---
+
+A link that opens a file filling the window (`?fullscreen=1`) is covered through every wait on the way to the file. The cover used to come up only once the list of spaces had answered, and not at all while a link by id was matched to its file in Skills & Tools. Now one cover, with its Exit button, stands from the sign-in check to the page. While it is up, the keyboard and screen readers stay on it, and the focus goes back where it was when the person leaves. A link by id no longer shows the file that was open before while it waits.

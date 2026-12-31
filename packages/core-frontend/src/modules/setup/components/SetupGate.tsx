@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Button } from '../../../shared/components';
+import { FullScreenWait } from '../../workspace/components/FullScreenView';
 import { useSetupStatus } from '../hooks/useSetupStatus';
 
 /**
@@ -30,6 +31,7 @@ export function SetupGate({ children }: { children: ReactNode }) {
   if (!loaded) {
     return (
       <div className="flex h-full items-center justify-center bg-surface text-ui text-ink-muted">
+        <FullScreenWait />
         Loading…
       </div>
     );

@@ -7,6 +7,7 @@ import { useLibrary } from '../state/library-data';
 import type { PluginSummary } from '../services/plugins.api';
 import { pluginHoldingPath } from '../utils/plugin-summary';
 import { FileRoute } from '../../workspace/components/FileRoute';
+import { FullScreenWait } from '../../workspace/components/FullScreenView';
 import { SkillPage } from '../components/skill-page/SkillPage';
 import { ToolPage } from '../components/tool-page/ToolPage';
 import { LIBRARY_ROOT, pathForPlugin } from './library-paths';
@@ -92,7 +93,7 @@ export function WorkspaceItemRoute() {
   // The address names no space this person can open: home, like any stale link.
   if (!here) return <Navigate to={LIBRARY_ROOT} replace />;
   // Which file an id is, is not known yet: nothing to choose a page from.
-  if (addressed.resolving) return null;
+  if (addressed.resolving) return <FullScreenWait />;
   // The catalogue path of the file (`<Space>/<path in the space>`), when the
   // skill and tool pages can speak for it: a released file of a space of
   // Skills & Tools. Null for anything else (see the note above).
@@ -211,7 +212,8 @@ export function WorkspaceItemRoute() {
     case 'skill':
       return skillPage(resolved.name, resolved.file, resolved.provisional);
     case 'wait':
-      return null;
+      // What it is waiting to learn may be that this is a file, which can fill the window.
+      return <FullScreenWait />;
     case 'container':
       // A category or a scope has no page of its own; its plugin does, or home.
       return homeOfFolder();

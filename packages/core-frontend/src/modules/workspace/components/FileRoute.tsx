@@ -17,7 +17,7 @@ import { Banner, Button, Surface, useLatestRef } from '../../../shared/component
 import { FileViewer } from './FileViewer';
 import { appHostingPath, useAppRegistry, useRootClaims } from '../../../core/registry';
 import { ErrorScreen } from './ErrorScreen';
-import { FullScreenLoading } from './FullScreenView';
+import { FullScreenWait } from './FullScreenView';
 import { isFullScreenAddress } from '../hooks/useFullScreenView';
 import { DeletedFileNotice } from './DeletedFileNotice';
 import { addressInSpace, branchLabel, isIdSegment, useSpaceLocation } from '../../spaces';
@@ -528,9 +528,11 @@ export function FileRoute() {
    * An id whose file is not known yet: `pathFromUrl` is empty, so there is no
    * path to compare and `viewerShowsTarget` is false by construction. A file
    * already on screen must not be covered by a loading screen for that, so
-   * while an id resolves, only true blankness counts as loading.
+   * while an id resolves, only true blankness counts as loading. Not on a
+   * full-screen link: there the file on screen is one the person had open
+   * before, and it would fill the window in place of the one the link names.
    */
-  const resolvingId = addressed.resolving;
+  const keepsWhatIsOpen = addressed.resolving && !isFullScreenAddress(location.search);
 
   /**
    * Someone else deleted the file on screen (`OpenTab.deletedBy`): its tab
@@ -552,7 +554,7 @@ export function FileRoute() {
     !bootstrapFailure &&
     !statusUnknown &&
     namesAFile &&
-    (resolvingId ? viewerIsBlank : !viewerShowsTarget)
+    (keepsWhatIsOpen ? viewerIsBlank : !viewerShowsTarget)
       ? pathFromUrl || (here?.inside ?? '')
       : null;
 
@@ -759,11 +761,9 @@ export function FileRoute() {
   // coming. The viewer's "Open a page to start reading." is for a URL that
   // names NO file; showing it here is what made a working page look empty.
   if (loadingFile) {
-    // A link that opens the file filling the window waits filling the window:
-    // the app around the file stays covered from the first paint to the page.
-    if (isFullScreenAddress(location.search)) return <FullScreenLoading />;
     return (
       <div className="flex h-full w-full items-center justify-center bg-canvas px-6">
+        <FullScreenWait />
         <div role="status" aria-live="polite" className="max-w-md space-y-3 text-center">
           <h2 className="text-head text-ink">Opening {basename(loadingFile)}…</h2>
           <p className="text-ui text-ink-muted">

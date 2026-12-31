@@ -25,8 +25,7 @@ import { DemoBanner } from '../modules/layout/components/DemoBanner';
 import { ReadOnlyBanner } from '../modules/layout/components/ReadOnlyBanner';
 import { OpenChangeRequestsProvider } from '../modules/workspace/state/open-change-requests';
 import { KNOWLEDGE_HOME, findNode, kbNodeUrlOfFile } from '../modules/workspace/routing/kb-routes';
-import { FullScreenLoading } from '../modules/workspace/components/FullScreenView';
-import { isFullScreenAddress } from '../modules/workspace/hooks/useFullScreenView';
+import { FullScreenCover, FullScreenWait } from '../modules/workspace/components/FullScreenView';
 import { CONNECT_TOOLS_PATH } from '../modules/library';
 import {
   LayoutContext,
@@ -411,7 +410,10 @@ function OnceSpacesAnswered({ children }: { children: ReactNode }) {
   const { loading } = useSpaces();
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-full bg-white text-ink-muted text-sm">Loading…</div>
+      <div className="flex items-center justify-center h-full bg-white text-ink-muted text-sm">
+        <FullScreenWait />
+        Loading…
+      </div>
     );
   }
   return <>{children}</>;
@@ -447,16 +449,13 @@ function OldFileLinkRedirect() {
       cancelled = true;
     };
   }, [id, search, hash]);
-  // A link that fills the window waits covered, as it does once it has its
-  // address (`FileRoute`). The cover stays while the redirect leaves, too:
-  // `Navigate` draws nothing and goes after the paint, so without it the
-  // toolbar showed alone for a frame between this cover and the file's. A
-  // link by path has no id to ask and leaves at once, through the same frame.
-  const cover = isFullScreenAddress(search) ? <FullScreenLoading /> : null;
   const to = id === null ? (addressOfOldLink(rest, search, hash) ?? KNOWLEDGE_HOME) : found?.id === id ? found.to : null;
   return (
     <>
-      {cover}
+      {/* While the redirect leaves, too: `Navigate` draws nothing and goes
+          after the paint, so without it the toolbar would show alone for a
+          frame before the file's own wait. */}
+      <FullScreenWait />
       {to !== null && <Navigate to={to} replace />}
     </>
   );
@@ -635,6 +634,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     <AuthContext.Provider value={auth}>
       {auth.isLoading ? (
         <div className="flex items-center justify-center h-full bg-white text-ink-muted text-sm">
+          <FullScreenWait />
           Loading…
         </div>
       ) : auth.user ? (
@@ -652,15 +652,17 @@ export function AuthGate({ children }: { children: ReactNode }) {
  */
 function AppShell() {
   return (
-    <AuthGate>
-      {/* Inside the auth gate, outside everything else: setup asks for a
-          repository URL and an access token, so it is not public — and the
-          surfaces behind it all read from a workspace that cannot exist until
-          it is finished. */}
-      <SetupGate>
-        <AuthenticatedApp />
-      </SetupGate>
-    </AuthGate>
+    <FullScreenCover>
+      <AuthGate>
+        {/* Inside the auth gate, outside everything else: setup asks for a
+            repository URL and an access token, so it is not public — and the
+            surfaces behind it all read from a workspace that cannot exist until
+            it is finished. */}
+        <SetupGate>
+          <AuthenticatedApp />
+        </SetupGate>
+      </AuthGate>
+    </FullScreenCover>
   );
 }
 
